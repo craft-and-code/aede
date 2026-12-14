@@ -475,7 +475,8 @@ fn encode(
         // Without this a run in a terminal can stop dead waiting for an answer
         // to a question nobody saw, in the middle of nine hundred files.
         .arg("-nostdin")
-        .args(["-loglevel", "error"])
+        // A decoder error can otherwise leave a partial output with the expected format.
+        .args(["-loglevel", "error", "-xerror"])
         .arg("-y")
         .arg("-i")
         .arg(source)

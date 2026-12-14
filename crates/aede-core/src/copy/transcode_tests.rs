@@ -790,6 +790,55 @@ fn ogg_flac32_converts_exactly_while_unknown_cached_precision_refuses_planning()
     let mut tags = crate::tags::read(&source).unwrap();
     assert!(tags.properties.lossless);
     assert_eq!(tags.properties.bit_depth, Some(32));
+    let pcm = |path: &Path| {
+        Command::new(&ffmpeg)
+            .args(["-nostdin", "-v", "error", "-xerror", "-i"])
+            .arg(path)
+            .args(["-map", "0:a", "-f", "s32le", "-c:a", "pcm_s32le", "-"])
+            .output()
+            .unwrap()
+    };
+    let mut reference = aede_audio::integer::IntegerFileDecoder::open(&fixture).unwrap();
+    let mut expected = Vec::new();
+    let mut samples = [0i32; 256];
+    loop {
+        let count = reference.read_frames(&mut samples).unwrap();
+        if count == 0 {
+            break;
+        }
+        expected.extend(
+            samples[..count]
+                .iter()
+                .flat_map(|sample| sample.to_le_bytes()),
+        );
+    }
+    assert!(!expected.is_empty());
+    let decoded = pcm(&source);
+    let decodes_flac32 = decoded.status.success();
+    if decodes_flac32 {
+        assert_eq!(decoded.stdout, expected);
+    }
+    // Probe the external encoder independently. Older FFmpeg releases can
+    // remux this fixture, but their FLAC encoder rounds 32-bit samples to 24 bits.
+    let probe_path = directory.join("encoder-probe.flac");
+    let probe = Command::new(&ffmpeg)
+        .args(["-nostdin", "-v", "error", "-xerror", "-i"])
+        .arg(&fixture)
+        .args([
+            "-c:a",
+            "flac",
+            "-sample_fmt",
+            "s32",
+            "-strict",
+            "experimental",
+            "-bits_per_raw_sample",
+            "32",
+        ])
+        .arg(&probe_path)
+        .output()
+        .unwrap();
+    let encodes_flac32 = probe.status.success()
+        && crate::tags::read(&probe_path).unwrap().properties.bit_depth == Some(32);
     // Legacy cache entries can still lack precision. Keep their refusal rule
     // distinct from fresh metadata, which now establishes all 32 source bits.
     tags.properties.bit_depth = None;
@@ -812,33 +861,34 @@ fn ogg_flac32_converts_exactly_while_unknown_cached_precision_refuses_planning()
     let tracks = vec![catalog.tracks[0].id];
     for target in [Target::Flac, Target::Wav] {
         let destination = directory.join(format!("output.{}", target.extension()));
-        convert(&ffmpeg, &source, &destination, target, None).unwrap();
-        assert_eq!(
-            crate::tags::read(&destination)
-                .unwrap()
-                .properties
-                .bit_depth,
-            Some(32)
-        );
-        let pcm = |path: &Path| {
-            let result = Command::new(&ffmpeg)
-                .args(["-nostdin", "-v", "error", "-i"])
-                .arg(path)
-                .args(["-map", "0:a", "-f", "s32le", "-c:a", "pcm_s32le", "-"])
-                .output()
-                .unwrap();
+        let result = convert(&ffmpeg, &source, &destination, target, None);
+        if decodes_flac32 && (target != Target::Flac || encodes_flac32) {
+            result.unwrap();
+            assert_eq!(
+                crate::tags::read(&destination)
+                    .unwrap()
+                    .properties
+                    .bit_depth,
+                Some(32)
+            );
+            let result = pcm(&destination);
             assert!(
                 result.status.success(),
                 "{}",
                 String::from_utf8_lossy(&result.stderr)
             );
-            result.stdout
-        };
-        assert_eq!(
-            pcm(&destination),
-            pcm(&fixture),
-            "all original low bits must survive {target:?}"
-        );
+            assert_eq!(
+                result.stdout, expected,
+                "all original low bits must survive {target:?}"
+            );
+        } else {
+            let reason = result.expect_err("an incapable encoder cannot publish lossless output");
+            assert!(
+                reason.starts_with("ffmpeg:") || reason.contains("precision"),
+                "{reason}"
+            );
+            assert!(!destination.exists());
+        }
         let plan = super::super::plan(
             &catalog,
             &tracks,
@@ -853,11 +903,17 @@ fn ogg_flac32_converts_exactly_while_unknown_cached_precision_refuses_planning()
         assert!(plan.rejected[0].reason.contains("precision"));
     }
     let destination = directory.join("output.mp3");
-    convert(&ffmpeg, &source, &destination, Target::Mp3, None).unwrap();
-    assert_eq!(
-        crate::tags::read(&destination).unwrap().properties.codec,
-        "mp3"
-    );
+    let result = convert(&ffmpeg, &source, &destination, Target::Mp3, None);
+    if decodes_flac32 {
+        result.unwrap();
+        assert_eq!(
+            crate::tags::read(&destination).unwrap().properties.codec,
+            "mp3"
+        );
+    } else {
+        assert!(result.unwrap_err().starts_with("ffmpeg:"));
+        assert!(!destination.exists());
+    }
     assert_eq!(std::fs::read(&source).unwrap(), original);
 
     // Missing old precision metadata does not require an encoder when the
