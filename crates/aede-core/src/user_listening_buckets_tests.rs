@@ -128,12 +128,21 @@ fn retention_is_bounded_and_backup_overlap_uses_maximum_with_unknown_coverage() 
     changed.native_buckets[0].ms += 2000;
     merge(
         &mut data,
-        changed.native_buckets,
-        changed.native_coverage,
+        changed.native_buckets.clone(),
+        changed.native_coverage.clone(),
         now,
     );
     assert_eq!(data.native_buckets[0].ms, 3000);
     assert_eq!(data.native_coverage[0].since, None);
+
+    let after_first_import = data.native_coverage.clone();
+    merge(
+        &mut data,
+        changed.native_buckets,
+        changed.native_coverage,
+        now + 10,
+    );
+    assert_eq!(data.native_coverage, after_first_import);
 }
 
 #[test]

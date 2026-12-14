@@ -2096,7 +2096,7 @@ pub fn merge(into: &mut UserData, incoming: UserData) -> Merge {
     let received_at = crate::clock::now_seconds();
     listening_totals::retire_imported(into, &changed_native_tracks);
     for owner in changed_native_owners {
-        listening_buckets::invalidate(into, &owner, received_at);
+        listening_buckets::invalidate_import(into, &owner, received_at);
     }
     listening_buckets::merge(
         into,

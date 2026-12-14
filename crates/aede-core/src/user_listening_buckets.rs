@@ -95,6 +95,16 @@ pub(super) fn invalidate(data: &mut UserData, owner: &str, now: u64) {
         });
     }
 }
+pub(super) fn invalidate_import(data: &mut UserData, owner: &str, now: u64) {
+    // Reimporting an overlapping snapshot must preserve the evidence already retired.
+    if !data
+        .native_coverage
+        .iter()
+        .any(|row| row.owner == owner && row.since.is_none())
+    {
+        invalidate(data, owner, now);
+    }
+}
 pub(super) fn record(data: &mut UserData, play: &Play, now: u64) {
     prune(data, now);
     if let Some(row) = data
@@ -227,7 +237,7 @@ pub(super) fn merge(
         }
     }
     for owner in changed {
-        invalidate(data, &owner, now);
+        invalidate_import(data, &owner, now);
     }
     prune(data, now);
 }
