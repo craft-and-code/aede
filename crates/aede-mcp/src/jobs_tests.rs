@@ -129,7 +129,8 @@ fn stop_retires_descendants_that_retain_pipes_after_the_parent_exits() {
     let retained = std::net::TcpStream::connect(&address).is_ok();
     if retained {
         // Retire our own fixture even when testing the broken implementation.
-        owned_process::terminate(&mut jobs.jobs.get_mut(&id).unwrap().child).unwrap();
+        let job = jobs.jobs.get_mut(&id).unwrap();
+        job.group.terminate(&mut job.child).unwrap();
     }
     assert!(
         !retained,

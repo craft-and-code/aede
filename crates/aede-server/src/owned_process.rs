@@ -3,6 +3,43 @@
 use std::io;
 use std::process::{Child, Command, Stdio};
 
+#[cfg(windows)]
+#[path = "owned_process_windows.rs"]
+mod windows_job;
+
+/// A group lease that can stop owned descendants even after the leader exits.
+pub struct ProcessGroup {
+    #[cfg(windows)]
+    job: windows_job::Job,
+}
+
+impl ProcessGroup {
+    /// Spawn the group leader and retain ownership until its output is collected.
+    pub fn spawn(command: &mut Command) -> io::Result<(Child, Self)> {
+        #[cfg(windows)]
+        {
+            let (child, job) = windows_job::Job::spawn(command)?;
+            Ok((child, Self { job }))
+        }
+        #[cfg(not(windows))]
+        {
+            isolate(command);
+            Ok((command.spawn()?, Self {}))
+        }
+    }
+
+    /// Stop the group before reaping the leader on Unix.
+    pub fn terminate(&self, child: &mut Child) -> io::Result<()> {
+        #[cfg(windows)]
+        {
+            let _ = child;
+            self.job.terminate()
+        }
+        #[cfg(not(windows))]
+        terminate(child)
+    }
+}
+
 /// Isolate a newly spawned owned command from the engine process group.
 pub fn isolate(command: &mut Command) {
     #[cfg(unix)]

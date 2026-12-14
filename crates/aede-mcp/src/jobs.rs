@@ -1,6 +1,6 @@
 //! Only the configured Aède executable can start a job; client text is always an argument vector.
 use crate::capture::{self, Pipe};
-use aede_server::owned_process;
+use aede_server::owned_process::ProcessGroup;
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
@@ -12,6 +12,7 @@ use std::{
 
 pub(crate) struct Job {
     child: Child,
+    group: ProcessGroup,
     stdout: Pipe,
     stderr: Pipe,
     input: Arc<Mutex<(bool, Option<String>)>>,
@@ -20,8 +21,7 @@ pub(crate) struct Job {
 }
 impl Job {
     fn update(&mut self) -> Result<(), String> {
-        // Keep the parent unreaped while descendants retain inherited pipes. Its reserved
-        // PID remains safe for owned process-group Stop even after the parent has exited.
+        // Keep the Unix leader PID reserved while descendants retain inherited pipes.
         if self.exit.is_none()
             && self
                 .stdout
@@ -49,7 +49,7 @@ impl Job {
     fn stop(&mut self) -> Result<(), String> {
         self.update()?;
         if self.exit.is_none() {
-            if owned_process::terminate(&mut self.child).is_err() {
+            if self.group.terminate(&mut self.child).is_err() {
                 // Completion between try_wait and termination is a successful natural exit.
                 self.update()?;
                 if self.exit.is_none() {
@@ -169,10 +169,8 @@ impl Jobs {
             })
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        owned_process::isolate(&mut command);
-        let mut child = command
-            .spawn()
-            .map_err(|_| "Could not start configured Aède executable")?;
+        let (mut child, group) = ProcessGroup::spawn(&mut command)
+            .map_err(|error| format!("Could not start configured Aède executable: {error}"))?;
         let prepare = || -> Result<_, String> {
             let stdout = capture::drain(child.stdout.take().ok_or("Missing CLI output pipe")?)?;
             let stderr = capture::drain(child.stderr.take().ok_or("Missing CLI error pipe")?)?;
@@ -199,8 +197,9 @@ impl Jobs {
         let (stdout, stderr, input) = match prepare() {
             Ok(parts) => parts,
             Err(error) => {
-                if let Err(cleanup) =
-                    owned_process::terminate(&mut child).and_then(|_| child.wait().map(|_| ()))
+                if let Err(cleanup) = group
+                    .terminate(&mut child)
+                    .and_then(|_| child.wait().map(|_| ()))
                 {
                     return Err(format!("{error}; process cleanup failed: {cleanup}"));
                 }
@@ -211,6 +210,7 @@ impl Jobs {
             self.next,
             Job {
                 child,
+                group,
                 stdout,
                 stderr,
                 input,
