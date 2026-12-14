@@ -457,8 +457,8 @@ pub fn plan(catalog: &Catalog, tracks: &[Id], recipe: &Recipe) -> Plan {
             continue;
         }
         let result = (|| -> Result<Item, String> {
-            let mut relative = PathBuf::from(relative);
-            let stem = relative
+            let (folder, leaf) = relative.rsplit_once('/').unwrap_or(("", &relative));
+            let stem = Path::new(leaf)
                 .file_stem()
                 .and_then(|s| s.to_str())
                 .ok_or("invalid SACD output name")?;
@@ -470,7 +470,11 @@ pub fn plan(catalog: &Catalog, tracks: &[Id], recipe: &Recipe) -> Plan {
                 recipe.convert.map_or("dff", Target::extension)
             );
             let name = names::adapt(&original_name).unwrap_or(original_name);
-            relative.set_file_name(name);
+            let relative = if folder.is_empty() {
+                name
+            } else {
+                format!("{folder}/{name}")
+            };
             let size = match recipe.convert {
                 None => sacd_size(selection, file.properties.channels)?,
                 Some(Target::Flac) => {
@@ -489,7 +493,7 @@ pub fn plan(catalog: &Catalog, tracks: &[Id], recipe: &Recipe) -> Plan {
                     recipe.dsd_pcm_rate,
                 )?,
             };
-            let placed = placement.place(&relative.to_string_lossy(), path, restrict_names);
+            let placed = placement.place(&relative, path, restrict_names);
             Ok(Item {
                 image_member: None,
                 sacd: Some(selection),
