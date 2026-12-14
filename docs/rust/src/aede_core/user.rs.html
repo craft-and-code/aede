@@ -2096,7 +2096,7 @@
 <a href=#2096 id=2096 data-nosnippet>2096</a>    <span class="kw">let </span>received_at = <span class="kw">crate</span>::clock::now_seconds();
 <a href=#2097 id=2097 data-nosnippet>2097</a>    listening_totals::retire_imported(into, <span class="kw-2">&amp;</span>changed_native_tracks);
 <a href=#2098 id=2098 data-nosnippet>2098</a>    <span class="kw">for </span>owner <span class="kw">in </span>changed_native_owners {
-<a href=#2099 id=2099 data-nosnippet>2099</a>        listening_buckets::invalidate(into, <span class="kw-2">&amp;</span>owner, received_at);
+<a href=#2099 id=2099 data-nosnippet>2099</a>        listening_buckets::invalidate_import(into, <span class="kw-2">&amp;</span>owner, received_at);
 <a href=#2100 id=2100 data-nosnippet>2100</a>    }
 <a href=#2101 id=2101 data-nosnippet>2101</a>    listening_buckets::merge(
 <a href=#2102 id=2102 data-nosnippet>2102</a>        into,

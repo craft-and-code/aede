@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"fn":["isolate","terminate"]};
+window.SIDEBAR_ITEMS = {"fn":["isolate","terminate"],"struct":["ProcessGroup"]};
