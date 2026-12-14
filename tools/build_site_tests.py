@@ -193,6 +193,22 @@ class HomeTests(unittest.TestCase):
             ):
                 with self.subTest(language=language):
                     source = (destination / home).read_text(encoding="utf-8")
+                    prefix = "../" if language == "en" else ""
+                    logo_label = "Aède — home" if language == "en" else "Aède — accueil"
+                    header = source.split('<header class="top">', 1)[1].split("</header>", 1)[0]
+                    self.assertIn(f'src="{prefix}assets/wordmark.svg"', header)
+                    self.assertIn(f'alt="{logo_label}"', header)
+                    title = "Your music, in depth" if language == "en" else "Votre musique, en détail"
+                    self.assertIn(f"<title>Aède — {title}</title>", source)
+                    hero = source.split('<section class="hero wrap"', 1)[1].split("</section>", 1)[0]
+                    self.assertIn("<span>In depth.</span>" if language == "en" else "<span>En détail.</span>", hero)
+                    self.assertIn(
+                        "native end-to-end 64-bit floating-point DSP" if language == "en" else "DSP natif en 64 bits flottants de bout en bout",
+                        hero,
+                    )
+                    self.assertIn("Open source · Local-first" if language == "en" else "Logiciel libre · Local-first", source)
+                    self.assertIn("No usage telemetry." if language == "en" else "Aucune télémétrie d’usage.", source)
+                    self.assertIn("This site uses no advertising trackers or visitor analytics." if language == "en" else "Ce site n’utilise ni traceur publicitaire ni mesure d’audience.", source)
                     self.assertIn("assets/fanzine/social.png", source)
                     self.assertTrue((destination / "assets/fanzine/social.png").is_file())
                     self.assertIn(credit, source)
@@ -217,7 +233,6 @@ class HomeTests(unittest.TestCase):
                     for guide in ("index", "manual/install", "manual/catalog", "manual/privacy", "dsp/start", "dsp/formats", "dsp/effects",
                                   "mcp/install", "server/start", "server/subsonic", "cli/cast"):
                         path = f"docs/{language}/{guide}.html"
-                        prefix = "../" if language == "en" else ""
                         self.assertIn(f'href="{prefix}{path}"', source)
                         self.assertTrue((destination / path).is_file(), path)
             self.assertEqual([], checker.check(destination))

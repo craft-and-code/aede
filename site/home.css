@@ -44,23 +44,10 @@ img { display: block; max-inline-size: 100%; block-size: auto; }
 .brand {
   display: inline-flex;
   align-items: center;
-  gap: .49rem;
   min-block-size: 2.75rem;
-  color: var(--chalk);
-  font: 900 2.55rem/.85 var(--display);
-  letter-spacing: -.038em;
   text-decoration: none;
 }
-.brand-mark {
-  inline-size: 1.35rem;
-  aspect-ratio: 1;
-  display: grid;
-  place-items: center;
-  transform: rotate(-9deg);
-  background: var(--acid);
-  color: var(--black);
-  font: 780 1rem/1 var(--mono);
-}
+.brand img { inline-size: clamp(5.5rem, 11vw, 7rem); }
 .top nav, .foot-nav { display: flex; flex-wrap: wrap; align-items: center; gap: .1rem clamp(.8rem, 2.8vw, 2.75rem); }
 .top nav a, .foot-nav a {
   display: inline-flex;
@@ -100,6 +87,8 @@ h1 span { display: block; color: var(--acid); }
 h2 { font-size: clamp(3.1rem, 6vw, 6rem); margin-block: .69rem 1.11rem; }
 .hero-lead { max-inline-size: 43ch; font-size: clamp(1.02rem, 1.5vw, 1.19rem); color: var(--grey); }
 .actions { margin-block-start: 1.5rem; display: flex; flex-wrap: wrap; align-items: center; gap: .65rem 1.3rem; }
+.privacy-note { margin-block-start: .9rem; color: var(--grey); font-size: .88rem; }
+.hero .privacy-note { max-inline-size: 41ch; }
 .button, .jump {
   display: inline-flex;
   align-items: center;
@@ -388,7 +377,6 @@ details summary {
   .top-row { gap: .05rem; padding-block-start: .55rem; }
   .top nav { inline-size: 100%; justify-content: space-between; gap: .12rem .45rem; }
   .top nav a { font-size: .75rem; }
-  .top .brand { font-size: 2.16rem; }
   .feature-index .wrap { grid-template-columns: 1.5fr .75fr .75fr; }
   .feature-index strong { font-size: clamp(1.1rem, 5.15vw, 1.6rem); }
   .feature-index a { min-block-size: 3.65rem; }
