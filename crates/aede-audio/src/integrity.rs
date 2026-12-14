@@ -130,9 +130,9 @@ pub fn transport_json(
     let expected = expected.and_then(|v| sha256::reference(v).ok());
     let status = if supplied && expected.is_none()
         || status == Verdict::Verified
-            && !expected
+            && expected
                 .as_ref()
-                .is_some_and(|v| digest.compare(digest.epoch(), digest.frames(), v).is_ok())
+                .is_none_or(|v| digest.compare(digest.epoch(), digest.frames(), v).is_err())
     {
         Verdict::Failed
     } else {

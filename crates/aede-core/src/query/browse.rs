@@ -727,7 +727,7 @@ fn select_tracks(
         let release = track.release_id.and_then(|id| c.release(id));
         let year = release.and_then(|r| r.year);
         let initial = initial(&track.title) as u32;
-        if !histogram && !(filter.year(year) && filter.initial(initial)) {
+        if !(histogram || filter.year(year) && filter.initial(initial)) {
             continue;
         }
         if !term.is_empty()

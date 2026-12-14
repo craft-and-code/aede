@@ -107,7 +107,7 @@ fn m4_audit_discovery_keeps_cast_records_when_other_services_share_the_packet() 
         for reverse in [false, true] {
             let packet = fixtures::mixed_service_packet([192, 168, 1, 20], priority, txt, reverse);
             let label = format!("{case}/reverse={reverse}");
-            actual.push((label.clone(), parse(&packet, peer).map(&shape)));
+            actual.push((label.clone(), parse(&packet, peer).map(shape)));
             wanted.push((label, Ok(expected.clone())));
         }
     }
@@ -116,7 +116,7 @@ fn m4_audit_discovery_keeps_cast_records_when_other_services_share_the_packet() 
     let packet = fixtures::mixed_service_packet([192, 168, 1, 21], 10, b"\x04fn=\xff", true);
     actual.push((
         "foreign address is not Cast evidence".into(),
-        parse(&packet, peer).map(&shape),
+        parse(&packet, peer).map(shape),
     ));
     wanted.push((
         "foreign address is not Cast evidence".into(),

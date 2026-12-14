@@ -1336,7 +1336,7 @@ fn image_album_gain_requires_complete_album_tags_without_whole_file_evidence_or_
                     .unwrap()
                     .with_image_members(&members)
                     .unwrap();
-            for index in 0..2 {
+            for (index, track_gain) in track_gains.iter().enumerate() {
                 let actual = ready
                     .prepare(index)
                     .unwrap()
@@ -1344,7 +1344,7 @@ fn image_album_gain_requires_complete_album_tags_without_whole_file_evidence_or_
                 let expected = if mode == NormalizationMode::Album {
                     album_gain.map(|gain| ("ReplayGain album", gain))
                 } else {
-                    track_gains[index].map(|_| ("ReplayGain track", [-3., -9.][index]))
+                    track_gain.map(|_| ("ReplayGain track", [-3., -9.][index]))
                 };
                 if actual != expected {
                     failures.push(format!(

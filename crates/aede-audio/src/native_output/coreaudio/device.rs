@@ -358,7 +358,7 @@ impl Backend for HalDevice {
             return Err("the initial CoreAudio DoP profile requires a physical USB DAC".into());
         }
         if !dedicated_output(self.device, self.stream, self.pcm)?
-            || (!streams(self.device, api::INPUT)?.is_empty()) != self.input
+            || streams(self.device, api::INPUT)?.is_empty() == self.input
         {
             return Err(
                 "native output requires one ordered active stream and a supported input topology"

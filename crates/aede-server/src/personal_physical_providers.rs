@@ -453,16 +453,18 @@ fn price_values(
 ) -> Result<(serde_json::Value, serde_json::Value), ApiError> {
     let price = value.get("lowest_price").ok_or_else(provider_failure)?;
     let count = value.get("num_for_sale").ok_or_else(provider_failure)?;
-    if (!price.is_null()
-        && !(price["currency"].as_str() == Some(currency)
+    let price_is_valid = price.is_null()
+        || (price["currency"].as_str() == Some(currency)
             && price["value"]
                 .as_f64()
-                .is_some_and(|v| v.is_finite() && v >= 0.0)))
-        || (!count.is_null() && !count.as_u64().is_some_and(|v| v <= 9_007_199_254_740_991))
-    {
-        return Err(provider_failure());
+                .is_some_and(|v| v.is_finite() && v >= 0.0));
+    let count_is_valid =
+        count.is_null() || count.as_u64().is_some_and(|v| v <= 9_007_199_254_740_991);
+    if price_is_valid && count_is_valid {
+        Ok((price.clone(), count.clone()))
+    } else {
+        Err(provider_failure())
     }
-    Ok((price.clone(), count.clone()))
 }
 #[cfg(test)]
 #[path = "personal_physical_provider_tests.rs"]

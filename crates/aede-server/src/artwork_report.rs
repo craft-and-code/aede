@@ -57,10 +57,10 @@ pub(super) async fn read(
             )
             .is_some();
             for (family, name, kind) in FAMILIES {
-                if !(matches!(family, Family::Logo) && retained_logo)
-                    && !folders
+                if !(matches!(family, Family::Logo) && retained_logo
+                    || folders
                         .iter()
-                        .any(|folder| beside(folder.clone(), kind).is_some())
+                        .any(|folder| beside(folder.clone(), kind).is_some()))
                 {
                     let index = family as usize;
                     missing.push(name);

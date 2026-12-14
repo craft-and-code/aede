@@ -491,7 +491,7 @@ pub fn cast_hls_controlled_with_report(
         || url.len() > 2048
         || uri.scheme_str() != Some("http")
         || uri.host().and_then(|host| host.parse::<Ipv4Addr>().ok()) != Some(options.bind)
-        || !uri.port_u16().is_some_and(|port| port > 0)
+        || uri.port_u16().is_none_or(|port| port == 0)
         || uri.query().is_some()
         || !uri.path().ends_with("/index.m3u8")
         || url.contains(['\r', '\n', '#', '@'])

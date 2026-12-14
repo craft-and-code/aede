@@ -12,9 +12,7 @@ pub struct Context {
 }
 fn track(reference: &str) -> Result<(), String> {
     if reference.len() > 3500
-        || !reference
-            .strip_prefix("track:")
-            .is_some_and(|v| !v.is_empty())
+        || reference.strip_prefix("track:").is_none_or(str::is_empty)
         || reference.chars().any(char::is_control)
     {
         return Err("Invalid integer PCM track identity.".into());

@@ -204,11 +204,11 @@ impl PreparedAlbumLoudness {
                 held.source == "flaccompagnon"
                     && held.path == update.path
                     && held.still_applies(update.size, update.modified_unix)
-                    && !held
+                    && held
                         .file_md5
                         .as_ref()
                         .zip(update.file_md5.as_ref())
-                        .is_some_and(|(a, b)| a != b)
+                        .is_none_or(|(a, b)| a == b)
             }) else {
                 continue;
             };

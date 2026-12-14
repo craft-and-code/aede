@@ -114,8 +114,8 @@ pub(super) fn run(
     update: Update,
 ) -> Result<Option<UpdateResult>, ApiError> {
     let family = family(&update, reference)?;
-    if ((update.discogs_fallback || update.discogs_image) && reference.kind != EntityKind::Label)
-        || (update.discogs_image && !update.discogs_fallback)
+    if (!update.discogs_fallback && update.discogs_image)
+        || (update.discogs_fallback && reference.kind != EntityKind::Label)
     {
         return Err(invalid_query(
             "Discogs preview flags require an explicit label fallback",

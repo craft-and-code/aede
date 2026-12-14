@@ -230,8 +230,8 @@ pub fn record(
         .external_listens
         .iter()
         .filter(|row| {
-            (row.owner != incoming.owner || now.saturating_sub(row.started_at) <= DAY)
-                && !(row.owner == incoming.owner && row.event_id == incoming.event_id)
+            row.owner != incoming.owner
+                || (now.saturating_sub(row.started_at) <= DAY && row.event_id != incoming.event_id)
         })
         .cloned()
         .collect();

@@ -46,7 +46,7 @@ impl Stage {
     pub fn push(&mut self, samples: &[f64]) -> Result<(), Error> {
         if self.finished
             || !samples.len().is_multiple_of(self.channels)
-            || !self.visits.back().is_some_and(|v| !v.sealed)
+            || self.visits.back().is_none_or(|v| v.sealed)
         {
             return Err(Error::InvalidPcm);
         }

@@ -3,7 +3,7 @@ use crate::{analysis::FileAnalysis, model::Catalog, sources::Sources};
 use std::collections::BTreeSet;
 /// Whether an analysis belongs to an explicitly selected source and optional folder scope.
 pub fn analysis_selected(record: &FileAnalysis, source: Option<&str>, folders: &[String]) -> bool {
-    !source.is_some_and(|s| record.source != s)
+    source.is_none_or(|s| record.source == s)
         && (folders.is_empty()
             || folders
                 .iter()
