@@ -1,4 +1,6 @@
 {
+  "musepack_src_r475/libmpcdec/mpc_bits_reader.c": "5af32b19dfaf1c6cc83b2bdb4c4d05bb2e04ff2481f0455e71ca1cc69524cc55",
   "musepack_src_r475/libmpcdec/mpc_bits_reader.h": "22b203d1b323e679ac5eb55efc0b7f196405f08a1edba43ff5ca2a38d9abadee",
-  "musepack_src_r475/libmpcdec/mpc_demux.c": "1d1aac7ecdd18738b99773c13e7b2774abf57aafb661c56ee8266d873a35db27"
+  "musepack_src_r475/libmpcdec/mpc_demux.c": "1d1aac7ecdd18738b99773c13e7b2774abf57aafb661c56ee8266d873a35db27",
+  "musepack_src_r475/libmpcdec/requant.h": "bec7703ce6d26f0a2bfa11517e6cb223b31e4769654f8caa09529bcaaf364f84"
 }

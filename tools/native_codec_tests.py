@@ -18,7 +18,12 @@ class NativeCodecTests(unittest.TestCase):
         vendor = AUDIO / "vendor"
         originals = json.loads((vendor / "sha256.json").read_text())
         patched = json.loads((vendor / "patches/sha256.json").read_text())
-        self.assertEqual(set(patched), {"musepack_src_r475/libmpcdec/mpc_bits_reader.h", "musepack_src_r475/libmpcdec/mpc_demux.c"})
+        self.assertEqual(set(patched), {
+            "musepack_src_r475/libmpcdec/mpc_bits_reader.c",
+            "musepack_src_r475/libmpcdec/mpc_bits_reader.h",
+            "musepack_src_r475/libmpcdec/mpc_demux.c",
+            "musepack_src_r475/libmpcdec/requant.h",
+        })
         for name, digest in originals.items():
             with self.subTest(file=name):
                 self.assertEqual(hashlib.sha256((vendor / name).read_bytes()).hexdigest(), patched.get(name, digest))
@@ -108,7 +113,8 @@ class NativeCodecTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="aede-codec-enum-") as folder:
             folder = Path(folder)
             binary = folder / "enum"
-            command = [compiler, "-std=c11", "-O1", "-fsanitize=undefined", "-fno-sanitize-recover=all", "-I" + str(mpc / "include"), "-I" + str(mpc / "libmpcdec"), str(AUDIO / "tests/native-c/musepack-enum.c"), str(mpc / "libmpcdec/mpc_bits_reader.c"), "-o", str(binary)]
+            # MSVC's headers expose the standard log2 function when building this unit.
+            command = [compiler, "-std=c11", "-O1", "-fsanitize=undefined", "-fno-sanitize-recover=all", "-include", "math.h", "-I" + str(mpc / "include"), "-I" + str(mpc / "libmpcdec"), str(AUDIO / "tests/native-c/musepack-enum.c"), str(mpc / "libmpcdec/mpc_bits_reader.c"), "-o", str(binary)]
             built = subprocess.run(command, cwd=folder, capture_output=True, text=True)
             self.assertEqual(built.returncode, 0, built.stderr)
             result = subprocess.run([str(binary)], cwd=folder, capture_output=True, text=True)
@@ -133,7 +139,7 @@ class NativeCodecTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="aede-codec-demux-") as folder:
             folder = Path(folder)
             binary = folder / "demux"
-            command = [compiler, "-std=c11", "-O1", "-fsanitize=undefined", "-fno-sanitize-recover=all", "-DLONG_SEEK_TABLE=1", "-I" + str(AUDIO / "native"), "-I" + str(mpc / "include"), "-I" + str(mpc / "libmpcdec"), str(AUDIO / "tests/native-c/musepack-demux.c"), *map(str, sources), "-o", str(binary), "-lm"]
+            command = [compiler, "-std=c11", "-O1", "-fno-common", "-fsanitize=undefined", "-fno-sanitize-recover=all", "-DLONG_SEEK_TABLE=1", "-I" + str(AUDIO / "native"), "-I" + str(mpc / "include"), "-I" + str(mpc / "libmpcdec"), str(AUDIO / "tests/native-c/musepack-demux.c"), *map(str, sources), "-o", str(binary), "-lm"]
             built = subprocess.run(command, cwd=folder, capture_output=True, text=True)
             self.assertEqual(built.returncode, 0, built.stderr)
             for mode in ["fill", "seek", "negative", "positive", "wide"]:

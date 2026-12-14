@@ -28,7 +28,15 @@ fn compile_flac() {
         .define("HAVE_LROUND", "1")
         .define("PACKAGE_VERSION", "\"1.5.0\"")
         .define("_POSIX_C_SOURCE", "200809L");
-    if !std::env::var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os == "windows") {
+    if std::env::var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os == "windows") {
+        // libFLAC's Windows compatibility headers redirect standard I/O here,
+        // even in builds using only Aède's in-memory callbacks.
+        build.file(root.join("src/share/win_utf8_io/win_utf8_io.c"));
+        if std::env::var("CARGO_CFG_TARGET_ENV").is_ok_and(|env| env == "gnu") {
+            // Declare MinGW's file APIs before libFLAC aliases their 64-bit variants.
+            build.flag("-include").flag("stdio.h");
+        }
+    } else {
         build.define("HAVE_FSEEKO", "1");
     }
     for name in [

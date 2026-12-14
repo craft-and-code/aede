@@ -36,6 +36,12 @@ The Rust preflight also rejects seek exponents that cannot form a positive signe
 
 `patches/musepack-demux-arithmetic.patch` replaces negative signed alignment-mask shifts with typed complements and evaluates seek-table residual scaling in signed 64-bit arithmetic. ASan/UBSan checks reproduced the alignment issue in the SV7 path and the residual issue in a longer valid SV8 stream; the short reference has only one seek entry and did not exercise that loop. The separate `tests/native-c/musepack-demux.c` regression checks alignment, positive/negative residuals and a residual whose fourfold scaling exceeds signed 32-bit range, against independently calculated seek positions. The offline Python gate runs all five cases under UBSan. The patch retains the existing decoding/seek algorithm and original upstream source hash; its exact patched-file hash is recorded separately. These checks do not replace the remaining full libmpcdec/platform qualification.
 
+## Native compiler compatibility
+
+`patches/musepack-portable-linkage.patch` leaves the requantization tables defined only in `requant.c` and gives the private bit-count table a name distinct from the standard C `log2` function. This prevents duplicate symbols under ELF linkers and a declaration conflict under MSVC. The existing native C probes exercise strict table linkage and compile with the standard math header visible.
+
+On Windows, libFLAC's own upstream build includes `src/share/win_utf8_io/win_utf8_io.c`. Aède also compiles this exact release file on Windows because libFLAC's compatibility headers reference its UTF-8 I/O symbols. Aède still uses only the callback-based audio interface.
+
 ## WavPack integer arithmetic
 
 WavPack is compiled as its own static archive, with `-fwrapv` where the C compiler supports it. Corrupt but structurally admitted predictor metadata reproduced signed addition/multiplication overflow under UBSan before CRC rejection. The flag defines that integer arithmetic as modulo operations while leaving shifts, memory accesses and other undefined behavior checked; it is deliberately not applied to Musepack or libFLAC. The offline public-API regression uses the production WavPack source/flag selection and requires an ordinary CRC failure for the retained mutated cases. Independent integer, floating and hybrid PCM references remain unchanged. Native target/compiler qualification remains required.
