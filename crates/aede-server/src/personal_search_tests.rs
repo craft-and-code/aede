@@ -227,6 +227,82 @@ fn private_annotations_and_unfiltered_personal_search_keep_sqlite_cold() {
 }
 
 #[test]
+fn private_search_revision_covers_same_size_membership_changes_beyond_the_first_page() {
+    use aede_core::{model::ScannedFile, tags::RawTags};
+
+    let runtime = test_runtime();
+    let fixture = Fixture::new();
+    let state = &fixture.0;
+    let catalog = aede_core::model::build(
+        (0..3)
+            .map(|index| {
+                let mut tags = RawTags::default();
+                tags.insert("title", format!("Tune {index}"));
+                ScannedFile {
+                    path: format!("/music/{index}.flac"),
+                    size: 100,
+                    mtime: 1,
+                    tags,
+                    folder_cover: None,
+                    sidecar: None,
+                    integrity: None,
+                    fingerprint: None,
+                }
+            })
+            .collect(),
+        vec!["/music".into()],
+        42,
+        &[],
+    );
+    let [first, removed, added] = std::array::from_fn(|index| {
+        EntityRef::of(&catalog, EntityKind::Track, catalog.tracks[index].id).unwrap()
+    });
+    let owner = fixture.accounts().find("alice").unwrap().id.clone();
+    let mut data = UserData::default();
+    data.entry(&owner, &first, 10).loved = true;
+    data.entry(&owner, &removed, 10).loved = true;
+    user::reconcile(&mut data, &catalog);
+    store::save_catalog_only(&catalog, &store::catalog_path(&state.data_dir)).unwrap();
+    user::save(&data, &user::user_path(&state.data_dir)).unwrap();
+    *state.catalog.blocking_write() = Some(catalog);
+
+    let (address, server) = runtime.block_on(start_server(state.clone()));
+    let token = login(address, "alice");
+    let read = |offset| {
+        let route =
+            format!("/api/me/v1/search?expression=loved&sort=title&limit=1&offset={offset}");
+        let (status, page, _) = http(address, "GET", &route, Some(&token), "");
+        assert_eq!(status, 200, "{page}");
+        page
+    };
+    let before = read(0);
+    let before_second = read(1);
+    assert_eq!(before["items"][0]["reference"], first.to_token());
+    assert_eq!(before_second["items"][0]["reference"], removed.to_token());
+    let revision = before["result_revision"].as_str().expect("result revision");
+    assert_eq!(before_second["result_revision"], revision);
+
+    for (reference, loved) in [(&removed, false), (&added, true)] {
+        let route = format!(
+            "/api/me/v1/annotation?ref={}",
+            crate::test_support::encoded(&reference.to_token())
+        );
+        let body = json!({"loved": loved}).to_string();
+        let (status, response, _) = http(address, "PUT", &route, Some(&token), &body);
+        assert_eq!(status, 200, "{response}");
+    }
+    let after = read(0);
+    let after_second = read(1);
+    assert_eq!(before["items"], after["items"]);
+    assert_eq!(before["total"], after["total"]);
+    assert_eq!(before["scanned_at"], after["scanned_at"]);
+    assert_eq!(after_second["items"][0]["reference"], added.to_token());
+    assert_ne!(after["result_revision"], revision);
+    assert_eq!(after["result_revision"], after_second["result_revision"]);
+    server.abort();
+}
+
+#[test]
 fn private_track_sort_applies_before_paging_and_preserves_annotation_dates() {
     use aede_core::model::{AudioFile, Recording, Track};
 

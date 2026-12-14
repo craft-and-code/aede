@@ -319,7 +319,10 @@ async fn facets(
         offset: query.offset,
         limit: query.limit,
     })))?;
-    if !matches!(query.kind.as_str(), "countries" | "genres" | "album_genres") {
+    if !matches!(
+        query.kind.as_str(),
+        "countries" | "genres" | "album_genres" | "track_genres"
+    ) {
         return Err(invalid_query("invalid catalogue facet kind"));
     }
     inspection::inspect(state, move |state| {
@@ -333,10 +336,10 @@ async fn facets(
                     .map(|(key, ids)| json!({"key": key, "count": ids.len()}))
                     .collect()
             } else {
-                if query.kind == "album_genres" {
-                    reader.album_genres()
-                } else {
-                    reader.artist_genres()
+                match query.kind.as_str() {
+                    "album_genres" => reader.album_genres(),
+                    "track_genres" => reader.track_genres(),
+                    _ => reader.artist_genres(),
                 }
                 .map_err(runtime::sqlite_read_failed)?
                 .into_iter()

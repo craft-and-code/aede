@@ -145,6 +145,27 @@ impl Reader {
         self.genre_names(false)
     }
 
+    /// Choices for track queries: a genre belongs to the track or its release.
+    pub fn track_genres(&self) -> Result<Vec<String>, StoreError> {
+        let mut statement = self.sql.prepare(
+            "SELECT DISTINCT g.name FROM catalog_genre_link link
+             JOIN catalog_genre g ON g.kind='genre' AND g.ordinal=link.genre_id
+             WHERE link.kind='genre_link' AND (
+                 (link.entity_kind='track' AND link.entity_id IN (
+                     SELECT ordinal FROM catalog_track WHERE kind='track'
+                 ))
+                 OR (link.entity_kind='release' AND link.entity_id IN (
+                     SELECT release_id FROM catalog_track
+                     WHERE kind='track' AND release_id IS NOT NULL
+                 ))
+             )
+             ORDER BY g.name",
+        )?;
+        Ok(statement
+            .query_map([], |row| row.get(0))?
+            .collect::<Result<_, _>>()?)
+    }
+
     fn genre_names(&self, principal: bool) -> Result<Vec<String>, StoreError> {
         let mut statement = self.sql.prepare(
             "SELECT DISTINCT g.name AS name FROM catalog_genre g

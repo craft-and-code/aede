@@ -134,6 +134,8 @@ The library statistics route `GET /api/v1/stats` reuses one unrestricted aggrega
 
 With `catalogue_album_genres_v1`, `GET /api/v1/presentation/facets?kind=album_genres` lists genres for album browsing, including genres supplied by compilation guests. On `GET /api/v1/presentation/albums?view=genres&genres=[...]`, an edition matches if any credited or principal artist is associated with any selected genre through their editions. A release is counted once even if several artists or genres match. Year, title initial and search filters further narrow that selection. An empty genre list leaves the album selection unfiltered by genre. The page's `total` counts matching albums across all pages.
 
+With `catalogue_track_genres_v1`, `GET /api/v1/presentation/facets?kind=track_genres` lists genres attached to tracks or to releases containing tracks. The page uses the same revision and `{key}` rows as the other genre facets. These choices match the scope of `genre:=` in the track query.
+
 
 ### Edition comparison
 

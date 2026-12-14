@@ -1,4 +1,7 @@
 //! Owner-scoped advanced search reuses the canonical saved-query evaluator.
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
+
 use super::*;
 use aede_core::query::{Field, Query as Expression, Scope, Sort, SortKey, Test};
 #[derive(Deserialize)]
@@ -143,7 +146,13 @@ fn search_page(
         rows.sort_unstable();
         aede_core::query::sort(&mut rows, sort, context);
     }
-    crate::presentation::track_pages::render_rows(catalog, &rows, offset, limit, None)
+    let mut page =
+        crate::presentation::track_pages::render_rows(catalog, &rows, offset, limit, None)?;
+    // Private annotations can replace a match without changing the catalog or result count.
+    let mut revision = DefaultHasher::new();
+    rows.hash(&mut revision);
+    page["result_revision"] = serde_json::json!(format!("{:016x}", revision.finish()));
+    Ok(page)
 }
 
 #[cfg(test)]

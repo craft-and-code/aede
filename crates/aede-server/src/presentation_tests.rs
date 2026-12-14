@@ -1655,7 +1655,10 @@ fn artist_activity_keeps_explicit_false_unknown_and_trusted_identity_distinct() 
 async fn indexed_album_genres_include_associated_editions_and_count_all_pages() {
     use crate::accounts_test_support::{Fixture, http, login};
     use crate::test_support::{encoded, start_server};
-    use aede_core::{model::ScannedFile, tags::RawTags};
+    use aede_core::{
+        model::{EntityKind, Genre, GenreLink, ScannedFile},
+        tags::RawTags,
+    };
 
     let fixture = Fixture::new();
     let state = &fixture.0;
@@ -1696,7 +1699,23 @@ async fn indexed_album_genres_include_associated_editions_and_count_all_pages() 
             }
         })
         .collect();
-    let catalog = aede_core::model::build(files, vec!["/music".into()], 42, &[]);
+    let mut catalog = aede_core::model::build(files, vec!["/music".into()], 42, &[]);
+    for (name, kind, id) in [
+        ("Track only", EntityKind::Track, catalog.tracks[0].id),
+        ("Artist only", EntityKind::Artist, catalog.artists[0].id),
+    ] {
+        let genre_id = catalog.genres.len().try_into().unwrap();
+        catalog.genres.push(Genre {
+            id: genre_id,
+            name: name.into(),
+            key: name.to_lowercase(),
+        });
+        catalog.genre_links.push(GenreLink {
+            genre_id,
+            entity_kind: kind,
+            entity_id: id,
+        });
+    }
     store::save_catalog_only(&catalog, &path).unwrap();
     let mut known = crate::runtime::storage_stamp(&path);
     {
@@ -1718,6 +1737,19 @@ async fn indexed_album_genres_include_associated_editions_and_count_all_pages() 
             json!([{"key":"Jazz"},{"key":"Metal"},{"key":"Rock"}])
         );
         let revision = &facets["catalog_revision"];
+        let track_facets = read("/api/v1/presentation/facets?kind=track_genres");
+        assert_eq!(
+            track_facets["items"],
+            json!([{"key":"Jazz"},{"key":"Metal"},{"key":"Rock"},{"key":"Track only"}])
+        );
+        assert_eq!(&track_facets["catalog_revision"], revision);
+        let last_track_facets =
+            read("/api/v1/presentation/facets?kind=track_genres&offset=2&limit=2");
+        assert_eq!(last_track_facets["total"], 4);
+        assert_eq!(
+            last_track_facets["items"],
+            json!([{"key":"Rock"},{"key":"Track only"}])
+        );
         let selected = |genres: Value, extra: &str| {
             let genres = encoded(&genres.to_string());
             read(&format!(
@@ -1738,12 +1770,10 @@ async fn indexed_album_genres_include_associated_editions_and_count_all_pages() 
         );
         assert_eq!(selected(json!(["Rock"]), "&q=album+10")["total"], 1);
         assert_eq!(selected(json!([]), "")["total"], 15);
-        assert!(
-            read("/api/v1/status")["capabilities"]
-                .as_array()
-                .unwrap()
-                .contains(&json!("catalogue_album_genres_v1"))
-        );
+        let status = read("/api/v1/status");
+        let capabilities = status["capabilities"].as_array().unwrap();
+        assert!(capabilities.contains(&json!("catalogue_album_genres_v1")));
+        assert!(capabilities.contains(&json!("catalogue_track_genres_v1")));
     })
     .await
     .unwrap();

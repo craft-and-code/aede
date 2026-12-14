@@ -471,6 +471,7 @@ struct CollectionRequest {
     kind: Option<String>,
     #[serde(default)]
     create_only: bool,
+    expected_track_count: Option<usize>,
 }
 
 fn parsed_query<T>(input: Result<Query<T>, QueryRejection>) -> Result<T, ApiError> {
@@ -1580,6 +1581,14 @@ async fn save_collection(
         ));
     }
     let input: CollectionRequest = json_body(request).await?;
+    if input
+        .expected_track_count
+        .is_some_and(|count| !input.freeze || count > aede_core::collections::MAX_TRACKS)
+    {
+        return Err(invalid_query(
+            "An expected track count requires a bounded frozen collection.",
+        ));
+    }
     let expression = match input.kind.as_deref().unwrap_or("smart") {
         "manual" if input.expression.is_empty() && !input.freeze => {
             aede_core::collections::ManualCollection::default()
@@ -1614,9 +1623,20 @@ async fn save_collection(
                 let sources = inspection::held_sources(&state)?;
                 let context =
                     aede_core::query::Context::new(catalog, data, &owner.id).with_sources(&sources);
-                aede_core::collections::ManualCollection::freeze(&expression, &context)
-                    .and_then(|m| m.encode())
-                    .map_err(invalid_query)?
+                let frozen =
+                    aede_core::collections::ManualCollection::freeze(&expression, &context)
+                        .map_err(invalid_query)?;
+                if input
+                    .expected_track_count
+                    .is_some_and(|count| count != frozen.tracks.len())
+                {
+                    return Err(error(
+                        StatusCode::CONFLICT,
+                        "collection_selection_changed",
+                        "The selected tracks changed before the collection could be saved.",
+                    ));
+                }
+                frozen.encode().map_err(invalid_query)?
             } else {
                 expression
             };

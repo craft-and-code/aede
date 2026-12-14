@@ -329,6 +329,51 @@ fn frozen_creation_and_rule_edits_are_atomic_revision_bound_and_reversible() {
 }
 
 #[test]
+fn frozen_creation_refuses_a_changed_expected_track_count_before_publishing() {
+    let runtime = test_runtime();
+    let fixture = Fixture::new();
+    let track = {
+        let graph = fixture.0.catalog.blocking_read();
+        let graph = graph.as_ref().unwrap();
+        EntityRef::of(graph, EntityKind::Track, graph.tracks[0].id).unwrap()
+    };
+    let (address, server) = runtime.block_on(start_server(fixture.0.clone()));
+    let alice = login(address, "alice");
+    let expression = format!("ref:=\"{}\" OR ref:=\"track:missing\"", track.to_token());
+    let path = "/api/me/v1/collection?name=Exact";
+    let input = |expected| {
+        json!({"expression":expression,"freeze":true,"create_only":true,"expected_track_count":expected})
+            .to_string()
+    };
+    let (status, error, _) = http(address, "PUT", path, Some(&alice), &input(2));
+    assert_eq!(status, 409, "{error}");
+    assert_eq!(http(address, "GET", path, Some(&alice), "").0, 404);
+    let (status, frozen, _) = http(address, "PUT", path, Some(&alice), &input(1));
+    assert_eq!(status, 200, "{frozen}");
+    assert_eq!(frozen["kind"], "manual");
+    assert_eq!(frozen["member_count"], 1);
+    assert_eq!(
+        http(
+            address,
+            "PUT",
+            "/api/me/v1/collection?name=Smart",
+            Some(&alice),
+            r#"{"expression":"loved","expected_track_count":1}"#,
+        )
+        .0,
+        400
+    );
+    assert!(
+        http(address, "GET", "/api/v1/status", Some(&alice), "").1["capabilities"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|value| value == "collection_freeze_count_v1")
+    );
+    server.abort();
+}
+
+#[test]
 fn a_resolved_selection_is_one_bounded_atomic_manual_collection_edit() {
     let runtime = test_runtime();
     let fixture = Fixture::new();

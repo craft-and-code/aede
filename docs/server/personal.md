@@ -213,6 +213,8 @@ The `aede-moods` crate matches explicit tag/genre evidence. A track inherits its
 
 `personal_selection_sort_v1` adds optional `sort=title`, `title-`, `annotation_created` and `annotation_created-` to expression searches. Sorting applies to the complete matched tracks before pagination. Dates refer to the authenticated owner's first retained track annotation. Missing dates stay last and ties retain catalogue order. A sort parameter is unavailable for a saved collection identity. Resolved annotation responses also carry the catalogue's `catalogue_title` for ordering tagged targets without opening each entity. An explicit sort keeps these catalogue ties even when a browse expression requests reverse order. Without an explicit sort, the expression retains its own ordering.
 
+Newer engines include `result_revision`, an opaque 16-character lowercase hexadecimal string for the complete ordered track selection. Compare it with `scanned_at` before combining pages from the same search. A private annotation can change the matches and their revision while the catalogue timestamp and match count stay the same. Older engines can omit `result_revision`.
+
 `POST /api/me/v1/m3u` additionally accepts `{name,tracks:["track:…",…]}` instead of `release`. Exactly one selector is required. The nonempty ordered list is bounded at 4096 occurrences and by the existing 16 KiB body limit. Repeated tracks remain repeated; unknown tracks and mixed selectors are refused. Folder-sidecar publication still requires a release and administrator authorization. Status advertises `queue_m3u`.
 
 ## Global search
@@ -285,6 +287,8 @@ For ordinary accounts on SQLite, member pages read only the requested tracks and
 ### Atomic frozen creation and rule editing
 
 `collection_rule_edit_v1` adds `freeze: true` to smart-rule creation. `PUT /api/me/v1/collection?name=Evening` with `{ "expression": "genre:Jazz", "freeze": true, "create_only": true }` evaluates the rule with the owner's annotations/sources under the writer lock and creates one manual definition retaining that rule. An empty result stays empty. Invalid/oversized evaluation and name collisions leave no intermediate collection. `freeze` cannot be combined with `kind: "manual"`.
+
+`collection_freeze_count_v1` accepts an optional `expected_track_count` from 0 to 4096 with `freeze: true`. Aède checks the count under the same writer lock before publication. A mismatch returns `409 collection_selection_changed` and leaves the personal store intact. A client freezing a rule made of exact track references can use this guard to reject a selection with missing tracks.
 
 `PATCH /api/me/v1/collection?id=COLLECTION_ID` also accepts `{ "name": "New name", "expression": "loved", "revision": "CURRENT_REVISION" }`. Name and rule change together while ID/creation time remain intact. Omit `expression` for a revision-bound name-only edit, including manual collections. An expression replacement is refused for manual membership: restore its rule explicitly first. Invalid rules, collisions, stale revisions and foreign ownership cannot publish a partial rename. Legacy `{name}` renaming remains supported. Revisions now cover both name and definition; a rename retires previously captured content writes and paged selections.
 

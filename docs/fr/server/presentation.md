@@ -93,6 +93,8 @@ Dans la vue indexée des artistes, le nom de tri saisi par un administrateur ser
 
 Avec `catalogue_album_genres_v1`, `GET /api/v1/presentation/facets?kind=album_genres` liste les genres pour la navigation par album, y compris ceux des artistes invités sur des compilations. `GET /api/v1/presentation/albums?view=genres&genres=[...]` sélectionne une édition dès qu’un artiste principal ou crédité est associé à l’un des genres choisis par ses éditions. Une édition compte une seule fois, même si plusieurs artistes ou genres correspondent. Les filtres de recherche, d’années et d’initiales du titre s’appliquent aussi. Un tableau vide laisse tous les genres admissibles. Le champ `total` compte les albums correspondants sur toutes les pages.
 
+Avec `catalogue_track_genres_v1`, `GET /api/v1/presentation/facets?kind=track_genres` liste les genres associés aux pistes ou aux éditions qui contiennent des pistes. La page utilise la même révision et les mêmes lignes `{key}` que les autres facettes de genre. Ces choix couvrent le même périmètre que `genre:=` dans une requête de pistes.
+
 
 ### Comparer des éditions
 
