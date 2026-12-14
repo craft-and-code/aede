@@ -286,7 +286,8 @@ impl Drop for TemporaryOutput {
 pub fn file_matches_bytes(path: &Path, mut expected: &[u8]) -> Result<bool, String> {
     use std::io::BufRead;
     let file = open_comparison_input(path)?;
-    if file.metadata().map_err(|error| error.to_string())?.len() != expected.len() as u64 {
+    let before = file.metadata().map_err(|error| error.to_string())?;
+    if before.len() != expected.len() as u64 {
         return Ok(false);
     }
     let mut reader = std::io::BufReader::new(file);
@@ -296,7 +297,11 @@ pub fn file_matches_bytes(path: &Path, mut expected: &[u8]) -> Result<bool, Stri
             result => result.map_err(|error| error.to_string())?,
         };
         if bytes.is_empty() {
-            return Ok(expected.is_empty());
+            return if expected.is_empty() {
+                confirm_comparison(path, reader.get_ref(), &before)
+            } else {
+                Ok(false)
+            };
         }
         if !expected.starts_with(bytes) {
             return Ok(false);
@@ -311,21 +316,43 @@ fn open_comparison_input(path: &Path) -> Result<std::fs::File, String> {
     crate::tags::bytes::open_regular(path).map_err(|error| format!("{}: {error}", path.display()))
 }
 
+fn confirm_comparison(
+    path: &Path,
+    file: &std::fs::File,
+    before: &std::fs::Metadata,
+) -> Result<bool, String> {
+    let opened = file.metadata().map_err(|error| error.to_string())?;
+    let current = regular_source(path)?;
+    if !crate::scan::same_file_snapshot(before, &opened)
+        || !crate::scan::same_file_snapshot(before, &current)
+    {
+        return Err(format!(
+            "{}: file changed during comparison",
+            path.display()
+        ));
+    }
+    Ok(true)
+}
+
 /// Compares ordinary file contents using fixed-size buffers, independent of file size.
 pub fn files_match(left: &Path, right: &Path) -> Result<bool, String> {
-    let left = open_comparison_input(left)?;
-    let size = left.metadata().map_err(|error| error.to_string())?.len();
-    file_matches_reader(left, size, right)
+    let mut file = open_comparison_input(left)?;
+    let before = file.metadata().map_err(|error| error.to_string())?;
+    if !file_matches_reader(&mut file, before.len(), right)? {
+        return Ok(false);
+    }
+    confirm_comparison(left, &file, &before)
 }
 
 pub(super) fn file_matches_reader(
     mut left: impl std::io::Read,
     size: u64,
-    right: &Path,
+    path: &Path,
 ) -> Result<bool, String> {
     use std::io::Read;
-    let mut right = open_comparison_input(right)?;
-    if size != right.metadata().map_err(|error| error.to_string())?.len() {
+    let mut right = open_comparison_input(path)?;
+    let before = right.metadata().map_err(|error| error.to_string())?;
+    if size != before.len() {
         return Ok(false);
     }
     let mut a = vec![0; 1 << 20];
@@ -334,9 +361,10 @@ pub(super) fn file_matches_reader(
     loop {
         let n = left.read(&mut a).map_err(|error| error.to_string())?;
         if n == 0 {
-            return Ok(
-                remaining == 0 && right.read(&mut b).map_err(|error| error.to_string())? == 0
-            );
+            if remaining != 0 || right.read(&mut b).map_err(|error| error.to_string())? != 0 {
+                return Ok(false);
+            }
+            return confirm_comparison(path, &right, &before);
         }
         let Some(unread) = remaining.checked_sub(n as u64) else {
             return Ok(false);

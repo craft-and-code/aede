@@ -65,6 +65,26 @@ pub fn entry_lines(content: &str) -> impl Iterator<Item = (usize, &str)> {
         .filter(|(_, line)| !line.trim().is_empty() && !line.starts_with('#'))
 }
 
+/// Interpret an entry as a native local path without opening it.
+/// A literal name starting like a foreign Windows root or `file:` needs an
+/// explicit relative prefix. Entries with `://` or unsupported controls are refused.
+pub fn local_entry_path(entry: &str) -> Option<&Path> {
+    let path = Path::new(entry);
+    if entry.contains("://")
+        || file_scheme_tail(entry).is_some()
+        || entry.contains(unsupported_control)
+        || (windows_absolute(entry) && !path.is_absolute())
+    {
+        return None;
+    }
+    Some(path)
+}
+
+pub(crate) fn file_scheme_tail(entry: &str) -> Option<&str> {
+    let (scheme, tail) = entry.split_at_checked("file:".len())?;
+    scheme.eq_ignore_ascii_case("file:").then_some(tail)
+}
+
 /// Which of the two M3U dialects to write.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Style {
@@ -188,7 +208,7 @@ pub(crate) fn push_path(out: &mut String, path: &str) {
     if path.starts_with('#')
         || path.starts_with('\u{feff}')
         || path.starts_with(char::is_whitespace)
-        || path.starts_with("file:")
+        || file_scheme_tail(path).is_some()
     {
         out.push_str("./");
     }

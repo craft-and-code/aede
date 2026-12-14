@@ -199,6 +199,35 @@ fn m3u_refuses_missing_entries_and_remote_urls() {
     std::fs::remove_dir_all(root).unwrap();
 }
 
+#[cfg(unix)]
+#[test]
+fn local_m3u_requires_an_explicit_relative_prefix_for_windows_roots_and_file_prefixes() {
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let root = std::env::temp_dir().join(format!("aede-m3u-native-{}-{nonce}", std::process::id()));
+    let playlist = root.join("list.m3u");
+    for name in [
+        "C:/Album/one.flac",
+        r"\\server\share\one.flac",
+        "file:one.flac",
+    ] {
+        let audio = root.join(name);
+        std::fs::create_dir_all(audio.parent().unwrap()).unwrap();
+        std::fs::write(&audio, b"fixture").unwrap();
+
+        std::fs::write(&playlist, format!("{name}\n")).unwrap();
+        assert!(super::read_m3u(&playlist).is_err(), "{name}");
+        std::fs::write(&playlist, format!("./{name}\n")).unwrap();
+        assert_eq!(
+            super::read_m3u(&playlist).unwrap(),
+            [audio.canonicalize().unwrap()]
+        );
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 #[test]
 fn raw_m3u_entries_preserve_initial_whitespace_instead_of_playing_another_file() {
     let nonce = std::time::SystemTime::now()

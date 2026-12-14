@@ -31,6 +31,37 @@ fn copy_comparison_cannot_accept_matching_prefixes_after_a_short_read() {
 }
 
 #[test]
+fn a_destination_rewritten_after_its_bytes_were_compared_is_not_verified() {
+    struct ChangingSource<'a> {
+        target: &'a Path,
+        initial: Option<[u8; 3]>,
+    }
+    impl std::io::Read for ChangingSource<'_> {
+        fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+            if let Some(bytes) = self.initial.take() {
+                buffer[..bytes.len()].copy_from_slice(&bytes);
+                return Ok(bytes.len());
+            }
+            use std::io::Write;
+            let mut target = std::fs::OpenOptions::new().write(true).open(self.target)?;
+            target.write_all(b"xyz")?;
+            target.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(60))?;
+            Ok(0)
+        }
+    }
+    let directory = crate::store_lock::test_support::Directory::new("copy_changed_comparison");
+    let target = directory.path().join("output.flac");
+    std::fs::write(&target, b"abc").unwrap();
+    let source = ChangingSource {
+        target: &target,
+        initial: Some(*b"abc"),
+    };
+    let error = file_matches_reader(source, 3, &target).unwrap_err();
+    assert!(error.contains("changed during comparison"), "{error}");
+    assert_eq!(std::fs::read(&target).unwrap(), b"xyz");
+}
+
+#[test]
 fn planned_byte_comparison_checks_boundaries_lengths_and_errors_without_writing() {
     let directory = crate::store_lock::test_support::Directory::new("planned_byte_comparison");
     let path = directory.path().join("playlist.m3u8");

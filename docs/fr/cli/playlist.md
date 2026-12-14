@@ -6,6 +6,8 @@ Pour des annotations exactes dupliquées et conservées, la première annotation
 
 playlist écrit un .m3u portable dans chaque dossier d’album sélectionné. Les chemins sont relatifs à son dossier ; déplacer l’album et sa playlist conserve les liens. Une édition multi-disques reçoit une playlist au dossier d’album commun, disques dans l’ordre.
 
+Sous macOS et Linux, une entrée contenant un chemin absolu Windows est refusée. La génération ajoute `./` aux noms relatifs qui commencent comme un chemin Windows ou par `file:`. La CLI et le catalogue peuvent ainsi les retrouver comme noms locaux.
+
 Par défaut, les lignes #EXTINF portent titre et durée. --simple garde seulement les chemins. --artists écrit aussi une discographie chronologique si les albums partagent un véritable dossier d’artiste ; aucun dossier n’est inventé et une racine plate n’est pas encombrée. --dry-run montre précisément les fichiers prévus sans écrire.
 
 La commande crée/actualise des playlists annexes, pas des copies audio. Les droits des dossiers comptent. Pour exporter une sélection ailleurs, utiliser query --m3u --output ou collection --m3u. Pour lire le résultat, fournir son chemin M3U/M3U8 à play.

@@ -61,13 +61,9 @@ impl Index {
             if tracks.len() >= 4096 {
                 return Err("M3U selection exceeds 4096 tracks".into());
             }
-            // Native paths may contain colons, but URI-shaped entries never become files.
-            if entry.contains("://")
-                || entry.starts_with("file:")
-                || entry.contains(super::unsupported_control)
-            {
+            let Some(entry) = super::local_entry_path(entry) else {
                 return Err(format!("M3U line {} is not a catalogued file", index + 1));
-            }
+            };
             let path = normalized(&parent.join(entry))
                 .ok_or_else(|| format!("invalid M3U path on line {}", index + 1))?;
             match self.paths.get(&path).map(Vec::as_slice) {

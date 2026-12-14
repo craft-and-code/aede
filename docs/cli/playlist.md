@@ -6,6 +6,8 @@ For retained exact duplicate annotations, the first Track annotation belonging t
 
 playlist writes one portable .m3u in each selected album folder. Paths resolve relative to the playlist’s directory, so moving the album with its playlist preserves those links. A multi-disc release gets one playlist at the common album folder, with discs in order.
 
+On macOS and Linux, a Windows absolute entry is refused. The generated playlist uses `./` for a literal relative name that begins like a Windows root or `file:`, so both CLI and catalogue selection resolve it as a local name.
+
 By default #EXTINF lines carry titles and duration. --simple leaves paths only. --artists also writes a chronological discography playlist when albums share a real artist folder; it does not invent an artist folder or clutter a flat music root. --dry-run previews exactly those files without writing.
 
 This command creates/updates playlist sidecars, not audio copies. Folder permissions matter. To export a temporary selection somewhere else, use query --m3u --output or collection --m3u instead. To play the result, pass its M3U/M3U8 path to play.

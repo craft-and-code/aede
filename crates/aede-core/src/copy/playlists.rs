@@ -1,6 +1,6 @@
 //! Destination playlists retain only selected audio and use its planned paths.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
 use super::{Item, ItemKind, Plan};
@@ -25,6 +25,12 @@ impl Plan {
             "aede-selection.m3u8",
             &mut root_names,
         ));
+        let mut planned_paths = HashMap::with_capacity(self.items.len());
+        for item in &self.items {
+            if let Some(key) = item.source_key() {
+                planned_paths.entry(key).or_insert(item.relative.as_path());
+            }
+        }
         let mut paths = BTreeMap::new();
         for &id in tracks {
             let Some(track) = catalog.track(id) else {
@@ -33,10 +39,7 @@ impl Plan {
             let Some(file) = catalog.file(track.file_id) else {
                 continue;
             };
-            let selected = self.items.iter().find(|item| {
-                item.source_key().as_deref() == Some(track.source_key(&file.path).as_str())
-            });
-            let Some(path) = selected.map(|item| &item.relative) else {
+            let Some(&path) = planned_paths.get(&track.source_key(&file.path)) else {
                 continue;
             };
             let path = relative_path(Path::new(""), path);
@@ -45,6 +48,7 @@ impl Plan {
             }
             paths.insert(id, path);
         }
+        drop(planned_paths);
         let contents = crate::playlist::render_with_paths(
             catalog,
             tracks,
@@ -131,9 +135,12 @@ fn remap(
             pending.push(line);
             continue;
         }
-        // A URI separator cannot become a native path. `lines` has already
-        // handled CRLF; stripping a remaining CR could name another file.
-        if line.contains("://") || line.contains('\r') {
+        // A file URI can also have one slash, which would otherwise collapse
+        // to the same lookup key as an explicitly relative native path.
+        if line.contains("://")
+            || crate::playlist::file_scheme_tail(line).is_some_and(|tail| tail.starts_with('/'))
+            || line.contains('\r')
+        {
             pending.clear();
             omitted += 1;
             continue;

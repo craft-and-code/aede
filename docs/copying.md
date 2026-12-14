@@ -51,6 +51,8 @@ Audio sources and requested companions must be ordinary local files; stale catal
 
 `--verify` rereads **newly written** plain files and compares their bytes with the source using bounded buffers, after the applicable flush. Skipped existing files are not reread with that flag. `--verify-existing` compares existing plain outputs with their source before skipping them. A mismatch preserves the existing destination and reports an error; `--replace --verify` explicitly refreshes it.
 
+A successful byte comparison also checks that the files read still match their opened snapshots. A change detected during comparison is reported as an error.
+
 Verification requires matching bytes through the full expected length. A short read cannot confirm a copy even if both reads have returned identical bytes so far.
 
 If Aède detects that a regular source changed while it was being copied or encoded, it refuses the result and preserves the existing destination.
@@ -142,6 +144,8 @@ Each source M3U/M3U8 companion must be a regular UTF-8 file no larger than 16 Mi
 Comparing a generated or remapped playlist with an existing destination, or verifying its newly written text, uses a fixed-size buffer. An unrelated large destination is not loaded wholly into memory. Only exact text is skipped; a mismatch still preserves the destination unless --replace was requested.
 
 Relative entries beginning with whitespace, `#` or `file:` receive an explicit `./` prefix so playlist readers preserve the literal filename instead of trimming it or reading a comment. Audio names, source playlists, order and repeated occurrences are unchanged.
+
+Copying omits `file:/` URIs from companion playlists, regardless of the scheme's letter case. Use `./file:/…` to name a native folder literally called `file:` when the source filesystem allows it.
 
 Known-relative entries that resemble an absolute Windows path, such as a native `C:` folder producing `C:/01.flac`, also receive `./`. Album/artist playlist generation and copied companion output use this rule; genuine absolute Windows, UNC and verbatim paths retain their original spelling. Regenerate existing playlists to update older ambiguous entries.
 

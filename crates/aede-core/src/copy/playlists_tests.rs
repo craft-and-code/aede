@@ -242,6 +242,10 @@ fn remote_urls_cannot_become_selected_local_colon_paths() {
             PathBuf::from("Album/selected-file-uri-shaped.flac"),
         ),
         (
+            path_key("/music/Album/FILE:/example.invalid/song.flac"),
+            PathBuf::from("Album/selected-uppercase.flac"),
+        ),
+        (
             path_key("/music/Album/file:track.flac"),
             PathBuf::from("Album/file_track.flac"),
         ),
@@ -252,7 +256,11 @@ fn remote_urls_cannot_become_selected_local_colon_paths() {
     ]);
     let text = "#EXTM3U\n#EXTINF:1,Remote URL\nhttps://example.invalid/song.flac\n\
                 #EXTINF:2,File URI\nfile://example.invalid/song.flac\n\
+                #EXTINF:3,Single slash file URI\nfile:/example.invalid/song.flac\n\
+                FILE:/example.invalid/song.flac\n\
                 #EXTINF:3,Literal local path\n./https:/example.invalid/song.flac\n\
+                ./file:/example.invalid/song.flac\n\
+                ./FILE:/example.invalid/song.flac\n\
                 file:track.flac\nC:Interlude.flac\n";
     let (rendered, omitted) = remap(
         text,
@@ -261,10 +269,10 @@ fn remote_urls_cannot_become_selected_local_colon_paths() {
         &mapping,
     )
     .unwrap();
-    assert_eq!(omitted, 2);
+    assert_eq!(omitted, 4);
     assert_eq!(
         rendered,
-        "#EXTM3U\n#EXTINF:3,Literal local path\nselected-local.flac\nfile_track.flac\nC_Interlude.flac\n"
+        "#EXTM3U\n#EXTINF:3,Literal local path\nselected-local.flac\nselected-file-uri-shaped.flac\nselected-uppercase.flac\nfile_track.flac\nC_Interlude.flac\n"
     );
 
     for root in [

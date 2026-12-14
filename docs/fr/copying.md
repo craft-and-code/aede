@@ -54,6 +54,8 @@ Chaque sortie utilise un dossier temporaire privé créé exclusivement. Les anc
 
 `--verify` relit les copies simples **nouvellement écrites** et compare leurs octets à ceux de la source avec une mémoire bornée après vidange applicable. Les fichiers ignorés ne sont pas relus. `--replace --verify` les réécrit et vérifie volontairement.
 
+Après une comparaison d’octets, Aède vérifie aussi que les fichiers relus correspondent toujours à leur état à l’ouverture. Toute modification détectée pendant la comparaison est signalée comme une erreur.
+
 La comparaison des octets exige deux fichiers ordinaires et les contrôle avant de comparer leurs tailles. Un dossier est signalé comme une entrée invalide.
 
 Un fichier prévu à zéro octet doit encore être vide au moment de la copie. Si un fichier annexe grandit après la planification, cette sortie est refusée et la copie déjà présente est conservée.
@@ -151,6 +153,8 @@ Chaque M3U/M3U8 compagnon doit être un fichier ordinaire UTF-8 de 16 Mio au max
 La comparaison d’une playlist générée ou adaptée avec la destination existante, et la vérification du texte nouvellement écrit, utilisent un tampon de taille fixe. Un gros fichier de destination sans rapport n’est pas chargé entièrement en mémoire. Seul un texte identique est sauté ; un écart préserve toujours la destination sans --replace.
 
 Un chemin relatif commençant par un espace, `#` ou `file:` reçoit le préfixe explicite `./` pour que le lecteur conserve le nom exact au lieu de le tronquer ou de lire un commentaire. Les noms audio, listes sources, ordre et répétitions restent inchangés.
+
+La copie omet les URI `file:/` des playlists qui accompagnent les fichiers, quelle que soit la casse du préfixe. La forme `./file:/…` désigne un dossier natif nommé `file:` lorsque le système de fichiers l’autorise.
 
 Les entrées connues comme relatives qui ressemblent à un chemin absolu Windows, par exemple un dossier natif `C:` produisant `C:/01.flac`, reçoivent aussi `./`. La génération des playlists d’albums/artistes et les listes accompagnant une copie suivent cette règle ; les vrais chemins absolus Windows, UNC et verbatim conservent leur orthographe. Régénérer les playlists existantes pour actualiser les anciennes entrées ambiguës.
 

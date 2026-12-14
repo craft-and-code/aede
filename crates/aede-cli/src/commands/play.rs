@@ -751,15 +751,14 @@ fn read_m3u(path: &Path) -> Result<Vec<PathBuf>, Box<dyn Error>> {
     let parent = path.parent().unwrap_or_else(|| Path::new("."));
     let mut tracks = Vec::new();
     for (index, entry) in aede_core::playlist::entry_lines(&contents) {
-        if entry.contains("://") {
+        let Some(named) = aede_core::playlist::local_entry_path(entry) else {
             return Err(format!(
-                "{}:{}: remote M3U entries are not supported: {entry}",
+                "{}:{}: unsupported local M3U path: {entry:?}",
                 path.display(),
                 index + 1
             )
             .into());
-        }
-        let named = Path::new(entry);
+        };
         let file = if named.is_absolute() {
             named.to_path_buf()
         } else {

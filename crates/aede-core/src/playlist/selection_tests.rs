@@ -82,6 +82,23 @@ fn ordered_relative_absolute_and_repeated_entries_resolve_without_opening_audio(
     assert_eq!(resolve(&c, &text, parent).unwrap(), vec![0, 0, 0]);
 }
 
+#[cfg(unix)]
+#[test]
+fn windows_absolute_entries_do_not_select_lookalike_relative_paths() {
+    use crate::playlist::{Style, try_render};
+
+    for name in ["C:/Album/one.flac", r"\\server\share\one.flac"] {
+        let mut c = catalog();
+        let parent = Path::new(&c.files[0].path).parent().unwrap().to_owned();
+        c.files[0].path = parent.join(name).to_str().unwrap().into();
+
+        assert!(resolve(&c, &format!("{name}\n"), &parent).is_err());
+        let generated = try_render(&c, &[0, 0], Some(&parent), Style::Simple).unwrap();
+        assert_eq!(generated, format!("./{name}\n./{name}\n"));
+        assert_eq!(resolve(&c, &generated, &parent).unwrap(), [0, 0]);
+    }
+}
+
 #[test]
 fn raw_relative_entries_preserve_initial_whitespace_instead_of_selecting_another_track() {
     let base = catalog();

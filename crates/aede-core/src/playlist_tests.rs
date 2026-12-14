@@ -122,7 +122,12 @@ fn relative_entries_with_initial_whitespace_resolve_without_renaming_files() {
 #[test]
 fn relative_file_scheme_names_resolve_as_catalogued_files() {
     let parent = std::env::temp_dir().join("aede-playlist-file-scheme");
-    for relative in ["file:track.flac", "file:Album/01.flac"] {
+    for relative in [
+        "file:track.flac",
+        "file:Album/01.flac",
+        "FILE:Album/01.flac",
+    ] {
+        assert!(local_entry_path(relative).is_none());
         let path = parent.join(relative);
         let catalog = one_track(path.to_str().unwrap());
         let tracks = vec![catalog.tracks[0].id; 2];
