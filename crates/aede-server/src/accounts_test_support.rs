@@ -64,15 +64,18 @@ pub(super) fn http(
     body: &str,
 ) -> (u16, serde_json::Value, String) {
     let mut stream = std::net::TcpStream::connect(address).unwrap();
+    // Account tests share the runner with CPU-intensive password checks.
     stream
-        .set_read_timeout(Some(Duration::from_secs(10)))
+        .set_read_timeout(Some(Duration::from_secs(30)))
         .unwrap();
     let authorization = token
         .map(|token| format!("Authorization: Bearer {token}\r\n"))
         .unwrap_or_default();
     write!(stream, "{method} {path} HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\n{authorization}Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}", body.len()).unwrap();
     let mut answer = String::new();
-    stream.read_to_string(&mut answer).unwrap();
+    stream
+        .read_to_string(&mut answer)
+        .unwrap_or_else(|error| panic!("reading {method} {path}: {error}"));
     let (headers, body) = answer.split_once("\r\n\r\n").unwrap();
     let status = headers.split_whitespace().nth(1).unwrap().parse().unwrap();
     let value = if body.is_empty() {

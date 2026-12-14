@@ -344,18 +344,32 @@ fn a_file_replaced_during_tag_read_is_detected_even_with_equal_size_and_time() {
 #[cfg(unix)]
 #[test]
 fn an_in_place_rewrite_during_tag_read_is_detected_after_restoring_mtime() {
+    use std::os::unix::fs::MetadataExt;
+    use std::time::{Duration, Instant};
+
     let sandbox = Sandbox::new();
     let path = sandbox.track("01.flac");
-    let modified = std::fs::metadata(&path).unwrap().modified().unwrap();
+    let before = std::fs::metadata(&path).unwrap();
+    let modified = before.modified().unwrap();
     let outcome = read_fresh(&path, false, |path| {
         let tags = tags::read(path)?;
         let mut bytes = std::fs::read(path)?;
         bytes[0] ^= 1;
         std::fs::write(path, bytes)?;
-        std::fs::File::options()
-            .write(true)
-            .open(path)?
-            .set_times(std::fs::FileTimes::new().set_modified(modified))?;
+        let held = std::fs::File::options().write(true).open(path)?;
+        let deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            held.set_times(std::fs::FileTimes::new().set_modified(modified))?;
+            let after = held.metadata()?;
+            if (after.ctime(), after.ctime_nsec()) != (before.ctime(), before.ctime_nsec()) {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "filesystem change time did not advance"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
         Ok(tags)
     });
     assert_eq!(
