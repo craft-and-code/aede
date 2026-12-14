@@ -215,6 +215,8 @@ class UnitInventoryTests(unittest.TestCase):
         def execute(command, root, **options):
             calls.append(command)
             if command[0] == "cargo" and command[1] == "test":
+                self.assertIn("--message-format=json-render-diagnostics", command)
+                self.assertTrue(options["progress"])
                 return "\n".join(json.dumps(artifact) for artifact in artifacts)
             if command[0] == "rustc":
                 return "rustc 1.89.0\nhost: x86_64-unknown-linux-gnu\n"

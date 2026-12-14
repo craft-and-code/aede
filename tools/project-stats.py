@@ -405,7 +405,8 @@ def inventory(root: Path = ROOT, *, no_default_features: bool = False, features:
     """Build/list tests, excluding ignored tests; no test body is run."""
     root = root.resolve()
     before = rust_fingerprint(root)
-    command = ["cargo", "test", "--workspace", "--no-run", "--message-format=json", "--locked", "--offline"]
+    # Keep artifact JSON on stdout and stream compiler/linker diagnostics to stderr.
+    command = ["cargo", "test", "--workspace", "--no-run", "--message-format=json-render-diagnostics", "--locked", "--offline"]
     if not include_all:
         command.extend(["--lib", "--bins"])
     feature_options = []
