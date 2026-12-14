@@ -78,6 +78,8 @@ CLI scopes include catalogue paths reached through followed aliases, including m
 
 Adding a parent no longer drops an explicitly watched child that is unavailable or has moved behind a directory link skipped by an ordinary traversal. Automatic root and exclusion edits publish the new policy with the rebuilt catalogue, so a failed scan before publication leaves the same edit retryable. The human scan summary distinguishes reports read in this run from all analyses retained in the catalogue. The scan JSON shape stays the same.
 
+Removing an exact saved root or exclusion applies only to that rule, even if its path has since become a link to a separately saved folder. During a scan, an explicitly unavailable alias and its target both retain cached audio when encountered under the selected roots.
+
 CLI conclusion attachment shares Core's programme-duration/member-identity guard. A retained prefix fingerprint rejected by a metadata refresh cannot reappear through `conclusions.json`, in normal or full scans. Same-programme recovery, reintroduced paths and unchanged-byte integrity retain their prior rules; publication removes the obsolete fingerprint before the next cached scan. Real chained Vorbis exercises JSON and SQLite orchestration.
 
 Acoustic fingerprinting checks the scanned identity before launching the helper and rejects observable source changes during measurement. Successful observations update only the affected rows in the independent conclusions store, carrying forward legacy inline evidence if necessary. JSON and SQLite keep the same catalogue bytes and publication revision during fingerprint collection.
@@ -128,6 +130,8 @@ Release type comparisons and browsing categories share the edition's retained tr
 
 `check` verifies that the opened file still has the catalogue's size and modification timestamp before computing a persistent verdict. It uses stored subsecond precision when available. The final descriptor and pathname snapshot checks also catch changes observed during verification. A failed recheck clears the previous verdict while preserving independent conclusions.
 
+Checksum batches publish only attempted verdicts to the conclusions store. The catalogue file and SQLite publication revision retain their current values. Older detached fingerprint evidence for unselected files stays available at its retained byte identity.
+
 ## Queries, private interchange and presentation
 
 The CLI resolves accepted alternate references to the catalogue’s canonical target before editing personal data, as the connected personal API already does. An artist’s MusicBrainz reference updates the same annotation as the artist name. For both entry points, clearing the last field is refused if the same owner has conflicting retained content under an alternate reference that would otherwise reappear on reconciliation.
@@ -148,6 +152,12 @@ Query text comparisons use literal punctuation and symbols when normalization pr
 
 CLI search uses the same literal substring matching for symbol-only queries in comments, lyric lines and local-owner notes. Regular words retain case- and accent-insensitive matching, and note search preserves the saved personal data.
 
+The relationship inventory uses literal substring matching when a name filter consists only of punctuation or symbols. A blank filter still lists the inventory, and edge ID prefixes keep their existing matching rules.
+
+Waiting references match a requested private label with the same exact comparison as the notes and relationship listings. Symbol-only labels stay distinct, and lettered labels retain their case- and accent-insensitive lookup.
+
+Sourced parent works also accept literal punctuation-only searches. Source comparisons keep symbol-only scalar values and set entries distinct, report competing symbolic edition labels, and treat empty values as missing evidence. The human `doctor` report lists files without a supported checksum separately from files awaiting an integrity verdict.
+
 `track --lyrics --json` returns the same local lyric selection as the terminal view with line timings when available. CSV and M3U refuse the option before creating or replacing an output file.
 
 CLI windows/options are validated before empty-result returns or cached fast paths. JSON/CSV/M3U selections apply the requested window exactly once, and empty machine output stays machine-readable. Valueless flags reject inline values (`--yes=false` is not confirmation); incompatible actions/formats and extra positional arguments are refused. `--output` without a usable format cannot silently succeed.
@@ -165,6 +175,10 @@ Explicit file exports, positional backups and copy plans share the same reserved
 Explicit exports reuse protected atomic writes. Unix reports start with owner-only permissions and retain their existing permissions on replacement. Exports and positional backups reserve the managed photograph directory and its descendants. During restoration, a selected SQLite file with an unreadable header and pending recovery files refuses the archive before changing the current integrity references or any other store.
 
 Restore publishes a held catalogue before its integrity references, preserving the previous references if a WAL reader blocks replacement. A JSON migration rejects orphaned SQLite recovery files before materializing legacy inline conclusions. Backup reads use the shared file snapshot comparison, including Unix status-change time, to detect in-place archive rewrites even when length and modification time match.
+
+The CLI runs the shared restore preflight before asking for confirmation. Known conflicts with SQLite recovery, photo destinations and retained parental data surface during the preview. The data is validated again before publication.
+
+Installation and account backups validate the pixels of managed physical-collection photos at capture. Damaged originals cause an error before a replacement archive can be published.
 
 The shared CLI CSV separator parser refuses quote, CR and LF before report publication or notes relinking. Cell text, quoting and valid comma/semicolon/tab/custom separators remain unchanged. Genre album pages use the catalogue's direct-edition/track union, retaining valid empty editions while track exports keep their actual track-only selection.
 
@@ -230,6 +244,8 @@ CLI sources/rules imports use the shared ordinary-source admission before readin
 
 Entity and relationship annotation admission reuses the stored-field guard before reading notes, string-only tags and dates, plus entity favourites/ratings and optional relationship source IDs. Supplied non-null malformed fields cannot become defaults that overwrite existing private data on the next save/import. Legacy missing/null defaults, valid zero dates, existing rating clamping and unknown additions remain compatible; the storage version is unchanged. Read/modify/save and real CLI notes/rules imports cover all supported personal versions and JSON/SQLite catalogue selection, including independent refusals, valid merges and other-owner preservation.
 
+Set-aside release identifiers and artist filing spellings use the same supplied-field validation. A malformed non-null value refuses personal-store and rules admission before the row can disappear on a later write. Older incomplete fields retain their legacy behavior.
+
 Complete personal imports reconcile incoming references before merging, using the existing evidence/unicity rules and the union of incoming/local owner-scoped undone track references as inference vetoes. They do not replay audit events or alter ordinary reconciliation's conflict guards. Repeated imports after a demonstrated move keep one note/event/counter; canonical timestamp precedence, other owners and ambiguous waiting references remain intact. Real scan/export/import/waiting commands qualify JSON and SQLite with source/store preservation.
 
 Personal admission checks both incoming JSON and its normalized persistent representation against the existing 64 MiB byte budget. Legacy ownership/timestamp/table defaults count toward the latter without changing their values or the format version. An unpersistable nested personal document is an independently unreadable backup part before restoration starts; other supported parts can restore while current personal and absent stores stay untouched. Under-budget legacy versions remain load/save compatible.
@@ -268,6 +284,8 @@ Import and analysis-cache reuse read raw report text and its fallback date from 
 
 On-disk analysis reports use FlacCompagnon's 64 MiB read limit. Moved-file MD5 matches verify the size and catalogue timestamp on the same descriptor used for hashing. A byte-identical copy with a stale timestamp still keeps a match ambiguous. CLI import, forgetting and acoustic analysis use analysis-only publication. The administrator's analysis-removal route uses the same writer. An empty import leaves retained evidence and the JSON or SQLite graph untouched.
 
+A directory import counts unrelated valid JSON separately from FlacCompagnon reports. Explicit files and recognizable reports still require successful parsing before any conclusions are published.
+
 Import summaries and stored/pending analysis tables literalize external folder and source/tool names before application styling. Embedded colour escapes remain visible with colour enabled or disabled, while exact source filtering still uses the original stored text. Report files, measurements and independent catalogue/conclusions/private/source stores retain their original data.
 
 ## Copy and conversion
@@ -298,6 +316,8 @@ Companion remapping requires an ASCII letter for a Windows drive path. Unix rela
 
 Companion playlist remapping gives exact Windows path spellings priority. A case-insensitive lookup is used only when it names one selected source. Ambiguous entries are counted as omitted, so case-distinct files keep their own outputs.
 
+Selection playlist preparation indexes the copy plan by source identity once. Requests with many tracks avoid a full plan walk per entry, while retaining the first planned destination and repeated occurrences in selection order.
+
 Portable device-name adaptation includes the Windows COM/LPT Latin-1 superscript digits 1–3. The same reserved vocabulary applies before every extension and after Unicode shortening. Near names, other digits, byte limits and idempotence keep their rules; a real safe-copy/M3U regression retains original source/store bytes while referring to the adapted outputs. Native Windows filesystem acceptance remains separate.
 
 Copy overlap admission compares the canonical destination with both retained watched-root spellings and their current canonical locations, in both ancestry directions. A root moved behind a completed directory symlink cannot permit a copy back into the physical library; unavailable roots retain lexical protection without forbidding a genuinely external copy. Real CLI JSON/SQLite cases retain source and store bytes. This does not claim protection against concurrent ancestor replacement or native Windows link acceptance.
@@ -312,9 +332,13 @@ Playlist preparation applies all remapped paths and sizes after every selected p
 
 Companion M3U remapping skips whitespace-only lines without increasing the omitted-entry count or detaching metadata from the next track. A path with leading whitespace retains its literal spelling when resolving the source.
 
+Companion M3U remapping omits `file:/` URIs before normalizing paths. The `./` prefix preserves explicitly relative native names, including a folder named `file:`. Playlist readers and writers recognize the scheme regardless of ASCII letter case.
+
 Plain copy resume compares the existing destination size against the current regular source. A stale cached size cannot qualify an older copy as complete. A pending write with a stale size requests a scan and preserves the destination. Exact `--verify-existing` checks retain their byte comparison.
 
 Plain and image-member copy verification require every expected byte, so matching short reads cannot count as a verified copy.
+
+Successful byte comparisons also recheck the descriptor and pathname snapshots of the files they compared. An observed rewrite during the read cannot qualify an older byte sequence as a verified output.
 
 Ordinary copy and standalone conversion confirm the source snapshot before publishing. A detected source change leaves the existing destination intact. Conversion estimates calculate the full scaled byte count before saturation.
 

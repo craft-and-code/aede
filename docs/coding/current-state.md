@@ -1,5 +1,7 @@
 # Aède — Current state
 
+M0, M0.5 and M0.6 verification (2026-12-14). The locked offline workspace with default features passes 5,032 Rust tests with nine ignored cases on Apple Silicon macOS. FFmpeg conversion coverage was required, and the patched Vorbis suite passes six tests separately. The 39 website tests, pseudo-terminal suites, MCP protocol smoke test and formatting checks pass. The full Rust run used local loopback and child-process access for its fixtures. See [catalogue, query, backup and copy safeguards](m0-review.md).
+
 M0 follow-up verification (2026-12-12). The locked offline default workspace passes 5,012 Rust tests with nine ignored cases on Apple Silicon macOS. The patched Vorbis suite passes six tests separately. FFmpeg conversion coverage is required in this run. See [the catalogue, query and copy corrections](m0-review.md).
 
 Linked true-peak workload (2026-12-10). The detector uses a mirrored history to avoid moving samples, and skips reconstruction only for channels whose full tap history is silent. Linked attack updates operate on contiguous gain slices. The limiter reports dB from retained linear observations and skips duplicate validation of already admitted samples. The reconstruction order, rendered words, finite tails and reported peak/reduction values have exact differential coverage. See [audio-chain qualification](audio-qualification.md#true-peak-throughput-without-signal-reduction).
