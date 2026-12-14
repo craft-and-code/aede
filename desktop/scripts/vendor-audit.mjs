@@ -138,9 +138,12 @@ export function assessVendorAdvisories(normal, upstream, inventory) {
     const item = inventory.packages.find(
       (p) => p.name === row.package.name && p.version === row.package.version,
     );
-    const disposition = item?.advisories.find((a) => a.id === row.advisory.id);
-    if (!disposition) unassessed.push(row.advisory.id);
-    matched.add(`${row.package.name}@${row.package.version}:${row.advisory.id}`);
+    const identity = `${row.package.name}@${row.package.version}`;
+    const id = row.kind === "yanked" ? null : row.advisory.id;
+    const disposition = item?.advisories.find((a) => a.id === id);
+    if (!disposition)
+      unassessed.push(id ?? `Upstream identity withdrawn from crates.io: ${identity}`);
+    if (id) matched.add(`${identity}:${id}`);
     rows.push({
       ...row,
       scope: "vendored upstream identity",
@@ -202,7 +205,7 @@ export async function auditDependencies(root, inventory, command = run) {
     await writeFile(join(output, "report.json"), JSON.stringify(report, null, 2) + "\n");
     for (const row of report.rows)
       console.log(
-        `${row.advisory.id} ${row.package.name}@${row.package.version} [${row.kind}; ${row.scope}]${row.localStatus ? ` — ${row.localStatus}; ${row.evidence}` : ""}`,
+        `${row.advisory?.id ?? "Crates.io withdrawal"} ${row.package.name}@${row.package.version} [${row.kind}; ${row.scope}]${row.localStatus ? ` — ${row.localStatus}` : ""}${row.evidence ? `; ${row.evidence}` : ""}`,
       );
     for (const issue of report.unassessed) console.error(issue);
     console.log(

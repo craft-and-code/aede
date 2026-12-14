@@ -52,6 +52,10 @@ jobs:
         run: cargo test --manifest-path desktop/Cargo.toml --release -p aede-desktop-glib-regression --locked
       - name: Install the pinned RustSec audit tool
         run: cargo install cargo-audit --version 0.22.2 --locked
+      # The path-patched GLib never populates the registry index via cargo fetch.
+      # The second audit uses the cached index alongside the same advisory DB.
+      - name: Populate the crates.io index for the reviewed upstream GLib
+        run: cargo info --registry crates-io glib@0.18.5
       - name: Audit registry and vendored upstream identities
         run: node desktop/scripts/vendor-audit.mjs
       - name: Audit native desktop registry dependencies

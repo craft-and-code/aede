@@ -22,6 +22,21 @@ These are explicit network operations: the tools update the RustSec advisory dat
 
 `cargo-audit` checks the two full lockfiles without OS/architecture filtering. `cargo-deny` enables all workspace features without a target allowlist, including build/dev dependencies and platform-specific dependency branches. This is a dependency-graph audit performed on macOS, not a native Linux/Windows build or execution check.
 
+## CI advisory handling
+
+The GitHub registry scan keeps the exact maintenance notices for `audiopus_sys` 0.1.8 ([RUSTSEC-2026-0150](https://rustsec.org/advisories/RUSTSEC-2026-0150.html)), `chrono` 0.4.45 ([RUSTSEC-2026-0543](https://rustsec.org/advisories/RUSTSEC-2026-0543.html)) and `ttf-parser` 0.25.1 ([RUSTSEC-2026-0192](https://rustsec.org/advisories/RUSTSEC-2026-0192.html)) visible as warnings. Upstream lists no fixed versions for these informational notices. They cover the existing Opus binding, transitive date handling, and the font parser from FlacCompagnon's spectrogram renderer. The warning rules match the package, locked version and advisory together. The independent stricter `cargo-deny` policy still blocks the findings.
+
+Both Rust lockfiles resolve `serde_json` 1.0.157 to address [RUSTSEC-2026-0649](https://rustsec.org/advisories/RUSTSEC-2026-0649.html), [RUSTSEC-2026-0650](https://rustsec.org/advisories/RUSTSEC-2026-0650.html) and [RUSTSEC-2026-0659](https://rustsec.org/advisories/RUSTSEC-2026-0659.html). They also replace the yanked releases of Serde and `pin-project-lite` with 1.0.230 and 0.2.19, respectively. The desktop npm lockfile resolves Storybook's transitive `ws` dependency to 8.23.2 for [GHSA-37g9-w4hg-h9qr](https://github.com/advisories/GHSA-37g9-w4hg-h9qr).
+
+The desktop scan checks the resolved lockfile and the synthetic inventory of vendored upstream identities against one RustSec database. Populate Cargo's crates.io index for the reviewed upstream GLib even though the build resolves its local backport:
+
+```sh
+cargo info --registry crates-io glib@0.18.5
+node desktop/scripts/vendor-audit.mjs
+```
+
+Crates.io withdrawals are reported by package and version because they can lack a RustSec ID. An upstream withdrawal for a vendored identity requires review.
+
 ## Policies
 
 - Advisory ignores are empty. Vulnerabilities, transitive unsoundness, unmaintained packages and yanked versions remain blocking in `cargo-deny`. Existing OSV compatibility decisions are not silently converted into RustSec exclusions.
@@ -29,7 +44,7 @@ These are explicit network operations: the tools update the RustSec advisory dat
 - Unknown registries and Git repositories are denied. The engine allows only crates.io and the existing FlacCompagnon Git repository, requiring a tag or revision in addition to its lockfile pin. The App currently allows no Git source.
 - Parallel crate versions and wildcard declarations are warnings. Existing path dependencies and tagged inherited workspace dependencies omit registry versions; their publication hygiene is distinct from an unpinned downloaded package. No manifest was changed to satisfy these warnings. Duplicate versions across optional/platform branches are not automatically redundant or vulnerable.
 
-The existing [OSV/npm workflow](../../.github/workflows/security.yml) remains unchanged. The new RustSec policies intentionally expose findings for review before dependency updates or CI-policy changes.
+At the October baseline, the RustSec policies ran alongside the existing [OSV/npm workflow](../../.github/workflows/security.yml). They exposed findings for review before dependency updates or CI policy changes.
 
 ## Baseline: 2026-10-23
 

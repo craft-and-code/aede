@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, writeFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import {
@@ -131,6 +131,34 @@ test("a vulnerability is never cleared by a recorded local warning disposition",
     upstream.vulnerabilities = { count: 1, list: [warning("glib", "RUSTSEC-2024-0429")] };
     assert.ok(assessVendorAdvisories(clean(), upstream, inventory).failed);
     assert.throws(() => assessVendorAdvisories({}, upstream, inventory), /Incomplete/);
+  }));
+
+test("yanked versions without RustSec IDs are reported without crashing either scan", async () =>
+  fixture(async ({ root, inventory }) => {
+    const calls = [];
+    const command = (args) => {
+      calls.push(args);
+      const report = clean();
+      const upstream = args.includes("--no-fetch");
+      const row = { ...warning(upstream ? "glib" : "another-crate"), advisory: null };
+      report.warnings.yanked = [row];
+      if (upstream) report.warnings.unsound = [warning("glib", "RUSTSEC-2024-0429")];
+      return { report, exit: 0 };
+    };
+    const result = await auditDependencies(root, inventory, command);
+    assert.equal(result, 1);
+    assert.equal(calls.length, 2);
+    const path = join(root, "target/quality/vendor-audit/report.json");
+    const report = JSON.parse(await readFile(path, "utf8"));
+    assert.deepEqual(
+      report.rows
+        .filter((row) => row.kind === "yanked")
+        .map((row) => [row.package.name, row.scope]),
+      [
+        ["another-crate", "resolved registry"],
+        ["glib", "vendored upstream identity"],
+      ],
+    );
   }));
 
 test("both assessments use one private database despite no-fetch omitting revision metadata", async () =>

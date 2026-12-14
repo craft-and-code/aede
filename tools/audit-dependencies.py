@@ -24,8 +24,13 @@ REGISTRIES = {
 BATCH_SIZE = 100
 MAX_PAGES = 100
 MAX_RESPONSE_BYTES = 8 * 1024 * 1024
-# Maintenance warning, not a blanket exemption for this crate's vulnerabilities.
-ALLOWED_WARNING = ("paste", "RUSTSEC-2024-0436")
+# Reviewed informational notices. New versions or advisories require review.
+MAINTENANCE_WARNINGS = {
+    ("audiopus_sys", "0.1.8", "RUSTSEC-2026-0150"),
+    ("chrono", "0.4.45", "RUSTSEC-2026-0543"),
+    ("paste", "1.0.15", "RUSTSEC-2024-0436"),
+    ("ttf-parser", "0.25.1", "RUSTSEC-2026-0192"),
+}
 
 
 class AuditError(Exception):
@@ -137,8 +142,8 @@ def classify(findings, desktop_warnings=False):
             detail = f"{name} {version}: {identifier} https://osv.dev/vulnerability/{identifier}"
             if desktop_warnings and (name, version, identifier) in DESKTOP_WARNINGS:
                 warnings.append(f"{detail} ({DESKTOP_WARNINGS[(name, version, identifier)]}; see desktop-dependencies.md)")
-            elif (name, identifier) == ALLOWED_WARNING:
-                warnings.append(f"{detail} (accepted maintenance warning: paste is unmaintained)")
+            elif (name, version, identifier) in MAINTENANCE_WARNINGS:
+                warnings.append(f"{detail} (reviewed maintenance warning: {name} is unmaintained)")
             else:
                 failures.append(detail)
     return warnings, failures

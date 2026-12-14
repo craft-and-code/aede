@@ -151,6 +151,21 @@ class PolicyTests(unittest.TestCase):
         self.assertIn("unmaintained", warnings[0])
         self.assertEqual(len(failures), 2)
 
+    def test_reviewed_maintenance_findings_remain_visible_without_accepting_other_matches(self):
+        reviewed = {
+            ("audiopus_sys", "0.1.8"): {"RUSTSEC-2026-0150", "RUSTSEC-new"},
+            ("chrono", "0.4.45"): {"RUSTSEC-2026-0543"},
+            ("ttf-parser", "0.25.1"): {"RUSTSEC-2026-0192"},
+        }
+        for desktop in (False, True):
+            with self.subTest(desktop=desktop):
+                warnings, failures = audit.classify(reviewed, desktop_warnings=desktop)
+                self.assertEqual(len(warnings), 3)
+                self.assertTrue(all("maintenance warning" in row for row in warnings))
+                self.assertEqual(len(failures), 1)
+                self.assertIn("RUSTSEC-new", failures[0])
+        self.assertEqual(len(audit.classify({("chrono", "0.4.44"): {"RUSTSEC-2026-0543"}})[1]), 1)
+
     def test_desktop_exceptions_are_exact_and_opt_in(self):
         known = {("glib", "0.18.5"): {"RUSTSEC-2024-0429", "GHSA-wrw7-89jp-8q8g"}, ("proc-macro-error", "1.0.4"): {"RUSTSEC-2024-0370"}}
         self.assertEqual(len(audit.classify(known)[1]), 3)
