@@ -51,7 +51,7 @@ elif [[ "${AEDE_REQUIRE_FFMPEG:-}" == "1" ]]; then
 else
     echo "   FFmpeg unavailable: optional conversion coverage will be skipped"
 fi
-cargo test --locked --offline
+cargo test --locked --offline --no-fail-fast
 cargo test -p symphonia-codec-vorbis --locked --offline
 
 echo "-> Masked account entry in real pseudo-terminals"

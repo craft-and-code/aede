@@ -721,8 +721,18 @@ pub fn delegate_command(
     )?;
     let mut input_stream = stream.try_clone()?;
     std::thread::spawn(move || {
-        let mut stdin = io::stdin();
-        let _ = io::copy(&mut stdin, &mut input_stream);
+        // Keep writes on UnixStream: Linux's io::copy can bypass its SIGPIPE
+        // protection when stdin is redirected and the server closes the socket.
+        let mut stdin = io::stdin().lock();
+        let mut bytes = [0_u8; 8192];
+        loop {
+            match stdin.read(&mut bytes) {
+                Ok(0) => break,
+                Ok(size) if input_stream.write_all(&bytes[..size]).is_ok() => {}
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+                _ => break,
+            }
+        }
         let _ = input_stream.shutdown(std::net::Shutdown::Write);
     });
     loop {
