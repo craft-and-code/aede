@@ -8,7 +8,7 @@ Personal notes remain searchable while their targets are absent from the catalog
 
 For tracks inside a disc image, `--comments` uses the comment from the selected audio member.
 
-If the search text consists only of punctuation or symbols, comments, notes and lyrics must contain those exact characters. Ordinary text searches ignore case and accents.
+If the search text consists only of punctuation or symbols, comments, notes, lyrics and sourced parent-work titles must contain those exact characters. Ordinary text searches ignore case and accents.
 
 CSV/M3U export only track hits, not every artist/album result. They combine name, optional comment and optional lyric hits, remove duplicate tracks, then apply the requested offset and limit. Artist or album matches do not consume that track window. JSON and human output page each result category separately; JSON retains match origins and honours --output, including an empty array when nothing matches. Use query when you need numeric ranges, OR, exclusions or graph-role criteria rather than a plain text match.
 

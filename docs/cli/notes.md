@@ -2,7 +2,7 @@
 
 notes lists personal notes and can filter entities carrying --tag LABEL. CSV/JSON presentation exports the shown rows with pagination. --export instead writes the complete portable personal document; --import reads that format and merges it with current data rather than wiping the store.
 
-`--tag` matches symbol-only labels literally. For labels containing letters or digits, matching ignores case and accents.
+`--tag` matches symbol-only labels literally, including in `notes --waiting`. For labels containing letters or digits, matching ignores case and accents.
 
 On collisions, newer notes win and replaced values are reported; play counts retain the larger count. Importing the identical document twice is idempotent, including after a proven file move. Imported references are reconciled before merging, with the same identity and ambiguity guards; an undone track reattachment in either the import or current store still blocks inferred relocation. The export is broader than plain Markdown note text because it preserves the personal annotation structure needed to attach data again.
 

@@ -28,11 +28,12 @@ pub(super) fn unresolved_references(
     owner: &str,
     label: Option<&str>,
 ) -> std::collections::BTreeSet<EntityRef> {
+    let search = label.and_then(text::SearchText::new);
     let tagged = |tags: &std::collections::BTreeSet<String>| {
-        label.is_none_or(|wanted| {
-            tags.iter()
-                .any(|tag| text::normalize(tag) == text::normalize(wanted))
-        })
+        label.is_none()
+            || search
+                .as_ref()
+                .is_some_and(|search| tags.iter().any(|tag| search.matches_exactly(tag)))
     };
     data.annotations
         .iter()

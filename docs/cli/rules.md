@@ -4,7 +4,7 @@ rules lists reproducible human choices, exports them as a versioned bundle or me
 
 This is deliberately different from backup: listening history, ordinary entity notes/favorites/ratings and remote biographies/artwork are not part of the rules bundle. Export/import your notes separately or use backup for the complete data snapshot.
 
-Artist filing and set-aside release dates must be unsigned integers when supplied. A supplied set-aside title must be text. Missing or null fields keep their legacy defaults.
+Artist filing and set-aside release dates must be unsigned integers when supplied. Set-aside release identifiers and titles, and both artist spellings in a filing rule, must be text when supplied. Missing or null fields retain their legacy behavior.
 
 --export writes to standard output or --output FILE. --import FILE merges the supported aede-rules document and reports added, updated, kept, imported collections (new or replaced definitions) and imported source decisions. Export/import are mutually exclusive; --output without export is refused. Keep an ordinary backup before importing decisions you may want to reverse individually.
 

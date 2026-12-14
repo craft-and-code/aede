@@ -6,7 +6,11 @@ Read the reason and the adjacent command suggested by the report. A duplicate or
 
 Use --severity to focus on one class and --all to inspect the complete report. --json preserves diagnostic structure. doctor operates on the catalog snapshot and held evidence; it does not contact metadata providers or check every audio byte.
 
+The terminal report counts files without a stored integrity verdict and files without a supported checksum on separate lines. `aede check` can establish a verdict for files in the first group when their format provides a supported checksum.
+
 Release comparisons use the type tags of the edition's tracks, including selected members of disc images. A type disagreement identifies the file that supplied the tag. A source label can match any complete label name on the edition. Dates are compared up to their shared precision, so `1959-08` agrees with `1959-08-17`.
+
+Source comparisons use the literal spelling when a value consists entirely of punctuation or symbols. Missing values provide no evidence for a comparison.
 
 When an imported report finds a FLAC MD5 mismatch, doctor reports it as an error. It also reports any successful FLAC frame checksum check. The mismatch alone leaves the cause undetermined.
 

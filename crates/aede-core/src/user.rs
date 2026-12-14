@@ -1811,6 +1811,12 @@ fn read_document(value: &crate::json::Json) -> Result<UserData, crate::store::St
         .and_then(crate::json::Json::as_arr)
         .unwrap_or(&[])
     {
+        crate::store::stored_fields(
+            row,
+            &["release_group"],
+            |value| value.as_str().is_some(),
+            "invalid set-aside release identity",
+        )?;
         // No identifier, no decision: the title alone cannot say which record
         // was meant, and a wish list quietly shortened by one is worse than
         // one item too long.
@@ -1835,6 +1841,12 @@ fn read_document(value: &crate::json::Json) -> Result<UserData, crate::store::St
         .and_then(crate::json::Json::as_arr)
         .unwrap_or(&[])
     {
+        crate::store::stored_fields(
+            row,
+            &["spelling", "filed_as"],
+            |value| value.as_str().is_some(),
+            "invalid artist filing spelling",
+        )?;
         // Half a statement is not a statement: a row naming one spelling says
         // nothing about which artist it gives way to, and filing it under the
         // empty key would collect every broken row in the file under one

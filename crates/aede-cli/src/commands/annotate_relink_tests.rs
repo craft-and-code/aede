@@ -208,7 +208,11 @@ fn waiting_lists_history_only_and_relationship_references_for_one_owner() {
     };
     data.relation_entry(LOCAL_USER, &relation, 1)
         .tags
-        .insert("recover".into());
+        .extend(["Récupérer".into(), "🎵".into()]);
+    let tagged_artist = EntityRef::new(EntityKind::Artist, "unavailable artist");
+    data.entry(LOCAL_USER, &tagged_artist, 1)
+        .tags
+        .insert("?".into());
     data.entry(
         "other",
         &EntityRef::new(EntityKind::Artist, "other artist"),
@@ -216,7 +220,7 @@ fn waiting_lists_history_only_and_relationship_references_for_one_owner() {
     )
     .note = Some("private".into());
     let rows = waiting_references(&catalog, &data, LOCAL_USER, None);
-    assert_eq!(rows.len(), 2);
+    assert_eq!(rows.len(), 3);
     let history = rows.iter().find(|row| row.reference == store.from).unwrap();
     assert_eq!(history.annotations, 0);
     assert_eq!(history.plays, 1);
@@ -228,9 +232,18 @@ fn waiting_lists_history_only_and_relationship_references_for_one_owner() {
             .relations,
         1
     );
-    let filtered = waiting_references(&catalog, &data, LOCAL_USER, Some("recover"));
-    assert_eq!(filtered.len(), 1);
-    assert_eq!(filtered[0].reference, relation_source);
+    for (tag, expected) in [
+        ("recuperer", &relation_source),
+        ("🎵", &relation_source),
+        ("?", &tagged_artist),
+    ] {
+        let filtered = waiting_references(&catalog, &data, LOCAL_USER, Some(tag));
+        assert_eq!(filtered.len(), 1, "{tag}");
+        assert_eq!(&filtered[0].reference, expected, "{tag}");
+    }
+    for tag in ["!", " "] {
+        assert!(waiting_references(&catalog, &data, LOCAL_USER, Some(tag)).is_empty());
+    }
     assert!(waiting_references(&catalog, &data, "unrelated", None).is_empty());
     user::save(&data, &user::user_path(&store.path)).unwrap();
     let before = store.bytes();

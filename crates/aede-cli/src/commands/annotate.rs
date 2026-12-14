@@ -573,14 +573,11 @@ pub(super) fn has_label(labels: &BTreeSet<String>, wanted: &str) -> bool {
 }
 
 pub(super) fn label_matcher(wanted: &str) -> impl Fn(&str) -> bool + '_ {
-    let normalized = text::normalize(wanted);
-    let literal = wanted.trim();
+    let wanted = text::SearchText::new(wanted);
     move |label| {
-        if normalized.is_empty() {
-            !literal.is_empty() && label.trim() == literal
-        } else {
-            text::normalize(label) == normalized
-        }
+        wanted
+            .as_ref()
+            .is_some_and(|search| search.matches_exactly(label))
     }
 }
 

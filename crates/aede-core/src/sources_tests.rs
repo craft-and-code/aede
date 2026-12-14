@@ -1354,6 +1354,26 @@ fn the_verdict_is_about_meaning_and_not_about_spelling() {
 }
 
 #[test]
+fn source_verdicts_keep_literal_symbols_and_require_evidence_on_both_sides() {
+    let differs = Verdict::Differs {
+        theirs: "!!!".into(),
+        yours: "???".into(),
+    };
+    assert_eq!(verdict(" !!! ", Some("!!!")), Verdict::Agrees);
+    assert_eq!(verdict("!!!", Some("???")), differs);
+    assert_eq!(verdict(" ", Some("!!!")), Verdict::NothingToCompare);
+    assert_eq!(
+        verdict_set(&["!!!".into()], &["!!!".into()]),
+        Verdict::Agrees
+    );
+    assert_eq!(verdict_set(&["!!!".into()], &["???".into()]), differs);
+    assert_eq!(
+        verdict_set(&[" ".into()], &["!!!".into()]),
+        Verdict::NothingToCompare
+    );
+}
+
+#[test]
 fn a_year_and_a_full_date_are_not_a_disagreement() {
     // The false alarm this would otherwise produce on nearly every album:
     // MusicBrainz answers a full date, a tag almost always holds a year.

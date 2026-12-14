@@ -6,7 +6,11 @@ Lire la raison et la commande proposée. Un doublon ou une suggestion de fusion 
 
 --severity cible un niveau ; --all montre le rapport complet. --json conserve sa structure. doctor utilise le catalogue et les preuves mémorisées ; il n’interroge aucun fournisseur et ne vérifie pas tous les octets audio.
 
+Le rapport du terminal indique sur deux lignes distinctes les fichiers sans verdict enregistré et ceux sans somme de contrôle prise en charge. `aede check` peut établir un verdict pour les premiers si leur format fournit une somme de contrôle prise en charge.
+
 Le type d’une édition est comparé aux tags de ses pistes, y compris les pistes sélectionnées dans une image de disque. En cas de désaccord, le rapport indique le fichier qui fournit le tag. Un label indiqué par une source peut correspondre à n’importe quel nom complet de label de l’édition. Les dates sont comparées à leur précision commune. Ainsi, `1959-08` concorde avec `1959-08-17`.
+
+Les comparaisons de sources utilisent l’orthographe littérale des valeurs composées uniquement de signes ou de ponctuation. Une valeur absente ne permet pas de conclure.
 
 Pour chaque fichier et chaque outil, `doctor` utilise le rapport MD5 le plus récent qui s’applique au fichier actuel. Une divergence MD5 dans ce rapport est signalée comme une erreur, même si le contrôle des trames FLAC a réussi.
 

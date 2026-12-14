@@ -8,7 +8,7 @@ Les notes personnelles restent accessibles dans la recherche lorsque leur cible 
 
 Pour une piste dans une image disque, `--comments` recherche le commentaire du fichier audio sélectionné dans l’image.
 
-Une recherche composée uniquement de signes ou de ponctuation trouve les commentaires, notes et paroles contenant exactement ces caractères. La recherche de texte ignore la casse et les accents.
+Une recherche composée uniquement de signes ou de ponctuation trouve les commentaires, notes, paroles et titres d’œuvres parentes issues des sources contenant exactement ces caractères. La recherche de texte ignore la casse et les accents.
 
 CSV/M3U exportent seulement les pistes trouvées, pas les résultats d’artistes/albums. Ils réunissent les correspondances de nom, de commentaire et de paroles demandées, retirent les pistes en double, puis appliquent --offset et --limit. Les artistes et albums ne consomment pas cette fenêtre de pistes. JSON et l’affichage humain paginent chaque catégorie de résultat séparément ; JSON garde les origines et respecte --output, y compris avec un tableau vide lorsqu’aucun résultat ne correspond. query convient aux intervalles, OU, exclusions et rôles relationnels.
 

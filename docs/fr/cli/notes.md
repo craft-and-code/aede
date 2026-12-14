@@ -2,7 +2,7 @@
 
 notes liste les notes et peut filtrer les entités portant --tag ÉTIQUETTE. CSV/JSON exportent les lignes montrées, pagination incluse. --export écrit plutôt le document personnel portable complet ; --import le fusionne avec les données actuelles sans vider le magasin.
 
-`--tag` compare littéralement les étiquettes composées uniquement de signes ou de symboles. Pour celles qui contiennent des lettres ou des chiffres, la casse et les accents sont ignorés.
+`--tag` compare littéralement les étiquettes composées uniquement de signes ou de symboles, y compris avec `notes --waiting`. Pour celles qui contiennent des lettres ou des chiffres, la casse et les accents sont ignorés.
 
 Si l’identifiant d’une playlist importée appartient déjà à un autre propriétaire, Aède conserve la playlist locale et son propriétaire. Les autres entrées compatibles peuvent être importées.
 

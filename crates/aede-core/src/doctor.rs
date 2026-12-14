@@ -624,10 +624,10 @@ fn check_source_disagreements(
             let (Some(a), Some(b)) = (a, b) else {
                 return;
             };
-            if !a.trim().is_empty()
-                && !b.trim().is_empty()
-                && crate::text::normalize(a) != crate::text::normalize(b)
-            {
+            if matches!(
+                crate::sources::verdict(a, Some(b)),
+                crate::sources::Verdict::Differs { .. }
+            ) {
                 out.push((field, a.to_string(), b.to_string()));
             }
         };
@@ -669,14 +669,10 @@ fn check_source_disagreements(
                 );
                 compare(&mut out, "title", a.title.as_deref(), b.title.as_deref());
                 compare(&mut out, "album", a.album.as_deref(), b.album.as_deref());
-                if !a.artists.is_empty()
-                    && !b.artists.is_empty()
-                    && !matches!(
-                        crate::sources::verdict_set(&a.artists, &b.artists),
-                        crate::sources::Verdict::Agrees
-                    )
+                if let crate::sources::Verdict::Differs { theirs, yours } =
+                    crate::sources::verdict_set(&a.artists, &b.artists)
                 {
-                    out.push(("artists", a.artists.join(", "), b.artists.join(", ")));
+                    out.push(("artists", theirs, yours));
                 }
             }
             _ => {}

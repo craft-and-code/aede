@@ -531,6 +531,37 @@ fn two_trusted_sources_contradicting_each_other_are_reported() {
 }
 
 #[test]
+fn different_symbol_labels_remain_disagreements_in_doctor() {
+    let catalog = catalog_with("!!!", "1959");
+    let mut sources = said(
+        &catalog,
+        ReleaseFacts {
+            label: Some("!!!".into()),
+            ..Default::default()
+        },
+    );
+    let entity = EntityRef::of(&catalog, EntityKind::Release, 0).unwrap();
+    sources.set(SourceRecord {
+        key: entity.key,
+        source: "discogs".into(),
+        source_id: None,
+        fetched_at: 1,
+        confidence: Confidence::Identified,
+        facts: Facts::Release(ReleaseFacts {
+            label: Some("???".into()),
+            ..Default::default()
+        }),
+    });
+    let issues = diagnose(&catalog, &sources);
+    for kind in [IssueKind::SourceDisagrees, IssueKind::SourcesDisagree] {
+        let mut found = issues.iter().filter(|issue| issue.kind == kind);
+        let issue = found.next().expect("the two label names disagree");
+        assert!(issue.detail.contains("!!!") && issue.detail.contains("???"));
+        assert!(found.next().is_none());
+    }
+}
+
+#[test]
 fn a_year_against_a_full_date_is_not_reported() {
     // The false alarm that would otherwise land on nearly every album of a
     // library the first time anything is fetched.

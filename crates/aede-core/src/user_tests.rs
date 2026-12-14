@@ -1071,8 +1071,11 @@ fn malformed_filing_metadata_cannot_be_replaced_with_defaults() {
             ("created_at", Json::Num(-1.0)),
             ("created_at", Json::Num(1.5)),
             ("title", Json::Bool(false)),
+            ("release_group", Json::Bool(false)),
+            ("spelling", Json::Unsigned(23)),
+            ("filed_as", Json::Arr(Vec::new())),
         ] {
-            if field == "title" && table != "set_aside" {
+            if field != "created_at" && row.get(field).is_none() {
                 continue;
             }
             let mut malformed = row.clone();

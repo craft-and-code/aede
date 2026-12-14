@@ -14,7 +14,14 @@ fn populated_catalog() -> model::Catalog {
         .map(|index| {
             let mut tags = tags::RawTags::default();
             tags.insert("title", format!("Song {index}"));
-            tags.insert("artist", "Artist");
+            tags.insert(
+                "artist",
+                if index == 0 {
+                    "Percussion 🎵"
+                } else {
+                    "Artist"
+                },
+            );
             tags.insert("album", "Album");
             model::ScannedFile {
                 path: format!("/fictional/Album/{index}.flac"),
@@ -64,6 +71,7 @@ fn empty_relations_keep_json_output_and_validate_windows_without_changing_stores
         let before = snapshots();
         for words in [
             vec!["NoSuchEndpoint", "--json"],
+            vec!["🪕", "--json"],
             vec!["--json", "--offset=999999"],
         ] {
             std::fs::write(&output, "preserve the prior report").unwrap();
@@ -95,6 +103,16 @@ fn empty_relations_keep_json_output_and_validate_windows_without_changing_stores
             relations(&arguments(&["--json", "--limit=1"])).unwrap();
             let rows = aede_core::json::parse(&std::fs::read_to_string(&output).unwrap()).unwrap();
             assert!(matches!(rows, Json::Arr(rows) if rows.len() == 1));
+
+            relations(&arguments(&["🎵", "--json", "--all"])).unwrap();
+            let rows = aede_core::json::parse(&std::fs::read_to_string(&output).unwrap()).unwrap();
+            let rows = rows.as_arr().unwrap();
+            assert!(!rows.is_empty());
+            assert!(rows.iter().all(|row| {
+                ["source_name", "target_name"]
+                    .iter()
+                    .any(|field| row.field_str(field).is_some_and(|name| name.contains('🎵')))
+            }));
         }
         for words in [vec![], vec!["NoSuchEndpoint"], vec!["--offset=999999"]] {
             std::fs::write(&output, "preserve the prior report").unwrap();

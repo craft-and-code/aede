@@ -4,6 +4,8 @@ relations inventorie les liens dirigés du graphe : relations des tags et décla
 
 Le nom facultatif cherche dans les deux extrémités et le type. --source limite la provenance, par exemple musicbrainz ; --tag limite vos étiquettes de liens. --json fournit les liens structurés et --output exige cette forme JSON. La pagination s’applique à la liste obtenue.
 
+Un filtre de nom composé uniquement de signes de ponctuation ou de symboles recherche ces caractères tels quels.
+
 `--tag` compare littéralement les étiquettes composées uniquement de signes ou de symboles. Pour celles qui contiennent des lettres ou des chiffres, la casse et les accents sont ignorés.
 
 Une sélection JSON vide donne `[]`, y compris avec --output. Une pagination invalide est refusée même lorsqu’aucun lien ne correspond.

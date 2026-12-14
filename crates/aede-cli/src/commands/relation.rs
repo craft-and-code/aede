@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 
 use aede_core::graph::{self, GraphEdge};
 use aede_core::json::Json;
+use aede_core::text::SearchText;
 use aede_core::user::{self, LOCAL_USER, RelationAnnotation};
 
 use super::{Res, annotate::has_label, announce_window, data_dir, load, sources_held};
@@ -21,18 +22,20 @@ pub fn relations(args: &Args) -> Res {
     let catalog = load(args)?;
     let sources = sources_held(args)?;
     let user = user::load(&user::user_path(&data_dir(args)))?.unwrap_or_default();
-    let wanted = aede_core::text::normalize(&args.positionals.join(" "));
+    let query = args.positionals.join(" ");
+    let wanted = SearchText::new(&query);
     let source = args.value("source");
     let tag = args.value("tag");
     let mut edges = graph::edges(&catalog, &sources)
         .into_iter()
         .filter(|edge| source.is_none_or(|source| edge.reference.provenance == source))
         .filter(|edge| {
-            wanted.is_empty()
-                || aede_core::text::normalize(&edge.source_name).contains(&wanted)
-                || aede_core::text::normalize(&edge.target_name).contains(&wanted)
-                || aede_core::text::normalize(&edge.reference.kind).contains(&wanted)
-                || edge.reference.id().starts_with(&wanted)
+            wanted.as_ref().is_none_or(|wanted| {
+                wanted.occurs_in(&edge.source_name)
+                    || wanted.occurs_in(&edge.target_name)
+                    || wanted.occurs_in(&edge.reference.kind)
+                    || edge.reference.id().starts_with(wanted.needle())
+            })
         })
         .filter(|edge| {
             tag.is_none_or(|wanted| {

@@ -206,6 +206,29 @@ fn prose_search_matches_punctuation_literally_in_comments_notes_and_lyrics() {
 }
 
 #[test]
+fn punctuation_search_finds_only_parent_works_with_literal_title_matches() {
+    use aede_core::sources::Facts;
+    use fixtures::{CHILD, PARENT, PERSON};
+
+    let second = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
+    let (catalog, mut held) = fixtures::library([CHILD; 2], [PARENT, second], [PERSON; 2]);
+    for (record, title) in held.records.iter_mut().zip(["!!!", "Suite ???"]) {
+        let Facts::Track(facts) = &mut record.facts else {
+            unreachable!()
+        };
+        facts.works[0].parents[0].title = title.into();
+    }
+    for (query, expected) in [(" !!! ", PARENT), ("???", second), ("suite", second)] {
+        let hits = sourced_parent_works(&catalog, &held, query);
+        assert_eq!(hits.len(), 1, "query {query:?}");
+        assert_eq!(hits[0].mbid, expected);
+    }
+    for query in ["???!!!", "   "] {
+        assert!(sourced_parent_works(&catalog, &held, query).is_empty());
+    }
+}
+
+#[test]
 fn m1_audit_sourced_parent_search_compares_lookup_group_and_part_uuid_keys() {
     use fixtures::{CHILD, PARENT, PERSON, TITLE};
     let child_upper = CHILD.to_ascii_uppercase();

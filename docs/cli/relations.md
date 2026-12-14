@@ -4,6 +4,8 @@ relations is the inventory of directed graph edges: local tag relationships and 
 
 An optional name matches either endpoint and relationship kind. --source narrows provenance such as musicbrainz; --tag narrows your personal edge labels. --json produces structured edges and --output requires that JSON form. Pagination applies to the resulting list.
 
+A name filter made only of punctuation or symbols matches those characters literally.
+
 `--tag` matches symbol-only labels literally. For labels containing letters or digits, matching ignores case and accents.
 
 An empty JSON selection is `[]`, including when written with --output. Invalid pagination is refused even when no relationship matches.

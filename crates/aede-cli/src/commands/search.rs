@@ -36,16 +36,22 @@ fn sourced_parent_works(
     held: &sources::Sources,
     query: &str,
 ) -> Vec<ParentWorkHit> {
-    let wanted = text::normalize(query);
+    let literal = query.trim();
+    let wanted = text::normalize(literal);
+    let title_matches = |title: &str| {
+        if wanted.is_empty() {
+            !literal.is_empty() && title.contains(literal)
+        } else {
+            text::normalize(title).contains(&wanted)
+        }
+    };
     let mut grouped: BTreeMap<String, ParentWorkHit> = BTreeMap::new();
     for link in held
         .work_parent_links(catalog)
         .into_iter()
         .filter(|link| link.trusted)
     {
-        if !same_id(&link.parent.mbid, query)
-            && (wanted.is_empty() || !text::normalize(&link.parent.title).contains(&wanted))
-        {
+        if !same_id(&link.parent.mbid, query) && !title_matches(&link.parent.title) {
             continue;
         }
         if catalog

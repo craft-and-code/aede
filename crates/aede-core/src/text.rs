@@ -195,13 +195,16 @@ pub fn normalize(input: &str) -> String {
 }
 
 /// A textual search falls back to the original spelling when folding erases it.
-pub(crate) enum SearchText<'a> {
+pub enum SearchText<'a> {
+    /// The normalized spelling contains searchable letters or digits.
     Folded(String),
+    /// Only the original spelling can distinguish this search.
     Literal(&'a str),
 }
 
 impl<'a> SearchText<'a> {
-    pub(crate) fn new(value: &'a str) -> Option<Self> {
+    /// Prepares a search term, returning `None` for blank input.
+    pub fn new(value: &'a str) -> Option<Self> {
         let value = value.trim();
         if value.is_empty() {
             return None;
@@ -214,7 +217,8 @@ impl<'a> SearchText<'a> {
         })
     }
 
-    pub(crate) fn needle(&self) -> &str {
+    /// The prepared spelling used for comparisons.
+    pub fn needle(&self) -> &str {
         match self {
             Self::Folded(text) => text,
             Self::Literal(text) => text,
@@ -235,7 +239,13 @@ impl<'a> SearchText<'a> {
         }
     }
 
-    pub(crate) fn occurs_in(&self, value: &str) -> bool {
+    /// Compares the entire value using the search term's comparison mode.
+    pub fn matches_exactly(&self, value: &str) -> bool {
+        self.name_key(value).as_ref() == self.needle()
+    }
+
+    /// Tests for a substring using the search term's comparison mode.
+    pub fn occurs_in(&self, value: &str) -> bool {
         self.name_key(value).contains(self.needle())
     }
 }

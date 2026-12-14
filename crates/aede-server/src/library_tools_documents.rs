@@ -126,7 +126,7 @@ fn export_document(
             let personal = user::load(&user::user_path(&state.data_dir))
                 .map_err(|_| storage())?
                 .unwrap_or_default();
-            let evidence = sources::load_all(&sources::sources_path(&state.data_dir))
+            let evidence = sources::load(&sources::sources_path(&state.data_dir))
                 .map_err(|_| storage())?
                 .unwrap_or_default();
             let gathered = conclusions::load(&conclusions::conclusions_path(&state.data_dir))

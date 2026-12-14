@@ -59,7 +59,7 @@ pub fn show_doctor(args: &Args) -> Res {
             "No issue found."
         };
         println!("  {}", ui::green(message));
-        print_unverified(&catalog);
+        print_integrity_coverage(&catalog);
         print_waiting_analyses(&catalog);
         return Ok(());
     }
@@ -112,7 +112,7 @@ pub fn show_doctor(args: &Args) -> Res {
     }
     println!();
     announce_window(window, issues.len(), "issue");
-    print_unverified(&catalog);
+    print_integrity_coverage(&catalog);
     print_waiting_analyses(&catalog);
     Ok(())
 }
@@ -136,26 +136,35 @@ fn issues_to_json(issues: &[Issue]) -> Json {
     )
 }
 
-/// Says how many files carry no integrity verdict.
-///
-/// `doctor` reads no file, so it can only report what `aede check` established.
-/// Staying silent would let a library look healthy when nothing was verified.
-fn print_unverified(catalog: &aede_core::model::Catalog) {
-    let unverified = catalog
-        .files
-        .iter()
-        .filter(|f| f.integrity.is_none())
-        .count();
-    if unverified == 0 {
-        return;
+/// Report stored checksum coverage. Repeating the check only helps when no verdict is held.
+fn print_integrity_coverage(catalog: &aede_core::model::Catalog) {
+    use aede_core::audit::integrity::Verdict;
+    let (mut unverified, mut unsupported) = (0, 0);
+    for file in &catalog.files {
+        match file.integrity.as_ref().map(|record| &record.verdict) {
+            None => unverified += 1,
+            Some(Verdict::NothingToCheck) => unsupported += 1,
+            Some(Verdict::Intact | Verdict::Damaged { .. }) => {}
+        }
     }
-    println!(
-        "  {}",
-        ui::dim(&format!(
-            "{} not verified — run aede check",
-            ui::plural(unverified, "file")
-        ))
-    );
+    if unverified > 0 {
+        println!(
+            "  {}",
+            ui::dim(&format!(
+                "{} not verified — run aede check",
+                ui::plural(unverified, "file")
+            ))
+        );
+    }
+    if unsupported > 0 {
+        println!(
+            "  {}",
+            ui::dim(&format!(
+                "{} without a supported checksum",
+                ui::plural(unsupported, "file")
+            ))
+        );
+    }
 }
 
 /// Says how many imported analyses describe files the catalog does not hold.

@@ -4,7 +4,7 @@ rules liste les choix humains reproductibles, les exporte dans un fichier versio
 
 C’est différent de backup : historique, notes/favoris/étoiles ordinaires des entités et biographies/images externes sont exclus. Exporter les notes séparément ou utiliser backup pour une photographie complète.
 
-Les dates des décisions de classement d’artistes et des parutions mises de côté doivent être des entiers non signés lorsqu’elles sont renseignées. Un titre renseigné doit être du texte. Les champs absents ou nuls gardent leurs valeurs par défaut.
+Les dates des décisions de classement d’artistes et des parutions mises de côté doivent être des entiers non signés lorsqu’elles sont renseignées. Les identifiants et titres de parutions, ainsi que les deux graphies d’une règle de classement, doivent être du texte lorsqu’ils sont renseignés. Les champs absents ou nuls gardent leur traitement historique.
 
 --export écrit dans le terminal ou --output FICHIER. --import FICHIER fusionne un document aede-rules compatible et compte les éléments ajoutés, actualisés, conservés, les collections importées (définitions nouvelles ou remplacées) et les décisions de sources importées. Export/import sont incompatibles ; --output sans export est refusé. Garder une sauvegarde avant d’importer des décisions à annuler ensuite individuellement.
 

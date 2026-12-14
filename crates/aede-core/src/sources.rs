@@ -2460,16 +2460,15 @@ pub enum Verdict {
         /// What the tag says.
         yours: String,
     },
-    /// There is no tag to compare against, so the source adds rather than
-    /// contradicts.
+    /// One side has no usable value to compare.
     NothingToCompare,
 }
 
 /// Compares what a source says with what the tags say.
 ///
 /// The comparison goes through [`crate::text::normalize`], the same
-/// normalisation the catalog uses to decide that two spellings are one name —
-/// case, diacritics, punctuation and a leading article. `Album` and `album`,
+/// normalisation the catalog uses to decide that two spellings are one name.
+/// Names made entirely of punctuation or symbols compare literally. `Album` and `album`,
 /// `Björk` and `Bjork`, `The Beatles` and `Beatles, The` are agreement, and
 /// reporting them as disagreement would train the reader to skip the report.
 ///
@@ -2481,10 +2480,13 @@ pub enum Verdict {
 /// would start merging artists. If the noise becomes real, the answer is a
 /// comparison of its own, not a change to what counts as one name.
 pub fn verdict(theirs: &str, yours: Option<&str>) -> Verdict {
+    let Some(name) = crate::text::SearchText::new(theirs) else {
+        return Verdict::NothingToCompare;
+    };
     let Some(yours) = yours.map(str::trim).filter(|y| !y.is_empty()) else {
         return Verdict::NothingToCompare;
     };
-    match crate::text::normalize(theirs) == crate::text::normalize(yours) {
+    match name.name_key(yours).as_ref() == name.needle() {
         true => Verdict::Agrees,
         false => Verdict::Differs {
             theirs: theirs.trim().to_string(),
@@ -2500,14 +2502,16 @@ pub fn verdict_release_type<'a>(
     release: &'a Release,
     theirs: &str,
 ) -> (Verdict, Option<&'a str>) {
+    let Some(name) = crate::text::SearchText::new(theirs) else {
+        return (Verdict::NothingToCompare, None);
+    };
     let mut tags = crate::release_types::local_type_tags(catalog, release);
     let Some((first, path)) = tags.next() else {
         return (Verdict::NothingToCompare, None);
     };
-    let normalized = crate::text::normalize(theirs);
     let agrees = |tag| {
         crate::release_types::type_tokens(tag)
-            .any(|token| crate::text::normalize(token) == normalized)
+            .any(|token| name.name_key(token).as_ref() == name.needle())
     };
     if agrees(first) || tags.any(|(tag, _)| agrees(tag)) {
         return (Verdict::Agrees, None);
@@ -2519,6 +2523,9 @@ pub fn verdict_release_type<'a>(
 
 /// One external label can agree with any complete label name on the edition.
 pub fn verdict_release_label(catalog: &Catalog, release: &Release, theirs: &str) -> Verdict {
+    let Some(name) = crate::text::SearchText::new(theirs) else {
+        return Verdict::NothingToCompare;
+    };
     let labels: Vec<_> = release
         .label_ids
         .iter()
@@ -2529,10 +2536,9 @@ pub fn verdict_release_label(catalog: &Catalog, release: &Release, theirs: &str)
     if labels.is_empty() {
         return Verdict::NothingToCompare;
     }
-    let normalized = crate::text::normalize(theirs);
     if labels
         .iter()
-        .any(|name| crate::text::normalize(name) == normalized)
+        .any(|label| name.name_key(label).as_ref() == name.needle())
     {
         Verdict::Agrees
     } else {
@@ -2565,15 +2571,15 @@ pub fn verdict_set(theirs: &[String], yours: &[String]) -> Verdict {
         values
             .iter()
             .flat_map(|value| value.split([',', ';', '/']))
-            .map(crate::text::normalize)
-            .filter(|name| !name.is_empty())
+            .filter_map(crate::text::SearchText::new)
+            .map(crate::text::SearchText::into_key)
             .collect()
     };
-    let (mine, other) = (split(theirs), split(yours));
-    if other.is_empty() {
+    let (source_names, local_names) = (split(theirs), split(yours));
+    if source_names.is_empty() || local_names.is_empty() {
         return Verdict::NothingToCompare;
     }
-    if mine.iter().any(|name| other.contains(name)) {
+    if source_names.iter().any(|name| local_names.contains(name)) {
         return Verdict::Agrees;
     }
     Verdict::Differs {

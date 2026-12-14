@@ -260,6 +260,54 @@ fn standalone_document_sources() -> Sources {
 }
 
 #[test]
+fn graph_exports_current_label_profiles_and_source_archives_keep_expired_ones() {
+    test_runtime().block_on(async {
+        let fixture = Fixture::new();
+        let path = sources::sources_path(&fixture.0.data_dir);
+        let mut held = standalone_document_sources();
+        for (key, provider_id, fetched_at) in [
+            ("expired label", "123", 1),
+            ("current label", "124", aede_core::clock::now_seconds()),
+        ] {
+            held.set(sources::SourceRecord {
+                key: key.into(),
+                source: aede_core::discogs::SOURCE.into(),
+                source_id: Some(provider_id.into()),
+                fetched_at,
+                confidence: sources::Confidence::Identified,
+                facts: sources::Facts::Label(sources::LabelFacts::default()),
+            });
+        }
+        sources::save(&held, &path).unwrap();
+        let before = std::fs::read(&path).unwrap();
+        let (address, server) = start_server(fixture.0.clone()).await;
+        let admin = login(address, "operator");
+        let read = |kind| {
+            let (status, reply, _) = http(
+                address,
+                "GET",
+                &format!("{ROOT}/documents?kind={kind}"),
+                Some(&admin),
+                "",
+            );
+            assert_eq!(status, 200, "{reply}");
+            json::parse(reply["document"].as_str().unwrap()).unwrap()
+        };
+
+        let graph = read("graph");
+        let actual = sources::from_json(graph.get("sources").unwrap()).unwrap();
+        let mut current = held.clone();
+        current
+            .records
+            .retain(|record| record.key != "expired label");
+        assert_eq!(actual, current);
+        assert_eq!(sources::from_json(&read("sources")).unwrap(), held);
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        server.abort();
+    });
+}
+
+#[test]
 fn m2_documents_audit_imported_sources_and_rules_export_without_a_catalogue_snapshot() {
     test_runtime().block_on(async {
         let mut failures = Vec::new();
