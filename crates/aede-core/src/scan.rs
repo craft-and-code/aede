@@ -897,12 +897,9 @@ impl<'a> Walker<'a> {
         if self.is_excluded(&canonical) {
             return Ok(());
         }
-        if self.is_offline(dir) {
-            return Ok(());
-        }
-        if self.is_offline(&canonical) {
-            // Previous files can use the followed alias spelling. Preserve
-            // that path too, without opening the declared offline target.
+        if self.is_offline(dir) || self.is_offline(&canonical) {
+            // Previous files can use either spelling. Preserve the path the
+            // walk reached without opening the declared offline target.
             self.failure(dir, "watched volume is not mounted");
             return Ok(());
         }

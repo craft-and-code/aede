@@ -232,6 +232,18 @@ fn restore_keeps_integrity_evidence_when_sqlite_has_pending_recovery_files() {
     let journal = fixture.data.join(format!("{}-wal", store::sqlite::FILE));
     std::fs::write(&journal, b"retained recovery evidence").unwrap();
 
+    let preview = Command::new(env!("CARGO_BIN_EXE_aede"))
+        .arg("restore")
+        .arg(&archive)
+        .env("AEDE_HOME", &fixture.data)
+        .env("NO_COLOR", "1")
+        .output()
+        .unwrap();
+    assert!(!preview.status.success(), "{preview:?}");
+    let error = String::from_utf8_lossy(&preview.stderr);
+    assert!(error.contains("pending journal files"), "{error}");
+    assert!(!error.contains("no terminal to confirm"), "{error}");
+
     let response = fixture.run("restore", &archive);
     assert!(!response.status.success(), "{response:?}");
     assert!(String::from_utf8_lossy(&response.stderr).contains("pending journal files"));

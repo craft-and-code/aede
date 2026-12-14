@@ -1,4 +1,5 @@
 use super::*;
+use md5::{Digest, Md5};
 fn id(n: u8) -> String {
     format!("{n:064x}")
 }
@@ -224,6 +225,25 @@ fn managed_photographs_survive_a_self_contained_full_backup_and_restore() {
         std::fs::read(crate::user::user_path(&restored)).unwrap(),
         before
     );
+
+    let original = folder
+        .join(assets::DIRECTORY)
+        .join(format!("{:x}", Md5::digest(b"alice")))
+        .join(id(1))
+        .join(format!("{}.png", photo.id));
+    let previous_backup = std::fs::read(&path).unwrap();
+    std::fs::write(original, b"corrupted photo").unwrap();
+    let invalid_backup = crate::backup::capture(&folder);
+    assert!(matches!(
+        &invalid_backup.physical_photos,
+        crate::backup::Part::Unreadable(reason) if reason.contains("invalid physical photo original")
+    ));
+    assert!(crate::backup::write(&invalid_backup, &path).is_err());
+    assert_eq!(std::fs::read(&path).unwrap(), previous_backup);
+    assert!(matches!(
+        crate::account_backup::capture(&folder, "alice"),
+        Err(StoreError::Invalid("invalid physical photo original"))
+    ));
     std::fs::remove_dir_all(folder).unwrap();
 }
 

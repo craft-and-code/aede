@@ -137,7 +137,7 @@ pub struct Asset {
     /// Bounded exact original bytes encoded for a full backup.
     pub hex: String,
 }
-/// A complete archive refuses missing originals or an excessive allocation rather than claiming success.
+/// A complete archive requires readable, valid originals within its byte budget.
 pub fn capture(data: &Path, rows: &[Record]) -> Result<Option<Vec<Asset>>, StoreError> {
     capture_with_budget(data, rows, MAX_BACKUP_BYTES)
 }
@@ -156,6 +156,8 @@ pub fn capture_with_budget(
             if total > byte_limit.min(MAX_BACKUP_BYTES) {
                 return Err(failure("physical photos exceed the backup byte budget"));
             }
+            crate::image::validate(&bytes, &photo.extension)
+                .map_err(|_| failure("invalid physical photo original"))?;
             out.push(Asset {
                 owner: row.owner.clone(),
                 item: row.id.clone(),

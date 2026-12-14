@@ -257,6 +257,55 @@ fn rejected_automatic_rescans_leave_watched_policy_unchanged_and_retryable() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn removing_an_exact_saved_folder_keeps_its_separately_saved_link_target() {
+    let sandbox = Sandbox::new();
+    let target = sandbox.0.join("target");
+    let old = sandbox.0.join("old");
+    std::fs::create_dir(&target).unwrap();
+    std::os::unix::fs::symlink(&target, &old).unwrap();
+    let target_key = target.to_str().unwrap();
+    let old_key = old.to_str().unwrap();
+
+    for (name, exclusion) in [("watched", false), ("excluded", true)] {
+        let data = sandbox.0.join(name);
+        let path = aede_core::store::catalog_path(&data);
+        let mut catalog = aede_core::model::Catalog::default();
+        let entries = if exclusion {
+            &mut catalog.excluded
+        } else {
+            &mut catalog.roots
+        };
+        entries.extend([old_key.to_owned(), target_key.to_owned()]);
+        aede_core::store::save(&catalog, &path).unwrap();
+
+        let remove = || {
+            let mut command = Command::new(env!("CARGO_BIN_EXE_aede"));
+            command
+                .arg("--data")
+                .arg(&data)
+                .args(["roots", "--no-scan", "--remove"]);
+            if exclusion {
+                command.arg("--exclude");
+            }
+            let output = command.arg(&old).output().unwrap();
+            assert!(output.status.success(), "{output:?}");
+            let catalog = aede_core::store::load(&path).unwrap().unwrap();
+            if exclusion {
+                catalog.excluded
+            } else {
+                catalog.roots
+            }
+        };
+        assert_eq!(remove(), [target_key]);
+        assert!(
+            remove().is_empty(),
+            "an unsaved alias still resolves to its target"
+        );
+    }
+}
+
 #[test]
 fn human_preview_distinguishes_reports_read_from_analyses_already_held() {
     let sandbox = Sandbox::new();

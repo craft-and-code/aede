@@ -86,22 +86,28 @@ pub fn import(args: &Args) -> Res {
     for raw in &args.positionals {
         collect_reports(Path::new(raw), &mut reports)?;
     }
-    if reports.is_empty() {
-        return Err("no .json report found in what was given".into());
-    }
 
     // The matching itself lives in the core, because the scan does exactly the
     // same thing with the reports it walks over. Two copies of "which file is
     // this record about" would drift.
     let mut records: Vec<FileAnalysis> = Vec::new();
-    for report_path in &reports {
-        let report = match analysis::read_report(report_path) {
+    let (mut read, mut skipped) = (0_usize, 0_usize);
+    for (path, explicit) in reports {
+        let report = match analysis::read_report(&path) {
             Ok(report) => report,
+            Err(analysis::ImportError::NotAReport { .. }) if !explicit => {
+                skipped += 1;
+                continue;
+            }
             Err(error) => {
-                return Err(format!("{}: {error}", report_path.display()).into());
+                return Err(format!("{}: {error}", path.display()).into());
             }
         };
+        read += 1;
         records.extend(report.files);
+    }
+    if read == 0 {
+        return Err("no FlacCompagnon report found in what was given".into());
     }
 
     let outcome = analysis::merge_into(&mut catalog, records, now_seconds());
@@ -111,7 +117,10 @@ pub fn import(args: &Args) -> Res {
 
     println!("{}", ui::section("Import"));
     let mut table = Table::plain(2).align(1, Align::Right);
-    table.push(vec!["Reports read".into(), reports.len().to_string()]);
+    table.push(vec!["Reports read".into(), read.to_string()]);
+    if skipped > 0 {
+        table.push(vec!["Other JSON files skipped".into(), skipped.to_string()]);
+    }
     table.push(vec!["Files matched".into(), outcome.matched.to_string()]);
     if outcome.older > 0 {
         table.push(vec![
@@ -510,9 +519,12 @@ fn forget(catalog: &mut Catalog, catalog_file: &Path, args: &Args) -> Res {
 /// Recursive, because reports are kept the way the albums they describe are:
 /// one folder per artist, one per album. A walk that only looked at the top
 /// level would find nothing in the folder a user actually points at.
-fn collect_reports(path: &Path, out: &mut Vec<PathBuf>) -> Result<(), Box<dyn std::error::Error>> {
+fn collect_reports(
+    path: &Path,
+    out: &mut Vec<(PathBuf, bool)>,
+) -> Result<(), Box<dyn std::error::Error>> {
     if path.is_file() {
-        out.push(path.to_path_buf());
+        out.push((path.to_path_buf(), true));
         return Ok(());
     }
     if !path.is_dir() {
@@ -522,7 +534,7 @@ fn collect_reports(path: &Path, out: &mut Vec<PathBuf>) -> Result<(), Box<dyn st
     if found.is_empty() {
         return Err(format!("no .json report under \"{}\"", path.display()).into());
     }
-    out.extend(found);
+    out.extend(found.into_iter().map(|path| (path, false)));
     Ok(())
 }
 

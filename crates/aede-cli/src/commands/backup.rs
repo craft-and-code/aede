@@ -202,7 +202,7 @@ fn preflight_restore(
     data: &std::path::Path,
     into: &[std::path::PathBuf; STORE_FILE_COUNT],
 ) -> Res {
-    let data = data.canonicalize()?;
+    backup::preflight(held, data)?;
     let archive = archive.canonicalize()?;
     let writing: [_; STORE_FILE_COUNT] = [
         held.catalog.held().is_some(),
@@ -213,20 +213,10 @@ fn preflight_restore(
         held.parental.held().is_some(),
         held.integrity.held().is_some(),
     ];
-    if held.accounts.held().is_some() {
-        accounts::check_private_file(&accounts::accounts_path(&data))?;
-    }
-    if held.parental.held().is_some() {
-        accounts::check_private_file(&parental::path(&data))?;
-    }
     for (path, write) in into.iter().zip(writing) {
         if !write {
             continue;
         }
-        let name = path
-            .file_name()
-            .ok_or("restore destination has no file name")?;
-        aede_core::copy::validate_destination(&data, std::path::Path::new(name))?;
         if path
             .canonicalize()
             .is_ok_and(|destination| destination == archive)

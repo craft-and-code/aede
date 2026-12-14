@@ -16,6 +16,8 @@ Store and lock reservations also cover ambiguous ASCII case variants before thos
 
 The bundle contains no original audio/video, shared library artwork, lyrics sidecars or other derivative assets. Back those up separately. Managed physical-collection photographs are included since version 6. Treat the bundle as private because it can include personal history and absolute file paths. Use restore to recover stores, not export: an ordinary catalog export does not include all irreplaceable personal information.
 
+A missing, unreadable or damaged managed photo prevents creation or replacement of the backup. Aède validates the referenced originals at capture, including for personal account backups.
+
 The authoritative catalogue is read whether stored as JSON or SQLite; migration does not change the archive's portable format. A retained legacy JSON file is not used when the SQLite catalogue exists. Restoration preserves the destination's JSON/SQLite storage choice. The complete user document includes every owner's favourites, ratings, notes, histories, playlists, collections, preferred editions, exclusions, physical items and application preferences. Phémios's separate portable-preference export also holds its native podcast subscriptions, listened markers and saved articles; those native documents are outside Aède's stores.
 
 Unlike this CLI's explicit partial-recovery workflow, the trusted installation operator's administration API refuses a complete-backup export if any existing store is unreadable. Named account sessions cannot export/import installation archives; Phémios uses the separate account-only backup route. It never silently substitutes an empty part for unreadable data.

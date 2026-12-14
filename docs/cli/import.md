@@ -16,6 +16,8 @@ Import and removal publish analysis records in `conclusions.json`. An empty repo
 
 Recursive discovery refuses an unreadable folder, directory entry or file type with its path and error. Discovery completes before publication, so a traversal failure preserves the existing stores even when another readable report has already been found. Restore access and retry the import.
 
+A directory import skips and counts valid JSON files whose format is unrelated to FlacCompagnon. An explicitly named file must be a FlacCompagnon report. A malformed report still stops the batch before publication.
+
 Folder and source/tool names in the import summary, --list and --pending are displayed literally: embedded colour codes appear as visible escapes. Filters compare the original stored names. Display escaping does not rewrite report files or retained analyses.
 
 ## Syntax and arguments

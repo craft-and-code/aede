@@ -48,6 +48,17 @@ pub struct FileConclusion {
     pub fingerprint: Option<Fingerprint>,
 }
 
+impl FileConclusion {
+    fn applies_to(&self, file: &AudioFile, fraction: Option<u32>) -> bool {
+        // A fallback zero without precision says nothing about bytes. A real
+        // timestamp at the epoch still has explicit precision.
+        (file.mtime > 0 || fraction.is_some())
+            && self.size == file.size
+            && self.mtime == file.mtime
+            && self.mtime_subseconds == fraction
+    }
+}
+
 /// Returns the conclusions file inside a data directory.
 pub fn conclusions_path(data_dir: &Path) -> PathBuf {
     data_dir.join(CONCLUSIONS_FILE)
@@ -113,12 +124,7 @@ impl Conclusions {
             file.integrity = None;
             file.fingerprint = None;
             if let Some(record) = self.files.get(&file.path)
-                // A fallback zero without precision says nothing about bytes.
-                // A real timestamp at the epoch still has explicit precision.
-                && (file.mtime > 0 || catalog.file_mtime_subseconds.contains_key(&file.path))
-                && record.size == file.size
-                && record.mtime == file.mtime
-                && record.mtime_subseconds == catalog.file_mtime_subseconds.get(&file.path).copied()
+                && record.applies_to(file, catalog.file_mtime_subseconds.get(&file.path).copied())
             {
                 file.integrity = record.integrity.clone();
                 file.fingerprint = record.fingerprint.clone();
@@ -500,6 +506,38 @@ pub fn save_analyses(catalog: &Catalog, path: &Path) -> Result<(), StoreError> {
     };
     if held.analyses != catalog.analyses {
         held.analyses.clone_from(&catalog.analyses);
+        save(&held, path)?;
+    }
+    Ok(())
+}
+
+/// Publish integrity outcomes only for attempted files. A failed check clears
+/// an applicable verdict while retaining fingerprints and unrelated evidence.
+/// The caller holds the data-directory writer lock.
+pub fn save_integrity(
+    catalog: &Catalog,
+    attempted: impl IntoIterator<Item = Id>,
+    path: &Path,
+) -> Result<(), StoreError> {
+    let Some(mut held) = load(path)? else {
+        return save(&Conclusions::from_catalog(catalog), path);
+    };
+    let mut changed = false;
+    for id in attempted {
+        let file = catalog
+            .file(id)
+            .ok_or(StoreError::Invalid("missing checked file"))?;
+        let fraction = catalog.file_mtime_subseconds.get(&file.path).copied();
+        let previous_verdict = held
+            .files
+            .get(&file.path)
+            .is_some_and(|record| record.integrity.is_some() && record.applies_to(file, fraction));
+        if file.integrity.is_some() || previous_verdict {
+            held.update_file(catalog, file, file.fingerprint.as_ref());
+            changed = true;
+        }
+    }
+    if changed {
         save(&held, path)?;
     }
     Ok(())

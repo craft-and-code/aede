@@ -4731,6 +4731,7 @@ fn checking_a_library_finds_a_damaged_file() {
     let (out, _, ok) = sandbox.run(&["doctor"]);
     assert!(ok);
     assert!(out.contains("not verified"), "doctor must say so: {out}");
+    assert!(!out.contains("without a supported checksum"), "{out}");
 
     let (out, _, ok) = sandbox.run(&["check"]);
     assert!(ok, "the check must run: {out}");
@@ -4763,9 +4764,94 @@ fn checking_a_library_finds_a_damaged_file() {
     let (out, _, ok) = sandbox.run(&["doctor"]);
     assert!(ok);
     assert!(out.contains("damaged audio"), "output: {out}");
-    assert!(!out.contains("not verified"), "everything was verified");
+    assert!(
+        !out.contains("not verified"),
+        "the check visited every file"
+    );
+    assert!(out.contains("1 file without a supported checksum"), "{out}");
 
     let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn checksum_batches_leave_the_catalogue_and_unselected_conclusions_intact() {
+    use aede_core::{analysis::FileAnalysis, conclusions, fingerprint::Fingerprint, store};
+
+    for sqlite in [false, true] {
+        let sandbox = Sandbox::new(if sqlite {
+            "check-scope-sqlite"
+        } else {
+            "check-scope-json"
+        });
+        let music = sandbox.dir.join("music");
+        let selected = music.join("selected");
+        let other = music.join("other");
+        for folder in [&selected, &other] {
+            std::fs::create_dir_all(folder).unwrap();
+            std::fs::copy(library_flac(), folder.join("track.flac")).unwrap();
+        }
+        let (out, err, ok) = sandbox.run(&["scan", music.to_str().unwrap()]);
+        assert!(ok, "{out}\n{err}");
+        if sqlite {
+            let (out, err, ok) = sandbox.run(&["migrate-sqlite"]);
+            assert!(ok, "{out}\n{err}");
+        }
+        let catalog_path = store::catalog_path(&sandbox.dir);
+        let evidence_path = conclusions::conclusions_path(&sandbox.dir);
+        let mut catalog = store::load(&catalog_path).unwrap().unwrap();
+        let other = other.canonicalize().unwrap();
+        let unselected = catalog
+            .files
+            .iter_mut()
+            .find(|file| Path::new(&file.path).starts_with(&other))
+            .unwrap();
+        let unselected_path = unselected.path.clone();
+        unselected.fingerprint = Some(Fingerprint {
+            data: "retained-measurement".into(),
+            seconds: 4,
+        });
+        // Simulate older evidence temporarily detached from the unselected path.
+        unselected.mtime = unselected.mtime.saturating_sub(1);
+        let mut held = conclusions::Conclusions::from_catalog(&catalog);
+        held.analyses.push(FileAnalysis {
+            path: unselected_path.clone(),
+            source: "fixture".into(),
+            ..Default::default()
+        });
+        conclusions::save(&held, &evidence_path).unwrap();
+        let before = std::fs::read(&catalog_path).unwrap();
+
+        let (out, err, ok) = sandbox.run(&["check", selected.to_str().unwrap()]);
+        assert!(ok, "sqlite={sqlite}: {out}\n{err}");
+        assert_eq!(
+            std::fs::read(&catalog_path).unwrap(),
+            before,
+            "sqlite={sqlite}"
+        );
+        let reloaded = store::load(&catalog_path).unwrap().unwrap();
+        assert_eq!(
+            reloaded
+                .files
+                .iter()
+                .filter(|file| file.integrity.is_some())
+                .count(),
+            1
+        );
+        let retained = conclusions::load(&evidence_path).unwrap().unwrap();
+        assert_eq!(retained.analyses, held.analyses);
+        assert_eq!(
+            retained.files[&unselected_path].mtime,
+            held.files[&unselected_path].mtime
+        );
+        assert_eq!(
+            retained.files[&unselected_path]
+                .fingerprint
+                .as_ref()
+                .unwrap()
+                .data,
+            "retained-measurement"
+        );
+    }
 }
 
 #[test]
@@ -5658,6 +5744,8 @@ fn reports_are_looked_for_in_every_folder_underneath() {
     let flac = music.join("01 So What.flac");
     std::fs::copy(library().join("track.flac"), &flac).unwrap();
     write_report(&reports.join("album.json"), &flac, "Match", "none");
+    let unrelated = reports.join("00-catalogue.json");
+    std::fs::write(&unrelated, r#"{"format":"other-tool","entries":[]}"#).unwrap();
 
     let (_, _, ok) = sandbox.run(&["scan", music.to_str().unwrap()]);
     assert!(ok);
@@ -5665,6 +5753,7 @@ fn reports_are_looked_for_in_every_folder_underneath() {
     let (out, _, ok) = sandbox.run(&["import", root.join("reports").to_str().unwrap()]);
     assert!(ok, "output: {out}");
     assert!(out.contains("Files matched"), "output: {out}");
+    assert!(out.contains("Other JSON files skipped"), "output: {out}");
     let (out, _, _) = sandbox.run(&["track", "So What"]);
     assert!(out.contains("Analysed by flaccompagnon"), "output: {out}");
 
@@ -5672,6 +5761,40 @@ fn reports_are_looked_for_in_every_folder_underneath() {
     let (_, err, ok) = sandbox.run(&["import", music.to_str().unwrap()]);
     assert!(!ok);
     assert!(err.contains("no .json report"), "stderr: {err}");
+
+    let unrelated_only = root.join("other-json");
+    std::fs::create_dir(&unrelated_only).unwrap();
+    std::fs::copy(&unrelated, unrelated_only.join("catalogue.json")).unwrap();
+    let (_, err, ok) = sandbox.run(&["import", unrelated_only.to_str().unwrap()]);
+    assert!(!ok);
+    assert!(err.contains("no FlacCompagnon report"), "stderr: {err}");
+
+    let conclusions = aede_core::conclusions::conclusions_path(&sandbox.dir);
+    let before = std::fs::read(&conclusions).unwrap();
+    let unscanned = root.join("Unscanned.flac");
+    std::fs::copy(&flac, &unscanned).unwrap();
+    write_report(&reports.join("unscanned.json"), &unscanned, "Match", "none");
+    let (_, err, ok) = sandbox.run(&[
+        "import",
+        root.join("reports").to_str().unwrap(),
+        unrelated.to_str().unwrap(),
+    ]);
+    assert!(!ok);
+    assert!(err.contains("not a FlacCompagnon report"), "stderr: {err}");
+    assert_eq!(std::fs::read(&conclusions).unwrap(), before);
+    let malformed = reports.join("zzz-broken-report.json");
+    std::fs::write(
+        &malformed,
+        r#"{"format":"flaccompagnon-report","version":1}"#,
+    )
+    .unwrap();
+    let (_, err, ok) = sandbox.run(&["import", root.join("reports").to_str().unwrap()]);
+    assert!(!ok);
+    assert!(
+        err.contains("malformed FlacCompagnon report"),
+        "stderr: {err}"
+    );
+    assert_eq!(std::fs::read(&conclusions).unwrap(), before);
 
     let _ = std::fs::remove_dir_all(&root);
 }

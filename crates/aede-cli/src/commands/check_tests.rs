@@ -8,6 +8,7 @@
 //! guards the sentence a reader decides whether to trust.
 
 use super::*;
+use aede_core::store;
 
 struct Directory(std::path::PathBuf);
 

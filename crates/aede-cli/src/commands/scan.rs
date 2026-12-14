@@ -352,7 +352,7 @@ pub fn roots(args: &Args) -> Res {
         let wanted = super::path_key(&root_identity::resolve_change(folder, removable)?)?;
         if args.has("remove") {
             let before = catalog.excluded.len();
-            catalog.excluded.retain(|f| f != &wanted && f != folder);
+            catalog.excluded.retain(|f| f != &wanted);
             if catalog.excluded.len() == before {
                 return Err(format!("\"{folder}\" is not excluded").into());
             }
@@ -394,7 +394,7 @@ pub fn roots(args: &Args) -> Res {
         }
         let wanted = super::path_key(&root_identity::resolve_change(target, &catalog.roots)?)?;
         let before = catalog.roots.len();
-        catalog.roots.retain(|r| r != &wanted && r != target);
+        catalog.roots.retain(|r| r != &wanted);
         if catalog.roots.len() == before {
             return Err(format!("\"{target}\" is not a watched folder").into());
         }

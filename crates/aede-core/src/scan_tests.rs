@@ -444,6 +444,34 @@ fn root_order_does_not_change_followed_aliases_or_the_persisted_catalog() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn unavailable_alias_preserves_tracks_walked_through_its_real_path() {
+    let sandbox = Sandbox::new();
+    let root = sandbox.0.canonicalize().unwrap();
+    let track = sandbox.track("a-real/01.flac").canonicalize().unwrap();
+    let alias = root.join("z-alias");
+    std::os::unix::fs::symlink(track.parent().unwrap(), &alias).unwrap();
+    let roots = std::slice::from_ref(&root);
+    let options = ScanOptions {
+        follow_symlinks: true,
+        ..Default::default()
+    };
+    let (previous, _) = scan(roots, None, &options, |_| {}).unwrap();
+    assert_eq!(previous.files.len(), 1);
+    assert_eq!(Path::new(&previous.files[0].path), track);
+
+    let offline = ScanOptions {
+        unavailable_roots: vec![alias],
+        ..options
+    };
+    let (refreshed, report) = scan(roots, Some(&previous), &offline, |_| {}).unwrap();
+    assert_eq!(report.preserved, 1);
+    assert!(report.removed_paths.is_empty());
+    assert_eq!(refreshed.files.len(), 1);
+    assert_eq!(Path::new(&refreshed.files[0].path), track);
+}
+
 #[test]
 fn inaccessible_root_keeps_cached_tracks_and_reports_the_error() {
     let sandbox = Sandbox::new();

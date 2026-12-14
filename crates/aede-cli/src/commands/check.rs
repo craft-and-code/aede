@@ -18,8 +18,7 @@ use std::time::Instant;
 use aede_core::audit::integrity::{self, Verdict};
 use aede_core::clock::now_seconds;
 use aede_core::model::{Catalog, Id, IntegrityRecord};
-use aede_core::store;
-use aede_core::text;
+use aede_core::{conclusions, text};
 
 #[path = "check_decode.rs"]
 mod decode;
@@ -48,7 +47,7 @@ pub fn check(args: &Args) -> Res {
         return Err("--json requires --decode-test for check".into());
     }
     let dir = data_dir(args);
-    let catalog_file = store::catalog_path(&dir);
+    let conclusions_file = conclusions::conclusions_path(&dir);
     let mut catalog = load(args)?;
 
     if args.has("decode-test") {
@@ -158,7 +157,7 @@ pub fn check(args: &Args) -> Res {
             }
             failures.push((path, error));
         }
-        store::save(&catalog, &catalog_file)?;
+        conclusions::save_integrity(&catalog, batch.iter().map(|(id, _)| *id), &conclusions_file)?;
     }
     if interactive {
         println!("\r  {total}/{total}   ");
@@ -214,7 +213,7 @@ fn announce(catalog: &Catalog, queue: &[(Id, PathBuf)]) {
 
 /// What an interrupted run actually keeps.
 ///
-/// A batch is only committed to the catalog once every file in it is done
+/// A batch is only committed to the conclusions store once every file in it is done
 /// (see the loop in [`check`]), so a `Ctrl-C` mid-batch loses that whole
 /// batch, not just the file being read at that instant. Saying "saved as
 /// the run goes" without naming the batch size overstates that guarantee —
