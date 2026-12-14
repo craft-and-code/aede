@@ -204,11 +204,11 @@
 <a href=#204 id=204 data-nosnippet>204</a>                held.source == <span class="string">"flaccompagnon"
 <a href=#205 id=205 data-nosnippet>205</a>                    </span>&amp;&amp; held.path == update.path
 <a href=#206 id=206 data-nosnippet>206</a>                    &amp;&amp; held.still_applies(update.size, update.modified_unix)
-<a href=#207 id=207 data-nosnippet>207</a>                    &amp;&amp; !held
+<a href=#207 id=207 data-nosnippet>207</a>                    &amp;&amp; held
 <a href=#208 id=208 data-nosnippet>208</a>                        .file_md5
 <a href=#209 id=209 data-nosnippet>209</a>                        .as_ref()
 <a href=#210 id=210 data-nosnippet>210</a>                        .zip(update.file_md5.as_ref())
-<a href=#211 id=211 data-nosnippet>211</a>                        .is_some_and(|(a, b)| a != b)
+<a href=#211 id=211 data-nosnippet>211</a>                        .is_none_or(|(a, b)| a == b)
 <a href=#212 id=212 data-nosnippet>212</a>            }) <span class="kw">else </span>{
 <a href=#213 id=213 data-nosnippet>213</a>                <span class="kw">continue</span>;
 <a href=#214 id=214 data-nosnippet>214</a>            };

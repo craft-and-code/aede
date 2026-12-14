@@ -491,7 +491,7 @@
 <a href=#491 id=491 data-nosnippet>491</a>        || url.len() &gt; <span class="number">2048
 <a href=#492 id=492 data-nosnippet>492</a>        </span>|| uri.scheme_str() != <span class="prelude-val">Some</span>(<span class="string">"http"</span>)
 <a href=#493 id=493 data-nosnippet>493</a>        || uri.host().and_then(|host| host.parse::&lt;Ipv4Addr&gt;().ok()) != <span class="prelude-val">Some</span>(options.bind)
-<a href=#494 id=494 data-nosnippet>494</a>        || !uri.port_u16().is_some_and(|port| port &gt; <span class="number">0</span>)
+<a href=#494 id=494 data-nosnippet>494</a>        || uri.port_u16().is_none_or(|port| port == <span class="number">0</span>)
 <a href=#495 id=495 data-nosnippet>495</a>        || uri.query().is_some()
 <a href=#496 id=496 data-nosnippet>496</a>        || !uri.path().ends_with(<span class="string">"/index.m3u8"</span>)
 <a href=#497 id=497 data-nosnippet>497</a>        || url.contains([<span class="string">'\r'</span>, <span class="string">'\n'</span>, <span class="string">'#'</span>, <span class="string">'@'</span>])

@@ -57,10 +57,10 @@
 <a href=#57 id=57 data-nosnippet>57</a>            )
 <a href=#58 id=58 data-nosnippet>58</a>            .is_some();
 <a href=#59 id=59 data-nosnippet>59</a>            <span class="kw">for </span>(family, name, kind) <span class="kw">in </span>FAMILIES {
-<a href=#60 id=60 data-nosnippet>60</a>                <span class="kw">if </span>!(<span class="macro">matches!</span>(family, Family::Logo) &amp;&amp; retained_logo)
-<a href=#61 id=61 data-nosnippet>61</a>                    &amp;&amp; !folders
+<a href=#60 id=60 data-nosnippet>60</a>                <span class="kw">if </span>!(<span class="macro">matches!</span>(family, Family::Logo) &amp;&amp; retained_logo
+<a href=#61 id=61 data-nosnippet>61</a>                    || folders
 <a href=#62 id=62 data-nosnippet>62</a>                        .iter()
-<a href=#63 id=63 data-nosnippet>63</a>                        .any(|folder| beside(folder.clone(), kind).is_some())
+<a href=#63 id=63 data-nosnippet>63</a>                        .any(|folder| beside(folder.clone(), kind).is_some()))
 <a href=#64 id=64 data-nosnippet>64</a>                {
 <a href=#65 id=65 data-nosnippet>65</a>                    <span class="kw">let </span>index = family <span class="kw">as </span>usize;
 <a href=#66 id=66 data-nosnippet>66</a>                    missing.push(name);

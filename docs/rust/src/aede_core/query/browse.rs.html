@@ -727,7 +727,7 @@
 <a href=#727 id=727 data-nosnippet>727</a>        <span class="kw">let </span>release = track.release_id.and_then(|id| c.release(id));
 <a href=#728 id=728 data-nosnippet>728</a>        <span class="kw">let </span>year = release.and_then(|r| r.year);
 <a href=#729 id=729 data-nosnippet>729</a>        <span class="kw">let </span>initial = initial(<span class="kw-2">&amp;</span>track.title) <span class="kw">as </span>u32;
-<a href=#730 id=730 data-nosnippet>730</a>        <span class="kw">if </span>!histogram &amp;&amp; !(filter.year(year) &amp;&amp; filter.initial(initial)) {
+<a href=#730 id=730 data-nosnippet>730</a>        <span class="kw">if </span>!(histogram || filter.year(year) &amp;&amp; filter.initial(initial)) {
 <a href=#731 id=731 data-nosnippet>731</a>            <span class="kw">continue</span>;
 <a href=#732 id=732 data-nosnippet>732</a>        }
 <a href=#733 id=733 data-nosnippet>733</a>        <span class="kw">if </span>!term.is_empty()

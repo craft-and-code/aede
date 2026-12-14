@@ -230,8 +230,8 @@
 <a href=#230 id=230 data-nosnippet>230</a>        .external_listens
 <a href=#231 id=231 data-nosnippet>231</a>        .iter()
 <a href=#232 id=232 data-nosnippet>232</a>        .filter(|row| {
-<a href=#233 id=233 data-nosnippet>233</a>            (row.owner != incoming.owner || now.saturating_sub(row.started_at) &lt;= DAY)
-<a href=#234 id=234 data-nosnippet>234</a>                &amp;&amp; !(row.owner == incoming.owner &amp;&amp; row.event_id == incoming.event_id)
+<a href=#233 id=233 data-nosnippet>233</a>            row.owner != incoming.owner
+<a href=#234 id=234 data-nosnippet>234</a>                || (now.saturating_sub(row.started_at) &lt;= DAY &amp;&amp; row.event_id != incoming.event_id)
 <a href=#235 id=235 data-nosnippet>235</a>        })
 <a href=#236 id=236 data-nosnippet>236</a>        .cloned()
 <a href=#237 id=237 data-nosnippet>237</a>        .collect();
