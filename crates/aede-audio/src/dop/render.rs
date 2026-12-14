@@ -28,6 +28,7 @@ impl Renderer {
             preamble: 32,
         }
     }
+    #[cfg(target_os = "macos")]
     pub fn channels(&self) -> usize {
         self.channels
     }

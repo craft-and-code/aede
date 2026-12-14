@@ -156,18 +156,22 @@ fn dop_admits_only_exact_integer_storage_and_non_mixable_virtual_io() {
 
 #[test]
 fn physical_and_virtual_carriers_must_match_without_rate_or_storage_conversion() {
-    let target = Format::new(2_822_400, 2).unwrap();
+    let target = Target::Dop(Format::new(2_822_400, 2).unwrap());
     let ranged = Ranged {
         format: description(),
         minimum: 176400.0,
         maximum: 352800.0,
     };
-    assert!(plan(&[ranged], &[ranged], target).is_ok());
+    let admitted = select(&[ranged], &[ranged], target).unwrap();
+    assert!(matches!(
+        admitted.encoding,
+        Encoding::Dop(Carrier::Packed24Le)
+    ));
     let mut low = ranged;
     low.format.flags &= !PACKED;
     low.format.bytes_per_packet = 8;
     low.format.bytes_per_frame = 8;
-    assert!(plan(&[ranged], &[low], target).is_err());
+    assert!(select(&[ranged], &[low], target).is_err());
     for (min, max) in [
         (192000.0, 384000.0),
         (0.0, 176400.0),
@@ -175,7 +179,7 @@ fn physical_and_virtual_carriers_must_match_without_rate_or_storage_conversion()
         (f64::NAN, 352800.0),
     ] {
         assert!(
-            plan(
+            select(
                 &[Ranged {
                     minimum: min,
                     maximum: max,
@@ -187,7 +191,7 @@ fn physical_and_virtual_carriers_must_match_without_rate_or_storage_conversion()
             .is_err()
         );
     }
-    assert!(plan(&[], &[ranged], target).is_err());
+    assert!(select(&[], &[ranged], target).is_err());
 }
 
 #[cfg(feature = "integer-output")]

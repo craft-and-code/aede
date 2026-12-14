@@ -49,6 +49,7 @@ pub(super) enum Target {
     #[cfg(feature = "integer-output")]
     Pcm(crate::format::IntegerPcmFormat),
 }
+#[cfg(target_os = "macos")]
 impl Target {
     pub fn is_pcm(self) -> bool {
         match self {

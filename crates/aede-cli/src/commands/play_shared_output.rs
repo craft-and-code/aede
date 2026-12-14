@@ -1,7 +1,9 @@
 //! Thin CLI dispatch: ordinary CPAL output or the SDK-owned strict integer engine.
 use super::{DrainProgress, native::CpalOutput, route::NativeRequest};
+#[cfg(target_os = "macos")]
+use aede_core::playback::exact_output::ExactSampleRepresentation;
 use aede_core::playback::{
-    exact_output::{ExactOutputFormat, ExactSampleRepresentation},
+    exact_output::ExactOutputFormat,
     format::{IntegerPcmFormat, PcmStreamFormat},
 };
 use std::{

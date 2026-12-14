@@ -164,6 +164,7 @@ impl<B: Backend> Lease<B> {
         Ok(())
     }
 
+    #[cfg(target_os = "macos")]
     pub fn backend(&self) -> &B {
         &self.backend
     }
