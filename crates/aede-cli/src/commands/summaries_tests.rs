@@ -384,8 +384,9 @@ fn m1_audit_biography_rejections_apply_before_a_matching_answer_exists() {
                 ("Q11649", ReviewDecision::Accepted),
             ] {
                 for full in [false, true] {
+                    let cached_name = cached_id.unwrap_or("none");
                     let dir = sandbox(&format!(
-                        "orphan_review_{kind:?}_{cached_id:?}_{reviewed_id}_{decision:?}_{full}"
+                        "orphan_review_{kind:?}_{cached_name}_{reviewed_id}_{decision:?}_{full}"
                     ));
                     let path = sources::sources_path(&dir);
                     let entity = EntityRef {

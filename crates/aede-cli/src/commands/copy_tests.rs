@@ -271,7 +271,9 @@ fn complete_encoded_outputs_resume_without_an_available_encoder() {
 #[test]
 fn native_sacd_tracks_can_be_written_verified_resumed_and_compared_without_an_encoder() {
     let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../aede-audio/tests/fixtures/sacd/dst-stereo.iso");
+        .join("../aede-audio/tests/fixtures/sacd/dst-stereo.iso")
+        .canonicalize()
+        .unwrap();
     let directory = std::env::temp_dir().join(format!("aede-copy-sacd-{}", std::process::id()));
     std::fs::create_dir_all(&directory).unwrap();
     let (catalog, report) = aede_core::scan::scan(
@@ -285,7 +287,7 @@ fn native_sacd_tracks_can_be_written_verified_resumed_and_compared_without_an_en
     let tracks = catalog
         .tracks
         .iter()
-        .filter(|t| catalog.file(t.file_id).unwrap().path == source.to_str().unwrap())
+        .filter(|t| std::path::Path::new(&catalog.file(t.file_id).unwrap().path) == source)
         .map(|t| t.id)
         .collect::<Vec<_>>();
     let plan = copy::plan(&catalog, &tracks, &recipe(None));

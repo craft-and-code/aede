@@ -347,11 +347,16 @@ fn album_profile_preparation_refuses_shutdown_while_queued_and_after_work_comple
             assert_eq!(baseline.0[0].album_dsp.as_ref().unwrap().preamp_db(), -3.);
             let capacity = fixture.0.playback_preparation_slots.available_permits();
             let _retained_shutdown = fixture.0.shutdown.subscribe();
+            // Hold the worker before polling so even a fast source selector
+            // cannot finish and start profile preparation in the first poll.
+            let (release_sources, source_blocker) = crate::test_support::hold_blocking_worker().await;
             let mut pending = Box::pin(sources(&fixture.0, &selected, &principal, &start));
             std::future::poll_fn(|context| {
                 assert!(pending.as_mut().poll(context).is_pending());
                 std::task::Poll::Ready(())
             }).await;
+            drop(release_sources);
+            source_blocker.await.unwrap();
             // Finish current_sources without resuming its caller. The next
             // poll reaches the distinct private-profile worker admission.
             tokio::task::spawn_blocking(|| ()).await.unwrap();
