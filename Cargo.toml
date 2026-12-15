@@ -4,7 +4,7 @@ members = ["crates/aede-moods", "crates/aede-accounts", "crates/aede-core", "cra
 exclude = ["vendor/dst-decoder-0.1.2", "vendor/alsa-0.11.0", "vendor/symphonia-bundle-flac-0.5.5", "vendor/symphonia-format-mkv-0.5.5", "vendor/symphonia-codec-vorbis-0.5.5", "desktop"]
 
 [workspace.package]
-version = "0.7.5"
+version = "0.8.0"
 edition = "2024"
 license = "MPL-2.0"
 repository = "https://github.com/craft-and-code/aede"
@@ -12,7 +12,7 @@ rust-version = "1.89"
 
 [workspace.dependencies]
 # Reviewed analysis/spectrogram source; update explicitly after a compatible release.
-flaccompagnon-core = { git = "https://github.com/craft-and-code/FlacCompagnon", rev = "af44806cf486efd4a148c986c6c5d0ad52696250" }
+flaccompagnon-core = { git = "https://github.com/craft-and-code/FlacCompagnon", tag = "v0.11.0" }
 # Tag reading for the containers Aede has no parser of its own for.
 lofty = "0.25"
 # HTTP for M1, behind aede-core's `fetch` feature. Pinned rather than floating:

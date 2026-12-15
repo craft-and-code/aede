@@ -10,7 +10,7 @@ checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
 name = "aede-accounts"
-version = "0.7.5"
+version = "0.8.0"
 dependencies = [
  "argon2",
  "serde_json",
@@ -18,7 +18,7 @@ dependencies = [
 
 [[package]]
 name = "aede-audio"
-version = "0.7.5"
+version = "0.8.0"
 dependencies = [
  "aede-dsp",
  "aede-presets",
@@ -43,7 +43,7 @@ dependencies = [
 
 [[package]]
 name = "aede-autoeq"
-version = "0.7.5"
+version = "0.8.0"
 dependencies = [
  "aede-audio",
  "aede-presets",
@@ -53,7 +53,7 @@ dependencies = [
 
 [[package]]
 name = "aede-cli"
-version = "0.7.5"
+version = "0.8.0"
 dependencies = [
  "aede-audio",
  "aede-autoeq",
@@ -68,7 +68,7 @@ dependencies = [
 
 [[package]]
 name = "aede-core"
-version = "0.7.5"
+version = "0.8.0"
 dependencies = [
  "aede-accounts",
  "aede-audio",
@@ -91,7 +91,7 @@ dependencies = [
 
 [[package]]
 name = "aede-devices"
-version = "0.7.5"
+version = "0.8.0"
 dependencies = [
  "aede-core",
  "hyper",
@@ -110,7 +110,7 @@ dependencies = [
 
 [[package]]
 name = "aede-dsp"
-version = "0.7.5"
+version = "0.8.0"
 dependencies = [
  "biquad",
  "ebur128",
@@ -120,7 +120,7 @@ dependencies = [
 
 [[package]]
 name = "aede-mcp"
-version = "0.7.5"
+version = "0.8.0"
 dependencies = [
  "aede-server",
  "reqwest",
@@ -133,7 +133,7 @@ dependencies = [
 
 [[package]]
 name = "aede-moods"
-version = "0.7.5"
+version = "0.8.0"
 dependencies = [
  "rustfft",
  "serde",
@@ -141,14 +141,14 @@ dependencies = [
 
 [[package]]
 name = "aede-presets"
-version = "0.7.5"
+version = "0.8.0"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "aede-server"
-version = "0.7.5"
+version = "0.8.0"
 dependencies = [
  "aede-audio",
  "aede-core",
@@ -928,8 +928,8 @@ checksum = "d45db016d36b838f563236e9193d0ee6ce38f3f68b6c94e914b4929c96bbb890"
 
 [[package]]
 name = "flaccompagnon-core"
-version = "0.10.0"
-source = "git+https://github.com/craft-and-code/FlacCompagnon?rev=af44806cf486efd4a148c986c6c5d0ad52696250#af44806cf486efd4a148c986c6c5d0ad52696250"
+version = "0.11.0"
+source = "git+https://github.com/craft-and-code/FlacCompagnon?tag=v0.11.0#7d3079c5963218c64040da4c2eda8631d7227cce"
 dependencies = [
  "aede-audio",
  "claxon",
@@ -948,8 +948,8 @@ dependencies = [
 
 [[package]]
 name = "flaccompagnon-spectrogram"
-version = "0.10.0"
-source = "git+https://github.com/craft-and-code/FlacCompagnon?rev=af44806cf486efd4a148c986c6c5d0ad52696250#af44806cf486efd4a148c986c6c5d0ad52696250"
+version = "0.11.0"
+source = "git+https://github.com/craft-and-code/FlacCompagnon?tag=v0.11.0#7d3079c5963218c64040da4c2eda8631d7227cce"
 dependencies = [
  "fontdue",
  "png",

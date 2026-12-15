@@ -3,7 +3,7 @@ members = ["core", "src-tauri", "glib-regression"]
 resolver = "2"
 exclude = ["vendor/glib"]
 [workspace.package]
-version = "0.7.5"
+version = "0.8.0"
 edition = "2024"
 rust-version = "1.90"
 license = "MPL-2.0"
