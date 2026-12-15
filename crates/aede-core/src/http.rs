@@ -119,8 +119,42 @@ impl ThrottledResolver {
     }
 }
 
-#[derive(Debug, Default)]
-struct BudgetConnector(DefaultConnector);
+#[derive(Debug)]
+struct BudgetConnector {
+    inner: DefaultConnector,
+    timing: Arc<Mutex<RequestTiming>>,
+}
+
+impl BudgetConnector {
+    fn new(timing: Arc<Mutex<RequestTiming>>) -> Self {
+        Self {
+            inner: DefaultConnector::default(),
+            timing,
+        }
+    }
+}
+
+fn limit_to_request_budget(
+    timing: &Mutex<RequestTiming>,
+    mut timeout: NextTimeout,
+) -> Result<NextTimeout, ureq::Error> {
+    let deadline = timing
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .deadline;
+    if let Some(deadline) = deadline {
+        let remaining = deadline.saturating_duration_since(Instant::now()).into();
+        if remaining < timeout.after {
+            timeout.after = remaining;
+            timeout.reason = ureq::Timeout::Global;
+        }
+    }
+    // ureq's socket adapter otherwise replaces a zero budget with one second.
+    if timeout.after.is_zero() {
+        return Err(ureq::Error::Timeout(timeout.reason));
+    }
+    Ok(timeout)
+}
 
 impl Connector<()> for BudgetConnector {
     type Out = BudgetTransport;
@@ -130,43 +164,43 @@ impl Connector<()> for BudgetConnector {
         details: &ConnectionDetails,
         chained: Option<()>,
     ) -> Result<Option<Self::Out>, ureq::Error> {
-        if details.timeout.after.is_zero() {
-            return Err(ureq::Error::Timeout(details.timeout.reason));
-        }
-        self.0
-            .connect(details, chained)
-            .map(|transport| transport.map(BudgetTransport))
+        limit_to_request_budget(&self.timing, details.timeout)?;
+        self.inner.connect(details, chained).map(|transport| {
+            transport.map(|inner| BudgetTransport {
+                inner,
+                timing: self.timing.clone(),
+            })
+        })
     }
 }
 
 #[derive(Debug)]
-struct BudgetTransport(Box<dyn Transport>);
+struct BudgetTransport {
+    inner: Box<dyn Transport>,
+    timing: Arc<Mutex<RequestTiming>>,
+}
 
 impl Transport for BudgetTransport {
     fn buffers(&mut self) -> &mut dyn Buffers {
-        self.0.buffers()
+        self.inner.buffers()
     }
 
     fn transmit_output(&mut self, amount: usize, timeout: NextTimeout) -> Result<(), ureq::Error> {
-        // ureq's socket adapter otherwise replaces a zero budget with one second.
-        if timeout.after.is_zero() {
-            return Err(ureq::Error::Timeout(timeout.reason));
-        }
-        self.0.transmit_output(amount, timeout)
+        // A pooled redirect can exhaust Aède's deadline just before ureq's clock does.
+        let timeout = limit_to_request_budget(&self.timing, timeout)?;
+        self.inner.transmit_output(amount, timeout)
     }
 
     fn await_input(&mut self, timeout: NextTimeout) -> Result<bool, ureq::Error> {
-        if timeout.after.is_zero() {
-            return Err(ureq::Error::Timeout(timeout.reason));
-        }
-        self.0.await_input(timeout)
+        let timeout = limit_to_request_budget(&self.timing, timeout)?;
+        self.inner.await_input(timeout)
     }
 
     fn is_open(&mut self) -> bool {
-        self.0.is_open()
+        self.inner.is_open()
     }
     fn is_tls(&self) -> bool {
-        self.0.is_tls()
+        self.inner.is_tls()
     }
 }
 
@@ -216,7 +250,7 @@ impl Client {
                 ureq::Agent::config_builder()
                     .timeout_global(Some(TIMEOUT))
                     .build(),
-                BudgetConnector::default(),
+                BudgetConnector::new(timing.clone()),
                 ThrottledResolver {
                     inner: DefaultResolver::default(),
                     interval,

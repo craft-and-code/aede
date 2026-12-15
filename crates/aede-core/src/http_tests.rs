@@ -135,12 +135,12 @@ fn m1_audit_a_pooled_proxy_redirect_cannot_send_after_its_total_budget_expires()
         let mut client = Client::new("Aede budget fixture", interval);
         client.agent = ureq::Agent::with_parts(
             ureq::Agent::config_builder()
-                .timeout_global(Some(Duration::from_millis(600)))
+                .timeout_global(Some(Duration::from_secs(3)))
                 .proxy(Some(
                     ureq::Proxy::new(&format!("http://{address}")).unwrap(),
                 ))
                 .build(),
-            BudgetConnector::default(),
+            BudgetConnector::new(client.timing.clone()),
             ThrottledResolver {
                 inner: DefaultResolver::default(),
                 interval,
@@ -148,7 +148,21 @@ fn m1_audit_a_pooled_proxy_redirect_cannot_send_after_its_total_budget_expires()
             },
         );
         client.get_json("http://fixture.invalid/warm").unwrap();
-        let response = client.get_json("http://fixture.invalid/alias");
+        let response = if expires {
+            // Model a delay between Aède starting its budget and ureq starting
+            // its own clock. Expiring one deadline must also stop pooled writes.
+            client.wait_turn();
+            client.timing.lock().unwrap().deadline =
+                Some(Instant::now() + Duration::from_millis(600));
+            client
+                .agent
+                .get("http://fixture.invalid/alias")
+                .call()
+                .map_err(from_ureq)
+                .and_then(|mut response| read_json_body(response.body_mut()))
+        } else {
+            client.get_json("http://fixture.invalid/alias")
+        };
         drop(client);
         let canonical_was_requested = server.join().unwrap();
         if expires {
