@@ -65,17 +65,33 @@ class NativeCodecTests(unittest.TestCase):
         self.assertIn('cp LICENSE README.md crates/aede-audio/THIRD_PARTY_NOTICES.txt "dist/${name}/"', workflow)
 
     @unittest.skipIf(os.name == "nt", "POSIX CI recipe; Windows uses its native compiler")
-    def test_musl_recipe_requires_native_architecture_and_uses_matching_cpp(self):
+    def test_musl_recipe_uses_native_cpp_and_keeps_cargo_files_owned_by_the_runner(self):
         with tempfile.TemporaryDirectory(prefix="aede-musl-recipe-") as folder:
             folder = Path(folder)
             (folder / "uname").write_text('#!/bin/sh\necho "$TEST_MACHINE"\n')
             (folder / "docker").write_text('#!/bin/sh\nprintf "%s\\0" "$@" > "$TEST_ARGS"\n')
-            (folder / "apk").write_text('#!/bin/sh\ncase " $* " in *" python3 "*) exit 0;; esac\nexit 1\n')
+            (folder / "apk").write_text(
+                '#!/bin/sh\ncase " $* " in *" python3 "*) ;; *) exit 1;; esac\n'
+                'case " $* " in *" su-exec "*) exit 0;; esac\nexit 1\n'
+            )
             (folder / "g++").write_text('#!/bin/sh\ntest "$1" = -print-file-name=libstdc++.a\nprintf "%s\\n" "$TEST_ARCHIVE"\n')
-            (folder / "cargo").write_text('#!/bin/sh\nprintf "%s\\n" "$RUSTFLAGS" "$*"\n')
-            for name in ["uname", "docker", "apk", "g++", "cargo"]:
+            (folder / "su-exec").write_text(
+                '#!/bin/sh\ntest "$1" = "$TEST_CALLER" || exit 1\nshift\n'
+                'export TEST_RUNNING_AS_CALLER=1\nexec "$@"\n'
+            )
+            (folder / "cargo").write_text(
+                '#!/bin/sh\ntest "$TEST_RUNNING_AS_CALLER" = 1 || exit 1\n'
+                'printf "%s\\n" "$RUSTFLAGS" "$*"\n'
+            )
+            for name in ["uname", "docker", "apk", "g++", "su-exec", "cargo"]:
                 (folder / name).chmod(0o755)
-            env = dict(os.environ, PATH=str(folder) + os.pathsep + os.environ["PATH"], TEST_ARGS=str(folder / "args"))
+            caller = f"{os.getuid()}:{os.getgid()}"
+            cache = folder / "cargo-cache"
+            env = dict(
+                os.environ, PATH=str(folder) + os.pathsep + os.environ["PATH"],
+                TEST_ARGS=str(folder / "args"), TEST_CALLER=caller,
+                CARGO_HOME=str(cache), AEDE_MUSL_USER=caller,
+            )
             archive = folder / "libstdc++.a"
             archive.touch()
             env.update(CXX="g++", TEST_ARCHIVE=str(archive), RUSTFLAGS="-Copt-level=1")
@@ -85,6 +101,10 @@ class NativeCodecTests(unittest.TestCase):
                 self.assertEqual(r.returncode, 0, r.stderr)
                 args = (folder / "args").read_text().split("\0")[:-1]
                 self.assertEqual(args[args.index("CXX=g++") - 1], "--env")
+                self.assertEqual(args[args.index(f"AEDE_MUSL_USER={caller}") - 1], "--env")
+                for name in ("registry", "git"):
+                    self.assertTrue((cache / name).is_dir())
+                    self.assertIn(f"{cache / name}:/usr/local/cargo/{name}", args)
                 self.assertTrue(any(arg.startswith("rust:1.89.0-alpine3.22@sha256:") for arg in args))
                 result = subprocess.run(args[-5:], env=env, capture_output=True, text=True)
                 self.assertEqual(result.returncode, 0, result.stderr)
