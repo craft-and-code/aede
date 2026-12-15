@@ -383,6 +383,25 @@ fn strict_selection_refuses_ffplay_and_survives_abort_without_fallback() {
     assert!(output.write_exact(&[1], &[1, 0, 0, 0], 1).is_err());
     assert!(output.write_exact(&[1], &[], 0).is_err());
 }
+
+#[cfg(all(target_os = "linux", target_env = "musl"))]
+#[test]
+fn musl_refuses_explicit_native_output_before_opening_ffplay() {
+    use super::{BackendChoice, LocalOutput, NativeSelection, PcmStreamFormat};
+
+    let mut output =
+        LocalOutput::with_selection(BackendChoice::Native, NativeSelection::default()).unwrap();
+    let error = output
+        .prepare(PcmStreamFormat::new(48_000, 2).unwrap())
+        .unwrap_err();
+
+    assert_eq!(
+        error.to_string(),
+        "native audio output is unavailable on this build"
+    );
+    assert_eq!(output.stage_description(), "unopened");
+}
+
 #[cfg(any(
     target_os = "macos",
     target_os = "windows",

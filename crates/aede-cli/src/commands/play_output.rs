@@ -129,13 +129,14 @@ mod conversion;
     target_os = "windows",
     all(target_os = "linux", target_env = "gnu")
 ))]
+#[path = "play_shared_output.rs"]
+mod shared;
+
 #[cfg(any(
     target_os = "macos",
     target_os = "windows",
     all(target_os = "linux", target_env = "gnu")
 ))]
-#[path = "play_shared_output.rs"]
-mod shared;
 mod native {
     pub(super) use super::shared::NativeOutput;
     use std::cell::Cell;
@@ -1326,9 +1327,9 @@ impl LocalOutput {
             #[cfg(all(target_os = "linux", target_env = "gnu"))]
             Self::Alsa { .. } => return Err("strict ALSA output refuses processed PCM".into()),
         }
-        let (choice, selection) = match self {
-            Self::Unopened { choice, selection } => (*choice, selection.clone()),
-            _ => (BackendChoice::Auto, NativeSelection::default()),
+        let choice = match self {
+            Self::Unopened { choice, .. } => *choice,
+            _ => BackendChoice::Auto,
         };
         if !matches!(choice, BackendChoice::Ffplay) {
             #[cfg(any(
@@ -1336,23 +1337,31 @@ impl LocalOutput {
                 target_os = "windows",
                 all(target_os = "linux", target_env = "gnu")
             ))]
-            match native::NativeOutput::open(
-                format,
-                selection.request()?,
-                selection.ramp_ms.unwrap_or(5),
-                *selection.render,
-            ) {
-                Ok(output) => {
-                    let selected = output.format();
-                    *self = Self::Native {
-                        output,
-                        required: matches!(choice, BackendChoice::Native),
-                        selection,
-                    };
-                    return Ok(selected);
+            {
+                let selection = match self {
+                    Self::Unopened { selection, .. } => selection.clone(),
+                    _ => NativeSelection::default(),
+                };
+                match native::NativeOutput::open(
+                    format,
+                    selection.request()?,
+                    selection.ramp_ms.unwrap_or(5),
+                    *selection.render,
+                ) {
+                    Ok(output) => {
+                        let selected = output.format();
+                        *self = Self::Native {
+                            output,
+                            required: matches!(choice, BackendChoice::Native),
+                            selection,
+                        };
+                        return Ok(selected);
+                    }
+                    Err(error) if matches!(choice, BackendChoice::Native) => {
+                        return Err(error.into());
+                    }
+                    Err(error) => eprintln!("native audio unavailable ({error}); trying ffplay"),
                 }
-                Err(error) if matches!(choice, BackendChoice::Native) => return Err(error.into()),
-                Err(error) => eprintln!("native audio unavailable ({error}); trying ffplay"),
             }
             #[cfg(not(any(
                 target_os = "macos",
