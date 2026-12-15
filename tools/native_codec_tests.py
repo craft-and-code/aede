@@ -69,20 +69,35 @@ class NativeCodecTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="aede-musl-recipe-") as folder:
             folder = Path(folder)
             (folder / "uname").write_text('#!/bin/sh\necho "$TEST_MACHINE"\n')
-            (folder / "docker").write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$TEST_ARGS"\n')
-            for name in ["uname", "docker"]:
+            (folder / "docker").write_text('#!/bin/sh\nprintf "%s\\0" "$@" > "$TEST_ARGS"\n')
+            (folder / "apk").write_text('#!/bin/sh\nexit 0\n')
+            (folder / "g++").write_text('#!/bin/sh\ntest "$1" = -print-file-name=libstdc++.a\nprintf "%s\\n" "$TEST_ARCHIVE"\n')
+            (folder / "cargo").write_text('#!/bin/sh\nprintf "%s\\n" "$RUSTFLAGS" "$*"\n')
+            for name in ["uname", "docker", "apk", "g++", "cargo"]:
                 (folder / name).chmod(0o755)
             env = dict(os.environ, PATH=str(folder) + os.pathsep + os.environ["PATH"], TEST_ARGS=str(folder / "args"))
+            archive = folder / "libstdc++.a"
+            archive.touch()
+            env.update(CXX="g++", TEST_ARCHIVE=str(archive), RUSTFLAGS="-Copt-level=1")
             for machine, target in [("x86_64", "x86_64-unknown-linux-musl"), ("aarch64", "aarch64-unknown-linux-musl")]:
                 env["TEST_MACHINE"] = machine
                 r = subprocess.run(["bash", str(ROOT / "tools/ci-musl.sh"), target], env=env, capture_output=True, text=True)
                 self.assertEqual(r.returncode, 0, r.stderr)
-                args = (folder / "args").read_text()
-                self.assertIn("--env\nCXX=g++\n", args)
-                self.assertIn("rust:1.89.0-alpine3.22@sha256:", args)
-                self.assertIn('cargo test --locked --target "$1"', args)
-                self.assertIn('cargo build --release --locked --target "$1"', args)
-                self.assertEqual(args.splitlines()[-1], target)
+                args = (folder / "args").read_text().split("\0")[:-1]
+                self.assertEqual(args[args.index("CXX=g++") - 1], "--env")
+                self.assertTrue(any(arg.startswith("rust:1.89.0-alpine3.22@sha256:") for arg in args))
+                result = subprocess.run(args[-5:], env=env, capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                flags = f"-Copt-level=1 -Lnative={folder}"
+                self.assertEqual(result.stdout.splitlines(), [
+                    flags, f"test --locked --target {target} --no-fail-fast",
+                    flags, f"build --release --locked --target {target}",
+                ])
+            archive.unlink()
+            result = subprocess.run(args[-5:], env=env, capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("could not locate libstdc++.a", result.stderr)
+            self.assertEqual(result.stdout, "")
             env["TEST_MACHINE"] = "aarch64"
             r = subprocess.run(["bash", str(ROOT / "tools/ci-musl.sh"), "x86_64-unknown-linux-musl"], env=env, capture_output=True, text=True)
             self.assertEqual(r.returncode, 2)
