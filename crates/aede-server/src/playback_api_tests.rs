@@ -2039,8 +2039,12 @@ fn pcm_quota_activation_and_settlement_do_not_hold_shutdown_behind_the_blocking_
                 ));
             }
             if !stopped {
+                let observed = match outcome {
+                    Ok(end) => format!("completed={}, failure={:?}", end.completed, end.failure),
+                    Err(_) => "playback did not return before the test deadline".to_owned(),
+                };
                 failures.push(format!(
-                    "closing={closing}, shutdown={stop_server}: quota wait exceeded its cancellation/deadline boundary"
+                    "closing={closing}, shutdown={stop_server}: expected {expected}, observed {observed}"
                 ));
             }
             if closing {
