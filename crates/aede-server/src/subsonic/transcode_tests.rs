@@ -180,9 +180,19 @@ fn encoder_failure_and_cancellation_reap_the_process_and_discard_its_private_par
         } else {
             "exit 7"
         };
-        std::fs::write(&program, format!(
-            "#!/bin/sh\nfor output in \"$@\"; do :; done\nprintf '%s' \"$output\" > \"${{0%/*}}/encoder-started\"\nprintf partial > \"$output\"\n{terminal}\n"
-        )).unwrap();
+        // Publish the marker only after the partial output and its path exist.
+        // Cancellation can kill the child as soon as the marker is visible.
+        let script = format!(
+            "#!/bin/sh\n\
+             set -e\n\
+             for output in \"$@\"; do :; done\n\
+             printf partial > \"$output\"\n\
+             marker=\"${{0%/*}}/encoder-started\"\n\
+             printf '%s' \"$output\" > \"$marker.tmp\"\n\
+             mv \"$marker.tmp\" \"$marker\"\n\
+             {terminal}\n"
+        );
+        std::fs::write(&program, script).unwrap();
         std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
         let started = Instant::now();
         let result = encode_with_program(&pcm, Options::new("mp3", 64).unwrap(), &program, || {
@@ -203,7 +213,8 @@ fn encoder_failure_and_cancellation_reap_the_process_and_discard_its_private_par
         }));
         let output = std::path::PathBuf::from(std::fs::read_to_string(&marker).unwrap());
         assert!(!output.exists());
-        assert!(!output.parent().unwrap().exists());
+        let output_dir = output.parent().expect("encoder published its output path");
+        assert!(!output_dir.exists());
         assert_eq!(std::fs::read(&installed.path).unwrap(), original);
         assert!(!aede_core::user::user_path(&fixture.0.data_dir).exists());
     }
