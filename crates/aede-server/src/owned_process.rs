@@ -1,7 +1,9 @@
 //! Owned command groups keep worker cancellation separate from the engine and its player.
 //! Only process handles created by the caller are accepted; no external PID is admitted.
 use std::io;
-use std::process::{Child, Command, Stdio};
+#[cfg(windows)]
+use std::process::Stdio;
+use std::process::{Child, Command};
 
 #[cfg(windows)]
 #[path = "owned_process_windows.rs"]
@@ -52,22 +54,28 @@ pub fn isolate(command: &mut Command) {
 }
 
 /// Only a still-running Child supplied by this runner is accepted; no client PID or shell text is used.
+#[cfg(unix)]
 pub fn terminate(child: &mut Child) -> io::Result<()> {
-    #[cfg(unix)]
-    let status = Command::new("/bin/kill")
-        .args(["-KILL", "--", &format!("-{}", child.id())])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()?;
-    #[cfg(windows)]
+    use rustix::process::{Pid, Signal, kill_process_group};
+
+    let group = Pid::from_child(child);
+    if group == Pid::INIT {
+        return Err(io::Error::other(
+            "an owned command cannot use process group 1",
+        ));
+    }
+    // BusyBox and desktop kill utilities parse negative group IDs differently.
+    kill_process_group(group, Signal::KILL).map_err(Into::into)
+}
+
+#[cfg(windows)]
+pub fn terminate(child: &mut Child) -> io::Result<()> {
     let status = Command::new("taskkill.exe")
         .args(["/PID", &child.id().to_string(), "/T", "/F"])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()?;
-    #[cfg(any(unix, windows))]
     if status.success() {
         Ok(())
     } else {
@@ -75,6 +83,9 @@ pub fn terminate(child: &mut Child) -> io::Result<()> {
             "system refused to terminate the administrative process tree",
         ))
     }
-    #[cfg(not(any(unix, windows)))]
+}
+
+#[cfg(not(any(unix, windows)))]
+pub fn terminate(child: &mut Child) -> io::Result<()> {
     child.kill()
 }

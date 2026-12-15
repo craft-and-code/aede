@@ -36,12 +36,17 @@ fn restore_sigpipe() {}
 
 fn main() {
     let args = Args::from_env();
-    // Playback and delegated server commands write to child pipes. Keep Rust's
-    // ignored SIGPIPE so a closed pipe becomes BrokenPipe instead of stopping
-    // the whole process. Standalone help/version keep normal CLI pipe behavior.
-    if args.command != "play"
-        && (args.command != "serve" || args.has("help") || args.has("version"))
-    {
+    // Keep aliases out of the option, dispatch and delegation tables.
+    let command = canonical(&args.command);
+    let information_only = args.has("help") || args.has("version");
+    let may_delegate = !information_only
+        && command != "accounts"
+        && mutates_store_with_args(command, &args)
+        && std::env::var_os("AEDE_DELEGATED_CHILD").is_none();
+    let standalone_sigpipe = command != "play" && (command != "serve" || information_only);
+    // A canceled task can close its input socket while the delegating CLI is
+    // still writing. Keep Rust's ignored SIGPIPE until any delegation is ruled out.
+    if standalone_sigpipe && !may_delegate {
         restore_sigpipe();
     }
     ui::init_color(args.has("no-color"));
@@ -124,7 +129,6 @@ fn main() {
         return;
     }
     if args.has("help") {
-        let command = canonical(&args.command);
         if command.is_empty() || !help::is_command(command) {
             help::print_index();
         } else {
@@ -166,16 +170,6 @@ fn main() {
         eprintln!("Run \"aede help\" for the list of commands.");
         std::process::exit(2);
     }
-
-    // An alias **is** the command, and every table below is written in terms of
-    // the one name. Resolved once, here, rather than spelled twice in each of
-    // the eight lists: `aede find year:1990..1994 --csv` was refused a table
-    // that `aede query` produced happily, and the refusal helpfully listed
-    // `query` among the commands that can — the program contradicting itself in
-    // one breath, because only the dispatcher had been told the two are one
-    // thing. Adding an alias must not mean revisiting eight tables to keep it
-    // from becoming a second-class command.
-    let command = canonical(&args.command);
 
     // An option a command cannot honour is refused rather than ignored. The
     // global list above only says an option exists; this says where it means
@@ -290,12 +284,10 @@ fn main() {
         eprintln!("{} {}", ui::red("Error:"), ui::literal(&error.to_string()));
         std::process::exit(1);
     }
-    if command != "accounts"
-        && mutates_store_with_args(command, &args)
-        && std::env::var_os("AEDE_DELEGATED_CHILD").is_none()
-    {
+    if may_delegate {
         match delegation::try_delegate(&args, std::env::args().skip(1).collect()) {
             Ok(Some(code)) => std::process::exit(code),
+            Ok(None) if standalone_sigpipe => restore_sigpipe(),
             Ok(None) => {}
             Err(error) => {
                 eprintln!(

@@ -70,7 +70,7 @@ class NativeCodecTests(unittest.TestCase):
             folder = Path(folder)
             (folder / "uname").write_text('#!/bin/sh\necho "$TEST_MACHINE"\n')
             (folder / "docker").write_text('#!/bin/sh\nprintf "%s\\0" "$@" > "$TEST_ARGS"\n')
-            (folder / "apk").write_text('#!/bin/sh\nexit 0\n')
+            (folder / "apk").write_text('#!/bin/sh\ncase " $* " in *" python3 "*) exit 0;; esac\nexit 1\n')
             (folder / "g++").write_text('#!/bin/sh\ntest "$1" = -print-file-name=libstdc++.a\nprintf "%s\\n" "$TEST_ARCHIVE"\n')
             (folder / "cargo").write_text('#!/bin/sh\nprintf "%s\\n" "$RUSTFLAGS" "$*"\n')
             for name in ["uname", "docker", "apk", "g++", "cargo"]:

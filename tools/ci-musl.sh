@@ -20,7 +20,7 @@ docker run --rm \
     --volume "${CARGO_HOME:-$HOME/.cargo}/git:/usr/local/cargo/git" \
     --env AEDE_REQUIRE_FFMPEG=1 --env CC=gcc --env CXX=g++ --env AR=ar \
     rust:1.89.0-alpine3.22@sha256:4b800f2e72e04be908e5f634c504c741bd943b763d1d8ad7b096cc340e1b5b46 sh -ec '
-        apk add --no-cache build-base linux-headers git cmake autoconf automake libtool ffmpeg
+        apk add --no-cache build-base linux-headers git cmake autoconf automake libtool ffmpeg python3
         cpp_archive=$("$CXX" -print-file-name=libstdc++.a)
         if [ "$cpp_archive" = libstdc++.a ] || [ ! -f "$cpp_archive" ]; then
             echo "The native musl C++ compiler could not locate libstdc++.a: $cpp_archive" >&2
