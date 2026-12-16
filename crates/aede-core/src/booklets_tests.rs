@@ -40,6 +40,49 @@ fn only_adjacent_named_pdfs_are_exposed_and_original_bytes_remain_unchanged() {
     assert!(discover(&fixture.0, &[], &[]).is_err());
     assert!(discover(&fixture.0, &fixture.roots(), &fixture.roots()).is_err());
 }
+
+#[cfg(unix)]
+#[test]
+fn booklet_listing_and_read_accept_a_precise_pre_epoch_file_date() {
+    use std::time::Duration;
+
+    let fixture = Fixture::new();
+    let path = fixture.0.join("Digital Booklet - archive.pdf");
+    let bytes = b"%PDF-1.7\narchived booklet";
+    fs::write(&path, bytes).unwrap();
+    fs::write(
+        fixture.0.join("Digital Booklet.pdf"),
+        b"%PDF-1.7\ncurrent booklet",
+    )
+    .unwrap();
+    let file = fs::File::options().write(true).open(&path).unwrap();
+    let set_time = |modified| {
+        file.set_times(fs::FileTimes::new().set_modified(modified))
+            .unwrap();
+        assert_eq!(file.metadata().unwrap().modified().unwrap(), modified);
+    };
+    set_time(UNIX_EPOCH - Duration::from_secs(2));
+
+    let mut found = discover(&fixture.0, &fixture.roots(), &[]).unwrap();
+    assert_eq!(found.len(), 2);
+    let archived = found.remove(0);
+    assert_eq!(archived.name, "Digital Booklet - archive.pdf");
+    assert_eq!(
+        read(&fixture.0, &fixture.roots(), &[], &archived.id).unwrap(),
+        bytes
+    );
+
+    set_time(UNIX_EPOCH + Duration::from_secs(2));
+    assert_eq!(
+        read(&fixture.0, &fixture.roots(), &[], &archived.id),
+        Err(Error::Changed)
+    );
+    assert_eq!(
+        discover(&fixture.0, &fixture.roots(), &[]).unwrap().len(),
+        2
+    );
+}
+
 #[test]
 fn changed_excessive_and_non_pdf_documents_are_refused() {
     let fixture = Fixture::new();

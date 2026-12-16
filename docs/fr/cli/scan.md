@@ -4,11 +4,21 @@ scan parcourt récursivement les fichiers audio pris en charge, construit le gra
 
 Le scan normal réutilise les fichiers inchangés. --full relit les métadonnées tout en gardant les dossiers suivis. --replace exige au moins un dossier nommé et conserve seulement ceux fournis dans cet appel : donner tous ceux à garder. Les exclusions restent appliquées. Un disque suivi débranché est signalé et ses anciennes entrées sont conservées pendant le scan des autres racines. Un nouveau dossier indisponible est refusé ; retirer volontairement une racine retire ses entrées.
 
+Lorsqu’un chemin fourni contient `..`, Aède vérifie les dossiers qu’il traverse. Un composant absent ou un fichier ordinaire avant `..` entraîne un refus avant tout enregistrement.
+
+Le scan conserve la pochette déjà associée si l’image est temporairement illisible et qu’il ne trouve aucun remplacement dans le même dossier. Cela vaut aussi quand l’audio reste lisible. Une suppression confirmée retire l’association.
+
+Quand le scan suit les liens symboliques, il conserve aussi les pistes déjà indexées sur un volume déclaré indisponible en dehors de l’arborescence suivie. Cela couvre les points de montage disparus sous un lien suivi.
+
 Ajouter un dossier parent conserve un sous-dossier explicitement suivi si le scan du parent ne peut pas l’atteindre, par exemple s’il est indisponible ou si le parcours ordinaire ignore un lien symbolique sur son chemin.
+
+Un sous-dossier signalé comme indisponible par l’hôte reste surveillé même si son point de montage est accessible. Si un fichier occupe ce point de montage, le scan l’ignore tant que le volume est signalé indisponible.
 
 Un sous-dossier nommé explicitement peut être scanné même si son dossier parent ne peut pas être listé. Si la liste du sous-dossier est complète, le scan peut détecter les fichiers qui en ont été retirés. Les entrées des dossiers voisins illisibles sont conservées.
 
 Le résumé indique fichiers, albums, artistes et problèmes de lecture. Un scan réussi produit un index, pas un verdict d’intégrité audio. Les rapports FlacCompagnon présents sont rattachés aux fichiers correspondants ; les fichiers modifiés rendent leurs anciennes conclusions obsolètes. L’audio et ses tags restent intacts.
+
+Un chemin nouvellement catalogué reçoit la date de son premier scan si l’horloge fournit une valeur exploitable. Les scans suivants conservent cette date. Une date absente ou un ancien horodatage à zéro reste inconnu dans la navigation par date d’ajout.
 
 Le résumé du terminal distingue le nombre de rapports lus pendant le scan du nombre d’analyses dans le catalogue obtenu, qui inclut les résultats conservés des imports précédents.
 
@@ -16,9 +26,15 @@ Un catalogue dans un format plus récent que la version d’Aède utilisée est 
 
 Le scan et son aperçu lisent les règles de classement des artistes enregistrées. Si le document personnel est illisible, la commande s’arrête en indiquant son chemin.
 
+Aède prépare le catalogue de remplacement avant de publier les conclusions du scan. Si la préparation échoue, par exemple parce qu’un lecteur SQLite maintient la session WAL ouverte, les anciennes conclusions restent en place. Le catalogue et les conclusions restent dans des fichiers distincts.
+
 En l’absence de tag titre, le titre provient du nom du fichier. Un numéro de piste initial est reconnu quand un à trois chiffres sont seuls ou suivis d’une espace, d’un tiret, d’un point ou d’un trait de soulignement. `01 - Intro.flac` devient `Intro`. `100gecs.flac` et `2024 - Retrospective.flac` gardent leur préfixe numérique. Les tags explicites restent prioritaires.
 
 Pour chaque piste, le scan parcourt dans l’ordre toutes les valeurs de la date d’origine avant de consulter le tag de date. La première valeur qui fournit une année exploitable est retenue. Les pistes audio contenues dans une image disque utilisent leurs propres tags. Un scan normal applique ces règles de date et de nommage même lorsque les métadonnées des fichiers sont réutilisées.
+
+L’année doit former un nombre entier de quatre chiffres ou ouvrir une date compacte telle que `195908` ou `19590817`. Un nombre plus long, comme un horodatage Unix, ne peut pas fournir une année prise au milieu de ses chiffres.
+
+Quand plusieurs pistes partagent un identifiant MusicBrainz d’enregistrement, celui-ci garde le premier ISRC renseigné dans l’ordre du scan, même si la première piste n’en a pas. Une œuvre qui porte un identifiant MusicBrainz prend le premier titre déclaré dans le tag d’œuvre correspondant. Dans un medley, chaque titre s’applique uniquement à l’œuvre de même position. Un scan ordinaire reconstruit ces champs à partir des tags conservés.
 
 Les albums aux titres composés de signes différents, comme `!!!` et `???`, restent distincts même si leur artiste et leur dossier sont identiques. Un scan normal sépare les albums auparavant fusionnés et conserve l’ancienne référence pour le titre qu’affichait le catalogue précédent.
 
@@ -27,6 +43,8 @@ Les fichiers relus, y compris après leur réintroduction dans un catalogue exis
 Lorsque les informations précédentes des programmes sont disponibles, la récupération d’une empreinte vérifie aussi leurs durées et l’identité des membres d’image. Une actualisation qui change ces faits ne peut pas restaurer une empreinte obsolète depuis le magasin séparé de conclusions, y compris avec `--full`. Les verdicts d’intégrité des octets inchangés conservent leur règle distincte d’identité physique.
 
 Les paroles voisines acceptent le suffixe `.lrc` sans distinction de casse ASCII et conservent le nom réellement parcouru, même lorsque les métadonnées audio sont réutilisées. Si plusieurs variantes du suffixe coexistent, le nom exactement en minuscules est prioritaire ; sinon l’ordre natif trié des chemins décide.
+
+Le scan actualise ou retire le lien vers les paroles lorsqu’il peut vérifier le fichier `.lrc`, même si l’audio associé est temporairement indisponible. Lorsque le parcours ne peut pas vérifier un fichier de paroles déjà associé, son chemin reste au catalogue jusqu’à ce qu’il soit possible de le contrôler.
 
 Le rapport de scan et `--dry-run` signalent aussi les changements de métadonnées indexées, notamment les chemins des paroles et pochettes associées, les tags audio actualisés et les sélections CUE APE, lorsque l’horodatage et la taille du fichier audio restent identiques.
 
@@ -37,6 +55,8 @@ Pour une édition sur plusieurs disques, le scan peut actualiser ou retirer la p
 L’indicateur de pochette intégrée compte les images stockées dans le fichier. Le scan ignore les simples liens, ainsi que les champs d’image vides ou illisibles. Utilisez `scan --full` pour actualiser les indicateurs conservés par les scans précédents.
 
 Un en-tête MP4 qui indique une durée indéfinie ou utilise une version non prise en charge laisse la durée inconnue. Le scan actualise automatiquement les métadonnées MP4 accessibles provenant d’anciens scans.
+
+Le codec d’un MP4 sans description audio exploitable reste inconnu. Le premier scan ordinaire après ce correctif relit les entrées MP4 en cache marquées AAC, y compris les pistes d’images disque.
 
 ## Images APE accompagnées d’un CUE
 
@@ -98,4 +118,6 @@ Guide détaillé existant : [library.md](../../library.md).
 
 Un sous-dossier inaccessible conserve ses entrées déjà connues, même avec --full, et une erreur de lecture est signalée. Les horodatages précis sont utilisés lorsque le système les fournit ; un ancien catalogue sans cette précision est relu une fois. Une date indisponible ou antérieure à 1970 ne prouve pas que les octets sont inchangés : le fichier est relu à chaque scan et les conclusions ne sont pas rattachées sur le seul zéro de remplacement. Une date exactement à l’époque avec précision explicite reste utilisable. Ce refus lors de la lecture n’efface pas les conclusions conservées. Le JSON contient dry_run, roots, added, changed, removed, unreadable et counts ; preserved compte les entrées conservées des chemins inaccessibles.
 
-Seuls les fichiers réguliers sont ouverts : un fichier spécial portant une extension audio ne peut pas bloquer le scan. Les chemins non représentables en UTF-8 sont signalés et ignorés ; les racines non UTF-8 sont refusées. Avec --follow-symlinks, les alias sont choisis dans un ordre natif déterministe. Un fichier changé ou remplacé pendant la lecture est signalé comme temporairement illisible et son entrée connue est conservée.
+Seuls les fichiers réguliers sont ouverts : un fichier spécial portant une extension audio ne peut pas bloquer le scan. Les chemins non représentables en UTF-8 sont signalés et ignorés ; les racines non UTF-8 sont refusées. Avec --follow-symlinks, les alias sont choisis dans un ordre natif déterministe. Si un fichier disparaît après sa découverte ou change pendant la lecture de ses métadonnées, le scan le signale comme temporairement illisible et conserve son entrée. Un parcours complet ultérieur peut confirmer sa disparition.
+
+Le lecteur de métadonnées utilisé pour les formats comme APE et WavPack travaille sur le fichier audio déjà ouvert. Une erreur de lecture temporaire conserve l’entrée déjà indexée. Les signatures inconnues et les fichiers tronqués suivent les règles habituelles d’erreur de format.

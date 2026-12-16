@@ -232,6 +232,23 @@ fn year_extraction() {
 }
 
 #[test]
+fn year_extraction_uses_complete_numeric_tokens_and_keeps_compact_dates() {
+    for (raw, year) in [
+        ("19590817", Some(1959)),
+        ("195908", Some(1959)),
+        ("19590000", Some(1959)),
+        ("19590817T13:34:12Z", Some(1959)),
+        ("1672531200000", None),
+        ("11990", None),
+        ("31121990", None),
+        ("20009999", None),
+        ("1672531200000, then 1995", Some(1995)),
+    ] {
+        assert_eq!(extract_year(raw), year, "{raw}");
+    }
+}
+
+#[test]
 fn track_numbers() {
     assert_eq!(parse_track_number("5"), (Some(5), None));
     assert_eq!(parse_track_number("5/12"), (Some(5), Some(12)));

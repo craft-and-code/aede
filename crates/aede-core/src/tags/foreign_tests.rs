@@ -1,5 +1,51 @@
 use super::*;
 
+struct HeaderThenFailure {
+    header: Option<[u8; 4]>,
+    kind: io::ErrorKind,
+}
+
+impl io::Read for HeaderThenFailure {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if let Some(header) = self.header.take() {
+            buf[..header.len()].copy_from_slice(&header);
+            return Ok(header.len());
+        }
+        Err(io::Error::new(self.kind, "fixture read failure"))
+    }
+}
+
+impl io::Seek for HeaderThenFailure {
+    fn seek(&mut self, _: SeekFrom) -> io::Result<u64> {
+        Ok(0)
+    }
+}
+
+#[test]
+fn fallback_distinguishes_io_failures_from_truncation_during_probe_and_parse() {
+    for header in [*b"MAC ", *b"MACF"] {
+        let read = |kind| {
+            read_probe(Probe::new(HeaderThenFailure {
+                header: Some(header),
+                kind,
+            }))
+        };
+        let error = read(io::ErrorKind::PermissionDenied).unwrap_err();
+        assert!(
+            matches!(&error, TagError::Io(cause) if cause.kind() == io::ErrorKind::PermissionDenied
+                && cause.to_string() == "fixture read failure"),
+            "{header:?}: {error}"
+        );
+        assert!(
+            matches!(
+                read(io::ErrorKind::UnexpectedEof),
+                Err(TagError::UnrecognizedFormat)
+            ),
+            "{header:?}"
+        );
+    }
+}
+
 #[test]
 fn wavpack_losslessness_follows_the_stream_in_path_and_descriptor_reads() {
     for (name, lossless, bit_depth) in [

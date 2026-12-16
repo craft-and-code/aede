@@ -111,16 +111,38 @@ pub fn save(
 /// Read one admitted original beneath its owner-private managed directory.
 pub fn read(data: &Path, owner: &str, item: &str, photo: &Photo) -> Result<Vec<u8>, StoreError> {
     let path = path(data, owner, item, photo, false)?;
-    let meta = std::fs::symlink_metadata(&path)?;
-    if !meta.is_file() || meta.file_type().is_symlink() || meta.len() > MAX_PHOTO_BYTES as u64 {
+    read_original(&path, |path| std::fs::File::open(path))
+}
+
+fn read_original(
+    path: &Path,
+    open: impl FnOnce(&Path) -> std::io::Result<std::fs::File>,
+) -> Result<Vec<u8>, StoreError> {
+    use crate::scan::same_file_snapshot;
+
+    let before = std::fs::symlink_metadata(path)?;
+    if !before.is_file() || before.len() > MAX_PHOTO_BYTES as u64 {
         return Err(failure("unsafe physical photo file"));
     }
+    let file = open(path)?;
+    let opened = file.metadata()?;
+    if !opened.is_file() || !same_file_snapshot(&before, &opened) {
+        return Err(failure("physical photo changed while reading"));
+    }
     let mut bytes = Vec::new();
-    std::fs::File::open(path)?
+    (&file)
         .take(MAX_PHOTO_BYTES as u64 + 1)
         .read_to_end(&mut bytes)?;
     if bytes.len() > MAX_PHOTO_BYTES {
         return Err(failure("physical photo exceeds 6 MiB"));
+    }
+    let current = std::fs::symlink_metadata(path)?;
+    if bytes.len() as u64 != opened.len()
+        || !current.is_file()
+        || !same_file_snapshot(&opened, &file.metadata()?)
+        || !same_file_snapshot(&opened, &current)
+    {
+        return Err(failure("physical photo changed while reading"));
     }
     Ok(bytes)
 }
@@ -208,3 +230,7 @@ pub fn restore(data: &Path, rows: &[Asset]) -> Result<(), StoreError> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "physical_assets_tests.rs"]
+mod tests;

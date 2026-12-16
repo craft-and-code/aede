@@ -9,6 +9,100 @@ mod support;
 use support::{FileAliasFixture, assert_removed, file};
 
 #[test]
+fn readable_lyrics_can_change_while_the_audio_alias_is_unavailable() {
+    let sandbox = canonical_sandbox();
+    let target = sandbox.track("offline/source.flac");
+    let root = sandbox.0.join("library");
+    std::fs::create_dir(&root).unwrap();
+    let audio = root.join("song.flac");
+    std::os::unix::fs::symlink(&target, &audio).unwrap();
+    let original = audio.with_extension("LRC");
+    std::fs::write(&original, "[00:01]original").unwrap();
+
+    let options = ScanOptions {
+        follow_symlinks: true,
+        ..Default::default()
+    };
+    let roots = std::slice::from_ref(&root);
+    let (previous, _) = scan(roots, None, &options, |_| {}).unwrap();
+    assert_eq!(
+        file(&previous, &audio)
+            .lyrics_path
+            .as_deref()
+            .map(Path::new),
+        Some(original.as_path())
+    );
+
+    std::fs::remove_file(target).unwrap();
+    std::fs::remove_file(original).unwrap();
+    let replacement = audio.with_extension("lrc");
+    std::fs::write(&replacement, "[00:01]replacement").unwrap();
+    let (updated, report) = scan(roots, Some(&previous), &options, |_| {}).unwrap();
+    assert_cached_file(&previous, &updated, &audio);
+    assert_eq!(report.preserved, 1);
+    assert_eq!(report.changed_paths, [audio.to_str().unwrap()]);
+    assert_eq!(
+        file(&updated, &audio).lyrics_path.as_deref().map(Path::new),
+        Some(replacement.as_path())
+    );
+
+    std::fs::remove_file(replacement).unwrap();
+    let (removed, report) = scan(roots, Some(&updated), &options, |_| {}).unwrap();
+    assert_cached_file(&updated, &removed, &audio);
+    assert!(file(&removed, &audio).lyrics_path.is_none());
+    assert_eq!(report.changed_paths, [audio.to_str().unwrap()]);
+}
+
+#[test]
+fn temporarily_unreadable_lyrics_stay_attached_until_the_walk_confirms_removal() {
+    let sandbox = canonical_sandbox();
+    let audio = sandbox.track("library/song.flac");
+    let root = audio.parent().unwrap().to_path_buf();
+    let target = sandbox.0.join("external.lrc");
+    std::fs::write(&target, "[00:01]words").unwrap();
+    let sidecar = audio.with_extension("lrc");
+    std::os::unix::fs::symlink(&target, &sidecar).unwrap();
+    let options = ScanOptions {
+        follow_symlinks: true,
+        ..Default::default()
+    };
+    let roots = std::slice::from_ref(&root);
+    let (previous, _) = scan(roots, None, &options, |_| {}).unwrap();
+    assert_eq!(
+        file(&previous, &audio)
+            .lyrics_path
+            .as_deref()
+            .map(Path::new),
+        Some(sidecar.as_path())
+    );
+    std::fs::remove_file(target).unwrap();
+
+    for force_read in [false, true] {
+        let options = ScanOptions {
+            force_read,
+            ..options.clone()
+        };
+        let (retained, report) = scan(roots, Some(&previous), &options, |_| {}).unwrap();
+        assert_eq!(report.failures.len(), 1);
+        assert_eq!(Path::new(&report.failures[0].0), sidecar);
+        assert_eq!(
+            file(&retained, &audio)
+                .lyrics_path
+                .as_deref()
+                .map(Path::new),
+            Some(sidecar.as_path())
+        );
+        assert!(report.changed_paths.is_empty());
+    }
+
+    std::fs::remove_file(sidecar).unwrap();
+    let (removed, report) = scan(roots, Some(&previous), &options, |_| {}).unwrap();
+    assert!(file(&removed, &audio).lyrics_path.is_none());
+    assert!(report.failures.is_empty());
+    assert_eq!(report.changed_paths, [audio.to_str().unwrap()]);
+}
+
+#[test]
 fn full_scan_prunes_canonical_excluded_regular_file_aliases_while_absent_and_after_remount() {
     for declared_offline in [false, true] {
         let fixture = FileAliasFixture::new();

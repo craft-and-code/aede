@@ -396,18 +396,31 @@ pub fn format_size(bytes: u64) -> String {
     format!("{value:.1} {}", UNITS[unit])
 }
 
-/// Extracts the first year from a tag date, whatever its shape
-/// (`1986`, `1986-03-05`, `05/03/1986`, `1986.03`).
+/// Extracts the first year from a tag date, including compact year-first dates.
 pub fn extract_year(raw: &str) -> Option<u32> {
-    raw.as_bytes().windows(4).find_map(|window| {
-        if !window.iter().all(u8::is_ascii_digit) {
-            return None;
-        }
-        let year = window
-            .iter()
-            .fold(0u32, |year, digit| year * 10 + u32::from(digit - b'0'));
-        (1500..=2200).contains(&year).then_some(year)
-    })
+    let pair = |tens: u8, units: u8| (tens - b'0') * 10 + (units - b'0');
+    raw.as_bytes()
+        .split(|byte| !byte.is_ascii_digit())
+        .find_map(|digits| {
+            let (prefix, suffix) = digits.split_at_checked(4)?;
+            let date_shaped = match suffix {
+                [] => true,
+                [a, b] => pair(*a, *b) <= 12,
+                [a, b, c, d] => {
+                    let month = pair(*a, *b);
+                    let day = pair(*c, *d);
+                    month <= 12 && day <= 31 && (month != 0 || day == 0)
+                }
+                _ => false,
+            };
+            if !date_shaped {
+                return None;
+            }
+            let year = prefix
+                .iter()
+                .fold(0u32, |year, digit| year * 10 + u32::from(digit - b'0'));
+            (1500..=2200).contains(&year).then_some(year)
+        })
 }
 
 /// Reads a track number in the `5` or `5/12` form, returning

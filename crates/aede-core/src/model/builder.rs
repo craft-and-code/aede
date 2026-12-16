@@ -93,9 +93,14 @@ struct Builder {
     releases: HashMap<(String, Option<Id>, bool, String), Id>,
     release_groups: HashMap<String, Id>,
     recordings: HashMap<String, Id>,
-    works: HashMap<String, Id>,
+    works: HashMap<String, WorkEntry>,
     credits: HashSet<CreditKey>,
     release_genres: HashSet<(Id, Id)>,
+}
+
+struct WorkEntry {
+    id: Id,
+    has_tagged_title: bool,
 }
 
 /// Everything one file contributes, resolved before the entities are wired up.
@@ -535,7 +540,16 @@ impl Builder {
                 )
             ),
         };
+        let isrc = item
+            .tags
+            .first("isrc")
+            .filter(|value| !value.trim().is_empty());
         if let Some(&id) = self.recordings.get(&key) {
+            if let Some(isrc) = isrc {
+                self.catalog.recordings[id as usize]
+                    .isrc
+                    .get_or_insert_with(|| isrc.to_owned());
+            }
             return id;
         }
         let id = self.catalog.recordings.len() as Id;
@@ -543,7 +557,7 @@ impl Builder {
             id,
             title: title.to_string(),
             key: text::normalize(title),
-            isrc: item.tags.first("isrc").map(String::from),
+            isrc: isrc.map(str::to_owned),
             mbid,
             track_ids: Vec::new(),
             work_ids: Vec::new(),
@@ -560,16 +574,29 @@ impl Builder {
             if mbid.is_empty() {
                 continue;
             }
+            let tagged_title = item
+                .tags
+                .all("grouping")
+                .get(position)
+                .map(String::as_str)
+                .filter(|title| !title.trim().is_empty());
             let identity = crate::musicbrainz::id_key(mbid);
-            let work_id = match self.works.get(identity.as_ref()) {
-                Some(&id) => id,
+            let work_id = match self.works.get_mut(identity.as_ref()) {
+                Some(entry) => {
+                    // A recording title is only a fallback until a placement
+                    // supplies an explicit title for this work.
+                    if !entry.has_tagged_title
+                        && let Some(title) = tagged_title
+                    {
+                        let work = &mut self.catalog.works[entry.id as usize];
+                        work.title = title.to_owned();
+                        work.key = text::normalize(title);
+                        entry.has_tagged_title = true;
+                    }
+                    entry.id
+                }
                 None => {
-                    let title = item
-                        .tags
-                        .all("grouping")
-                        .get(position)
-                        .map(String::as_str)
-                        .or_else(|| item.tags.first("grouping"))
+                    let title = tagged_title
                         .unwrap_or(&self.catalog.recordings[recording_id as usize].title);
                     let id = self.catalog.works.len() as Id;
                     self.catalog.works.push(Work {
@@ -579,7 +606,13 @@ impl Builder {
                         mbid: mbid.to_string(),
                         recording_ids: Vec::new(),
                     });
-                    self.works.insert(identity.into_owned(), id);
+                    self.works.insert(
+                        identity.into_owned(),
+                        WorkEntry {
+                            id,
+                            has_tagged_title: tagged_title.is_some(),
+                        },
+                    );
                     id
                 }
             };

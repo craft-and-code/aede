@@ -21,7 +21,10 @@
 //! answer is "nothing to check", which is distinct from "not checked yet" and
 //! does not establish that the file is healthy.
 
-use std::{collections::BTreeMap, path::Path};
+use std::{
+    collections::{BTreeMap, btree_map::Entry},
+    path::Path,
+};
 
 use super::bits::BitReader;
 use super::crc;
@@ -243,14 +246,21 @@ fn check_flac(file: &mut std::fs::File, max_bytes: usize) -> Result<Report, TagE
     })
 }
 
+#[derive(Default)]
+struct OggStream {
+    next_sequence: u32,
+    ended: bool,
+    packet_open: bool,
+}
+
 /// Walks every Ogg page and compares its declared CRC-32 with the one computed
 /// over the page, its own checksum field read as zero. Each observed logical
-/// stream must retain its complete ordered page sequence and closing page.
+/// stream must retain its complete ordered page sequence and packet boundaries.
 fn check_ogg(file: &mut std::fs::File, max_bytes: usize) -> Result<Report, TagError> {
     let data = read_complete(file, 0, max_bytes)?;
     let mut offset = 0usize;
     let mut pages = 0usize;
-    let mut streams = BTreeMap::<u32, (u32, bool)>::new();
+    let mut streams = BTreeMap::<u32, OggStream>::new();
 
     while offset + 27 <= data.len() && !is_end_of_stream(&data, offset) {
         if &data[offset..offset + 4] != b"OggS" {
@@ -267,10 +277,8 @@ fn check_ogg(file: &mut std::fs::File, max_bytes: usize) -> Result<Report, TagEr
                 format!("page {} is truncated", pages + 1),
             ));
         }
-        let payload: usize = data[offset + 27..table_end]
-            .iter()
-            .map(|&length| length as usize)
-            .sum();
+        let segments = &data[offset + 27..table_end];
+        let payload: usize = segments.iter().map(|&length| length as usize).sum();
         let page_end = table_end + payload;
         if page_end > data.len() {
             return Ok(damaged_ogg(
@@ -311,30 +319,58 @@ fn check_ogg(file: &mut std::fs::File, max_bytes: usize) -> Result<Report, TagEr
             data[offset + 21],
         ]);
         let ended = flags & 4 != 0;
-        if let Some((next, closed)) = streams.get_mut(&serial) {
-            if *closed || flags & 2 != 0 || sequence != *next {
+        let stream = match streams.entry(serial) {
+            Entry::Occupied(entry) => {
+                let stream = entry.into_mut();
+                if stream.ended || flags & 2 != 0 || sequence != stream.next_sequence {
+                    return Ok(damaged_ogg(
+                        pages,
+                        format!(
+                            "page {}: unexpected sequence in logical stream {serial}",
+                            pages + 1
+                        ),
+                    ));
+                }
+                stream
+            }
+            Entry::Vacant(entry) => {
+                if flags & 2 == 0 || sequence != 0 {
+                    return Ok(damaged_ogg(
+                        pages,
+                        format!(
+                            "page {}: missing beginning of logical stream {serial}",
+                            pages + 1
+                        ),
+                    ));
+                }
+                entry.insert(OggStream::default())
+            }
+        };
+        // A 255-byte segment requires another segment in the same packet.
+        // A page without segments cannot finish a pending packet.
+        if let Some(&last_segment) = segments.last() {
+            if (flags & 1 != 0) != stream.packet_open {
                 return Ok(damaged_ogg(
                     pages,
                     format!(
-                        "page {}: unexpected sequence in logical stream {serial}",
+                        "page {}: invalid packet continuation in logical stream {serial}",
                         pages + 1
                     ),
                 ));
             }
-            *next = sequence.wrapping_add(1);
-            *closed = ended;
-        } else {
-            if flags & 2 == 0 || sequence != 0 {
-                return Ok(damaged_ogg(
-                    pages,
-                    format!(
-                        "page {}: missing beginning of logical stream {serial}",
-                        pages + 1
-                    ),
-                ));
-            }
-            streams.insert(serial, (1, ended));
+            stream.packet_open = last_segment == 255;
         }
+        if ended && stream.packet_open {
+            return Ok(damaged_ogg(
+                pages,
+                format!(
+                    "page {}: unfinished packet at the end of logical stream {serial}",
+                    pages + 1
+                ),
+            ));
+        }
+        stream.next_sequence = sequence.wrapping_add(1);
+        stream.ended = ended;
 
         pages += 1;
         offset = page_end;
@@ -349,8 +385,8 @@ fn check_ogg(file: &mut std::fs::File, max_bytes: usize) -> Result<Report, TagEr
     if pages == 0 {
         return Ok(damaged_ogg(0, "no readable page".to_string()));
     }
-    for (serial, (_, ended)) in streams {
-        if !ended {
+    for (serial, stream) in streams {
+        if !stream.ended {
             return Ok(damaged_ogg(
                 pages,
                 format!("logical stream {serial} has no end-of-stream page"),

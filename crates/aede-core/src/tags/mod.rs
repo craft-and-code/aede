@@ -57,7 +57,24 @@ pub struct AudioProperties {
 impl AudioProperties {
     /// Whether the identified audio encoding is lossless.
     pub fn known_losslessness(&self) -> Option<bool> {
-        (!self.codec.trim().is_empty()).then_some(self.lossless)
+        let codec = self.codec.trim();
+        // A WAV extensible descriptor can leave the actual codec unknown.
+        if codec.is_empty()
+            || (self.container.eq_ignore_ascii_case("wav")
+                && codec.eq_ignore_ascii_case("wav_0xfffe"))
+        {
+            return None;
+        }
+        // The MP4 reader also preserves unrecognised sample-description codes.
+        // Only its positively identified AAC and Opus codecs establish lossiness.
+        if !self.lossless
+            && self.container.eq_ignore_ascii_case("mp4")
+            && !codec.eq_ignore_ascii_case("aac")
+            && !codec.eq_ignore_ascii_case("opus")
+        {
+            return None;
+        }
+        Some(self.lossless)
     }
 
     /// `true` if the stream goes beyond CD format (44.1 kHz / 16 bits).
@@ -236,7 +253,7 @@ pub fn is_audio_path(path: &Path) -> bool {
 /// that are in fact FLAC.
 pub fn read(path: &Path) -> Result<RawTags, TagError> {
     let mut file = bytes::open_regular(path)?;
-    let tags = read_opened(&mut file, |_| foreign::read(path), true)?;
+    let tags = read_opened(&mut file, true)?;
     if tags.data_image.as_ref().is_some_and(|image| {
         image
             .entries
@@ -252,7 +269,7 @@ pub fn read(path: &Path) -> Result<RawTags, TagError> {
 
 pub(crate) fn read_audio_member(path: &Path) -> Result<RawTags, TagError> {
     let mut file = bytes::open_regular(path)?;
-    read_opened(&mut file, |_| foreign::read(path), false)
+    read_opened(&mut file, false)
 }
 
 /// Read metadata from an already opened regular file without reopening a path.
@@ -260,7 +277,7 @@ pub(crate) fn read_audio_member(path: &Path) -> Result<RawTags, TagError> {
 /// The descriptor is rewound first; native and fallback parsers inspect that
 /// same descriptor by signature. This lets callers retain their source identity
 /// checks across path replacement. It does not acquire or validate a filesystem
-/// identity for the caller, and leaves the descriptor at the parser's position.
+/// identity for the caller. Subsequent descriptor reads need their own seek.
 pub fn read_from_file(file: &mut std::fs::File) -> Result<RawTags, TagError> {
     use std::io::{Seek, SeekFrom};
     if !file.metadata()?.is_file() {
@@ -270,14 +287,10 @@ pub fn read_from_file(file: &mut std::fs::File) -> Result<RawTags, TagError> {
         )));
     }
     file.seek(SeekFrom::Start(0))?;
-    read_opened(file, foreign::read_from_file, true)
+    read_opened(file, true)
 }
 
-fn read_opened(
-    file: &mut std::fs::File,
-    fallback: impl FnOnce(&mut std::fs::File) -> Result<RawTags, TagError>,
-    allow_images: bool,
-) -> Result<RawTags, TagError> {
+fn read_opened(file: &mut std::fs::File, allow_images: bool) -> Result<RawTags, TagError> {
     let size = file.metadata()?.len();
     let magic = read_magic(file)?;
 
@@ -331,7 +344,7 @@ fn read_opened(
     // recognised the file and then failed keeps its own diagnosis, which is
     // more precise than anything the fallback would say.
     let mut tags = match native {
-        Err(TagError::UnrecognizedFormat) => fallback(file)?,
+        Err(TagError::UnrecognizedFormat) => foreign::read_from_file(file)?,
         other => other?,
     };
 

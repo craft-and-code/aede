@@ -91,11 +91,7 @@ fn entry(path: PathBuf) -> Result<Booklet, Error> {
     stamp(path, &meta)
 }
 fn stamp(path: PathBuf, meta: &fs::Metadata) -> Result<Booklet, Error> {
-    let modified = meta
-        .modified()
-        .ok()
-        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-        .ok_or(Error::Unavailable)?;
+    let modified = meta.modified().map_err(|_| Error::Unavailable)?;
     let name = path
         .file_name()
         .and_then(|n| n.to_str())
@@ -104,7 +100,15 @@ fn stamp(path: PathBuf, meta: &fs::Metadata) -> Result<Booklet, Error> {
     let mut hash = DefaultHasher::new();
     path.hash(&mut hash);
     meta.len().hash(&mut hash);
-    modified.hash(&mut hash);
+    match modified.duration_since(UNIX_EPOCH) {
+        Ok(elapsed) => elapsed.hash(&mut hash),
+        Err(before) => {
+            // Distinguish dates on opposite sides of the epoch while keeping
+            // the existing identities for dates at or after it.
+            hash.write_u8(1);
+            before.duration().hash(&mut hash);
+        }
+    }
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;

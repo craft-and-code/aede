@@ -14,6 +14,7 @@
 //! The fallback is only reached when the signature matches none of the native
 //! parsers, so it can never take a format away from them.
 
+use std::io::{self, BufReader, Seek, SeekFrom};
 use std::path::Path;
 
 use lofty::config::ParseOptions;
@@ -27,14 +28,12 @@ use super::{RawTags, TagError};
 
 /// Reads a file through `lofty` and translates the result into [`RawTags`].
 pub fn read(path: &Path) -> Result<RawTags, TagError> {
-    let probe = Probe::open(path).map_err(|_| TagError::UnrecognizedFormat)?;
-    read_probe(probe)
+    read_from_file(&mut super::bytes::open_regular(path)?)
 }
 
 pub(super) fn read_from_file(file: &mut std::fs::File) -> Result<RawTags, TagError> {
-    use std::io::{Seek, SeekFrom};
     file.seek(SeekFrom::Start(0))?;
-    read_probe(Probe::new(file))
+    read_probe(Probe::new(BufReader::new(file)))
 }
 
 fn read_probe<R: std::io::Read + std::io::Seek>(probe: Probe<R>) -> Result<RawTags, TagError> {
@@ -48,14 +47,12 @@ fn read_probe<R: std::io::Read + std::io::Seek>(probe: Probe<R>) -> Result<RawTa
         // descriptor. Change only the virtual signature, never source bytes.
         let file = Probe::with_file_type(FloatApeHeader(reader), FileType::Ape)
             .read()
-            .map_err(|_| TagError::UnrecognizedFormat)?;
+            .map_err(parse_error)?;
         let mut tags = translate(file);
         tags.properties.bit_depth = None;
         return Ok(tags);
     }
-    let probe = Probe::new(reader)
-        .guess_file_type()
-        .map_err(|_| TagError::UnrecognizedFormat)?;
+    let probe = Probe::new(reader).guess_file_type().map_err(io_error)?;
     if probe.file_type() == Some(FileType::Speex) {
         return Err(TagError::UnrecognizedFormat);
     }
@@ -63,11 +60,9 @@ fn read_probe<R: std::io::Read + std::io::Seek>(probe: Probe<R>) -> Result<RawTa
         let mut reader = probe.into_inner();
         // The first audio block's FLOAT_DATA flag is not exposed by Lofty.
         let flags = wavpack_audio_flags(&mut reader)?;
-        reader
-            .seek(std::io::SeekFrom::Start(0))
-            .map_err(|_| TagError::UnrecognizedFormat)?;
-        let wavpack = WavPackFile::read_from(&mut reader, ParseOptions::default())
-            .map_err(|_| TagError::UnrecognizedFormat)?;
+        reader.seek(SeekFrom::Start(0))?;
+        let wavpack =
+            WavPackFile::read_from(&mut reader, ParseOptions::default()).map_err(parse_error)?;
         // Generic FileProperties drops WavPack's hybrid/lossless distinction.
         let lossless = wavpack.properties().is_lossless();
         let mut tags = translate(wavpack.into());
@@ -79,8 +74,34 @@ fn read_probe<R: std::io::Read + std::io::Seek>(probe: Probe<R>) -> Result<RawTa
         }
         return Ok(tags);
     }
-    let file = probe.read().map_err(|_| TagError::UnrecognizedFormat)?;
+    let file = probe.read().map_err(parse_error)?;
     Ok(translate(file))
+}
+
+fn io_error(error: io::Error) -> TagError {
+    if matches!(
+        error.kind(),
+        io::ErrorKind::UnexpectedEof | io::ErrorKind::InvalidData | io::ErrorKind::InvalidInput
+    ) {
+        TagError::UnrecognizedFormat
+    } else {
+        TagError::Io(error)
+    }
+}
+
+fn parse_error(error: impl std::error::Error) -> TagError {
+    let mut source = error.source();
+    while let Some(cause) = source {
+        if let Some(error) = cause.downcast_ref::<io::Error>() {
+            let error = error.raw_os_error().map_or_else(
+                || io::Error::new(error.kind(), error.to_string()),
+                io::Error::from_raw_os_error,
+            );
+            return io_error(error);
+        }
+        source = cause.source();
+    }
+    TagError::UnrecognizedFormat
 }
 
 /// Reads only headers, bounding non-audio prefixes without loading their bodies.

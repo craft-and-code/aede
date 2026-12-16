@@ -58,6 +58,95 @@ impl Drop for Sandbox {
 }
 
 #[test]
+fn a_replacement_scan_describes_removal_from_the_catalogue() {
+    let sandbox = Sandbox::new();
+    let dropped = sandbox.fixture("previous/track.flac");
+    let retained = sandbox.fixture("retained/track.flac");
+    let data = sandbox.0.join("data");
+    let initial_root = dropped.parent().unwrap().to_str().unwrap();
+    let retained_root = retained.parent().unwrap().to_str().unwrap();
+    sandbox.run(&data, &[initial_root, retained_root, "--json"]);
+    let catalog_path = aede_core::store::catalog_path(&data);
+    let before = std::fs::read(&catalog_path).unwrap();
+
+    for (dry_run, label) in [
+        (true, "Would remove from catalogue"),
+        (false, "Removed from catalogue"),
+    ] {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_aede"));
+        command
+            .arg("--data")
+            .arg(&data)
+            .args(["scan", "--replace", retained_root]);
+        if dry_run {
+            command.arg("--dry-run");
+        }
+        let output = command.output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(stdout.contains(label), "{stdout}");
+        assert!(dropped.is_file());
+        if dry_run {
+            assert_eq!(std::fs::read(&catalog_path).unwrap(), before);
+        }
+    }
+    let catalog = aede_core::store::load(&catalog_path).unwrap().unwrap();
+    assert_eq!(catalog.files.len(), 1);
+    assert_eq!(Path::new(&catalog.files[0].path), retained.as_path());
+}
+
+#[test]
+fn a_replacement_scan_validates_relative_ancestors_before_selecting_a_root() {
+    let sandbox = Sandbox::new();
+    let original = sandbox.fixture("original/track.flac");
+    sandbox.fixture("retained/track.flac");
+    sandbox.fixture("hop/track.flac");
+    let data = sandbox.0.join("data");
+    sandbox.run(
+        &data,
+        &[original.parent().unwrap().to_str().unwrap(), "--json"],
+    );
+    let catalog_path = aede_core::store::catalog_path(&data);
+    let before = std::fs::read(&catalog_path).unwrap();
+    let replace = |root: &Path, flags: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_aede"))
+            .current_dir(&sandbox.0)
+            .arg("--data")
+            .arg(&data)
+            .args(["scan", "--replace", "--json"])
+            .arg(root)
+            .args(flags)
+            .output()
+            .unwrap()
+    };
+
+    for (ancestor, reason) in [
+        ("hop/track.flac", "path ancestor is not a directory"),
+        ("missing", "parent of an absent component is unknown"),
+    ] {
+        let root = Path::new(ancestor).join("..").join("retained");
+        for flags in [&["--dry-run"][..], &[]] {
+            let output = replace(&root, flags);
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(!output.status.success(), "{output:?}");
+            assert!(stderr.contains(reason), "{stderr}");
+            assert_eq!(std::fs::read(&catalog_path).unwrap(), before);
+        }
+    }
+
+    let valid = Path::new("hop").join("..").join("retained");
+    let output = replace(&valid, &["--dry-run"]);
+    assert!(output.status.success(), "{output:?}");
+    let preview = json::parse(&String::from_utf8(output.stdout).unwrap()).unwrap();
+    let retained = sandbox.0.join("retained");
+    assert_eq!(
+        preview.get("roots"),
+        Some(&Json::Arr(vec![retained.to_str().unwrap().into()]))
+    );
+    assert_eq!(std::fs::read(&catalog_path).unwrap(), before);
+}
+
+#[test]
 fn an_explicit_hidden_root_survives_scans_of_its_watched_parent() {
     let sandbox = Sandbox::new();
     let visible = sandbox.fixture("music/visible/main.flac");

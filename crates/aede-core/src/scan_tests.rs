@@ -2,6 +2,40 @@ use super::test_support::Sandbox;
 use super::*;
 
 #[test]
+fn retained_exclusions_do_not_borrow_a_root_through_an_unknown_parent() {
+    let sandbox = Sandbox::new();
+    let track = sandbox.track("excluded/01.flac");
+    std::fs::create_dir(sandbox.0.join("existing")).unwrap();
+    sandbox.track("included/01.flac");
+    let base = sandbox.0.canonicalize().unwrap();
+    let folder = track.parent().unwrap().canonicalize().unwrap();
+    let folders = [folder];
+    let mut held = retained_exclusions::Exclusions::new(&folders);
+
+    for (ancestor, final_folder, excluded) in [
+        ("missing", "excluded", false),
+        ("existing", "excluded", true),
+        ("excluded", "included", false),
+    ] {
+        let mut raw = base.as_os_str().to_owned();
+        for component in [ancestor, "..", final_folder, "01.flac"] {
+            raw.push(std::path::MAIN_SEPARATOR_STR);
+            raw.push(component);
+        }
+        let path = PathBuf::from(raw);
+        assert!(
+            path.components()
+                .any(|part| part == std::path::Component::ParentDir)
+        );
+        assert_eq!(
+            held.contains_file(path.to_str().unwrap()),
+            excluded,
+            "{path:?}"
+        );
+    }
+}
+
+#[test]
 fn rescanning_symbolic_albums_keeps_the_legacy_reference_with_its_original_title() {
     use crate::{
         json::Json,
@@ -637,6 +671,60 @@ fn scan_reports_cover_attachment_changes_for_cached_audio() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn a_temporarily_unreadable_cover_survives_while_its_audio_is_available() {
+    let sandbox = Sandbox::new();
+    let audio = sandbox.track("album/01.flac");
+    let folder = audio.parent().unwrap().to_path_buf();
+    let roots = std::slice::from_ref(&folder);
+    let original = sandbox.0.join("original.png");
+    let cover = folder.join("cover.png");
+    std::fs::write(
+        &original,
+        include_bytes!("../tests/fixtures/images/rgba.png"),
+    )
+    .unwrap();
+    std::os::unix::fs::symlink(&original, &cover).unwrap();
+    let options = ScanOptions {
+        follow_symlinks: true,
+        ..Default::default()
+    };
+    let (previous, _) = scan(roots, None, &options, |_| {}).unwrap();
+    assert_eq!(
+        previous.releases[0].cover_path.as_deref().map(Path::new),
+        Some(cover.as_path())
+    );
+
+    std::fs::remove_file(original).unwrap();
+    let (partial, report) = scan(roots, Some(&previous), &options, |_| {}).unwrap();
+    assert_eq!(report.reused, 1);
+    assert_eq!(report.preserved, 0);
+    assert!(
+        report
+            .failures
+            .iter()
+            .any(|(path, _)| Path::new(path) == cover.as_path())
+    );
+    assert_eq!(
+        partial.releases[0].cover_path.as_deref().map(Path::new),
+        Some(cover.as_path())
+    );
+    assert!(report.changed_paths.is_empty());
+
+    std::fs::remove_file(&cover).unwrap();
+    let (removed, report) = scan(roots, Some(&partial), &options, |_| {}).unwrap();
+    assert!(removed.releases[0].cover_path.is_none());
+    assert_eq!(
+        report
+            .changed_paths
+            .iter()
+            .map(Path::new)
+            .collect::<Vec<_>>(),
+        [audio.as_path()]
+    );
+}
+
 #[test]
 fn lyrics_sidecar_suffixes_keep_their_walked_spelling_on_fresh_and_cached_reads() {
     for suffix in ["LRC", "LrC", "lrc"] {
@@ -711,6 +799,33 @@ fn second_scan_reuses_everything() {
         crate::conclusions::to_json(&crate::conclusions::Conclusions::from_catalog(&first)),
         crate::conclusions::to_json(&crate::conclusions::Conclusions::from_catalog(&second))
     );
+}
+
+#[test]
+fn a_file_that_disappears_after_discovery_is_kept_until_the_next_listing() {
+    let sandbox = Sandbox::new();
+    let track = sandbox.track("Album/01.flac");
+    let roots = std::slice::from_ref(&sandbox.0);
+    let options = ScanOptions::default();
+    let (previous, _) = scan(roots, None, &options, |_| {}).unwrap();
+
+    let (retained, report) = scan(roots, Some(&previous), &options, |progress| {
+        if matches!(progress, Progress::Discovered(1)) {
+            std::fs::remove_file(&track).unwrap();
+        }
+    })
+    .unwrap();
+    assert_eq!((report.found, report.read, report.preserved), (1, 1, 1));
+    assert!(report.removed_paths.is_empty());
+    assert_eq!(report.failures.len(), 1);
+    assert_eq!(Path::new(&report.failures[0].0), track.as_path());
+    assert_eq!(retained.files.len(), 1);
+    assert_eq!(Path::new(&retained.files[0].path), track.as_path());
+
+    let (current, report) = scan(roots, Some(&retained), &options, |_| {}).unwrap();
+    assert!(current.files.is_empty());
+    assert_eq!(report.removed_paths, [track.to_str().unwrap()]);
+    assert!(report.failures.is_empty());
 }
 
 #[test]
@@ -948,6 +1063,35 @@ fn unmounted_empty_directory_keeps_tracks_until_volume_returns() {
         mounted_empty.files.is_empty(),
         "an available empty volume is actually empty"
     );
+}
+
+#[test]
+fn unavailable_mountpoints_are_not_read_as_audio_placeholders() {
+    let sandbox = Sandbox::new();
+    let cached = sandbox.track("volume.flac/cached.flac");
+    let mounted = cached.parent().unwrap().to_path_buf();
+    let neighbour = sandbox.track("neighbour.flac");
+    let roots = std::slice::from_ref(&sandbox.0);
+    let (previous, _) = scan(roots, None, &ScanOptions::default(), |_| {}).unwrap();
+    std::fs::rename(&mounted, sandbox.0.join(".detached")).unwrap();
+    std::fs::copy(&neighbour, &mounted).unwrap();
+
+    let options = ScanOptions {
+        force_read: true,
+        unavailable_roots: vec![mounted.clone()],
+        ..Default::default()
+    };
+    let (refreshed, report) = scan(roots, Some(&previous), &options, |_| {}).unwrap();
+    assert_eq!((report.found, report.read, report.preserved), (1, 1, 1));
+    assert!(report.added_paths.is_empty());
+    assert!(report.removed_paths.is_empty());
+    let paths: BTreeSet<_> = refreshed
+        .files
+        .iter()
+        .map(|file| PathBuf::from(&file.path))
+        .collect();
+    assert_eq!(paths, BTreeSet::from([cached, neighbour]));
+    assert!(mounted.is_file());
 }
 
 #[test]
@@ -1309,6 +1453,32 @@ fn incremental_scan_imports_the_standard_id3_mood_frame_from_existing_mp3s() {
     assert_eq!(fresh.files[0].properties, old.files[0].properties);
     let (_, second) = scan(roots, Some(&fresh), &options, |_| {}).unwrap();
     assert_eq!((second.read, second.reused), (0, 1));
+    assert_eq!(std::fs::read(path).unwrap(), bytes);
+}
+
+#[test]
+fn incremental_scan_refreshes_an_old_aac_guess_without_rewriting_the_file() {
+    let sandbox = Sandbox::new();
+    let path = sandbox.0.join("no-audio-description.mp4");
+    let bytes = b"\0\0\0\x10ftypM4A \0\0\0\0\0\0\0\x08moov";
+    std::fs::write(&path, bytes).unwrap();
+    let roots = std::slice::from_ref(&sandbox.0);
+    let options = ScanOptions::default();
+    let (mut old, _) = scan(roots, None, &options, |_| {}).unwrap();
+    let file = &mut old.files[0];
+    assert_eq!(file.properties.container, "mp4");
+    file.properties.codec = "aac".into();
+    old.file_metadata_revisions.insert(file.path.clone(), 6);
+
+    let (current, report) = scan(roots, Some(&old), &options, |_| {}).unwrap();
+    assert!(report.failures.is_empty());
+    assert_eq!((report.read, report.reused), (1, 0));
+    assert_eq!(report.changed_paths, [path.to_str().unwrap()]);
+    assert!(current.files[0].properties.codec.is_empty());
+    assert_eq!(current.files[0].properties.known_losslessness(), None);
+
+    let (_, cached) = scan(roots, Some(&current), &options, |_| {}).unwrap();
+    assert_eq!((cached.read, cached.reused), (0, 1));
     assert_eq!(std::fs::read(path).unwrap(), bytes);
 }
 

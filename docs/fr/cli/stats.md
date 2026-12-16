@@ -8,6 +8,10 @@ En JSON, `top.artists` classe les interprètes, `top.writers` les auteurs et pro
 
 La complétude des années mesure la part des pistes dont les propres métadonnées fournissent une année exploitable, y compris les pistes hors album.
 
+Les décennies suivent l’ordre chronologique. Les albums sans année figurent à la fin. Un codec vide figure sous `unknown` et un fichier avec pertes dont le débit est absent ou nul reste dans la catégorie `Unknown`. La répartition par fréquence d’échantillonnage comprend uniquement les valeurs positives.
+
+Un WAV extensible dont l’identifiant de format est inconnu (`wav_0xfffe`) reste dans la catégorie `Unknown` même si son débit est disponible. Les tableaux de pistes et d’albums laissent le champ `lossless` indéterminé lorsque c’est la seule information disponible sur l’encodage.
+
 Le poids du dossier de données inclut le catalogue JSON ou SQLite actif, ses fichiers de journal et de mémoire partagée SQLite s’ils sont présents, ainsi que `conclusions.json`, `user.json` et `sources.json`. Les durées et tailles cumulées plafonnent au plus grand entier pris en charge si des mesures malformées ou importées dépassent cette capacité ; les valeurs usuelles sont additionnées exactement.
 
 Aucune métadonnée ni musique n’est modifiée. Si un nombre surprend, consulter roots et doctor, puis refaire un scan. Un catalogue absent demande un scan ; --data ne désigne pas le dossier musical à lire.

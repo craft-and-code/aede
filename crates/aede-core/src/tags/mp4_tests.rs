@@ -242,6 +242,38 @@ fn video_tracks_do_not_replace_the_audio_stream_properties() {
 }
 
 #[test]
+fn absent_and_unknown_mp4_audio_descriptions_are_not_classified_as_lossy() {
+    for (audio_description, codec, lossless) in [
+        (None, "", None),
+        (Some(b"zzzz"), "zzzz", None),
+        (Some(b"mp4a"), "aac", Some(false)),
+        (Some(b"Opus"), "opus", Some(false)),
+        (Some(b"alac"), "alac", Some(true)),
+    ] {
+        let mut movie = track_with_handler(b"vide", b"avc1", &[0; 78]);
+        if let Some(format) = audio_description {
+            movie.extend(track_with_handler(b"soun", format, &[0; 28]));
+        }
+        let mut bytes = box_with(b"ftyp", b"M4A \0\0\0\0");
+        bytes.extend(box_with(b"moov", &movie));
+        let fixture = super::super::test_support::BinaryFile::new("mp4", &bytes);
+        for tags in [fixture.read().unwrap(), fixture.read_from_file().unwrap()] {
+            assert_eq!(tags.properties.container, "mp4");
+            assert_eq!(tags.properties.codec, codec);
+            assert_eq!(tags.properties.known_losslessness(), lossless, "{codec}");
+            if lossless.is_none() {
+                let mut properties = tags.properties;
+                properties.bitrate_kbps = Some(320);
+                assert_eq!(
+                    crate::stats::quality_tier(&properties),
+                    crate::stats::QualityTier::Unknown
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn later_aac_tracks_cannot_inherit_pcm_precision_from_an_alac_track() {
     let bytes = include_bytes!("../../tests/fixtures/multi-audio.m4a.bin");
     let fixture = super::super::test_support::BinaryFile::new("m4a", bytes);

@@ -2,15 +2,11 @@
 
 use aede_core::model::Catalog;
 use std::{
-    collections::{BTreeMap, BTreeSet, VecDeque},
+    collections::{BTreeMap, BTreeSet},
     error::Error,
-    ffi::OsString,
     fs, io,
-    path::{Component, Path, PathBuf},
+    path::{Path, PathBuf},
 };
-
-const MAX_LINKS: usize = 40;
-const MAX_COMPONENTS: usize = 4096;
 
 pub(super) fn resolve(path: &Path) -> Result<PathBuf, Box<dyn Error>> {
     resolve_path(path).map_err(|error| identity_error(path, &error.to_string()))
@@ -32,111 +28,8 @@ fn identity_error(path: &Path, reason: &str) -> Box<dyn Error> {
     .into()
 }
 
-fn resolve_path(path: &Path) -> io::Result<PathBuf> {
-    // Some platform canonicalizers erase file/.. or missing/.. if the final target exists.
-    // Inspect those ancestors before allowing a parent component to change identity.
-    if !path.components().any(|part| part == Component::ParentDir)
-        && let Ok(resolved) = path.canonicalize()
-    {
-        return utf8_path(resolved);
-    }
-    let mut pending = absolute_components(path)?;
-    let mut resolved = PathBuf::new();
-    let mut missing = false;
-    let mut links = 0;
-    let mut components = 0;
-    while let Some(part) = pending.pop_front() {
-        components += 1;
-        if components > MAX_COMPONENTS {
-            return Err(io::Error::other("too many path components"));
-        }
-        match Path::new(&part).components().next() {
-            Some(Component::Prefix(_) | Component::RootDir) => resolved.push(&part),
-            Some(Component::CurDir) => {}
-            Some(Component::ParentDir) => {
-                // An absent component could previously have been a link. Its
-                // parent cannot be inferred by flattening the spelling.
-                if missing {
-                    return Err(io::Error::other("parent of an absent component is unknown"));
-                }
-                resolved.pop();
-            }
-            Some(Component::Normal(_)) => {
-                if missing {
-                    resolved.push(&part);
-                    continue;
-                }
-                resolved.push(&part);
-                match fs::symlink_metadata(&resolved) {
-                    Ok(metadata) if metadata.file_type().is_symlink() => {
-                        links += 1;
-                        if links > MAX_LINKS {
-                            return Err(io::Error::other("too many symbolic links"));
-                        }
-                        let target = fs::read_link(&resolved)?;
-                        if target.is_absolute() {
-                            resolved.clear();
-                        } else {
-                            resolved.pop();
-                        }
-                        for part in target.components().rev() {
-                            pending.push_front(part.as_os_str().to_owned());
-                        }
-                    }
-                    Ok(metadata) if !metadata.is_dir() && !pending.is_empty() => {
-                        return Err(io::Error::other("path ancestor is not a directory"));
-                    }
-                    Ok(_) => {}
-                    Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                        resolved.pop();
-                        // Preserve the platform's canonical spelling of every
-                        // existing ancestor before appending missing names.
-                        resolved = resolved.canonicalize()?;
-                        resolved.push(&part);
-                        missing = true;
-                    }
-                    Err(error) => return Err(error),
-                }
-            }
-            None => {}
-        }
-    }
-    utf8_path(if missing {
-        resolved
-    } else {
-        resolved.canonicalize()?
-    })
-}
-
-fn absolute_components(path: &Path) -> io::Result<VecDeque<OsString>> {
-    if path.as_os_str().is_empty() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "empty root path",
-        ));
-    }
-    let mut parts = path.components();
-    if path.is_absolute() {
-        return Ok(parts.map(|part| part.as_os_str().to_owned()).collect());
-    }
-    // Resolve only the base, never the unvalidated tail: Windows absolute/join
-    // can erase `..`. Prefix-only resolution retains per-drive/root-relative semantics.
-    let base = match parts.clone().next() {
-        Some(Component::Prefix(prefix)) => {
-            parts.next();
-            std::path::absolute(prefix.as_os_str())?
-        }
-        Some(Component::RootDir) => {
-            parts.next();
-            std::path::absolute(std::path::MAIN_SEPARATOR_STR)?
-        }
-        _ => std::env::current_dir()?,
-    };
-    Ok(base
-        .components()
-        .map(|part| part.as_os_str().to_owned())
-        .chain(parts.map(|part| part.as_os_str().to_owned()))
-        .collect())
+pub(super) fn resolve_path(path: &Path) -> io::Result<PathBuf> {
+    utf8_path(aede_core::scan::resolve_path_identity(path)?)
 }
 
 fn utf8_path(path: PathBuf) -> io::Result<PathBuf> {

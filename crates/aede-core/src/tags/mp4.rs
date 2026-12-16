@@ -21,17 +21,13 @@ const MAX_BOX_LOAD: u64 = 32 * 1024 * 1024;
 /// running past the end of the file. Sizes shorter than their header or outside
 /// their enclosing range are malformed. Metadata beyond the nesting limit is
 /// skipped, and durations that cannot fit in milliseconds remain unknown.
-/// When the `stsd` description names no codec, the stream falls back to `aac`,
-/// the overwhelmingly common case.
+/// The codec stays unknown when there is no usable audio sample description.
 pub fn read(file: &mut File, file_size: u64) -> Result<RawTags, TagError> {
     let mut tags = RawTags::default();
     tags.properties.container = "mp4".into();
 
     walk(file, 0, file_size, 0, &mut tags)?;
 
-    if tags.properties.codec.is_empty() {
-        tags.properties.codec = "aac".into();
-    }
     Ok(tags)
 }
 

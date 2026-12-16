@@ -42,10 +42,12 @@ pub(super) fn print(
         ]);
     }
     if report.removed > 0 {
-        table.push(vec![
-            "Gone since last scan".into(),
-            report.removed.to_string(),
-        ]);
+        let label = if dry_run {
+            "Would remove from catalogue"
+        } else {
+            "Removed from catalogue"
+        };
+        table.push(vec![label.into(), report.removed.to_string()]);
     }
     if report.reports > 0 {
         table.push(vec!["Reports read".into(), report.reports.to_string()]);

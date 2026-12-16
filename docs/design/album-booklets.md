@@ -9,7 +9,7 @@ Discovery covers the catalogued release folder and physical parent folders of it
 The `album_booklets` status capability advertises:
 
 - `GET /api/v1/booklets?ref=release:…`: `{ "release": "release:…", "items": [{ "id": "opaque-identity", "name": "Digital Booklet.pdf", "bytes": 123 }] }`.
-- The same route with `&id=…`: original PDF bytes, `application/pdf`. The opaque identity binds path, size, precise modification time and Unix device/inode when available. It is not a client-supplied path or a durable catalog identifier.
+- The same route with `&id=…`: original PDF bytes, `application/pdf`. The opaque identity binds path, size, precise modification time and Unix device/inode when available. It is not a client-supplied path or a durable catalog identifier. Modification times before 1970 are supported.
 
 Ordinary read authentication, read-only accounts, supervised graph projection and no-store responses apply. Blocking file reads use the bounded inspection worker pool and a 20-second response timeout. Before publication, the handler reconfirms authorization, catalog publication/folders/roots/exclusions and the selected file's path/descriptor evidence. As with existing sidecar reads, pathname-based standard-library IO cannot eliminate every concurrent ancestor-directory race.
 

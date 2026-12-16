@@ -360,6 +360,85 @@ fn breakdown_by_decade() {
 }
 
 #[test]
+fn retained_decades_sort_by_year_before_undated_editions() {
+    let files = ["Early", "Current", "Future", "Undated"]
+        .into_iter()
+        .map(|album| {
+            track(
+                &format!("/m/{album}/01.flac"),
+                "Artist",
+                album,
+                "",
+                "flac",
+                true,
+                16,
+                44_100,
+            )
+        })
+        .collect();
+    let mut catalog = model::build(files, vec!["/m".into()], 0, &[]);
+    for release in &mut catalog.releases {
+        release.year = match release.title.as_str() {
+            "Early" => Some(999),
+            "Current" => Some(2001),
+            "Future" => Some(10_001),
+            "Undated" => None,
+            title => panic!("unexpected album: {title}"),
+        };
+    }
+    let catalog = crate::store::from_json(&crate::store::to_json(&catalog)).unwrap();
+    let stats = compute(&catalog);
+    let decades: Vec<_> = stats
+        .by_decade
+        .iter()
+        .map(|b| (b.label.as_str(), b.count))
+        .collect();
+    assert_eq!(
+        decades,
+        [("990", 1), ("2000", 1), ("10000", 1), ("No year", 1)]
+    );
+}
+
+#[test]
+fn retained_blank_codecs_and_zero_rates_do_not_describe_audio_quality() {
+    let mut catalog = catalog();
+    let blank = &mut catalog.files[0].properties;
+    blank.codec = "  ".into();
+    blank.lossless = false;
+    blank.bitrate_kbps = Some(320);
+    blank.sample_rate = Some(0);
+    catalog.files[3].properties.bitrate_kbps = Some(0);
+
+    let catalog = crate::store::from_json(&crate::store::to_json(&catalog)).unwrap();
+    let stats = compute(&catalog);
+    assert_eq!(
+        stats
+            .by_codec
+            .iter()
+            .find(|bucket| bucket.label == "unknown")
+            .map(|bucket| bucket.count),
+        Some(1),
+    );
+    assert_eq!(
+        stats
+            .by_quality
+            .iter()
+            .find(|bucket| bucket.label == "Unknown")
+            .map(|bucket| bucket.count),
+        Some(2),
+    );
+    assert_eq!(
+        stats
+            .by_sample_rate
+            .iter()
+            .map(|bucket| bucket.count)
+            .sum::<usize>(),
+        3
+    );
+    assert_eq!(stats.files, 4);
+}
+
+#[test]
 fn completeness_rates() {
     let s = compute(&catalog());
     assert_eq!(s.year_ratio, 1.0);

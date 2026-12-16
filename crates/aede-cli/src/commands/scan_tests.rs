@@ -1,6 +1,26 @@
 use super::*;
 
 #[test]
+fn a_selected_unavailable_child_remains_watched_under_an_available_parent() {
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let parent =
+        std::env::temp_dir().join(format!("aede_offline_child_{}_{nonce}", std::process::id()));
+    let child = parent.join("Volume");
+    std::fs::create_dir_all(&child).unwrap();
+    let roots = vec![parent.clone(), child.clone()];
+    let blocked = [(child.clone(), child.clone())];
+    let available = dedupe_roots(roots.clone(), &[]);
+    let unavailable = dedupe_roots(roots.clone(), &blocked);
+    std::fs::remove_dir_all(&parent).unwrap();
+
+    assert_eq!(available, [parent]);
+    assert_eq!(unavailable, roots);
+}
+
+#[test]
 fn a_full_scan_keeps_saved_folder_exclusions() {
     let nonce = std::time::SystemTime::now()
         .duration_since(std::time::SystemTime::UNIX_EPOCH)

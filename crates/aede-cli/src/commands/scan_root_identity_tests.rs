@@ -1,4 +1,6 @@
 use super::*;
+use std::ffi::OsString;
+use std::path::Component;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 struct Fixture(PathBuf);
@@ -85,9 +87,10 @@ fn a_parent_component_is_applied_after_resolving_the_existing_link() {
 #[cfg(unix)]
 #[test]
 fn dangling_link_resolution_has_an_explicit_finite_link_budget() {
+    const EXPECTED_LINK_BUDGET: usize = 40;
     let fixture = Fixture::new();
-    for index in (0..=MAX_LINKS).rev() {
-        let target = if index == MAX_LINKS {
+    for index in (0..=EXPECTED_LINK_BUDGET).rev() {
+        let target = if index == EXPECTED_LINK_BUDGET {
             PathBuf::from("absent")
         } else {
             PathBuf::from(format!("alias-{}", index + 1))

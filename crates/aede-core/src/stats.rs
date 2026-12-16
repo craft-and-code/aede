@@ -50,7 +50,7 @@ pub struct Stats {
     pub by_codec: Vec<Bucket>,
     /// Files grouped by perceived quality, following [`QualityTier`].
     pub by_quality: Vec<Bucket>,
-    /// Files grouped by sampling frequency; files that declare none are left out.
+    /// Files grouped by positive sampling frequency.
     pub by_sample_rate: Vec<Bucket>,
     /// Releases grouped by decade of publication, undated ones gathered under a separate label.
     pub by_decade: Vec<Bucket>,
@@ -101,21 +101,15 @@ impl QualityTier {
 /// A file that names no codec, or a lossy one that declares no bitrate, stays `Unknown`: better
 /// an admitted gap than a tier guessed from the extension alone.
 pub fn quality_tier(props: &crate::tags::AudioProperties) -> QualityTier {
-    if props.codec.is_empty() {
-        return QualityTier::Unknown;
-    }
-    if props.lossless {
-        if props.is_hi_res() {
-            QualityTier::HiRes
-        } else {
-            QualityTier::Lossless
-        }
-    } else {
-        match props.bitrate_kbps {
+    match props.known_losslessness() {
+        None => QualityTier::Unknown,
+        Some(true) if props.is_hi_res() => QualityTier::HiRes,
+        Some(true) => QualityTier::Lossless,
+        Some(false) => match props.bitrate_kbps {
             Some(kbps) if kbps >= 256 => QualityTier::LossyHigh,
-            Some(_) => QualityTier::LossyLow,
-            None => QualityTier::Unknown,
-        }
+            Some(kbps) if kbps > 0 => QualityTier::LossyLow,
+            _ => QualityTier::Unknown,
+        },
     }
 }
 
@@ -159,10 +153,11 @@ pub fn compute(catalog: &Catalog) -> Stats {
     let mut rates: BTreeMap<u32, (usize, u64)> = BTreeMap::new();
 
     for file in &catalog.files {
-        let codec = if file.properties.codec.is_empty() {
+        let codec = file.properties.codec.trim();
+        let codec = if codec.is_empty() {
             "unknown".to_string()
         } else {
-            file.properties.codec.to_uppercase()
+            codec.to_uppercase()
         };
         let entry = codecs.entry(codec).or_default();
         entry.0 += 1;
@@ -173,7 +168,7 @@ pub fn compute(catalog: &Catalog) -> Stats {
         entry.0 += 1;
         entry.1 = entry.1.saturating_add(file.size);
 
-        if let Some(rate) = file.properties.sample_rate {
+        if let Some(rate) = file.properties.sample_rate.filter(|&rate| rate > 0) {
             let entry = rates.entry(rate).or_default();
             entry.0 += 1;
             entry.1 = entry.1.saturating_add(file.size);
@@ -192,13 +187,12 @@ pub fn compute(catalog: &Catalog) -> Stats {
         .collect();
 
     // --- Breakdown by decade ----------------------------------------------
-    let mut decades: BTreeMap<String, (usize, BTreeSet<Id>)> = BTreeMap::new();
+    let mut decades: BTreeMap<(bool, u32), (usize, BTreeSet<Id>)> = BTreeMap::new();
     for release in &catalog.releases {
-        let label = match release.year {
-            Some(year) => format!("{}", (year / 10) * 10),
-            None => "No year".to_string(),
-        };
-        let entry = decades.entry(label).or_default();
+        let decade = release.year.map(|year| (year / 10) * 10);
+        let entry = decades
+            .entry((decade.is_none(), decade.unwrap_or_default()))
+            .or_default();
         entry.0 += 1;
         entry.1.extend(
             release
@@ -210,8 +204,12 @@ pub fn compute(catalog: &Catalog) -> Stats {
     }
     stats.by_decade = decades
         .into_iter()
-        .map(|(label, (count, files))| Bucket {
-            label,
+        .map(|((undated, decade), (count, files))| Bucket {
+            label: if undated {
+                "No year".into()
+            } else {
+                decade.to_string()
+            },
             count,
             bytes: files
                 .into_iter()

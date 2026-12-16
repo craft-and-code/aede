@@ -444,6 +444,7 @@ fn a_malformed_original_date_does_not_hide_a_usable_edition_date() {
                 ("artist", "Example Artist"),
                 ("album", "Example Edition"),
                 ("originaldate", "undated"),
+                ("originaldate", "1672531200000"),
                 ("date", "2001-02"),
             ],
             1000,
@@ -978,6 +979,40 @@ fn one_musicbrainz_recording_can_have_several_local_placements() {
 }
 
 #[test]
+fn a_later_recording_placement_supplies_an_isrc_only_when_it_is_missing() {
+    let id = "abcdefab-cdef-4abc-8def-abcdefabcdef";
+    let uppercase = id.to_ascii_uppercase();
+    for (first_isrc, expected) in [
+        (None, "USABC2600002"),
+        (Some("USABC2600001"), "USABC2600001"),
+    ] {
+        let mut first = track(
+            "/music/First edition/01.flac",
+            &[("title", "Track"), ("musicbrainz_recordingid", id)],
+            1000,
+        );
+        if let Some(isrc) = first_isrc {
+            first.tags.insert("isrc", isrc);
+        }
+        let second = track(
+            "/music/Second edition/01.flac",
+            &[
+                ("title", "Track"),
+                ("musicbrainz_recordingid", &uppercase),
+                ("isrc", "USABC2600002"),
+            ],
+            1000,
+        );
+        let catalog = build(vec![second, first], vec!["/music".into()], 0, &[]);
+        assert_eq!(catalog.recordings.len(), 1);
+        assert_eq!(catalog.recordings[0].isrc.as_deref(), Some(expected));
+        assert_eq!(catalog.recordings[0].track_ids, [0, 1]);
+        assert_eq!(catalog.tracks[0].isrc.as_deref(), first_isrc);
+        assert_eq!(catalog.tracks[1].isrc.as_deref(), Some("USABC2600002"));
+    }
+}
+
+#[test]
 fn equal_titles_without_an_identifier_stay_different_recordings() {
     let first = track(
         "/music/Studio/01.flac",
@@ -1041,6 +1076,57 @@ fn recordings_with_one_musicbrainz_work_identifier_share_a_work() {
     assert_eq!(work.recording_ids, vec![0, 1]);
     assert_eq!(catalog.recordings[0].work_ids, vec![work.id]);
     assert_eq!(catalog.recordings[1].work_ids, vec![work.id]);
+}
+
+#[test]
+fn a_work_uses_the_first_title_tagged_for_its_own_identifier() {
+    let second_id = "abcdefab-cdef-4abc-8def-abcdefabcdef";
+    let uppercase = second_id.to_ascii_uppercase();
+    let files = vec![
+        track(
+            "/music/03.flac",
+            &[
+                ("title", "Third recording"),
+                ("musicbrainz_workid", second_id),
+                ("work", "Another title for the second work"),
+            ],
+            1000,
+        ),
+        track(
+            "/music/01.flac",
+            &[
+                ("title", "Medley recording"),
+                ("musicbrainz_workid", "first-work"),
+                ("musicbrainz_workid", &uppercase),
+                ("musicbrainz_workid", "third-work"),
+                ("work", "First composition"),
+            ],
+            1000,
+        ),
+        track(
+            "/music/02.flac",
+            &[
+                ("title", "Second recording"),
+                ("musicbrainz_workid", second_id),
+                ("work", "Second composition"),
+            ],
+            1000,
+        ),
+    ];
+    let built = build(files, vec!["/music".into()], 0, &[]);
+    let restored = crate::store::from_json(&crate::store::to_json(&built)).unwrap();
+    for catalog in [&built, &restored] {
+        let first = catalog.find_works("First composition");
+        assert_eq!(first.len(), 1);
+        assert_eq!(first[0].mbid, "first-work");
+        let second = catalog.find_works("Second composition");
+        assert_eq!(second.len(), 1);
+        assert_eq!(second[0].mbid, uppercase);
+        assert_eq!(second[0].recording_ids, [0, 1, 2]);
+        let third = catalog.find_works("third-work");
+        assert_eq!(third.len(), 1);
+        assert_eq!(third[0].title, "Medley recording");
+    }
 }
 
 #[test]

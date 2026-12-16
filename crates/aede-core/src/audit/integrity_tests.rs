@@ -124,6 +124,73 @@ fn m0_audit_flac_crc_checks_reject_missing_whole_frames_when_the_sample_total_is
 }
 
 #[test]
+fn ogg_checks_packet_boundaries_even_when_each_page_crc_matches() {
+    fn page(serial: u32, sequence: u32, flags: u8, segments: &[u8]) -> Vec<u8> {
+        let mut page = vec![0; 27];
+        page[..4].copy_from_slice(b"OggS");
+        page[5] = flags;
+        page[14..18].copy_from_slice(&serial.to_le_bytes());
+        page[18..22].copy_from_slice(&sequence.to_le_bytes());
+        page[26] = u8::try_from(segments.len()).unwrap();
+        page.extend_from_slice(segments);
+        let payload: usize = segments.iter().copied().map(usize::from).sum();
+        page.resize(page.len() + payload, 0);
+        let checksum = crc::crc32_ogg(&page);
+        page[22..26].copy_from_slice(&checksum.to_le_bytes());
+        page
+    }
+
+    let first = page(1, 0, 2, &[1]);
+    let partial = page(1, 1, 0, &[255]);
+    let complete = page(1, 2, 5, &[0]);
+    let independent = page(2, 0, 6, &[1]);
+    for (name, data, expected_error) in [
+        (
+            "complete packet",
+            [&first[..], &partial, &complete].concat(),
+            None,
+        ),
+        (
+            "interleaved streams",
+            [&first[..], &partial, &independent, &complete].concat(),
+            None,
+        ),
+        (
+            "missing continuation",
+            [&first[..], &partial, &page(1, 2, 4, &[1])].concat(),
+            Some("packet continuation"),
+        ),
+        (
+            "unexpected continuation",
+            [&first[..], &page(1, 1, 5, &[1])].concat(),
+            Some("packet continuation"),
+        ),
+        (
+            "final page leaves a partial packet",
+            [&first[..], &page(1, 1, 4, &[255])].concat(),
+            Some("unfinished packet"),
+        ),
+        (
+            "empty final page cannot finish a packet",
+            [&first[..], &partial, &page(1, 2, 4, &[])].concat(),
+            Some("unfinished packet"),
+        ),
+    ] {
+        let file = AudioCopy::new("ogg", &data);
+        let verdict = check(file.path()).unwrap().verdict;
+        if let Some(reason) = expected_error {
+            assert!(
+                matches!(&verdict, Verdict::Damaged { detail } if detail.contains(reason)),
+                "{name}: {verdict:?}"
+            );
+        } else {
+            assert_eq!(verdict, Verdict::Intact, "{name}");
+        }
+        assert_eq!(std::fs::read(file.path()).unwrap(), data);
+    }
+}
+
+#[test]
 fn m0_audit_ogg_integrity_requires_complete_page_sequences_per_logical_stream() {
     fn pages(bytes: &[u8]) -> Vec<&[u8]> {
         let mut pages = Vec::new();

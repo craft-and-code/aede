@@ -8,9 +8,19 @@ An explicitly selected child folder can still be scanned when an ancestor cannot
 
 The normal scan reuses unchanged files. --full rereads metadata but keeps the watched roots. --replace requires at least one named folder and keeps only those supplied in this invocation, so give all folders you intend to retain. Excluded roots remain excluded. An unplugged watched drive is reported and its previous entries are preserved while other roots are scanned. Newly supplied unavailable folders are refused; deliberately removing a root removes its entries.
 
+A named folder containing `..` is resolved through its actual ancestors. A missing ancestor or a regular file before `..` makes the selection fail before the scan saves anything.
+
+A scan keeps a previous cover attachment if it cannot check that image and finds no replacement in the same folder. This applies even when the audio is readable. A confirmed removal clears the attachment.
+
+A scan that follows symbolic links also preserves previously indexed tracks on a declared unavailable volume outside the watched tree. This includes a missing mountpoint below a followed link.
+
 Adding a parent folder keeps an explicitly watched child when the parent scan cannot reach it, including an unavailable child or one behind a directory link that the ordinary walk skips.
 
+A child declared unavailable by the host keeps its own watched entry even when its mountpoint is accessible. An ordinary file occupying that mountpoint is skipped while the declaration is active.
+
 The summary reports scanned files, albums, artists and parse issues. A successful scan is an index, not an audio integrity verdict. Imported FlacCompagnon reports beside the scanned folders are attached to matching files; changed files invalidate stale conclusions. Audio and tags are never rewritten.
+
+A newly catalogued path records its first scan date when the clock supplies a usable value. Later scans retain that date. Missing dates and legacy zero timestamps remain unknown when browsing albums by addition date.
 
 The terminal summary counts the reports read during the scan separately from the analyses in the resulting catalogue, which include retained results from earlier imports.
 
@@ -18,9 +28,15 @@ A catalogue format newer than the running Aède release is refused before scanni
 
 Both a scan and its preview read the saved artist filing rules. An unreadable personal document stops the scan with an error naming the document.
 
+Aède prepares the replacement catalogue before publishing the scan's independent conclusions. If preparation fails, for example because a SQLite reader holds the WAL session open, the previous conclusions stay in place. The catalogue and conclusions remain separate files.
+
 When a title tag is absent, the filename supplies the title. A leading track number is recognised when one to three digits stand alone or are followed by whitespace, a hyphen, a dot or an underscore. `01 - Intro.flac` becomes `Intro`. `100gecs.flac` and `2024 - Retrospective.flac` keep their numeric prefixes. Explicit tags keep their priority.
 
 For each track, the scan checks all values of the original date in order before falling back to the date tag. The first value in the preferred field with a usable year wins. Audio members inside disc images use their own tags. The normal catalogue rebuild applies both this date rule and filename inference even when file metadata is reused.
+
+A year must appear as a complete four-digit number or at the start of a compact year-first date such as `195908` or `19590817`. A longer number such as a Unix timestamp cannot supply an accidental year from its middle.
+
+When several tracks share a MusicBrainz recording ID, the recording keeps the first known ISRC in scan order, including when the first track supplies none. A work with a MusicBrainz ID takes its first explicit title from the corresponding work tag. In a medley, a title in one position applies to that work only. A regular scan rebuilds these fields from retained tags.
 
 Albums with different titles made entirely of signs, such as `!!!` and `???`, stay separate even with the same album artist and folder. An ordinary scan splits albums that were previously merged this way and keeps the former reference attached to the title that the old catalogue displayed.
 
@@ -29,6 +45,8 @@ Files read again, including files reintroduced into an existing catalogue, recov
 When previous programme facts are available, fingerprint recovery also checks their durations and image-member identities. A metadata refresh that changes these facts cannot restore an obsolete fingerprint from the separate conclusions store, including with `--full`. Unchanged-byte integrity verdicts retain their separate byte-identity rule.
 
 Adjacent lyrics accept `.lrc` suffixes without regard to ASCII case, retaining the actual walked filename even when audio metadata is reused. If several suffix spellings coexist, the exact lowercase filename takes precedence; otherwise native sorted path order decides.
+
+The scan updates or removes a lyrics attachment when it can check the sidecar, even if the corresponding audio is temporarily unavailable. When the walk cannot check a previously attached sidecar, its path stays in the catalogue until it can be checked.
 
 The scan report and `--dry-run` also list changes to indexed source metadata, including attached lyrics and album cover paths, refreshed audio tags and APE CUE selections, when the audio file stamp stays the same.
 
@@ -39,6 +57,8 @@ For multi-disc releases, a scan can update or remove a cover in a readable disc 
 The embedded artwork indicator counts image data stored in the file. The scan skips link-only picture entries and unreadable or empty picture comments. Use `scan --full` to refresh artwork indicators stored by earlier scans.
 
 An MP4 movie header with an undefined duration or an unsupported version leaves its duration unknown. Accessible MP4 metadata from older scans is refreshed automatically.
+
+An MP4 without a usable audio sample description has an unknown codec. The first regular scan after this correction rereads cached MP4 entries marked AAC, including entries inside disc images.
 
 MPEG audio imports the ID3v2.4 mood field as `mood`. An ordinary scan rereads older MPEG entries once to pick up this field. [ID3v2.4 frame specification](https://mutagen-specs.readthedocs.io/en/latest/id3/id3v2.4.0-frames.html)
 
@@ -102,4 +122,6 @@ Detailed existing guide: [library.md](../library.md).
 
 An inaccessible subtree retains its previously indexed entries, including with --full, and reports the access failure. Precise modification timestamps are used when supplied by the filesystem; older catalogs lacking the precision are reread once. Unavailable or pre-1970 timestamps cannot establish unchanged bytes and are reread on each scan; they cannot reattach cached conclusions merely through the unsigned fallback zero. An exact epoch timestamp with explicit precision remains usable. Retained conclusions are not erased by this read-time refusal. JSON contains dry_run, roots, added, changed, removed, unreadable and counts; preserved counts retained entries from inaccessible paths.
 
-Only regular files are opened, so a special file with an audio extension cannot block the scan. Paths that cannot be represented as UTF-8 are reported and skipped; non-UTF-8 roots are refused. With --follow-symlinks, aliases are selected in deterministic native path order. A file changed or replaced during metadata reading is reported as temporarily unreadable and its cached entry is preserved.
+Only regular files are opened, so a special file with an audio extension cannot block the scan. Paths that cannot be represented as UTF-8 are reported and skipped; non-UTF-8 roots are refused. With --follow-symlinks, aliases are selected in deterministic native path order. When a file disappears after discovery or changes during metadata reading, the scan reports it as temporarily unreadable and preserves its cached entry. A subsequent complete listing can confirm its removal.
+
+The fallback metadata reader for formats such as APE and WavPack uses the open audio file. Temporary read errors preserve previous catalogue entries. Unknown signatures and confirmed truncation keep their existing format-error handling.

@@ -255,13 +255,17 @@ fn resolve_roots(
         // An owned job may explicitly retain a root the host cannot expose.
         // The declaration grants no permission to other missing paths.
         let declared = unavailable.iter().find(|(raw, _)| raw == &path);
-        if !path.is_dir() && declared.is_none() {
-            return Err(format!("\"{raw}\" is not a readable folder").into());
-        }
-        roots.push(match declared {
+        let identity = match declared {
             Some((_, identity)) => identity.clone(),
-            None => super::canonical(&path),
-        });
+            None => {
+                let identity = root_identity::resolve(&path)?;
+                if !identity.is_dir() {
+                    return Err(format!("\"{raw}\" is not a readable folder").into());
+                }
+                identity
+            }
+        };
+        roots.push(identity);
     }
 
     if roots.is_empty() {
@@ -278,15 +282,22 @@ fn resolve_roots(
         );
     }
 
-    Ok(dedupe_roots(roots))
+    Ok(dedupe_roots(roots, unavailable))
 }
 
 /// Removes duplicates and roots covered by an ordinary parent traversal.
 /// Explicit roots must survive adding a parent that would skip their path or
 /// cannot currently reach them.
-fn dedupe_roots(mut roots: Vec<PathBuf>) -> Vec<PathBuf> {
+fn dedupe_roots(mut roots: Vec<PathBuf>, unavailable: &[(PathBuf, PathBuf)]) -> Vec<PathBuf> {
     let mut walkable = HashMap::new();
     let mut covers = |parent: &Path, child: &Path| {
+        // An empty mountpoint is not proof that the parent can scan the volume.
+        if unavailable
+            .iter()
+            .any(|(raw, identity)| child.starts_with(raw) || child.starts_with(identity))
+        {
+            return false;
+        }
         child.strip_prefix(parent).is_ok_and(|suffix| {
             !suffix.components().any(|part| {
                 matches!(part, std::path::Component::Normal(name) if name.to_string_lossy().starts_with('.'))

@@ -18,6 +18,7 @@ use crate::tags::{self, RawTags};
 
 #[path = "scan_exclusions.rs"]
 mod retained_exclusions;
+pub use retained_exclusions::resolve_path_identity;
 
 /// Image file names recognised as album cover art, in order of preference.
 const COVER_NAMES: &[&str] = &["cover", "folder", "front", "albumart", "album", "artwork"];
@@ -50,7 +51,7 @@ pub struct ScanOptions {
     /// be retyped would be forgotten exactly when it mattered.
     pub excluded: Vec<PathBuf>,
     /// Subtrees explicitly known to be unmounted, even when an empty mountpoint remains.
-    /// Only their intersection with the selected roots is retained.
+    /// Only their intersection with the selected traversal is retained, including followed links.
     pub unavailable_roots: Vec<PathBuf>,
     /// Spellings the owner of the disk has said are one artist.
     ///
@@ -91,16 +92,16 @@ pub struct ScanReport {
     pub read: usize,
     /// Files taken unchanged from the previous catalog.
     pub reused: usize,
-    /// Files present in the old catalog and gone since.
+    /// Files present in the old catalog and omitted from the rebuilt catalog.
     pub removed: usize,
     /// Previous files retained because their file or directory was inaccessible.
     /// These are separate from unchanged files counted in `reused`.
     pub preserved: usize,
     /// File paths newly entering the catalog, sorted by path.
     pub added_paths: Vec<String>,
-    /// Existing file paths whose stamp, source metadata or cover attachment changed.
+    /// Existing file paths whose stamp, source metadata, lyrics or cover attachment changed.
     pub changed_paths: Vec<String>,
-    /// Previously catalogued file paths absent from accessible scanned folders.
+    /// Paths of previously catalogued files omitted from the rebuilt catalog.
     pub removed_paths: Vec<String>,
     /// Files or directories that could not be read, sorted by path.
     /// Inaccessible paths retain their previous entries. Invalid audio content
@@ -180,7 +181,7 @@ pub fn scan(
     let mut walker = Walker::new(options);
     walker.mark_unavailable(&traversal_roots);
     for root in traversal_roots {
-        walker.walk(root)?;
+        walker.walk(root, true)?;
     }
     let Walker {
         mut audio_files,
@@ -211,8 +212,8 @@ pub fn scan(
     let mut to_read: Vec<PathBuf> = Vec::new();
     let mut reused: Vec<ScannedFile> = Vec::new();
     // Per-file markers retain old metadata for unavailable sources until read.
-    // Revision 6 refreshes MPEG tags to include the ID3 mood frame.
-    const METADATA_REVISION: u32 = 6;
+    // Revision 7 refreshes MP4 metadata that could have guessed AAC.
+    const METADATA_REVISION: u32 = 7;
     let mut metadata_revisions = previous
         .map(|c| c.file_metadata_revisions.clone())
         .unwrap_or_default();
@@ -241,26 +242,20 @@ pub fn scan(
                         == Some(&fraction) =>
             {
                 fractions.insert(path_str.clone(), fraction);
-                let mut tags = RawTags {
+                let tags = RawTags {
                     data_image: old.data_image.clone(),
                     sacd: old.sacd.clone(),
                     fields: old.tags.clone(),
                     properties: old.properties.clone(),
                     has_embedded_art: old.has_embedded_art,
                 };
-                // Cover art may have appeared in the folder since.
-                tags.properties.container = old.properties.container.clone();
                 reused.push(ScannedFile {
                     path: path_str,
                     size,
                     mtime,
                     tags,
-                    folder_cover: cover_for(&folder_covers, path),
-                    // Read from the fresh walk rather than carried over: a
-                    // `.lrc` dropped beside a track nobody touched must attach
-                    // on the next scan, and the track's own bytes have not
-                    // changed to say so.
-                    sidecar: sidecar_for(&sidecars, path),
+                    folder_cover: None,
+                    sidecar: None,
                     // The file has not moved and has not changed, so what was
                     // concluded about it still holds — both of the expensive
                     // conclusions, the checksum verdict and the fingerprint.
@@ -295,35 +290,53 @@ pub fn scan(
                     match outcome {
                         Ok((metadata, tags)) => {
                             let fraction = cache_modification_fraction(&metadata);
-                            let metadata_only = cache.get(path_str.as_str()).copied().filter(|old| {
-                                !options.force_read
-                                    && required_metadata_revision(old) > 0
-                                    && old.size == metadata.len()
-                                    && old.mtime == mtime_seconds(&metadata)
-                                    && fraction.is_some()
-                                    && previous.and_then(|c| c.file_mtime_subseconds.get(&path_str)).copied() == fraction
-                            });
+                            let metadata_only =
+                                cache.get(path_str.as_str()).copied().filter(|old| {
+                                    !options.force_read
+                                        && required_metadata_revision(old) > 0
+                                        && old.size == metadata.len()
+                                        && old.mtime == mtime_seconds(&metadata)
+                                        && fraction.is_some()
+                                        && previous
+                                            .and_then(|c| c.file_mtime_subseconds.get(&path_str))
+                                            .copied()
+                                            == fraction
+                                });
                             let integrity = metadata_only.and_then(|old| old.integrity.clone());
                             let fingerprint = metadata_only
-                                .filter(|old| same_programme_durations(old, tags.properties.duration_ms, tags.data_image.as_ref()))
+                                .filter(|old| {
+                                    same_programme_durations(
+                                        old,
+                                        tags.properties.duration_ms,
+                                        tags.data_image.as_ref(),
+                                    )
+                                })
                                 .and_then(|old| old.fingerprint.clone());
                             let file = ScannedFile {
                                 path: path_str,
                                 size: metadata.len(),
                                 mtime: mtime_seconds(&metadata),
                                 tags,
-                                folder_cover: cover_for(&folder_covers, &path),
-                                sidecar: sidecar_for(&sidecars, &path),
+                                folder_cover: None,
+                                sidecar: None,
                                 // Metadata-only upgrades retain unchanged-byte evidence;
                                 // a changed programme cannot retain a prefix fingerprint.
                                 integrity,
                                 fingerprint,
                             };
-                            results.lock().unwrap_or_else(|e| e.into_inner()).push((file, fraction));
+                            results
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner())
+                                .push((file, fraction));
                         }
                         Err(error) => {
-                            if matches!(&error, tags::TagError::Io(error) if error.kind() != std::io::ErrorKind::NotFound) {
-                                unavailable.lock().unwrap_or_else(|e| e.into_inner()).insert(path_str.clone());
+                            // Traversal already saw this path. Even NotFound is
+                            // inconclusive until a later listing omits it.
+                            if matches!(&error, tags::TagError::Io(_)) {
+                                unavailable
+                                    .lock()
+                                    .unwrap_or_else(|e| e.into_inner())
+                                    .insert(path_str.clone());
                             }
                             failures
                                 .lock()
@@ -388,12 +401,12 @@ pub fn scan(
     // below the failed paths, never excluded folders or intentionally removed
     // roots. An I/O failure while opening an audio file has the same meaning.
     let unavailable = unavailable.into_inner().unwrap_or_else(|e| e.into_inner());
+    let walk_incomplete = |path: &Path| {
+        path.ancestors()
+            .take_while(|ancestor| !enumerated.contains(*ancestor))
+            .any(|ancestor| inaccessible.contains(ancestor))
+    };
     if let Some(previous) = previous {
-        let walk_incomplete = |path: &Path| {
-            path.ancestors()
-                .take_while(|ancestor| !enumerated.contains(*ancestor))
-                .any(|ancestor| inaccessible.contains(ancestor))
-        };
         let present: HashSet<&str> = scanned.iter().map(|file| file.path.as_str()).collect();
         let retained: Vec<&model::AudioFile> = previous
             .files
@@ -404,36 +417,50 @@ pub fn scan(
                     && !exclusions.contains_file(&file.path)
             })
             .collect();
-        let covers: HashMap<model::Id, &str> = if retained.is_empty() {
-            HashMap::new()
-        } else {
-            previous
-                .tracks
-                .iter()
-                .filter_map(|track| {
-                    let release = previous.release(track.release_id?)?;
-                    Some((track.file_id, release.cover_path.as_deref()?))
-                })
-                .collect()
-        };
         for file in retained {
             if let Some(fraction) = previous.file_mtime_subseconds.get(&file.path) {
                 fractions.insert(file.path.clone(), *fraction);
             }
-            let path = Path::new(&file.path);
-            let cover = cover_for(&folder_covers, path).or_else(|| {
-                let cover = *covers.get(&file.id)?;
-                let cover_path = Path::new(cover);
-                // A release can span several folders. Retaining audio from one
-                // disc cannot carry a deleted cover from a readable sibling.
-                (path.parent() == cover_path.parent()
-                    && walk_incomplete(cover_path)
-                    && !exclusions.contains_file(cover))
-                .then(|| cover.to_owned())
-            });
-            scanned.push(cached_file(file, cover));
+            scanned.push(cached_file(file));
             report.preserved += 1;
         }
+    }
+    let previous_covers = if inaccessible.is_empty() {
+        Vec::new()
+    } else {
+        previous.map(cover_assignments).unwrap_or_default()
+    };
+    // Audio, cover images and lyrics can each become unavailable independently.
+    for file in &mut scanned {
+        let path = Path::new(&file.path);
+        let old = cache.get(file.path.as_str());
+        file.folder_cover = cover_for(&folder_covers, path).or_else(|| {
+            let old = old?;
+            cover_paths(&previous_covers, old.id)
+                .find(|&cover| {
+                    let cover_path = Path::new(cover);
+                    // A release can span several folders. A cached track from one
+                    // disc cannot carry a deleted cover from a readable sibling.
+                    path.parent() == cover_path.parent()
+                        && walk_incomplete(cover_path)
+                        && !exclusions.contains_file(cover)
+                })
+                .map(str::to_owned)
+        });
+        let expected = crate::lyrics::sidecar_of(path);
+        file.sidecar = sidecars
+            .get(&expected)
+            .and_then(|path| path.to_str())
+            .map(str::to_owned)
+            .or_else(|| {
+                let old = old?.lyrics_path.as_deref()?;
+                let path = Path::new(old);
+                (crate::lyrics::is_sidecar(old)
+                    && path.with_extension(crate::lyrics::EXTENSION) == expected
+                    && walk_incomplete(path)
+                    && !exclusions.contains_file(old))
+                .then(|| old.to_owned())
+            });
     }
     on_progress(Progress::Read { done: total, total });
 
@@ -462,7 +489,8 @@ pub fn scan(
             .and_then(|c| c.file_added_at.get(&file.path))
             .copied()
             .or_else(|| {
-                (!previous_paths.contains(file.path.as_str())).then_some(catalog.scanned_at)
+                (catalog.scanned_at > 0 && !previous_paths.contains(file.path.as_str()))
+                    .then_some(catalog.scanned_at)
             });
         if let Some(added) = added {
             catalog.file_added_at.insert(file.path.clone(), added);
@@ -524,6 +552,7 @@ fn required_metadata_revision(file: &model::AudioFile) -> u32 {
                 {
                     4
                 }
+                ("mp4", "aac") => 7,
                 ("mp4", _) => 5,
                 ("mp3", _) => 6,
                 (_, "vorbis") => 1,
@@ -638,7 +667,7 @@ pub fn same_file_snapshot(before: &std::fs::Metadata, after: &std::fs::Metadata)
 }
 
 /// Rebuilds a cached file without inspecting an inaccessible directory.
-fn cached_file(file: &model::AudioFile, folder_cover: Option<String>) -> ScannedFile {
+fn cached_file(file: &model::AudioFile) -> ScannedFile {
     ScannedFile {
         path: file.path.clone(),
         size: file.size,
@@ -650,8 +679,8 @@ fn cached_file(file: &model::AudioFile, folder_cover: Option<String>) -> Scanned
             properties: file.properties.clone(),
             has_embedded_art: file.has_embedded_art,
         },
-        folder_cover,
-        sidecar: file.lyrics_path.clone(),
+        folder_cover: None,
+        sidecar: None,
         integrity: file.integrity.clone(),
         fingerprint: file.fingerprint.clone(),
     }
@@ -777,14 +806,6 @@ pub fn resolve_threads(requested: usize) -> usize {
         .unwrap_or(4)
 }
 
-/// The `.lrc` beside this file, if the walk saw one.
-fn sidecar_for(sidecars: &HashMap<PathBuf, PathBuf>, file: &Path) -> Option<String> {
-    let expected = crate::lyrics::sidecar_of(file);
-    sidecars
-        .get(&expected)
-        .map(|path| path.to_string_lossy().to_string())
-}
-
 fn cover_for(covers: &HashMap<PathBuf, PathBuf>, file: &Path) -> Option<String> {
     let folder = file.parent()?;
     covers.get(folder).map(|p| p.to_string_lossy().to_string())
@@ -818,6 +839,8 @@ struct Walker<'a> {
     offline: HashSet<PathBuf>,
     exclusions: retained_exclusions::Exclusions<'a>,
 }
+
+const VOLUME_UNAVAILABLE: &str = "watched volume is not mounted";
 
 impl<'a> Walker<'a> {
     fn new(options: &'a ScanOptions) -> Self {
@@ -856,15 +879,44 @@ impl<'a> Walker<'a> {
             // An absent nested mountpoint will never appear in read_dir.
             // Register its selected scope before walking so absence cannot
             // erase its old files or retain an unselected parent's siblings.
-            self.failure(&path, "watched volume is not mounted");
+            self.failure(&path, VOLUME_UNAVAILABLE);
             self.offline.insert(path);
             self.offline.insert(canonical);
+        }
+        // A followed link can reach a volume outside every lexical root. Keep
+        // its identity for traversal checks without retaining unvisited paths.
+        for path in &self.options.unavailable_roots {
+            self.offline.insert(path.clone());
+            if let Ok(identity) = path.canonicalize() {
+                self.offline.insert(identity);
+            }
+        }
+    }
+
+    fn mark_unavailable_below_alias(&mut self, alias: &Path, canonical: &Path) {
+        // A missing mountpoint below this link has no directory entry to walk.
+        // Record its published spelling so the cached subtree survives.
+        let blocked: Vec<PathBuf> = self
+            .offline
+            .iter()
+            .filter_map(|path| {
+                let relative = path.strip_prefix(canonical).ok()?;
+                let published = alias.join(relative);
+                (!self.is_excluded(path) && !self.is_excluded(&published)).then_some(published)
+            })
+            .collect();
+        for path in blocked {
+            self.failure(&path, VOLUME_UNAVAILABLE);
         }
     }
 
     fn is_offline(&self, path: &Path) -> bool {
         path.ancestors()
             .any(|ancestor| self.offline.contains(ancestor))
+    }
+
+    fn is_reported_offline(&self, path: &Path) -> bool {
+        self.inaccessible.contains(path) && self.is_offline(path)
     }
 
     fn failure(&mut self, path: &Path, reason: impl Into<String>) {
@@ -878,19 +930,28 @@ impl<'a> Walker<'a> {
 
     /// `true` when a path names or sits inside an excluded folder.
     fn is_excluded(&self, path: &Path) -> bool {
-        let path = path.to_string_lossy();
-        self.options
-            .excluded
-            .iter()
-            .any(|folder| crate::text::is_under(&path, &folder.to_string_lossy()))
+        self.exclusions.contains_spelling(path)
     }
 
-    fn walk(&mut self, dir: &Path) -> std::io::Result<()> {
+    fn walk(&mut self, dir: &Path, check_alias: bool) -> std::io::Result<()> {
         // A stored excluded path can later become a link to a different folder.
-        if self.is_excluded(dir) {
+        if self.is_excluded(dir) || self.is_reported_offline(dir) {
             return Ok(());
         }
-        let canonical = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+        let canonical = if dir
+            .components()
+            .any(|part| part == std::path::Component::ParentDir)
+        {
+            match resolve_path_identity(dir) {
+                Ok(path) => path,
+                Err(error) => {
+                    self.failure(dir, error.to_string());
+                    return Ok(());
+                }
+            }
+        } else {
+            std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf())
+        };
         // Tested on the canonical path, so a folder reached through a symbolic
         // link is excluded too — the same reason every comparison against a
         // stored path in this program is made on a resolved one.
@@ -900,8 +961,11 @@ impl<'a> Walker<'a> {
         if self.is_offline(dir) || self.is_offline(&canonical) {
             // Previous files can use either spelling. Preserve the path the
             // walk reached without opening the declared offline target.
-            self.failure(dir, "watched volume is not mounted");
+            self.failure(dir, VOLUME_UNAVAILABLE);
             return Ok(());
+        }
+        if check_alias && canonical != dir && !self.visited.contains(&canonical) {
+            self.mark_unavailable_below_alias(dir, &canonical);
         }
         if !self.visited.insert(canonical) {
             return Ok(()); // already seen: symlink loop
@@ -930,7 +994,10 @@ impl<'a> Walker<'a> {
                     continue;
                 }
             };
-            paths.push((entry.path(), entry.file_type()));
+            let path = entry.path();
+            if !self.is_reported_offline(&path) {
+                paths.push((path, entry.file_type()));
+            }
         }
         if !self.inaccessible.contains(dir) {
             self.enumerated.insert(dir.to_path_buf());
@@ -951,7 +1018,7 @@ impl<'a> Walker<'a> {
                 );
                 continue;
             }
-            if self.is_excluded(&path) {
+            if self.is_excluded(&path) || self.is_reported_offline(&path) {
                 continue;
             }
             let file_type = match file_type {
@@ -962,12 +1029,11 @@ impl<'a> Walker<'a> {
                 }
             };
 
-            if file_type.is_symlink() && !self.options.follow_symlinks {
+            let followed_link = file_type.is_symlink();
+            if followed_link && !self.options.follow_symlinks {
                 continue;
             }
-            if file_type.is_symlink()
-                && (!self.options.excluded.is_empty() || !self.offline.is_empty())
-            {
+            if followed_link && (!self.options.excluded.is_empty() || !self.offline.is_empty()) {
                 // A file link can cross the same policy boundary as a directory
                 // link; its lexical parent cannot establish target policy.
                 let Some(identity) = self.exclusions.file_identity(&path) else {
@@ -978,11 +1044,11 @@ impl<'a> Walker<'a> {
                     continue;
                 }
                 if self.is_offline(&identity) {
-                    self.failure(&path, "watched volume is not mounted");
+                    self.failure(&path, VOLUME_UNAVAILABLE);
                     continue;
                 }
             }
-            let file_type = if file_type.is_symlink() {
+            let file_type = if followed_link {
                 match std::fs::metadata(&path) {
                     Ok(metadata) => metadata.file_type(),
                     Err(error) => {
@@ -995,11 +1061,13 @@ impl<'a> Walker<'a> {
             };
 
             if file_type.is_dir() {
-                self.walk(&path)?;
+                self.walk(&path, followed_link)?;
             } else if !file_type.is_file() {
                 // Opening a FIFO may wait forever; devices and sockets are
                 // not library audio regardless of their filename extension.
                 continue;
+            } else if self.is_offline(&path) {
+                self.failure(&path, VOLUME_UNAVAILABLE);
             } else if tags::is_audio_path(&path) {
                 self.audio_files.push(path);
             } else if path

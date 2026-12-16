@@ -4511,8 +4511,11 @@ fn dropping_the_last_folder_lets_the_catalog_be_emptied() {
     // The removal carries out the scan itself: no second command, and the file
     // leaves the catalog in the same breath.
     assert!(
-        out.lines()
-            .any(|l| l.trim_start().starts_with("Gone since") && l.trim_end().ends_with('1')),
+        out.lines().any(|line| {
+            line.trim_start()
+                .strip_prefix("Removed from catalogue")
+                .is_some_and(|count| count.trim() == "1")
+        }),
         "the file must leave the catalog:\n{out}"
     );
 
@@ -8189,7 +8192,7 @@ fn a_restored_catalog_is_a_photograph_and_a_scan_reconciles_both_ways() {
     let (out, err, ok) = source.run(&["scan"]);
     assert!(ok, "stdout: {out}\nstderr: {err}");
     assert!(
-        out.contains("Gone since last scan"),
+        out.contains("Removed from catalogue"),
         "and the scan reports the removal rather than doing it in silence: {out}"
     );
 

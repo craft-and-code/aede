@@ -219,6 +219,7 @@ fn companded_wav_does_not_report_encoded_word_width_as_pcm_precision() {
     for tags in [file.read().unwrap(), file.read_from_file().unwrap()] {
         assert_eq!(tags.properties.codec, "wav_0x6");
         assert!(!tags.properties.lossless);
+        assert_eq!(tags.properties.known_losslessness(), Some(false));
         assert_eq!(tags.properties.sample_rate, Some(8000));
         assert_eq!(tags.properties.channels, Some(1));
         assert_eq!(tags.properties.duration_ms, Some(50));
@@ -233,6 +234,12 @@ fn extensible_wav_does_not_guess_from_the_start_of_a_vendor_guid() {
     let tags = read_format(&format).unwrap();
     assert_eq!(tags.properties.codec, "wav_0xfffe");
     assert!(!tags.properties.lossless);
+    assert_eq!(tags.properties.bitrate_kbps, Some(1411));
+    assert_eq!(tags.properties.known_losslessness(), None);
+    assert_eq!(
+        crate::stats::quality_tier(&tags.properties),
+        crate::stats::QualityTier::Unknown
+    );
 }
 
 #[test]
