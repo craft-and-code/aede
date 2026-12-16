@@ -469,17 +469,23 @@ pub fn reconcile(catalog: &mut Catalog) -> usize {
         }
     }
     let attached = moves.len();
+    let mut destinations = BTreeSet::new();
     for (index, path, mtime) in moves {
-        catalog.analyses[index].path = path;
-        catalog.analyses[index].modified_unix = mtime;
+        let record = &mut catalog.analyses[index];
+        destinations.insert((path.clone(), record.source.clone()));
+        record.path = path;
+        record.modified_unix = mtime;
     }
     if attached > 0 {
-        // Refiling two records onto the same path is possible when a report
-        // named the same file by two routes. Apply the import date rule here
-        // too, retaining the existing order for equal or unknown dates.
+        // Resolve collisions at the destinations that gained results. Other
+        // legacy rows can still carry independent measurements or history.
         let mut by_file: BTreeMap<(String, String), FileAnalysis> = BTreeMap::new();
         for record in std::mem::take(&mut catalog.analyses) {
             let key = (record.path.clone(), record.source.clone());
+            if !destinations.contains(&key) {
+                catalog.analyses.push(record);
+                continue;
+            }
             if by_file.get(&key).is_some_and(|held| {
                 let preserve_current =
                     known
@@ -493,7 +499,8 @@ pub fn reconcile(catalog: &mut Catalog) -> usize {
             }
             by_file.insert(key, record);
         }
-        catalog.analyses = by_file.into_values().collect();
+        catalog.analyses.extend(by_file.into_values());
+        sort_analyses(catalog);
     }
     attached
 }

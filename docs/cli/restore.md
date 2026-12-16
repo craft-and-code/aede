@@ -6,7 +6,7 @@ A personal part must fit its 64 MiB input and normalized persistent budgets befo
 
 A supported catalogue in the backup can replace a corrupt selected SQLite file without switching the destination back to JSON. A pending rollback journal from interrupted index work is recovered before replacing the main database; a failed recovery refuses replacement rather than applying the old journal to the restored file. Other unreadable targets without that pending recovery retain the explicit replacement policy.
 
-If the selected catalogue has an unreadable SQLite header and pending recovery files, restoration reports the conflict before asking for confirmation. When both the catalogue and integrity references are included, the catalogue is replaced first. A failed replacement, including an active SQLite WAL reader, leaves the current integrity references intact.
+If the archive includes a catalogue and SQLite recovery files remain while the main database is missing or its header is unreadable, restoration reports the conflict before asking for confirmation. Archives without a catalogue can still restore other stores. When both the catalogue and integrity references are included, the catalogue is replaced first. A failed replacement, including an active SQLite WAL reader, leaves the current integrity references intact.
 
 An archive that changes while Aède opens or reads it is refused. On Unix this includes detectable in-place edits that preserve the archive length and modification time.
 

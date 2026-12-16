@@ -31,7 +31,7 @@
 //! effective restrictions rather than superseded raw policy rows.
 
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::accounts::Accounts;
 use crate::conclusions::Conclusions;
@@ -434,11 +434,16 @@ fn capture_parental(
 #[path = "backup_tests.rs"]
 mod tests;
 
+fn backup_catalog_path(data: &Path) -> Result<PathBuf, StoreError> {
+    // Check the SQLite location even when ordinary lookup falls back to JSON.
+    crate::store::sqlite::preflight_repair(&data.join(crate::store::sqlite::FILE))?;
+    Ok(crate::store::catalog_path(data))
+}
+
 /// Capture all stores and referenced originals independently. Unreadable parts remain explicit and their original bytes are untouched.
 pub fn capture(data: &Path) -> Backup {
-    let catalog = part(crate::store::load_catalog_only(
-        &crate::store::catalog_path(data),
-    ));
+    let catalog =
+        part(backup_catalog_path(data).and_then(|path| crate::store::load_catalog_only(&path)));
     let conclusions = match part(crate::conclusions::load(
         &crate::conclusions::conclusions_path(data),
     )) {
@@ -502,11 +507,12 @@ pub fn preflight(held: &Backup, data: &Path) -> Result<(), Box<dyn std::error::E
     if let Some(value) = held.integrity.held() {
         crate::integrity_store::from_json(value)?;
     }
-    let catalog_path = crate::store::catalog_path(&data);
-    if held.catalog.held().is_some() && crate::store::sqlite::is_catalog(&catalog_path) {
+    let catalog_path = if held.catalog.held().is_some() {
         // A known SQLite recovery conflict must be refused before replacing integrity evidence.
-        crate::store::sqlite::preflight_repair(&catalog_path)?;
-    }
+        backup_catalog_path(&data)?
+    } else {
+        crate::store::catalog_path(&data)
+    };
     if let Some(policies) = held.parental.held() {
         let current_accounts = if held.accounts.held().is_none() {
             crate::accounts::load(&crate::accounts::accounts_path(&data))?

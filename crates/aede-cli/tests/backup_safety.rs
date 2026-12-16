@@ -37,6 +37,18 @@ impl Fixture {
             .unwrap()
     }
 
+    fn orphaned_sqlite_catalogue(&self) -> (PathBuf, PathBuf) {
+        let legacy = store::catalog_path(&self.data);
+        store::save_catalog_only(
+            &model::build(Vec::new(), vec!["legacy-root".into()], 7, &[]),
+            &legacy,
+        )
+        .unwrap();
+        let journal = self.data.join(format!("{}-wal", store::sqlite::FILE));
+        std::fs::write(&journal, b"retained recovery evidence").unwrap();
+        (legacy, journal)
+    }
+
     fn bundle(&self, path: &Path) {
         backup::write(
             &Backup {
@@ -262,6 +274,86 @@ fn restore_keeps_integrity_evidence_when_sqlite_has_pending_recovery_files() {
             .unwrap()
             .unwrap()
             .legacy_captured
+    );
+}
+
+#[test]
+fn backup_does_not_capture_legacy_catalogue_when_sqlite_recovery_is_pending() {
+    let fixture = Fixture::new("backup_pending_recovery");
+    let (legacy, journal) = fixture.orphaned_sqlite_catalogue();
+    let original = std::fs::read(&legacy).unwrap();
+    let path = fixture.directory.join("backup.aede");
+
+    let response = fixture.run("backup", &path);
+    assert!(response.status.success(), "{response:?}");
+    let archive = backup::read(&path).unwrap();
+    assert!(matches!(archive.catalog, Part::Unreadable(_)));
+    assert!(
+        archive.user.held().is_some(),
+        "personal data is still backed up"
+    );
+    let user_path = user::user_path(&fixture.data);
+    std::fs::remove_file(&user_path).unwrap();
+    let response = fixture.run("restore", &path);
+    assert!(response.status.success(), "{response:?}");
+    assert!(user::load(&user_path).unwrap().is_some());
+    assert_eq!(std::fs::read(legacy).unwrap(), original);
+    assert_eq!(
+        std::fs::read(journal).unwrap(),
+        b"retained recovery evidence"
+    );
+}
+
+#[test]
+fn scan_preserves_the_legacy_snapshot_when_sqlite_recovery_is_pending() {
+    let fixture = Fixture::new("scan_pending_recovery");
+    let (legacy, journal) = fixture.orphaned_sqlite_catalogue();
+    let before = [&legacy, &journal].map(|path| std::fs::read(path).unwrap());
+
+    let response = Command::new(env!("CARGO_BIN_EXE_aede"))
+        .args(["scan", "--json"])
+        .env("AEDE_HOME", &fixture.data)
+        .env("NO_COLOR", "1")
+        .output()
+        .unwrap();
+    assert!(!response.status.success(), "{response:?}");
+    assert!(String::from_utf8_lossy(&response.stderr).contains("pending journal files"));
+    assert_eq!(
+        [&legacy, &journal].map(|path| std::fs::read(path).unwrap()),
+        before
+    );
+    assert!(!conclusions::conclusions_path(&fixture.data).exists());
+}
+
+#[test]
+fn restore_refuses_json_fallback_with_orphaned_sqlite_recovery_files() {
+    let fixture = Fixture::new("restore_pending_recovery");
+    let (legacy, journal) = fixture.orphaned_sqlite_catalogue();
+    let current_user = user::user_path(&fixture.data);
+    let original = [&legacy, &journal, &current_user].map(|path| std::fs::read(path).unwrap());
+    let archive = fixture.directory.join("backup.aede");
+    fixture.bundle(&archive);
+
+    let response = fixture.run("restore", &archive);
+    assert!(!response.status.success(), "{response:?}");
+    let error = String::from_utf8_lossy(&response.stderr);
+    assert!(error.contains("pending journal files"), "{error}");
+    assert_eq!(
+        [&legacy, &journal, &current_user].map(|path| std::fs::read(path).unwrap()),
+        original
+    );
+    assert!(!conclusions::conclusions_path(&fixture.data).exists());
+    assert!(!fixture.data.join(store::sqlite::FILE).exists());
+
+    std::fs::remove_file(journal).unwrap();
+    let response = fixture.run("restore", &archive);
+    assert!(response.status.success(), "{response:?}");
+    assert_eq!(
+        store::load_catalog_only(&legacy)
+            .unwrap()
+            .unwrap()
+            .scanned_at,
+        42
     );
 }
 

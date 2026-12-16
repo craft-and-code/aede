@@ -33,6 +33,72 @@ fn fixture() -> Catalog {
 }
 
 #[test]
+fn export_keeps_large_unsigned_source_fields_exact_after_storage() {
+    let original = r#"{
+        "format": "flaccompagnon-report",
+        "version": 1,
+        "report": {"files": [{
+            "path": "/music/album/0.flac",
+            "size_bytes": 10,
+            "modified_unix": 2,
+            "clipping": {"clipped_samples": 9007199254740993},
+            "future_evidence": {"counters": [18446744073709551615, 9007199254740995]}
+        }]}
+    }"#;
+    let mut catalog = fixture();
+    let imported = crate::analysis::parse_report(original).unwrap();
+    assert_eq!(
+        crate::analysis::merge_into(&mut catalog, imported.files, 3).matched,
+        1
+    );
+
+    let retained = crate::conclusions::Conclusions::from_catalog(&catalog);
+    let serialized = crate::conclusions::to_json(&retained).to_string_compact();
+    let reloaded = crate::conclusions::from_json(&json::parse(&serialized).unwrap()).unwrap();
+    reloaded.attach(&mut catalog);
+
+    let output = report(&catalog, EntityKind::Track, 0).unwrap();
+    let output: serde_json::Value = serde_json::from_str(&output).unwrap();
+    let entry = &output["report"]["files"][0];
+    assert_eq!(
+        entry["clipping"]["clipped_samples"].as_u64(),
+        Some(9_007_199_254_740_993)
+    );
+    assert_eq!(
+        entry["future_evidence"]["counters"],
+        serde_json::json!([u64::MAX, 9_007_199_254_740_995u64])
+    );
+}
+
+#[test]
+fn a_virtual_track_cannot_export_a_report_about_its_complete_source() {
+    for (path, member) in [
+        ("/music/album/disc.iso", "Album/02.flac"),
+        ("/music/album/disc.ape", "02.flac"),
+    ] {
+        let mut catalog = fixture();
+        catalog.files[1].path = path.into();
+        catalog.analyses[1].path = path.into();
+        catalog.analyses[1]
+            .source_data
+            .as_mut()
+            .unwrap()
+            .set("path", path.into());
+        catalog.tracks[1].image_member = Some(member.into());
+
+        assert_eq!(
+            report(&catalog, EntityKind::Track, 1),
+            Err(ExportError::MissingAnalysis)
+        );
+        assert_eq!(
+            report(&catalog, EntityKind::Release, 0),
+            Err(ExportError::MissingAnalysis)
+        );
+        assert!(report(&catalog, EntityKind::Track, 0).is_ok());
+    }
+}
+
+#[test]
 fn downloaded_reports_keep_legacy_measurement_dates_when_imported_again() {
     let mut catalog = fixture();
     let date = 1_750_000_000_000_000_100;

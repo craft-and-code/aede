@@ -55,7 +55,7 @@ fn exists(path: &Path) -> Result<bool, StoreError> {
     }
 }
 
-fn require_no_journal(path: &Path) -> Result<(), StoreError> {
+pub(super) fn require_no_journal(path: &Path) -> Result<(), StoreError> {
     // An unreadable header cannot establish that leftover pages are retired.
     // Never let an old WAL/rollback journal be replayed over a repaired file.
     for suffix in ["-wal", "-shm", "-journal"] {
@@ -76,23 +76,26 @@ fn require_no_journal(path: &Path) -> Result<(), StoreError> {
 
 pub(crate) fn preflight_repair(path: &Path) -> Result<(), StoreError> {
     use std::io::Read;
-    if exists(path)? {
-        let mut header = [0; 16];
-        let sqlite = std::fs::File::open(path)
-            .and_then(|mut file| file.read_exact(&mut header))
-            .is_ok()
-            && &header == b"SQLite format 3\0";
-        // SQLite recovery may discard an invalid journal while discovering that
-        // the main file is not a database. Preserve it for explicit recovery.
-        if !sqlite {
-            require_no_journal(path)?;
-        }
+    if !exists(path)? {
+        return require_no_journal(path);
+    }
+    let mut header = [0; 16];
+    let sqlite = std::fs::File::open(path)
+        .and_then(|mut file| file.read_exact(&mut header))
+        .is_ok()
+        && &header == b"SQLite format 3\0";
+    // SQLite recovery may discard an invalid journal while discovering that
+    // the main file is not a database. Preserve it for explicit recovery.
+    if !sqlite {
+        require_no_journal(path)?;
     }
     Ok(())
 }
 
 fn connection(path: &Path, mode: OpenFlags) -> Result<Connection, StoreError> {
-    exists(path)?;
+    if !exists(path)? {
+        require_no_journal(path)?;
+    }
     let parent = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
@@ -132,10 +135,12 @@ pub fn migrate(data_dir: &Path) -> Result<bool, StoreError> {
     } else {
         None
     };
-    if let Some(catalog) = &catalog {
-        super::migrate_conclusions(catalog, &database)?;
-    }
-    save(&database, catalog.as_ref(), false)?;
+    save_before_publish(&database, catalog.as_ref(), false, || {
+        if let Some(catalog) = &catalog {
+            super::migrate_conclusions(catalog, &database)?;
+        }
+        Ok(())
+    })?;
     Ok(true)
 }
 
@@ -149,6 +154,15 @@ pub(super) fn save(
     catalog: Option<&Catalog>,
     replace: bool,
 ) -> Result<(), StoreError> {
+    save_before_publish(path, catalog, replace, || Ok(()))
+}
+
+pub(super) fn save_before_publish(
+    path: &Path,
+    catalog: Option<&Catalog>,
+    replace: bool,
+    before_publish: impl FnOnce() -> Result<(), StoreError>,
+) -> Result<(), StoreError> {
     if replace && exists(path)? {
         normalized::upgrade(path)?;
     }
@@ -157,7 +171,7 @@ pub(super) fn save(
     } else {
         0
     };
-    publish(path, catalog, replace, previous, false)
+    publish(path, catalog, replace, previous, false, before_publish)
 }
 
 fn previous_revision(path: &Path, allow_unreadable: bool) -> Result<i64, StoreError> {
@@ -191,7 +205,7 @@ fn previous_revision(path: &Path, allow_unreadable: bool) -> Result<i64, StoreEr
 pub(super) fn restore(path: &Path, catalog: &Catalog) -> Result<(), StoreError> {
     preflight_repair(path)?;
     let previous = previous_revision(path, true)?;
-    publish(path, Some(catalog), true, previous, true)
+    publish(path, Some(catalog), true, previous, true, || Ok(()))
 }
 
 fn publish(
@@ -200,6 +214,7 @@ fn publish(
     replace: bool,
     previous: i64,
     repair: bool,
+    before_publish: impl FnOnce() -> Result<(), StoreError>,
 ) -> Result<(), StoreError> {
     let existing = exists(path)?;
     if !existing {
@@ -257,6 +272,7 @@ fn publish(
         transaction.commit()?;
         connection.close().map_err(|(_, error)| error)?;
     }
+    before_publish()?;
     if replace {
         output.publish()
     } else {
@@ -337,6 +353,7 @@ fn sql_count(count: usize) -> Result<i64, StoreError> {
 
 pub(super) fn load(path: &Path) -> Result<Option<Catalog>, StoreError> {
     if !exists(path)? {
+        require_no_journal(path)?;
         return Ok(None);
     }
     let connection = read_connection(path)?;

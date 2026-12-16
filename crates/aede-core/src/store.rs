@@ -120,11 +120,17 @@ pub fn default_data_dir() -> PathBuf {
     }
 }
 
-/// Selects the migrated SQLite catalog or the legacy JSON path without writing.
+/// Selects the SQLite catalog or the legacy JSON path without writing.
+/// Recovery files hold the SQLite selection if the main file is missing.
 pub fn catalog_path(data_dir: &Path) -> PathBuf {
     let database = data_dir.join(sqlite::FILE);
     match database.symlink_metadata() {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => data_dir.join(CATALOG_FILE),
+        Err(error)
+            if error.kind() == io::ErrorKind::NotFound
+                && sqlite::require_no_journal(&database).is_ok() =>
+        {
+            data_dir.join(CATALOG_FILE)
+        }
         _ => database,
     }
 }
@@ -162,26 +168,26 @@ pub fn write_new_atomic(path: &Path, bytes: &[u8]) -> io::Result<bool> {
         return Ok(false);
     }
     let parent = path.parent().unwrap_or(Path::new("."));
-    let name = path
-        .file_name()
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "sidecar has no file name"))?;
-    let mut temporary_name = std::ffi::OsString::from(".");
-    temporary_name.push(name);
+    if path.file_name().is_none() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "sidecar has no file name",
+        ));
+    }
     let nonce = std::time::SystemTime::now()
         .duration_since(std::time::SystemTime::UNIX_EPOCH)
         .unwrap_or_default()
         .as_nanos();
-    temporary_name.push(format!(
+    let temporary = parent.join(format!(
         ".aede-tmp-{}-{nonce}-{}",
         std::process::id(),
         NEXT_TEMP.fetch_add(1, Ordering::Relaxed)
     ));
-    let temporary = parent.join(temporary_name);
     let mut file = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(&temporary)?;
-    if let Err(error) = file.write_all(bytes) {
+    if let Err(error) = file.write_all(bytes).and_then(|()| file.sync_all()) {
         drop(file);
         let _ = std::fs::remove_file(&temporary);
         return Err(error);
@@ -211,19 +217,28 @@ fn publish_new(temporary: &Path, path: &Path) -> io::Result<bool> {
     }
 }
 
-/// Saves the catalog atomically, after preserving its independent conclusions.
+/// Stages the catalog, preserves independent conclusions and then publishes the catalog.
 ///
 /// The caller must hold the data-directory writer lock for the whole
 /// read/modify/save operation. Legacy conclusions are migrated here, not by
 /// readers; the legacy catalog stays untouched if the migration fails.
 pub fn save(catalog: &Catalog, path: &Path) -> Result<(), StoreError> {
-    preserve_conclusions(catalog, path)?;
-    save_catalog_only(catalog, path)
+    let conclusions_path = conclusions::conclusions_path(path.parent().unwrap_or(Path::new(".")));
+    let gathered = gather_conclusions(catalog, path, &conclusions_path)?;
+    save_catalog_before_publish(catalog, path, || {
+        if let Some(gathered) = gathered {
+            conclusions::save(&gathered, &conclusions_path)?;
+        }
+        Ok(())
+    })
 }
 
-fn preserve_conclusions(catalog: &Catalog, path: &Path) -> Result<(), StoreError> {
-    let conclusions_path = conclusions::conclusions_path(path.parent().unwrap_or(Path::new(".")));
-    let existing = conclusions::load(&conclusions_path)?;
+fn gather_conclusions(
+    catalog: &Catalog,
+    path: &Path,
+    conclusions_path: &Path,
+) -> Result<Option<conclusions::Conclusions>, StoreError> {
+    let existing = conclusions::load(conclusions_path)?;
     let had_store = existing.is_some();
     let mut gathered = existing.unwrap_or_default();
     if !had_store {
@@ -239,15 +254,12 @@ fn preserve_conclusions(catalog: &Catalog, path: &Path) -> Result<(), StoreError
         }
     }
     gathered.update_from_catalog(catalog);
-    if had_store
+    let has_conclusions = had_store
         || !gathered.files.is_empty()
         || !gathered.analyses.is_empty()
         || !gathered.loudness_tracks.is_empty()
-        || !gathered.loudness_programmes.is_empty()
-    {
-        conclusions::save(&gathered, &conclusions_path)?;
-    }
-    Ok(())
+        || !gathered.loudness_programmes.is_empty();
+    Ok(has_conclusions.then_some(gathered))
 }
 
 // A storage migration does not establish a newer media identity or new results.
@@ -267,10 +279,20 @@ fn migrate_conclusions(catalog: &Catalog, path: &Path) -> Result<(), StoreError>
 
 /// Writes only the rebuildable catalog, for a restore that handles each store independently.
 pub fn save_catalog_only(catalog: &Catalog, path: &Path) -> Result<(), StoreError> {
+    save_catalog_before_publish(catalog, path, || Ok(()))
+}
+
+fn save_catalog_before_publish(
+    catalog: &Catalog,
+    path: &Path,
+    before_publish: impl FnOnce() -> Result<(), StoreError>,
+) -> Result<(), StoreError> {
     if sqlite::is_catalog(path) {
-        return sqlite::save(path, Some(catalog), true);
+        return sqlite::save_before_publish(path, Some(catalog), true, before_publish);
     }
-    crate::atomic_file::write(path, to_json(catalog).to_string_compact().as_bytes())?;
+    let staged = crate::atomic_file::stage(path, to_json(catalog).to_string_compact().as_bytes())?;
+    before_publish()?;
+    staged.publish().map_err(io::Error::other)?;
     Ok(())
 }
 
@@ -319,21 +341,63 @@ pub fn load_catalog_only(path: &Path) -> Result<Option<Catalog>, StoreError> {
     from_json(&value).map(Some)
 }
 
-/// JSON documents may follow a regular-file link, but must not open pipes or devices.
-pub(crate) fn open_document(path: &Path) -> io::Result<std::fs::File> {
-    if !std::fs::metadata(path)?.is_file() {
+/// Reads a regular text document within its inspected length, checking its identity around the read.
+/// A symlink to a regular file is admitted if its target stays the same.
+pub fn read_text(path: &Path) -> io::Result<String> {
+    read_text_bounded(path, u64::MAX)
+}
+
+pub(crate) fn read_text_bounded(path: &Path, max_bytes: u64) -> io::Result<String> {
+    read_text_with_open(path, max_bytes, |path| std::fs::File::open(path))
+}
+
+fn read_text_with_open(
+    path: &Path,
+    max_bytes: u64,
+    open: impl FnOnce(&Path) -> io::Result<std::fs::File>,
+) -> io::Result<String> {
+    use std::io::Read;
+    let inspected = std::fs::metadata(path)?;
+    if !inspected.is_file() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "store must be a regular file",
         ));
     }
-    std::fs::File::open(path)
-}
-
-pub(crate) fn read_text(path: &Path) -> io::Result<String> {
-    use std::io::Read;
+    if inspected.len() > max_bytes {
+        return Err(io::Error::new(
+            io::ErrorKind::FileTooLarge,
+            "document exceeds its input byte limit",
+        ));
+    }
+    inspected.modified()?;
+    let changed = || io::Error::other("document changed while reading; retry");
+    let after_observation = |error: io::Error| {
+        if error.kind() == io::ErrorKind::NotFound {
+            changed()
+        } else {
+            error
+        }
+    };
+    let file = open(path).map_err(after_observation)?;
+    let opened = file.metadata().map_err(after_observation)?;
+    if !opened.is_file() || !crate::scan::same_file_snapshot(&inspected, &opened) {
+        return Err(changed());
+    }
     let mut text = String::new();
-    open_document(path)?.read_to_string(&mut text)?;
+    (&file)
+        .take(opened.len().saturating_add(1))
+        .read_to_string(&mut text)
+        .map_err(after_observation)?;
+    let finished = file.metadata().map_err(after_observation)?;
+    let current = std::fs::metadata(path).map_err(after_observation)?;
+    if text.len() as u64 != opened.len()
+        || !current.is_file()
+        || !crate::scan::same_file_snapshot(&opened, &finished)
+        || !crate::scan::same_file_snapshot(&opened, &current)
+    {
+        return Err(changed());
+    }
     Ok(text)
 }
 

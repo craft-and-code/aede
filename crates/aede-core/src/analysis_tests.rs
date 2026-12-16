@@ -436,6 +436,60 @@ fn a_waiting_current_result_replaces_stale_exact_path_evidence_after_a_scan() {
 }
 
 #[test]
+fn reconciliation_keeps_retained_rows_outside_the_relocated_path_and_source() {
+    let path = "/library/destination.flac";
+    let mut catalog = catalog_holding(path, 500, 10);
+    let waiting = record_for("/old-library/destination.flac", 500, 10);
+    let previous = record_for("/unavailable/other.flac", 100, 4);
+    let prior_version = FileAnalysis {
+        modified_unix: 3,
+        result_at_ns: 7,
+        ..previous.clone()
+    };
+    let independent = FileAnalysis {
+        source: "other-tool".into(),
+        ..record_for(path, 500, 10)
+    };
+    let independent_older = FileAnalysis {
+        result_at_ns: 5,
+        modified_unix: 9,
+        ..independent.clone()
+    };
+    catalog.analyses = vec![
+        waiting.clone(),
+        prior_version.clone(),
+        independent_older.clone(),
+        previous.clone(),
+        independent.clone(),
+    ];
+
+    assert_eq!(reconcile(&mut catalog), 1);
+    assert_eq!(catalog.analyses.len(), 5);
+    assert_eq!(
+        catalog
+            .analyses
+            .iter()
+            .filter(|record| record.path == previous.path)
+            .collect::<Vec<_>>(),
+        [&prior_version, &previous]
+    );
+    assert_eq!(
+        catalog
+            .analyses
+            .iter()
+            .filter(|record| record.source == independent.source)
+            .collect::<Vec<_>>(),
+        [&independent_older, &independent]
+    );
+    assert!(catalog.analyses.iter().any(|record| {
+        record.path == path && record.source == waiting.source && record.modified_unix == 10
+    }));
+    let after = catalog.analyses.clone();
+    assert_eq!(reconcile(&mut catalog), 0);
+    assert_eq!(catalog.analyses, after);
+}
+
+#[test]
 fn waiting_reports_keep_the_newest_result_when_their_paths_converge() {
     let dir = TestDirectory::new("dated_waiting_reports");
     let bytes = include_bytes!("../tests/fixtures/track.flac");

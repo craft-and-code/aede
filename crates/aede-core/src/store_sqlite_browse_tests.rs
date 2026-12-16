@@ -2,6 +2,62 @@ use super::*;
 use rusqlite::StatementStatus;
 
 #[test]
+fn album_added_order_and_ranges_use_exact_dates_and_keep_unknowns_last() {
+    use crate::{model, store, store_lock::test_support::Directory};
+
+    let rows = [
+        ("A Newer", [Some(u64::MAX), Some(u64::MAX)]),
+        ("B Older", [Some(u64::MAX), Some(u64::MAX - 1)]),
+        ("C Zero", [Some(0), Some(75)]),
+        ("D Known", [Some(50), Some(40)]),
+        ("E Missing", [None, Some(99)]),
+        (
+            "F Signed boundary",
+            [Some(i64::MAX as u64), Some(i64::MAX as u64)],
+        ),
+    ];
+    let mut files = Vec::new();
+    let mut dates = BTreeMap::new();
+    for (album, added) in rows {
+        for (index, date) in added.into_iter().enumerate() {
+            let path = format!("/music/{album}/{index:02}.flac");
+            files.push(model::tests::track(&path, &[("album", album)], 1000));
+            if let Some(date) = date {
+                dates.insert(path, date);
+            }
+        }
+    }
+    let mut catalog = model::build(files, vec!["/music".into()], 42, &[]);
+    catalog.file_added_at = dates;
+    let directory = Directory::new("added-date-order");
+    let path = directory.path().join(super::super::FILE);
+    store::save_catalog_only(&catalog, &path).unwrap();
+    let reader = Reader::open(&path).unwrap().unwrap();
+
+    for (descending, expected) in [(false, [3, 5, 1, 0, 2, 4]), (true, [0, 1, 5, 3, 4, 2])] {
+        let selection = Selection {
+            by_added: true,
+            descending,
+            ..Default::default()
+        };
+        for (offset, id) in expected.into_iter().enumerate() {
+            let page = reader.select_albums(offset, 1, &selection).unwrap();
+            assert_eq!(page.total, 6);
+            assert_eq!(page.ids, [id], "descending={descending}, offset={offset}");
+        }
+    }
+    for (added, id) in [((0, 100), 3), ((i64::MAX, i64::MAX), 5)] {
+        let selection = Selection {
+            added: Some(added),
+            ..Default::default()
+        };
+        let page = reader.select_albums(0, 6, &selection).unwrap();
+        assert_eq!(page.total, 1);
+        assert_eq!(page.ids, [id]);
+    }
+}
+
+#[test]
 fn m2_checkpoint_audit_index_preparation_recovers_an_interrupted_index_transaction() {
     use crate::{conclusions, model, store, store_lock::StoreLock};
 

@@ -144,8 +144,16 @@ pub fn album_rows(catalog: &Catalog, releases: &[Id]) -> (Vec<&'static str>, Vec
             .map(|p| p.codec.as_str())
             .filter(|codec| !codec.trim().is_empty())
             .collect();
-        let rates: BTreeSet<u32> = properties.iter().filter_map(|p| p.sample_rate).collect();
-        let depths: BTreeSet<u16> = properties.iter().filter_map(|p| p.bit_depth).collect();
+        let rates: BTreeSet<_> = properties
+            .iter()
+            .filter_map(|p| p.sample_rate)
+            .filter(|&rate| rate > 0)
+            .collect();
+        let depths: BTreeSet<_> = properties
+            .iter()
+            .filter_map(|p| p.bit_depth)
+            .filter(|&depth| depth > 0)
+            .collect();
         let lossless = if properties
             .iter()
             .any(|p| p.known_losslessness() == Some(false))
@@ -164,11 +172,14 @@ pub fn album_rows(catalog: &Catalog, releases: &[Id]) -> (Vec<&'static str>, Vec
             .into_iter()
             .map(|g| g.name.clone())
             .collect();
-        let labels: Vec<String> = release
+        let mut seen_labels = BTreeSet::new();
+        let labels: Vec<&str> = release
             .label_ids
             .iter()
-            .filter_map(|&id| catalog.label(id))
-            .map(|l| l.name.clone())
+            .copied()
+            .filter(|&id| seen_labels.insert(id))
+            .filter_map(|id| catalog.label(id))
+            .map(|label| label.name.as_str())
             .collect();
 
         let row = [
@@ -257,10 +268,26 @@ pub fn track_rows(catalog: &Catalog, tracks: &[Id]) -> (Vec<&'static str>, Vec<V
             file.map(|f| f.size.to_string()).unwrap_or_default(),
             properties.map(|p| p.codec.clone()).unwrap_or_default(),
             properties.map(|p| p.container.clone()).unwrap_or_default(),
-            number(properties.and_then(|p| p.sample_rate)),
-            number(properties.and_then(|p| p.bit_depth)),
-            number(properties.and_then(|p| p.channels)),
-            number(properties.and_then(|p| p.bitrate_kbps)),
+            number(
+                properties
+                    .and_then(|p| p.sample_rate)
+                    .filter(|&rate| rate > 0),
+            ),
+            number(
+                properties
+                    .and_then(|p| p.bit_depth)
+                    .filter(|&depth| depth > 0),
+            ),
+            number(
+                properties
+                    .and_then(|p| p.channels)
+                    .filter(|&channels| channels > 0),
+            ),
+            number(
+                properties
+                    .and_then(|p| p.bitrate_kbps)
+                    .filter(|&rate| rate > 0),
+            ),
             number(properties.and_then(|p| p.known_losslessness())),
             integrity_of(&file.into_iter().collect::<Vec<_>>()).into(),
             track.isrc.clone().unwrap_or_default(),

@@ -308,7 +308,10 @@ pub(crate) fn value_json(value: serde_json::Value) -> Json {
     match value {
         serde_json::Value::Null => Json::Null,
         serde_json::Value::Bool(v) => Json::Bool(v),
-        serde_json::Value::Number(v) => Json::Num(v.as_f64().unwrap_or(f64::NAN)),
+        serde_json::Value::Number(v) => match v.as_u64() {
+            Some(integer) => Json::from(integer),
+            None => Json::Num(v.as_f64().unwrap_or(f64::NAN)),
+        },
         serde_json::Value::String(v) => Json::Str(v),
         serde_json::Value::Array(v) => Json::Arr(v.into_iter().map(value_json).collect()),
         serde_json::Value::Object(v) => {

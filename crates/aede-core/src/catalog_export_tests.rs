@@ -153,6 +153,85 @@ fn lossless_export_is_unknown_without_audio_properties() {
 }
 
 #[test]
+fn album_exports_keep_label_order_without_repeating_the_same_association() {
+    use crate::model::{Label, Release};
+
+    let catalog = Catalog {
+        releases: vec![Release {
+            title: "Album".into(),
+            key: "album".into(),
+            label_ids: vec![1, 0, 1, 2, 0],
+            ..Default::default()
+        }],
+        labels: [("Other", "first"), ("Label", "second"), ("Label", "third")]
+            .into_iter()
+            .enumerate()
+            .map(|(id, (name, mbid))| Label {
+                id: id as Id,
+                name: name.into(),
+                key: name.to_ascii_lowercase(),
+                mbid: Some(mbid.into()),
+            })
+            .collect(),
+        ..Default::default()
+    };
+    let retained = crate::store::from_json(&crate::store::to_json(&catalog)).unwrap();
+    assert_eq!(retained.releases[0].label_ids, [1, 0, 1, 2, 0]);
+    let (header, rows) = album_rows(&retained, &[0]);
+    let column = header.iter().position(|&name| name == "label").unwrap();
+    assert_eq!(rows[0][column], "Label / Other / Label");
+    let json: Value = serde_json::from_str(&rows_json(&header, &rows)).unwrap();
+    assert_eq!(json[0]["label"].as_str(), Some("Label / Other / Label"));
+}
+
+#[test]
+fn album_and_track_tables_treat_zero_stream_properties_as_unknown() {
+    let source = |path, album, (rate, depth, channels), bitrate| {
+        let mut file = crate::model::tests::track(path, &[("album", album)], 1000);
+        file.tags.properties.sample_rate = Some(rate);
+        file.tags.properties.bit_depth = Some(depth);
+        file.tags.properties.channels = Some(channels);
+        file.tags.properties.bitrate_kbps = bitrate;
+        file
+    };
+    let catalog = crate::model::build(
+        vec![
+            source("/music/Mixed/01.flac", "Mixed", (0, 0, 0), Some(0)),
+            source("/music/Mixed/02.flac", "Mixed", (48_000, 24, 2), Some(320)),
+            source("/music/Unknown/01.flac", "Unknown", (0, 0, 0), None),
+        ],
+        vec!["/music".into()],
+        0,
+        &[],
+    );
+    let retained = crate::store::from_json(&crate::store::to_json(&catalog)).unwrap();
+    let (header, rows) = track_rows(&retained, &[0, 1, 2]);
+    let json: Value = serde_json::from_str(&rows_json(&header, &rows)).unwrap();
+    for (field, known) in [
+        ("sample_rate_hz", 48_000),
+        ("bit_depth", 24),
+        ("channels", 2),
+        ("bitrate_kbps", 320),
+    ] {
+        let column = header.iter().position(|&name| name == field).unwrap();
+        assert!(rows[0][column].is_empty(), "{field}");
+        assert!(json[0][field].is_null(), "{field}");
+        assert_eq!(json[1][field].as_u64(), Some(known));
+    }
+    assert!(json[2]["bitrate_kbps"].is_null());
+
+    let (header, rows) = album_rows(&retained, &[0, 1]);
+    let json: Value = serde_json::from_str(&rows_json(&header, &rows)).unwrap();
+    for (field, known) in [("sample_rates_hz", "48000"), ("bit_depths", "24")] {
+        let column = header.iter().position(|&name| name == field).unwrap();
+        assert_eq!(rows[0][column], known);
+        assert_eq!(json[0][field].as_str(), Some(known));
+        assert!(rows[1][column].is_empty(), "{field}");
+        assert!(json[1][field].is_null(), "{field}");
+    }
+}
+
+#[test]
 fn graph_personal_scope_never_includes_another_owners_physical_collection() {
     let mut data = user::UserData::default();
     for (owner, digit) in [("one", '1'), ("two", '2')] {

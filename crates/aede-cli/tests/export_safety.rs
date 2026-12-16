@@ -210,6 +210,123 @@ fn track_json_is_written_to_the_requested_file_with_its_rich_fields() {
 }
 
 #[test]
+fn playlist_preview_reports_unwritable_destinations_without_planning_them() {
+    let fixture = OutputDirectory(std::env::temp_dir().join(format!(
+        "aede-playlist-preview-output-{}",
+        std::process::id()
+    )));
+    let root = fixture.0.join("music");
+    let data = fixture.0.join("data");
+    let ready = root.join("Ready/Ready.m3u");
+    let blocked = root.join("Blocked/Blocked.m3u");
+    let offline = root.join("Offline");
+    std::fs::create_dir_all(ready.parent().unwrap()).unwrap();
+    std::fs::create_dir_all(&blocked).unwrap();
+    let tracks = ["Ready", "Blocked", "Offline"]
+        .into_iter()
+        .map(|album| {
+            let mut tags = tags::RawTags::default();
+            tags.insert("album", album);
+            tags.insert("artist", "Artist");
+            ScannedFile {
+                path: root.join(album).join("01.flac").to_str().unwrap().into(),
+                size: 123,
+                mtime: 1,
+                tags,
+                folder_cover: None,
+                sidecar: None,
+                integrity: None,
+                fingerprint: None,
+            }
+        })
+        .collect();
+    let catalog = model::build(tracks, vec![root.to_str().unwrap().into()], 1, &[]);
+    let catalog_path = store::catalog_path(&data);
+    store::save_catalog_only(&catalog, &catalog_path).unwrap();
+    let before = std::fs::read(&catalog_path).unwrap();
+    let run = |options: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_aede"))
+            .arg("playlist")
+            .arg("--data")
+            .arg(&data)
+            .args(options)
+            .env("NO_COLOR", "1")
+            .output()
+            .unwrap()
+    };
+
+    let preview = run(&["--dry-run"]);
+    assert!(!preview.status.success(), "{preview:?}");
+    let report = String::from_utf8(preview.stdout).unwrap();
+    let (plan, failures) = report.split_once("What could not be written").unwrap();
+    assert!(plan.contains("Ready.m3u"), "{report}");
+    assert!(
+        !plan.contains("Blocked.m3u") && !plan.contains("Offline.m3u"),
+        "{report}"
+    );
+    assert!(
+        failures.contains("Blocked.m3u") && failures.contains("Offline.m3u"),
+        "{report}"
+    );
+    assert!(!ready.exists());
+
+    let write = run(&[]);
+    assert!(!write.status.success(), "{write:?}");
+    assert!(
+        std::fs::read_to_string(ready)
+            .unwrap()
+            .ends_with("01.flac\n")
+    );
+    assert!(blocked.is_dir());
+    assert!(!offline.exists());
+    assert_eq!(std::fs::read(catalog_path).unwrap(), before);
+}
+
+#[test]
+fn export_checks_raw_parent_components_before_creating_a_destination() {
+    let directory = OutputDirectory(std::env::temp_dir().join(format!(
+        "aede-export-parent-components-{}",
+        std::process::id()
+    )));
+    let data = directory.0.join("data");
+    store::save_catalog_only(&model::Catalog::default(), &store::catalog_path(&data)).unwrap();
+    std::fs::create_dir(directory.0.join("existing")).unwrap();
+    std::fs::write(directory.0.join("file"), b"ordinary file").unwrap();
+    let original = directory.0.join("original");
+    let audio = include_bytes!("../../aede-core/tests/fixtures/track.flac");
+    std::fs::write(&original, audio).unwrap();
+
+    let run = |arg: &str| {
+        Command::new(env!("CARGO_BIN_EXE_aede"))
+            .current_dir(&directory.0)
+            .arg("--data")
+            .arg(&data)
+            .args(["export", "--output", arg])
+            .env("NO_COLOR", "1")
+            .output()
+            .unwrap()
+    };
+    for (argument, reason) in [
+        ("missing/../original", "parent of an absent component"),
+        ("file/../report.json", "path ancestor is not a directory"),
+    ] {
+        let output = run(argument);
+        assert!(!output.status.success(), "{output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains(reason),
+            "{output:?}"
+        );
+    }
+    assert_eq!(std::fs::read(&original).unwrap(), audio.as_slice());
+    assert!(!directory.0.join("missing").exists());
+    assert!(!directory.0.join("report.json").exists());
+
+    let output = run("existing/../report.json");
+    assert!(output.status.success(), "{output:?}");
+    assert!(directory.0.join("report.json").is_file());
+}
+
+#[test]
 fn unsafe_outputs_are_refused_before_a_manual_reattachment_is_saved() {
     let dir = std::env::temp_dir().join(format!("aede-export-preflight-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);

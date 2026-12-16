@@ -848,6 +848,83 @@ fn malformed_catalog_lists_cannot_silently_drop_paths_or_graph_references() {
 }
 
 #[test]
+fn an_unavailable_catalogue_destination_does_not_change_conclusions() {
+    let folder = StoreSandbox::new();
+    let path = catalog_path(&folder.0);
+    let mut saved = example_catalog();
+    saved.files[0].fingerprint = Some(crate::fingerprint::Fingerprint {
+        data: "retained bytes".into(),
+        seconds: 1,
+    });
+    let conclusions = conclusions::Conclusions::from_catalog(&saved);
+    let evidence = conclusions::conclusions_path(&folder.0);
+    conclusions::save(&conclusions, &evidence).unwrap();
+    let before = std::fs::read(&evidence).unwrap();
+    std::fs::create_dir(&path).unwrap();
+    saved.files[0].fingerprint = None;
+
+    assert!(save(&saved, &path).is_err());
+    assert_eq!(std::fs::read(&evidence).unwrap(), before);
+    std::fs::remove_dir(&path).unwrap();
+    save(&saved, &path).unwrap();
+    assert!(
+        conclusions::load(&evidence)
+            .unwrap()
+            .unwrap()
+            .files
+            .is_empty()
+    );
+}
+
+#[test]
+fn a_wal_reader_that_blocks_publication_does_not_change_conclusions() {
+    let folder = StoreSandbox::new();
+    sqlite::migrate(&folder.0).unwrap();
+    let path = catalog_path(&folder.0);
+    let mut current = example_catalog();
+    current.files[0].fingerprint = Some(crate::fingerprint::Fingerprint {
+        data: "retained bytes".into(),
+        seconds: 1,
+    });
+    save(&current, &path).unwrap();
+    let evidence = conclusions::conclusions_path(&folder.0);
+    let before = std::fs::read(&evidence).unwrap();
+    let reader = rusqlite::Connection::open(&path).unwrap();
+    reader
+        .execute_batch("PRAGMA journal_mode=WAL; BEGIN;")
+        .unwrap();
+    reader
+        .query_row("SELECT scanned_at FROM catalog_header", [], |row| {
+            row.get::<_, i64>(0)
+        })
+        .unwrap();
+
+    let mut next = current.clone();
+    next.files[0].fingerprint = None;
+    assert!(save(&next, &path).is_err());
+    assert_eq!(std::fs::read(&evidence).unwrap(), before);
+    drop(reader);
+    save(&next, &path).unwrap();
+    assert!(
+        conclusions::load(&evidence)
+            .unwrap()
+            .unwrap()
+            .files
+            .is_empty()
+    );
+}
+
+#[test]
+fn sidecar_staging_accepts_a_long_legal_final_name() {
+    let folder = StoreSandbox::new();
+    let path = folder.0.join(format!("{}.lrc", "a".repeat(238)));
+    assert!(write_new_atomic(&path, b"complete lyrics").unwrap());
+    assert!(!write_new_atomic(&path, b"replacement").unwrap());
+    assert_eq!(std::fs::read(&path).unwrap(), b"complete lyrics");
+    assert_eq!(std::fs::read_dir(&folder.0).unwrap().count(), 1);
+}
+
+#[test]
 fn sidecar_write_is_new_only_and_publishes_complete_content() {
     let folder = StoreSandbox::new();
     let path = folder.0.join("cover.jpg");
@@ -925,6 +1002,114 @@ fn legacy_catalog_with_conclusions() -> Json {
     file.set("integrity", verdict);
     legacy.set("file", Json::Arr(vec![file]));
     legacy
+}
+
+#[test]
+fn a_failed_json_migration_preserves_legacy_conclusions_until_a_retry() {
+    let sandbox = StoreSandbox::new();
+    let legacy = sandbox.0.join(CATALOG_FILE);
+    let mut document = legacy_catalog_with_conclusions();
+    document.set("scanned_at", u64::MAX.into());
+    let original = document.to_string_compact();
+    std::fs::write(&legacy, &original).unwrap();
+    let evidence = conclusions::conclusions_path(&sandbox.0);
+
+    assert!(matches!(
+        sqlite::migrate(&sandbox.0),
+        Err(StoreError::Invalid("catalog date exceeds SQLite range"))
+    ));
+    assert!(!sandbox.0.join(sqlite::FILE).exists());
+    assert!(!evidence.exists());
+    assert_eq!(std::fs::read_to_string(&legacy).unwrap(), original);
+
+    document.set("scanned_at", 10u64.into());
+    std::fs::write(&legacy, document.to_string_compact()).unwrap();
+    assert!(sqlite::migrate(&sandbox.0).unwrap());
+    assert!(evidence.exists());
+    let loaded = load(&catalog_path(&sandbox.0)).unwrap().unwrap();
+    assert!(loaded.files[0].integrity.is_some());
+}
+
+#[test]
+fn an_orphaned_sqlite_journal_prevents_fallback_to_the_legacy_catalogue() {
+    let sandbox = StoreSandbox::new();
+    let legacy = sandbox.0.join(CATALOG_FILE);
+    save_catalog_only(&example_catalog(), &legacy).unwrap();
+    let original = std::fs::read(&legacy).unwrap();
+    for suffix in ["-wal", "-shm", "-journal"] {
+        let journal = sandbox.0.join(format!("{}{suffix}", sqlite::FILE));
+        std::fs::write(&journal, b"retained recovery evidence").unwrap();
+        let selected = catalog_path(&sandbox.0);
+        assert_eq!(selected, sandbox.0.join(sqlite::FILE));
+        let failure = load(&selected).unwrap_err();
+        assert!(failure.to_string().contains("pending journal"), "{failure}");
+        assert_eq!(std::fs::read(&legacy).unwrap(), original);
+        assert_eq!(
+            std::fs::read(&journal).unwrap(),
+            b"retained recovery evidence"
+        );
+        std::fs::remove_file(journal).unwrap();
+    }
+    assert_eq!(catalog_path(&sandbox.0), legacy);
+    assert!(load(&legacy).unwrap().is_some());
+}
+
+#[test]
+fn a_json_document_rewritten_or_removed_before_open_is_refused() {
+    let sandbox = StoreSandbox::new();
+    let path = sandbox.0.join("rules.json");
+    std::fs::write(&path, br#"{"rule":"jazz"}"#).unwrap();
+    assert_eq!(read_text(&path).unwrap(), r#"{"rule":"jazz"}"#);
+
+    let error = read_text_with_open(&path, u64::MAX, |path| {
+        std::fs::write(path, br#"{"rule":"rock"}"#)?;
+        let writer = std::fs::OpenOptions::new().write(true).open(path)?;
+        writer
+            .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000))?;
+        std::fs::File::open(path)
+    })
+    .unwrap_err();
+    assert!(
+        error.to_string().contains("changed while reading"),
+        "{error}"
+    );
+
+    let error = read_text_with_open(&path, u64::MAX, |path| {
+        std::fs::remove_file(path)?;
+        std::fs::File::open(path)
+    })
+    .unwrap_err();
+    assert_ne!(error.kind(), io::ErrorKind::NotFound);
+    assert!(
+        error.to_string().contains("changed while reading"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_bounded_document_refuses_oversize_or_replacement_before_parsing() {
+    let sandbox = StoreSandbox::new();
+    let path = sandbox.0.join("user.json");
+    let original = br#"{"rule":"jazz"}"#;
+    let size = original.len() as u64;
+    std::fs::write(&path, original).unwrap();
+    let error =
+        read_text_with_open(&path, size - 1, |_| panic!("oversized file was opened")).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::FileTooLarge);
+    assert_eq!(read_text_bounded(&path, size).unwrap().as_bytes(), original);
+
+    let error = read_text_with_open(&path, size, |path| {
+        let file = std::fs::File::open(path)?;
+        std::fs::rename(path, path.with_extension("old"))?;
+        std::fs::write(path, b"{}")?;
+        Ok(file)
+    })
+    .unwrap_err();
+    assert!(
+        error.to_string().contains("changed while reading"),
+        "{error}"
+    );
+    assert_eq!(read_text_bounded(&path, size).unwrap(), "{}");
 }
 
 #[test]

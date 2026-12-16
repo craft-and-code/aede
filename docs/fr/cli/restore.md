@@ -6,7 +6,7 @@ Une partie personnelle doit respecter les limites de 64 Mio de son entrée et de
 
 Un catalogue compatible présent dans la sauvegarde peut remplacer un fichier SQLite actif corrompu sans rebasculer la destination vers JSON. Un journal de récupération laissé par une indexation interrompue est traité avant de remplacer le fichier principal ; si cette récupération échoue, le remplacement est refusé pour éviter de rejouer l’ancien journal sur le fichier restauré. Les autres cibles illisibles sans cette récupération en attente conservent leur politique de remplacement explicite.
 
-Si l’en-tête du catalogue SQLite actif est illisible et que des fichiers de récupération sont encore présents, la restauration signale le conflit avant de demander confirmation. Si l’archive contient le catalogue et les références d’intégrité, le catalogue est remplacé en premier. Si ce remplacement échoue, par exemple parce qu’un lecteur SQLite utilise encore le journal WAL, les références d’intégrité actuelles sont conservées.
+Si l’archive contient un catalogue et que des fichiers de récupération SQLite subsistent alors que la base principale est absente ou que son en-tête est illisible, la restauration signale le conflit avant de demander confirmation. Une archive sans catalogue peut toujours restaurer les autres magasins. Si l’archive contient le catalogue et les références d’intégrité, le catalogue est remplacé en premier. Si ce remplacement échoue, par exemple parce qu’un lecteur SQLite utilise encore le journal WAL, les références d’intégrité actuelles sont conservées.
 
 Aède refuse une archive qui change pendant son ouverture ou sa lecture. Sous Unix, ce contrôle couvre aussi les réécritures détectables qui conservent la taille et la date de modification de l’archive.
 

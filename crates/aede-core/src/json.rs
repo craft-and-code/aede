@@ -10,6 +10,8 @@ use std::collections::BTreeMap;
 mod output;
 use output::Output;
 
+const MAX_CONTIGUOUS_FLOAT_INTEGER: u64 = 1 << 53;
+
 /// A JSON value held in memory, as the catalog manipulates it between the file and the model.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Json {
@@ -19,7 +21,7 @@ pub enum Json {
     Bool(bool),
     /// A number decoded by the legacy parser or constructed as a double.
     Num(f64),
-    /// An exact unsigned number for generated reports.
+    /// An exact unsigned integer.
     Unsigned(u64),
     /// A text string, already unescaped: the characters it denotes, not its written form.
     Str(String),
@@ -158,7 +160,11 @@ impl From<String> for Json {
 }
 impl From<u64> for Json {
     fn from(n: u64) -> Json {
-        Json::Num(n as f64)
+        if n <= MAX_CONTIGUOUS_FLOAT_INTEGER {
+            Json::Num(n as f64)
+        } else {
+            Json::Unsigned(n)
+        }
     }
 }
 impl From<u32> for Json {
@@ -168,7 +174,7 @@ impl From<u32> for Json {
 }
 impl From<usize> for Json {
     fn from(n: usize) -> Json {
-        Json::Num(n as f64)
+        Json::from(n as u64)
     }
 }
 impl From<i64> for Json {
@@ -622,6 +628,9 @@ impl<'a> Parser<'a> {
         }
         let text = std::str::from_utf8(&self.bytes[start..self.pos])
             .map_err(|_| self.err("malformed number"))?;
+        if let Ok(number) = text.parse::<u64>() {
+            return Ok(Json::from(number));
+        }
         let number = text.parse::<f64>().map_err(|_| ParseError {
             message: "malformed number".into(),
             offset: start,

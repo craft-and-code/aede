@@ -8,9 +8,11 @@ export describes the whole catalog and takes no entity name/filter. The default 
 
 Track technical fields describe the selected programme, including an audio member inside an image. Album format/rate/depth summaries combine those programmes. Paths, byte counts and integrity describe their physical source files; each shared image counts once in an album's byte total. The same rules apply to raw JSON/CSV query tables.
 
+A stored zero for sample rate, bit depth, channel count or bitrate is unknown. Its track cell is empty in CSV and `null` in JSON. Album summaries list only positive sample rates and bit depths. The album label column lists each credited label identity once, in its recorded order.
+
 Without a known album artist, the album-artist field is empty in CSV and `null` in raw JSON tables. Album and track rows use “Various Artists” for compilations without a named album artist.
 
-An unidentified codec leaves `lossless` empty in CSV and `null` in JSON. An album with at least one known lossy track is marked `false`. A nonempty album is marked `true` when every track is known to be lossless.
+An unidentified codec leaves `lossless` empty in CSV and `null` in JSON, including when an MP4 retains an unrecognised audio description code. An album with at least one known lossy track is marked `false`. A nonempty album is marked `true` when every track is known to be lossless.
 
 Album duration/byte totals saturate at `u64::MAX` instead of wrapping if persisted measures exceed that range in aggregate. Album-table integrity is `intact` only when every selected file has a positive container-check verdict. Mixed checked/unsupported or missing reports yield `not_verified`; all unsupported yields `nothing_to_check`, and any damaged verdict takes priority. These labels do not add a decoded-audio hash guarantee.
 
@@ -48,6 +50,8 @@ aede export --graph --output graph.json
 ## Result and errors
 
 Choose a report path outside the active stores. Exports refuse active data/lock paths, existing audio, symbolic links and non-regular targets before mutation, and replace ordinary report files atomically; see the shared [output rules](options.md).
+
+An output path containing `..` must pass through existing directories. A missing component or a regular file before `..` is refused before creating output folders. The same check applies to positional backup destinations.
 
 Output describes the selected operation or catalog data. Read any per-item warnings and retained-work summary; a completed process is not an independent integrity or audio-quality guarantee. Invalid command syntax/options normally exit with code 2; handler failures normally exit with code 1. Local interruption differs from a delegated server task, as explained in [cancel](cancel.md).
 

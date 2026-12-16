@@ -133,6 +133,10 @@ pub(super) fn preflight_path(args: &Args, path: &Path, role: &str) -> Res {
     } else {
         "a backup"
     };
+    if path.components().any(|part| part == Component::ParentDir) {
+        // Check the original spelling before metadata can collapse a Windows parent.
+        resolved_path(path).map_err(|error| format!("{raw}: {error}"))?;
+    }
     let existing = match std::fs::symlink_metadata(path) {
         Ok(metadata) if !metadata.is_file() || metadata.file_type().is_symlink() => {
             return Err(format!(
@@ -313,6 +317,11 @@ fn same_path(left: &Path, right: &Path) -> bool {
 
 /// Resolves aliases in existing ancestors without creating missing directories.
 fn resolved_path(path: &Path) -> std::io::Result<PathBuf> {
+    let checked = path
+        .components()
+        .any(|part| part == Component::ParentDir)
+        .then(|| aede_core::scan::resolve_path_identity(path))
+        .transpose()?;
     let absolute = std::path::absolute(path)?;
     let mut ancestor = absolute.as_path();
     let mut missing = Vec::new();
@@ -339,6 +348,11 @@ fn resolved_path(path: &Path) -> std::io::Result<PathBuf> {
                             ));
                         }
                     }
+                }
+                if checked.is_some_and(|checked| !same_path(&checked, &resolved)) {
+                    return Err(std::io::Error::other(
+                        "output path resolves differently after processing its parent components",
+                    ));
                 }
                 return Ok(resolved);
             }

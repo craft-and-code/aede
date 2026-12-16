@@ -520,6 +520,54 @@ fn indexed_artist_search_and_initial_fold_accented_display_names() {
 }
 
 #[test]
+fn indexed_artist_search_keeps_original_and_administrator_entered_names() {
+    use crate::sources::{ARTIST_DISPLAY, ArtistFacts, Confidence, Facts, SourceRecord, Sources};
+
+    let directory = Directory::new("catalog_sqlite_artist_display_names");
+    let path = directory.path().join(FILE);
+    let mut catalog = sample();
+    let artist = &mut catalog.artists[0];
+    let id = artist.id;
+    artist.sort_name = "Ancien Classement".into();
+    artist.aliases = vec!["Alias local".into()];
+    let mut sources = Sources::default();
+    sources.set(SourceRecord {
+        key: artist.key.clone(),
+        source: ARTIST_DISPLAY.into(),
+        source_id: None,
+        fetched_at: 20,
+        confidence: Confidence::Identified,
+        facts: Facts::Artist(ArtistFacts {
+            sort_name: Some("Classement actuel".into()),
+            aliases: vec!["Côte Ouest".into(), "Nouvelle Scène".into()],
+            ..Default::default()
+        }),
+    });
+    super::super::save_catalog_only(&catalog, &path).unwrap();
+    let reader = browse::Reader::open(&path).unwrap().unwrap();
+    for query in [
+        "ancien classement",
+        "alias local",
+        "classement actuel",
+        "cote ouest",
+        "nouvelle scene",
+    ] {
+        let selection = browse::Selection {
+            query,
+            artist_display: Some(&sources),
+            by_name: true,
+            ..Default::default()
+        };
+        let page = reader.select_artists(0, 1, &selection).unwrap();
+        assert_eq!(page.total, 1, "{query}");
+        assert_eq!(page.ids, [id], "{query}");
+        let end = reader.select_artists(1, 1, &selection).unwrap();
+        assert_eq!(end.total, 1, "{query}");
+        assert!(end.ids.is_empty(), "{query}");
+    }
+}
+
+#[test]
 fn indexed_artist_pages_resolve_the_same_musicbrainz_references_as_the_graph() {
     use crate::user::EntityRef;
 

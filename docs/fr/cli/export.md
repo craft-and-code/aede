@@ -8,7 +8,11 @@ export décrit tout le catalogue sans nom/filtre d’entité. Par défaut : JSON
 
 Les champs techniques d’une piste décrivent le programme sélectionné, y compris un morceau dans une image disque. Les résumés de format, fréquence et profondeur des albums combinent ces programmes. Chemins, tailles et intégrité décrivent les fichiers physiques sources ; chaque image partagée compte une seule fois dans la taille d’un album. Les tableaux bruts JSON/CSV des requêtes suivent les mêmes règles.
 
+Une fréquence d’échantillonnage, une profondeur en bits, un nombre de canaux ou un débit à zéro représente une valeur indéterminée. La cellule de piste est vide en CSV et vaut `null` en JSON. Les résumés d’albums affichent seulement les fréquences et les profondeurs strictement positives. La colonne des labels présente chaque identité de label une seule fois, dans l’ordre enregistré.
+
 Si l’artiste d’album est inconnu, le champ est vide en CSV et vaut `null` en JSON. Les compilations identifiées sans artiste d’album nommé portent le libellé « Various Artists ».
+
+Un codec non identifié laisse `lossless` vide en CSV et à `null` en JSON, y compris si un MP4 conserve un code de description audio non reconnu. Un album est marqué `false` dès qu’une piste est connue comme étant avec perte, et `true` si l’album contient des pistes et qu’elles sont toutes connues comme étant sans perte.
 
 Les totaux de durée et d’octets des albums saturent à `u64::MAX` au lieu de revenir à zéro si la somme des mesures enregistrées dépasse cette plage. L’intégrité du tableau d’albums vaut `intact` seulement si chaque fichier sélectionné possède un verdict positif de contrôle du conteneur. Un mélange de fichiers contrôlés/non pris en charge, ou des rapports absents, donne `not_verified` ; tous non pris en charge donne `nothing_to_check`, et un verdict endommagé reste prioritaire. Ces libellés n’ajoutent pas une garantie de hash de l’audio décodé.
 
@@ -46,6 +50,8 @@ aede export --graph --output graph.json
 ## Résultat et erreurs
 
 Choisir un chemin de rapport distinct des stores actifs. Les exports refusent les données/verrous actifs, l’audio existant, les liens symboliques et cibles non ordinaires avant mutation, et remplacent atomiquement les rapports ordinaires ; voir la [référence des options](options.md).
+
+Un chemin de sortie contenant `..` doit passer par des dossiers existants. Un composant absent ou un fichier ordinaire avant `..` entraîne un refus avant la création de dossiers. La même vérification s’applique aux destinations de sauvegarde données en argument.
 
 La sortie décrit l’opération ou les données choisies. Lire avertissements et bilan du travail conservé ; finir le processus ne garantit ni intégrité indépendante ni qualité sonore. Erreurs de syntaxe/options : généralement code 2 ; échecs de traitement : généralement code 1. Une interruption locale diffère d’une tâche serveur déléguée, comme expliqué dans [cancel](cancel.md).
 

@@ -8,4 +8,6 @@ Aède creates `catalog.sqlite3` from the library in the selected data directory 
 
 If the main SQLite file is missing and WAL, shared-memory or rollback-journal files are still present, migration refuses before initializing `conclusions.json` from the legacy catalogue.
 
+With recovery files present, catalogue operations keep the SQLite path selected and report the missing database instead of scanning or editing the retained JSON snapshot. On an ordinary JSON-to-SQLite migration, Aède prepares the new database before extracting the legacy conclusions into their independent store.
+
 The scan and server use the selected catalogue for later operations. Portable [backup](backup.md) and [restore](restore.md) work with either catalogue format. See [embedded SQLite and storage measurements](../coding/sqlite-track-prototype.md).

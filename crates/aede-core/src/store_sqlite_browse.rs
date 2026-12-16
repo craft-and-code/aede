@@ -1,6 +1,7 @@
 //! Indexed reads of the graph rows used by catalogue presentation.
 use super::*;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 #[path = "store_sqlite_annotations.rs"]
 mod annotations;
@@ -39,6 +40,16 @@ const REFERENCE_INDEXES: &str = "
     CREATE INDEX IF NOT EXISTS browse_artist_key ON artist(key);
     CREATE INDEX IF NOT EXISTS browse_label_key ON label(key);
 ";
+
+// Keep the decimal JSON token for comparison. Numeric extraction rounds
+// unsigned dates beyond SQLite's signed integer range to a floating value.
+const RELEASE_ADDED_KEY: &str = "(
+    SELECT CASE WHEN count(*)=count(nullif(json_extract(f.metadata_json,'$.added_at'),0))
+        THEN min(substr('00000000000000000000' || (f.metadata_json -> '$.added_at'),-20)) END
+    FROM json_each(r.payload,'$.track_ids') p
+    LEFT JOIN catalog_track t ON t.kind='track' AND t.ordinal=p.value
+    LEFT JOIN catalog_file f ON f.kind='file' AND f.ordinal=t.file_id
+)";
 
 // Start from the indexed source path and seek only that file's tracks.
 const ORDINARY_TRACK: &str = "
@@ -225,7 +236,7 @@ pub struct Selection<'a> {
     pub descending: bool,
     /// Exact artist key for a release window.
     pub artist: Option<&'a str>,
-    /// Administrator-entered artist sort names used by artist browsing.
+    /// Administrator-entered artist sort names and aliases used by artist browsing.
     pub artist_display: Option<&'a crate::sources::Sources>,
     /// Exact label key for a release window.
     pub label: Option<&'a str>,
@@ -563,7 +574,7 @@ impl Reader {
             }
         }
         // Only fixed SQL expressions are interpolated. All request data is bound.
-        let (mut name, title, join, artist_name) = if album {
+        let (name, title, join, artist_name) = if album {
             (
                 "r.key",
                 "r.key",
@@ -601,28 +612,53 @@ impl Reader {
             )?;
             order_name = "aede_album_title(r.title,r.key)";
         }
+        let mut manual_artist_search = "";
         if !album && let Some(sources) = selection.artist_display {
             let mut names = BTreeMap::new();
             for record in &sources.records {
-                if let Some((name, _)) = crate::sources::display_names(record) {
-                    names
-                        .entry(record.key.clone())
-                        .or_insert_with(|| text::normalize(name));
+                if let Some((name, aliases)) = crate::sources::display_names(record) {
+                    names.entry(record.key.clone()).or_insert_with(|| {
+                        (
+                            text::normalize(name),
+                            aliases
+                                .iter()
+                                .map(|alias| text::normalize(alias))
+                                .collect::<Vec<_>>(),
+                        )
+                    });
                 }
             }
             if !names.is_empty() {
+                let names = Arc::new(names);
+                let sort_names = Arc::clone(&names);
                 self.sql.create_scalar_function(
                     "aede_manual_artist_sort",
                     1,
                     rusqlite::functions::FunctionFlags::SQLITE_DETERMINISTIC,
-                    move |context| Ok(names.get(context.get::<String>(0)?.as_str()).cloned()),
+                    move |context| {
+                        let key = context.get_raw(0).as_str()?;
+                        Ok(sort_names.get(key).map(|(name, _)| name.clone()))
+                    },
                 )?;
-                name = "coalesce(aede_manual_artist_sort(r.key),nullif(aede_normalize(r.sort_name),''),aede_normalize(r.name))";
-                order_name = name;
+                self.sql.create_scalar_function(
+                    "aede_manual_artist_name_matches",
+                    2,
+                    rusqlite::functions::FunctionFlags::SQLITE_DETERMINISTIC,
+                    move |context| {
+                        let key = context.get_raw(0).as_str()?;
+                        let needle = context.get_raw(1).as_str()?;
+                        Ok(names.get(key).is_some_and(|(name, aliases)| {
+                            name.contains(needle)
+                                || aliases.iter().any(|alias| alias.contains(needle))
+                        }))
+                    },
+                )?;
+                order_name = "coalesce(aede_manual_artist_sort(r.key),nullif(aede_normalize(r.sort_name),''),aede_normalize(r.name))";
+                manual_artist_search = "OR aede_manual_artist_name_matches(r.key,:q)";
             }
         }
         let release_filter = if album {
-            "AND (:artist IS NULL OR r.ordinal IN (
+            format!("AND (:artist IS NULL OR r.ordinal IN (
                SELECT ar.release FROM browse_artist_release ar WHERE ar.artist=:artist))
              AND (:genres IS NULL OR r.ordinal IN (
                 SELECT ar.release FROM catalog_genre g
@@ -631,18 +667,13 @@ impl Reader {
                 WHERE g.kind='genre' AND g.name IN (SELECT value FROM json_each(:genres))))
              AND (:year_low IS NULL OR r.year BETWEEN :year_low AND :year_high
                OR (:unknown AND r.year IS NULL))
-             AND (:added_low IS NULL OR (
-                 SELECT CASE WHEN count(*)=count(json_extract(f.metadata_json,'$.added_at'))
-                     THEN min(json_extract(f.metadata_json,'$.added_at')) END
-                 FROM json_each(r.payload,'$.track_ids') p
-                 LEFT JOIN catalog_track t ON t.kind='track' AND t.ordinal=p.value
-                 LEFT JOIN catalog_file f ON f.kind='file' AND f.ordinal=t.file_id
-             ) BETWEEN :added_low AND :added_high)
+             AND (:added_low IS NULL OR {RELEASE_ADDED_KEY}
+                 BETWEEN printf('%020d',:added_low) AND printf('%020d',:added_high))
              AND (NOT :compilation OR r.is_compilation=1)
              AND (NOT :boxset OR (
                  SELECT count(DISTINCT max(coalesce(t.disc_no,1),1))
                  FROM json_each(r.payload,'$.track_ids') p JOIN catalog_track t ON t.kind='track' AND t.ordinal=p.value
-             )>1)"
+             )>1)")
         } else {
             "AND (NOT :principal OR r.ordinal IN (SELECT id FROM browse_principal_artist))
              AND (:origin_artists IS NULL OR r.ordinal IN (SELECT value FROM json_each(:origin_artists)))
@@ -655,7 +686,7 @@ impl Reader {
                 ON release.kind='release' AND release.ordinal=ar.release
                 WHERE ar.artist=r.ordinal AND (release.year BETWEEN :year_low AND :year_high
                     OR (:unknown AND release.year IS NULL)))
-                OR (:unknown AND NOT EXISTS (SELECT 1 FROM browse_artist_release ar WHERE ar.artist=r.ordinal)))"
+                OR (:unknown AND NOT EXISTS (SELECT 1 FROM browse_artist_release ar WHERE ar.artist=r.ordinal)))".to_owned()
         };
         let composer_join = if selection.composers.is_some() {
             "JOIN (
@@ -699,11 +730,11 @@ impl Reader {
         let extra_search = if album {
             "OR instr(CAST(r.year AS TEXT),:q)>0
              OR EXISTS(SELECT 1 FROM json_each(a.payload,'$.aliases') alias
-                       WHERE instr(alias.value,:q)>0)"
+                       WHERE instr(aede_normalize(alias.value),:q)>0)"
         } else {
             "OR instr(r.mbid,:q)>0
              OR EXISTS(SELECT 1 FROM json_each(r.payload,'$.aliases') alias
-                       WHERE instr(alias.value,:q)>0)"
+                       WHERE instr(aede_normalize(alias.value),:q)>0)"
         };
         let edition_filter = if album && selection.edition_ids.is_some() {
             "AND r.ordinal IN (SELECT value FROM json_each(:edition_ids))"
@@ -719,7 +750,7 @@ impl Reader {
             "FROM catalog_{kind} r {join} {composer_join}
              WHERE r.kind='{kind}' {identity} {label_filter} {edition_filter}
              AND (:q='' OR instr({title},:q)>0 OR instr(({artist_name}),:q)>0
-                  OR instr({name},:q)>0 {composer_text} {extra_search})
+                  OR instr({name},:q)>0 {composer_text} {extra_search} {manual_artist_search})
              AND (:alpha_low IS NULL OR ({initial}) BETWEEN :alpha_low AND :alpha_high)
              {release_filter}"
         );
@@ -820,12 +851,9 @@ impl Reader {
         let order = if selection.composers.is_some() {
             format!("{sort_key} {direction}, {order_name} {direction}, r.ordinal {direction}")
         } else if album && selection.by_added {
-            let added = "(SELECT CASE WHEN count(*)=count(json_extract(f.metadata_json,'$.added_at')) \
-                THEN min(json_extract(f.metadata_json,'$.added_at')) END \
-                FROM json_each(r.payload,'$.track_ids') p \
-                LEFT JOIN catalog_track t ON t.kind='track' AND t.ordinal=p.value \
-                LEFT JOIN catalog_file f ON f.kind='file' AND f.ordinal=t.file_id)";
-            format!("{added} IS NULL, {added} {direction}, r.ordinal {direction}")
+            format!(
+                "{RELEASE_ADDED_KEY} IS NULL, {RELEASE_ADDED_KEY} {direction}, r.ordinal {direction}"
+            )
         } else if album && selection.picker_order {
             format!("aede_album_title(r.title,NULL) {direction}, r.ordinal {direction}")
         } else if selection.chronological {

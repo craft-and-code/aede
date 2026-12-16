@@ -37,6 +37,16 @@ fn numbers_and_null() {
 }
 
 #[test]
+fn unsigned_catalogue_fields_round_trip_through_json_without_rounding() {
+    for number in [(1_u64 << 53) - 1, 1_u64 << 53, (1_u64 << 53) + 1, u64::MAX] {
+        let value = Json::from(number);
+        assert_eq!(value.to_string_compact(), number.to_string());
+        assert_eq!(parse(&number.to_string()).unwrap().as_u64(), Some(number));
+    }
+    assert_eq!(parse("18446744073709551616").unwrap().as_u64(), None);
+}
+
+#[test]
 fn rejects_trailing_data() {
     assert!(parse("{} {}").is_err());
     assert!(parse("{\"a\":}").is_err());

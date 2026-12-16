@@ -8,4 +8,6 @@ Aède crée `catalog.sqlite3` à partir de la bibliothèque du dossier choisi et
 
 Si le fichier principal SQLite manque alors que des fichiers WAL, de mémoire partagée ou de journal de restauration sont encore présents, la migration refuse avant d’initialiser `conclusions.json` à partir de l’ancien catalogue.
 
+En présence de fichiers de récupération, Aède garde le chemin SQLite comme catalogue actif et signale l’absence de la base. Le scan et les commandes de modification ne se rabattent pas sur l’instantané JSON. Lors d’une migration JSON vers SQLite, Aède prépare la nouvelle base avant d’extraire les anciennes conclusions dans leur fichier séparé.
+
 Les scans suivants et le serveur utilisent le catalogue sélectionné. La [sauvegarde](backup.md) et la [restauration](restore.md) portables fonctionnent avec les deux formats. Voir la [documentation SQLite et les mesures](../../coding/sqlite-track-prototype.md).
