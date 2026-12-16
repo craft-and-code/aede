@@ -6,6 +6,8 @@ Une règle créée ou remplacée doit contenir une expression non blanche de 8 1
 
 Les noms composés uniquement de ponctuation ou de symboles sont comparés exactement, en ignorant les espaces autour du nom. `?` et `!` désignent ainsi deux collections distinctes.
 
+Avec `--query`, le nom doit contenir au moins un caractère hors espaces et faire au plus 256 octets UTF-8, comme dans Phémios. Les anciens noms plus longs permettent encore d’exécuter ou de supprimer leur collection.
+
 --remove supprime seulement la définition, pas musique ni favoris. --query et --remove sont incompatibles. Sans ces options, il affiche les pistes et accepte CSV/JSON/M3U, pagination et tris de query : title, artist, album, year, duration, size, rating, played, catalog (suffixe - inverse).
 
 Les options d’export, de pagination et de tri s’appliquent seulement à l’exécution de la collection. Elles sont refusées avec --query ou --remove avant toute modification de sa définition.

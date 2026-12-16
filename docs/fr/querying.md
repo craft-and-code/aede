@@ -10,7 +10,7 @@ Retrouver des albums des années 1990 peu écoutés, une note personnelle sur un
 aede query "genre:metal year:1990..1999 label:earache"
 aede query "(artist:ozzy OR artist:dio) album.rating:>=4"
 aede query "loved played:0" --m3u          # favoris jamais écoutés
-aede query "lossless:false size:>50000000" # gros fichiers avec perte
+aede query "lossless:false size:>50000000" # gros fichiers avec pertes ou codec inconnu
 ```
 
 <div id="available-fields-and-graph-relations" data-legacy-anchor></div>
@@ -61,6 +61,8 @@ Une condition autonome entre guillemets vides (`""` ou `''`) désigne toutes les
 Les comparaisons textuelles utilisent les titres ou les noms du champ choisi, y compris les alias d’artistes. `album:13` trouve les titres d’album contenant `13`, tandis que `album:=13` exige le titre exact `13`. Pour comparer un identifiant MusicBrainz, utilisez une comparaison exacte explicite comme `album.mbid:=<ID>` ou `performer.mbid:=<ID>`. Les règles existantes qui utilisaient des identifiants comme texte peuvent être adaptées à cette syntaxe.
 
 Les comparaisons exactes utilisent aussi les noms complets lors de la validation des genres, labels et personnes. Si le catalogue contient `Acid Jazz`, `genre:jazz` le trouve et `genre:="Acid Jazz"` le sélectionne exactement. `genre:=jazz` exige un genre nommé `Jazz`.
+
+Ce contrôle s’applique aussi aux noms constitués de symboles et aux exclusions. Avec un genre nommé `??`, `genre:?` le trouve et `genre:=??` le sélectionne exactement. `-genre:!` est refusé si aucun genre ne contient `!`. Les mêmes contrôles s’appliquent en figeant une collection.
 
 `ref:="track:…"` compare littéralement la référence stable complète de la piste, en conservant casse, ponctuation et coordonnées d’un membre d’image. `ref:TEXTE` reste une recherche textuelle ; les comparaisons de titres et de noms gardent leur normalisation. Utiliser la référence exacte pour sélectionner une piste précise.
 
@@ -232,5 +234,9 @@ Les bornes numériques sont finies et positives ou nulles. `bitrate` se mesure e
 L’égalité numérique utilise la même borne qu’une plage inclusive réduite à une valeur, sans assimiler une petite borne positive à zéro. Un compteur nul correspond à `played:0` et `played:0..0`, mais pas à `played:1e-16`. Les propriétés inconnues ne satisfont pas les comparaisons numériques, y compris l’égalité à zéro.
 
 Les bornes décimales de durée sont converties directement en millisecondes : `duration:1.001` sélectionne une durée mémorisée de 1001 ms, et les comparaisons/plages inclusives conservent cette borne. Les bornes inférieures à la milliseconde restent fractionnaires, sans arrondi à la milliseconde entière. L’éditeur de requêtes préserve ces bornes lors de l’inspection puis de la recompilation d’une règle.
+
+`size` compare le nombre exact d’octets. Une borne décimale peut se situer entre deux nombres d’octets consécutifs. L’éditeur de requêtes préserve ces bornes et le tri par taille ou durée utilise les valeurs entières enregistrées.
+
+`lossless:true` exige un codec sans perte identifié. `lossless:false` et `-lossless` incluent les fichiers avec pertes et ceux dont le codec est inconnu.
 
 `played:0` sélectionne les pistes jamais écoutées ; le mot seul `played` recherche du texte. Une sélection vide réussit avec `[]` en JSON ou le seul en-tête CSV.

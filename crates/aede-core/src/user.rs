@@ -410,6 +410,11 @@ impl Default for EntityRef {
 }
 
 impl Annotation {
+    /// Stamp an edit without letting a backward clock make older imports newer.
+    pub fn mark_updated(&mut self, now: u64) {
+        self.updated_at = self.updated_at.max(self.created_at).max(now);
+    }
+
     /// `true` when the record says nothing at all and can be dropped.
     ///
     /// Removing the last thing said about an album must remove the record, not
@@ -456,6 +461,11 @@ pub struct RelationAnnotation {
 }
 
 impl RelationAnnotation {
+    /// Stamp an edit without letting a backward clock make older imports newer.
+    pub fn mark_updated(&mut self, now: u64) {
+        self.updated_at = self.updated_at.max(self.created_at).max(now);
+    }
+
     /// Whether the annotation says nothing and can be removed.
     pub fn is_empty(&self) -> bool {
         self.note
@@ -936,7 +946,7 @@ impl UserData {
         target.rating = source.rating;
         target.note = source.note.clone();
         target.tags = source.tags;
-        target.updated_at = now;
+        target.mark_updated(now);
         true
     }
 
@@ -1141,7 +1151,7 @@ impl UserData {
             .find(|c| c.owner == owner && collections::name_key(&c.name) == wanted)
         {
             existing.expression = expression.to_string();
-            existing.updated_at = now;
+            existing.mark_updated(now);
             return Ok(true);
         }
         let id = format!("collection-{}", crate::accounts::random_token()?);
@@ -1197,6 +1207,16 @@ pub fn user_path(data_dir: &std::path::Path) -> std::path::PathBuf {
 /// An exclusive temporary output prevents an existing temporary symlink from
 /// being followed; a symlink at the final path is refused.
 pub fn save(data: &UserData, path: &std::path::Path) -> Result<(), crate::store::StoreError> {
+    stage(data, path)?
+        .publish()
+        .map_err(std::io::Error::other)?;
+    Ok(())
+}
+
+pub(crate) fn stage(
+    data: &UserData,
+    path: &std::path::Path,
+) -> Result<crate::copy::TemporaryOutput, crate::store::StoreError> {
     if data
         .annotations
         .iter()
@@ -1228,29 +1248,21 @@ pub fn save(data: &UserData, path: &std::path::Path) -> Result<(), crate::store:
     let text = to_json(data)
         .to_string_pretty_bounded(USER_MAX_BYTES)
         .map_err(|_| crate::store::StoreError::Invalid("personal store byte limit exceeded"))?;
-    crate::atomic_file::write(path, text.as_bytes())?;
-    Ok(())
+    Ok(crate::atomic_file::stage(path, text.as_bytes())?)
 }
 
 /// Loads what the user wrote; `Ok(None)` when nothing has been written yet.
 pub fn load(path: &std::path::Path) -> Result<Option<UserData>, crate::store::StoreError> {
-    use std::io::Read;
-    let file = match crate::store::open_document(path) {
-        Ok(file) => file,
+    let text = match crate::store::read_text_bounded(path, USER_MAX_BYTES as u64) {
+        Ok(text) => text,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) if error.kind() == std::io::ErrorKind::FileTooLarge => {
+            return Err(crate::store::StoreError::Invalid(
+                "personal store byte limit exceeded",
+            ));
+        }
         Err(error) => return Err(error.into()),
     };
-    let mut bytes = Vec::new();
-    file.take(USER_MAX_BYTES as u64 + 1)
-        .read_to_end(&mut bytes)?;
-    if bytes.len() > USER_MAX_BYTES {
-        return Err(crate::store::StoreError::Invalid(
-            "personal store byte limit exceeded",
-        ));
-    }
-    let text = String::from_utf8(bytes).map_err(|failure| {
-        std::io::Error::new(std::io::ErrorKind::InvalidData, failure.utf8_error())
-    })?;
     let value = crate::json::parse(&text).map_err(crate::store::StoreError::Parse)?;
     from_json(&value).map(Some)
 }

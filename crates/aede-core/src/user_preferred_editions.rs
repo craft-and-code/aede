@@ -195,13 +195,13 @@ pub fn choose(
                 .is_some_and(|id| ids.contains(&id))
         {
             row.preferred_edition = false;
-            row.updated_at = now;
+            row.mark_updated(now);
         }
     }
     if let Some(chosen) = chosen {
         let row = data.entry(owner, &chosen, now);
         row.preferred_edition = true;
-        row.updated_at = now;
+        row.mark_updated(now);
     }
     Ok(())
 }

@@ -60,6 +60,8 @@ Text comparisons search the named field’s titles or names, including artist al
 
 Exact comparisons also use full names when checking the known genres, labels and people. If the catalogue contains `Acid Jazz`, `genre:jazz` finds it and `genre:="Acid Jazz"` selects it exactly. `genre:=jazz` requires a separate genre named `Jazz`.
 
+The known-name check also applies to names made only of symbols and to negated conditions. If the catalogue has a genre `??`, `genre:?` finds it, `genre:=??` matches it exactly, and `-genre:!` is refused if no genre contains `!`. The same check applies when freezing a collection.
+
 `ref:="track:…"` compares the complete stable track reference literally, preserving case, punctuation and image-member coordinates. `ref:TEXT` remains a text search; ordinary title/name comparisons retain their text normalization. Use the exact reference to select one known track.
 
 ### Credits and Who Did What
@@ -218,5 +220,9 @@ Numeric comparisons use finite, nonnegative numbers. `bitrate` is in kbps (`bitr
 Numeric equality uses the same boundary as an inclusive one-point range, without treating a small positive bound as zero. A zero play count matches `played:0` and `played:0..0`, but not `played:1e-16`. Unknown properties do not satisfy numeric comparisons, including equality to zero.
 
 Decimal duration boundaries are converted directly to milliseconds: `duration:1.001` selects a stored duration of 1001 ms, and inclusive comparisons/ranges retain that endpoint. Sub-millisecond bounds stay fractional rather than being rounded to whole milliseconds. The query editor preserves these boundaries when inspecting and recompiling a rule.
+
+`size` compares the exact byte count. Decimal bounds may fall between two successive byte counts. The query editor preserves those bounds, and sorting by size or duration uses the stored integer values.
+
+`lossless:true` requires an identified lossless codec. `lossless:false` and `-lossless` include both lossy files and files whose codec is unknown.
 
 Use `played:0` for tracks never played; a bare word such as `played` is a text search. An empty selection succeeds with `[]` in JSON or a header-only CSV.

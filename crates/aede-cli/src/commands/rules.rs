@@ -28,26 +28,16 @@ pub fn rules(args: &Args) -> Res {
         return export(args, &personal, &evidence);
     }
     if let Some(path) = args.value("import") {
-        aede_core::copy::validate_source(std::path::Path::new(path))?;
-        let text = std::fs::read_to_string(path)
+        let text = aede_core::store::read_text(std::path::Path::new(path))
             .map_err(|error| format!("cannot read \"{path}\": {error}"))?;
         let root = aede_core::json::parse(&text)
             .map_err(|error| format!("\"{path}\" is not JSON: {error}"))?;
         let (incoming_user, incoming_sources) = aede_core::portable_rules::parse(&root)?;
-        // Check both stores before the first write. This avoids applying half
-        // a bundle when an existing destination is a link or special file.
-        std::fs::create_dir_all(&directory)?;
-        let base = directory.canonicalize()?;
-        for name in [user::USER_FILE, sources::SOURCES_FILE] {
-            aede_core::copy::validate_destination(&base, std::path::Path::new(name))?;
-        }
-
         let report = user::merge(&mut personal, incoming_user);
         let (added, updated, decisions) =
             aede_core::portable_rules::merge_sources(&mut evidence, incoming_sources);
         let source_changes = added + updated + decisions;
-        user::save(&personal, &user_path)?;
-        sources::save(&evidence, &sources_path)?;
+        aede_core::portable_rules::save(&directory, &personal, &evidence)?;
         println!(
             "{} {} added, {} updated, {} kept, {}, {} source decisions imported",
             ui::green("→"),

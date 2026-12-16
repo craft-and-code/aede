@@ -90,6 +90,31 @@ fn cli_collection_saves_share_the_application_rule_budget() {
 }
 
 #[test]
+fn cli_collection_saves_share_the_application_name_budget() {
+    let library = PersonalLibrary::new();
+    let allowed = "é".repeat(128);
+    let oversized = format!("{allowed}é");
+    let accepted = library.run(&["collection", &allowed, "--query", "title:Song"]);
+    assert!(accepted.status.success(), "{accepted:?}");
+    let before = library.bytes();
+    let refused = library.run(&["collection", &oversized, "--query", "title:Song"]);
+    assert!(!refused.status.success(), "{refused:?}");
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("256 bytes"));
+    assert_eq!(library.bytes(), before);
+
+    // A name stored by an older CLI must still be readable and removable.
+    let mut legacy = library.data();
+    legacy.collections[0].name = oversized.clone();
+    library.save(&legacy);
+    let held = library.run(&["collection", &oversized, "--json"]);
+    assert!(held.status.success(), "{held:?}");
+    assert!(String::from_utf8_lossy(&held.stdout).contains("Song"));
+    let removed = library.run(&["collection", &oversized, "--remove"]);
+    assert!(removed.status.success(), "{removed:?}");
+    assert!(library.data().collections.is_empty());
+}
+
+#[test]
 fn personal_and_rules_import_refuse_malformed_collection_dates_before_publication() {
     let mut failures = Vec::new();
     for sqlite in [false, true] {

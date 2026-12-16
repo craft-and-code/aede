@@ -246,6 +246,8 @@ Le GET `/api/me/v1/collection/members` pagine les membres, y compris indisponibl
 
 La capacité `collection_rule_edit_v1` ajoute `freeze: true` au PUT avec une règle intelligente : le résultat et la règle d'origine sont enregistrés ensemble, sans collection intermédiaire. Une sélection vide reste vide ; un échec ne crée rien. Le PATCH par identité accepte aussi `{name, expression, revision}` pour modifier le nom et la règle en une seule écriture. Omettre `expression` conserve le contenu, y compris manuel. Modifier directement la règle d'une collection manuelle est refusé : il faut d'abord la réactiver explicitement. La révision couvre également le nom pour refuser les modifications périmées après un renommage.
 
+Avant de figer une règle, Aède vérifie les noms du catalogue qu’elle emploie, y compris dans les exclusions et les critères de navigation ajoutés. Une règle valide sans résultat peut toujours donner une collection vide.
+
 
 ## Modification graphique des règles
 
@@ -361,6 +363,8 @@ La capacité `preferred_edition_covers_v1` ajoute `GET /api/me/v1/preferred-edit
 ### Choix des fichiers M3U de bibliothèque
 
 La capacité `library_m3u_scope` accepte `library_scope: "album" | "artist" | "both"` lors d’une publication en bibliothèque. Sans ce champ, le comportement historique conserve les deux dossiers. Le choix Artiste exige un dossier commun disponible. Les exclusions du compte restent appliquées dans chaque fichier ; leur inclusion explicite est indépendante. Seuls les fichiers choisis sont créés ou actualisés ; les autres M3U existants et les originaux audio sont conservés.
+
+La playlist d’artiste écarte les dossiers d’albums catalogués, y compris ceux d’autres artistes, pour éviter de remplacer une playlist d’album.
 
 La publication valide le plan complet des dossiers, la taille des fichiers et les destinations connues non régulières avant d’enregistrer la liste privée. Un dossier Artiste indisponible est donc refusé sans créer d’export privé. Chaque destination est encore vérifiée avant son écriture ; une panne indépendante du système de fichiers pendant une publication multiple ne constitue pas une transaction entre fichiers.
 

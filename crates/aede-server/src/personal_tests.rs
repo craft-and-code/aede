@@ -1288,6 +1288,52 @@ fn collection_rename_keeps_rule_and_creation_time_and_refuses_collisions() {
 }
 
 #[test]
+fn collection_api_edits_keep_a_later_imported_update_time() {
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let state = state();
+        let path = user::user_path(&state.data_dir);
+        let imported_at = clock::now_seconds() + 86_400;
+        let mut data = UserData::default();
+        data.save_collection(LOCAL_USER, "Road", "loved", imported_at - 10)
+            .unwrap();
+        data.collections[0].updated_at = imported_at;
+        let id = data.collections[0].id.clone();
+        let mut revision = data.collections[0].revision();
+        user::save(&data, &path).unwrap();
+
+        for mut edit in [
+            serde_json::json!({"name":"New name"}),
+            serde_json::json!({"name":"Final name","expression":"played:>=0","revision":""}),
+            serde_json::json!({"action":"freeze","revision":""}),
+            serde_json::json!({"favourite":true}),
+        ] {
+            if edit.get("revision").is_some() {
+                edit["revision"] = serde_json::json!(revision);
+            }
+            let reply = collection_updates::rename(
+                State(state.clone()),
+                Ok(Query(NameQuery {
+                    id: Some(id.clone()),
+                    ..Default::default()
+                })),
+                request("/api/admin/v1/collection", &edit.to_string()),
+            )
+            .await
+            .unwrap();
+            assert_eq!(reply.0.updated_at, imported_at, "{edit}");
+            revision = reply.0.revision;
+        }
+        let saved = user::load(&path).unwrap().unwrap();
+        let held = saved.collection_by_id(LOCAL_USER, &id).unwrap();
+        assert_eq!(held.name, "Final name");
+        assert!(held.expression.starts_with(aede_core::collections::PREFIX));
+        assert!(held.favourite);
+        assert_eq!(held.updated_at, imported_at);
+        cleanup(&state);
+    });
+}
+
+#[test]
 fn collection_ids_follow_renames_and_never_select_another_owners_collection() {
     tokio::runtime::Runtime::new().unwrap().block_on(async {
         let state = state();

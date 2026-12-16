@@ -399,13 +399,8 @@ fn import_rules(
     let report = user::merge(&mut personal, incoming);
     let (added, updated, decisions) = portable_rules::merge_sources(&mut evidence, source);
     if apply {
-        let base = state.data_dir.canonicalize().map_err(|_| storage())?;
-        for name in [user::USER_FILE, sources::SOURCES_FILE] {
-            aede_core::copy::validate_destination(&base, Path::new(name)).map_err(|_| storage())?;
-        }
         confirm(state, access)?;
-        user::save(&personal, &user::user_path(&state.data_dir)).map_err(|_| storage())?;
-        sources::save(&evidence, &sources::sources_path(&state.data_dir)).map_err(|_| storage())?;
+        portable_rules::save(&state.data_dir, &personal, &evidence).map_err(|_| storage())?;
     }
     Ok(
         value!({"added":report.added,"updated":report.updated,"kept":report.kept,"collections":report.collections,"source_changes":added+updated+decisions,"scan_required":true}),

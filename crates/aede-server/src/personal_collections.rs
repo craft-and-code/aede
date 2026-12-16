@@ -63,7 +63,7 @@ fn set_favourite(
     let changed = row.favourite != selected;
     if changed {
         row.favourite = selected;
-        row.updated_at = row.updated_at.max(clock::now_seconds());
+        row.mark_updated(clock::now_seconds());
     }
     let view = owner.admit(state, Json(collection_view(row)?))?;
     if changed {
@@ -139,7 +139,7 @@ pub(super) async fn rename(
                 if let Some(expression) = expression {
                     row.expression = expression;
                 }
-                row.updated_at = clock::now_seconds();
+                row.mark_updated(clock::now_seconds());
                 return Ok(Json(collection_view(row)?));
             }
             if let Edit::Content(edit) = &edit {
@@ -239,7 +239,7 @@ pub(super) async fn rename(
                 .find(|row| row.owner == owner.id && row.name == old)
                 .ok_or_else(unavailable)?;
             row.name = edit.name.trim().to_owned();
-            row.updated_at = clock::now_seconds();
+            row.mark_updated(clock::now_seconds());
             Ok(Json(collection_view(row)?))
         })
     })?

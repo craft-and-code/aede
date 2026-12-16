@@ -10,7 +10,7 @@ rating/tag/note seuls ciblent les pistes ; album.rating ou artist.note changent 
 
 Enregistrer les questions récurrentes avec collection. --m3u exporte les chemins ; --csv/--json les lignes sélectionnées ; la pagination affecte l’export. Tris : title, artist, album, year, duration, size, rating, played, catalog, suffixe - pour inverser. Le guide lié fait référence pour tous les champs/opérateurs.
 
-`--sort album` traite un numéro de disque absent ou égal à zéro comme le disque 1, puis compare les positions des pistes dans ce disque.
+`--sort album` regroupe les pistes par édition, même si plusieurs éditions portent le même titre. Dans chaque édition, le tri suit le disque puis la position de la piste. Un numéro de disque absent ou égal à zéro est traité comme le disque 1.
 
 Alias : `aede find`. Options et comportement identiques.
 

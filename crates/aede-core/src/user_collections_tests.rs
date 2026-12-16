@@ -175,6 +175,28 @@ fn replacements_keep_identity_but_delete_and_recreate_does_not_rebind() {
 }
 
 #[test]
+fn an_older_collection_backup_cannot_reverse_an_edit_after_clock_rollback() {
+    let file = TemporaryUser::new();
+    let mut data = UserData::default();
+    data.save_collection(LOCAL_USER, "Road", "title:Old", 10)
+        .unwrap();
+    let mut backup = data.clone();
+    backup.collections[0].updated_at = 15;
+    data.save_collection(LOCAL_USER, "Road", "title:First", 20)
+        .unwrap();
+    data.save_collection(LOCAL_USER, "Road", "title:Latest", 12)
+        .unwrap();
+
+    save(&data, &file.path()).unwrap();
+    let mut current = load(&file.path()).unwrap().unwrap();
+    let report = crate::user::merge(&mut current, backup);
+    assert_eq!(report.kept, 1);
+    let held = current.collection(LOCAL_USER, "Road").unwrap();
+    assert_eq!(held.expression, "title:Latest");
+    assert_eq!((held.created_at, held.updated_at), (10, 20));
+}
+
+#[test]
 fn malformed_and_duplicate_identities_preserve_the_original_document() {
     for id in ["null", "42", "\"\"", "\"collection-wrong\""] {
         let file = TemporaryUser::new();
@@ -215,6 +237,74 @@ fn merging_renamed_backups_keeps_identity_and_refuses_conflicting_names() {
     let before = data.clone();
     assert_eq!(crate::user::merge(&mut data, incoming).kept, 1);
     assert_eq!(data.collections, before.collections);
+}
+
+#[test]
+fn importing_renamed_collections_releases_names_regardless_of_document_order() {
+    let mut held = UserData::default();
+    held.save_collection(LOCAL_USER, "Road", "title:Road", 10)
+        .unwrap();
+    held.save_collection(LOCAL_USER, "Jazz", "genre:Jazz", 10)
+        .unwrap();
+    let road_id = held.collections[0].id.clone();
+    let jazz_id = held.collections[1].id.clone();
+    let mut incoming = held.clone();
+    incoming.collections[0].name = "Jazz".into();
+    incoming.collections[1].name = "Night".into();
+    for row in &mut incoming.collections {
+        row.updated_at = 20;
+    }
+    incoming
+        .save_collection(LOCAL_USER, "Road", "title:New", 30)
+        .unwrap();
+    let new_id = incoming.collections[2].id.clone();
+
+    for reverse in [false, true] {
+        let mut into = held.clone();
+        let mut document = incoming.clone();
+        if reverse {
+            document.collections.reverse();
+        }
+        let report = crate::user::merge(&mut into, document.clone());
+        assert_eq!(
+            (report.collections, report.kept),
+            (3, 0),
+            "reverse={reverse}"
+        );
+        for (name, id) in [("Road", &new_id), ("Jazz", &road_id), ("Night", &jazz_id)] {
+            assert_eq!(into.collection(LOCAL_USER, name).unwrap().id, *id);
+        }
+        let saved = to_json(&into);
+        assert!(from_json(&saved).is_ok());
+        let repeated = crate::user::merge(&mut into, document);
+        assert_eq!((repeated.collections, repeated.kept), (0, 3));
+        assert_eq!(to_json(&into), saved);
+    }
+}
+
+#[test]
+fn renames_can_exchange_names_but_cannot_displace_a_newer_local_collection() {
+    let mut held = UserData::default();
+    for name in ["Road", "Jazz"] {
+        held.save_collection(LOCAL_USER, name, "loved", 10).unwrap();
+    }
+    let mut incoming = held.clone();
+    for (row, name) in incoming.collections.iter_mut().zip(["Jazz", "Road"]) {
+        row.name = name.into();
+        row.updated_at = 20;
+    }
+    let mut current = held.clone();
+    assert_eq!(
+        crate::user::merge(&mut current, incoming.clone()).collections,
+        2
+    );
+    assert_eq!(current.collections, incoming.collections);
+
+    held.collections[1].updated_at = 30;
+    let before = held.collections.clone();
+    let report = crate::user::merge(&mut held, incoming);
+    assert_eq!((report.collections, report.kept), (0, 2));
+    assert_eq!(held.collections, before);
 }
 
 #[test]

@@ -24,6 +24,7 @@
 //! grain and every coarser answer is a fold of it: the albums matching a query
 //! are the albums of the tracks matching it. One evaluator, not five.
 
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::model::{Catalog, EntityKind, Id};
@@ -71,6 +72,10 @@ pub enum Test {
     Compare(Compare, f64),
     /// The number falls in the range, either end open.
     Between(Option<f64>, Option<f64>),
+    /// The file size satisfies the comparison at byte precision.
+    CompareBytes(Compare, ByteBound),
+    /// The file size falls in the range at byte precision, either end open.
+    BetweenBytes(Option<ByteBound>, Option<ByteBound>),
     /// The flag is set.
     Set,
     /// The flag is not set, which `lossless:false` and `loved:no` ask for.
@@ -90,6 +95,18 @@ pub enum Compare {
     Less,
     /// `<=`
     AtMost,
+}
+
+impl Compare {
+    fn accepts(self, order: Ordering) -> bool {
+        match self {
+            Self::Equal => order == Ordering::Equal,
+            Self::Greater => order == Ordering::Greater,
+            Self::AtLeast => order != Ordering::Less,
+            Self::Less => order == Ordering::Less,
+            Self::AtMost => order != Ordering::Greater,
+        }
+    }
 }
 
 /// Which value of a track a term reads.
@@ -235,8 +252,10 @@ fn error(message: impl Into<String>) -> QueryError {
     }
 }
 
+mod byte_bound;
 pub mod editor;
 mod parsing;
+pub use byte_bound::ByteBound;
 pub use parsing::{parse, parse_with_part_limit};
 
 /// Every field, by the name it is typed under.
@@ -496,40 +515,50 @@ fn collect_unknown(query: &Query, context: &Context, out: &mut Vec<(String, Stri
             let Some(what) = closed_vocabulary(&term.field) else {
                 return;
             };
-            let (wanted, by_mbid) = match &term.test {
-                Test::Contains(value) | Test::Is(value) => (text::normalize(value), false),
-                Test::MusicBrainz(id) => (id.clone(), true),
+            let (wanted, search) = match &term.test {
+                Test::Contains(value) | Test::Is(value) => {
+                    let Some(search) = text::SearchText::new(value) else {
+                        return;
+                    };
+                    (value.as_str(), Some(search))
+                }
+                Test::MusicBrainz(id) => (id.as_str(), None),
                 _ => return,
             };
-            if wanted.is_empty() {
-                return;
-            }
-            let matches_key = |key: &str| match &term.test {
-                Test::Is(_) => key == wanted.as_str(),
-                _ => key.contains(&wanted),
+            let by_mbid = search.is_none();
+            let matches_name = |name: &str, key: Option<&str>| {
+                let Some(search) = &search else { return false };
+                let candidate = match (search, key) {
+                    (text::SearchText::Folded(_), Some(key)) => std::borrow::Cow::Borrowed(key),
+                    _ => search.name_key(name),
+                };
+                match &term.test {
+                    Test::Is(_) => candidate == search.needle(),
+                    _ => candidate.contains(search.needle()),
+                }
             };
             let known = match &term.field {
                 Field::Genre => context
                     .catalog
                     .genres
                     .iter()
-                    .any(|genre| matches_key(&genre.key)),
+                    .any(|genre| matches_name(&genre.name, Some(&genre.key))),
                 Field::Label if by_mbid => context.catalog.labels.iter().any(|label| {
                     label
                         .mbid
                         .as_deref()
-                        .is_some_and(|id| crate::musicbrainz::same_id(id, &wanted))
+                        .is_some_and(|id| crate::musicbrainz::same_id(id, wanted))
                         || context
                             .sourced
                             .label_mbids
                             .get(&label.id)
-                            .is_some_and(|id| crate::musicbrainz::same_id(id, &wanted))
+                            .is_some_and(|id| crate::musicbrainz::same_id(id, wanted))
                 }),
                 Field::Label => context
                     .catalog
                     .labels
                     .iter()
-                    .any(|label| matches_key(&label.key)),
+                    .any(|label| matches_name(&label.name, Some(&label.key))),
                 // A role field names a person, and a person who is in the
                 // library but never credited that way is an empty result, not
                 // a misunderstanding.
@@ -543,19 +572,17 @@ fn collect_unknown(query: &Query, context: &Context, out: &mut Vec<(String, Stri
                         if by_mbid {
                             a.mbid
                                 .as_deref()
-                                .is_some_and(|id| crate::musicbrainz::same_id(id, &wanted))
+                                .is_some_and(|id| crate::musicbrainz::same_id(id, wanted))
                         } else {
-                            matches_key(&a.key)
-                                || a.aliases
-                                    .iter()
-                                    .any(|alias| matches_key(&text::normalize(alias)))
+                            matches_name(&a.name, Some(&a.key))
+                                || a.aliases.iter().any(|alias| matches_name(alias, None))
                         }
                     }) || (!by_mbid
                         && context.catalog.credits.iter().any(|credit| {
                             credit
                                 .credited_as
                                 .as_deref()
-                                .is_some_and(|name| matches_key(&text::normalize(name)))
+                                .is_some_and(|name| matches_name(name, None))
                         }))
                         || context
                             .sourced
@@ -565,20 +592,21 @@ fn collect_unknown(query: &Query, context: &Context, out: &mut Vec<(String, Stri
                             .flatten()
                             .any(|credit| {
                                 if by_mbid {
-                                    crate::musicbrainz::same_id(&credit.artist_mbid, &wanted)
+                                    crate::musicbrainz::same_id(&credit.artist_mbid, wanted)
                                 } else {
-                                    matches_key(&text::normalize(&credit.artist_name))
+                                    matches_name(&credit.artist_name, None)
                                         || credit
                                             .credited_as
                                             .as_deref()
-                                            .is_some_and(|name| matches_key(&text::normalize(name)))
+                                            .is_some_and(|name| matches_name(name, None))
                                 }
                             })
                 }
                 _ => true,
             };
             if !known {
-                out.push((what.to_string(), wanted));
+                let value = search.as_ref().map_or(wanted, text::SearchText::needle);
+                out.push((what.to_string(), value.to_owned()));
             }
         }
     }
@@ -775,25 +803,25 @@ fn term_matches(term: &Term, context: &Context, track: Id) -> bool {
     match &term.test {
         Test::Set => flag_of(&term.field, context, track),
         Test::Unset => !flag_of(&term.field, context, track),
-        Test::Compare(compare, wanted) => match number_of(&term.field, context, track) {
-            // A track with no year cannot satisfy a question about years. It is
-            // absent from the answer rather than counted as zero, which would
-            // put every untagged file in "before 1970".
-            None => false,
-            Some(value) => match compare {
-                Compare::Equal => value == *wanted,
-                Compare::Greater => value > *wanted,
-                Compare::AtLeast => value >= *wanted,
-                Compare::Less => value < *wanted,
-                Compare::AtMost => value <= *wanted,
-            },
-        },
-        Test::Between(low, high) => match number_of(&term.field, context, track) {
-            None => false,
-            Some(value) => {
-                low.map(|l| value >= l).unwrap_or(true) && high.map(|h| value <= h).unwrap_or(true)
-            }
-        },
+        // A missing value cannot satisfy a numeric comparison, even to zero.
+        Test::Compare(compare, wanted) => number_of(&term.field, context, track)
+            .and_then(|value| (value as f64).partial_cmp(wanted))
+            .is_some_and(|order| compare.accepts(order)),
+        Test::Between(low, high) => number_of(&term.field, context, track).is_some_and(|value| {
+            let value = value as f64;
+            low.is_none_or(|low| value >= low) && high.is_none_or(|high| value <= high)
+        }),
+        Test::CompareBytes(compare, bound) => number_of(&term.field, context, track)
+            .is_some_and(|value| compare.accepts(bound.compare_to_bytes(value))),
+        Test::BetweenBytes(low, high) => {
+            number_of(&term.field, context, track).is_some_and(|value| {
+                low.as_ref()
+                    .is_none_or(|low| low.compare_to_bytes(value) != Ordering::Less)
+                    && high
+                        .as_ref()
+                        .is_none_or(|high| high.compare_to_bytes(value) != Ordering::Greater)
+            })
+        }
         Test::Contains(wanted) => {
             let normalized = text::normalize(wanted);
             // Punctuation alone can be meaningful text. An empty normalized
@@ -890,7 +918,7 @@ fn flag_of(field: &Field, context: &Context, track: Id) -> bool {
             .catalog
             .track(track)
             .and_then(|t| context.catalog.file_of_track(t))
-            .map(|f| f.properties.lossless)
+            .and_then(|f| f.properties.known_losslessness())
             .unwrap_or(false),
         Field::Compilation => context
             .catalog
@@ -915,7 +943,7 @@ fn flag_of(field: &Field, context: &Context, track: Id) -> bool {
     }
 }
 
-fn number_of(field: &Field, context: &Context, track: Id) -> Option<f64> {
+fn number_of(field: &Field, context: &Context, track: Id) -> Option<u64> {
     let catalog = context.catalog;
     let track_row = catalog.track(track)?;
     let file_view = catalog.file_of_track(track_row);
@@ -925,19 +953,19 @@ fn number_of(field: &Field, context: &Context, track: Id) -> Option<f64> {
             .release_id
             .and_then(|r| catalog.release(r))
             .and_then(|r| r.year)
-            .map(f64::from),
-        Field::Duration => track_row.duration_ms.map(|d| d as f64),
+            .map(u64::from),
+        Field::Duration => track_row.duration_ms,
         Field::Size => catalog
             .image_entry(track_row)
-            .map(|e| e.size as f64)
-            .or_else(|| file.map(|f| f.size as f64)),
-        Field::Bitrate => file.and_then(|f| f.properties.bitrate_kbps).map(f64::from),
-        Field::SampleRate => file.and_then(|f| f.properties.sample_rate).map(f64::from),
-        Field::BitDepth => file.and_then(|f| f.properties.bit_depth).map(f64::from),
-        Field::Channels => file.and_then(|f| f.properties.channels).map(f64::from),
+            .map(|e| e.size)
+            .or_else(|| file.map(|f| f.size)),
+        Field::Bitrate => file.and_then(|f| f.properties.bitrate_kbps).map(u64::from),
+        Field::SampleRate => file.and_then(|f| f.properties.sample_rate).map(u64::from),
+        Field::BitDepth => file.and_then(|f| f.properties.bit_depth).map(u64::from),
+        Field::Channels => file.and_then(|f| f.properties.channels).map(u64::from),
         Field::Played => {
             let reference = scoped(Scope::Track, context, track)?;
-            Some(f64::from(context.local.play_count(
+            Some(u64::from(context.local.play_count(
                 context.data,
                 context.owner,
                 &reference,
@@ -945,7 +973,7 @@ fn number_of(field: &Field, context: &Context, track: Id) -> Option<f64> {
         }
         Field::Rating(scope) => annotation(*scope, context, track)
             .and_then(|a| a.rating)
-            .map(f64::from),
+            .map(u64::from),
         _ => None,
     }
 }

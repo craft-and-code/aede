@@ -929,7 +929,7 @@ async fn update_annotation(
             if let Field::Value(tags) = patch.tags {
                 entry.tags = tags.unwrap_or_default().into_iter().collect();
             }
-            entry.updated_at = now;
+            entry.mark_updated(now);
             let title = reference
                 .resolve(catalog)
                 .and_then(|id| crate::catalog_commands::entity_name(catalog, reference.kind, id));
@@ -2127,10 +2127,7 @@ fn validate_tags(tags: &[String]) -> Result<(), ApiError> {
 }
 
 fn validate_collection_name(name: &str) -> Result<(), ApiError> {
-    if name.trim().is_empty() || name.len() > 256 {
-        return Err(invalid_query("name must contain 1 to 256 bytes"));
-    }
-    Ok(())
+    aede_core::collections::validate_name(name).map_err(invalid_query)
 }
 
 fn invalid_reference(message: impl Into<String>) -> ApiError {

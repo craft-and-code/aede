@@ -13,6 +13,42 @@ use crate::sources::{
 use crate::user::{EntityRef, LOCAL_USER, Play, UserData};
 
 #[test]
+fn closed_query_values_distinguish_known_and_unknown_symbol_names() {
+    let catalog = model::build(
+        vec![model::tests::track(
+            "/music/01.flac",
+            &[
+                ("title", "One Song"),
+                ("album", "Album"),
+                ("genre", "??"),
+                ("label", "??"),
+            ],
+            1_000,
+        )],
+        vec!["/music".into()],
+        0,
+        &[],
+    );
+    let data = UserData::default();
+    let context = Context::new(&catalog, &data, LOCAL_USER);
+    for field in ["genre", "label"] {
+        for expression in [format!("{field}:?"), format!("{field}:=??")] {
+            let query = parse(&expression).unwrap();
+            assert!(unknown_values(&query, &context).is_empty(), "{expression}");
+            assert_eq!(run(&query, &context), [0], "{expression}");
+        }
+        for (expression, value) in [(format!("-{field}:!"), "!"), (format!("{field}:=?"), "?")] {
+            let query = parse(&expression).unwrap();
+            assert_eq!(
+                unknown_values(&query, &context),
+                [(field.to_owned(), value.to_owned())],
+                "{expression}"
+            );
+        }
+    }
+}
+
+#[test]
 fn symbol_only_text_filters_keep_their_literal_criterion() {
     let mut catalog = catalog();
     catalog.tracks[0].title = "??".into();
@@ -1558,16 +1594,48 @@ fn result_sorting_keeps_input_order_for_equal_text_and_numeric_keys() {
 fn album_sorting_keeps_disc_and_track_position_in_each_direction() {
     let mut catalog = catalog();
     let data = UserData::default();
-    for release in &mut catalog.releases {
-        release.title = "Same album".into();
-    }
+    let release_id = catalog.releases[0].id;
     for (track, (disc, position)) in catalog.tracks.iter_mut().zip([(1, 3), (2, 1), (1, 1)]) {
+        track.release_id = Some(release_id);
         track.disc_no = Some(disc);
         track.track_no = Some(position);
     }
     let context = Context::new(&catalog, &data, LOCAL_USER);
     for (order, expected) in [("album", [2, 0, 1]), ("album-", [1, 0, 2])] {
         let mut tracks = vec![0, 1, 2];
+        sort(&mut tracks, Sort::parse(order).unwrap(), &context);
+        assert_eq!(tracks, expected, "{order}");
+    }
+}
+
+#[test]
+fn album_sorting_keeps_homonymous_editions_together() {
+    let catalog = Catalog {
+        releases: ["Same Album", "Sáme Album"]
+            .into_iter()
+            .enumerate()
+            .map(|(id, title)| model::Release {
+                id: id as Id,
+                title: title.into(),
+                ..Default::default()
+            })
+            .collect(),
+        tracks: [(0, 1), (1, 1), (0, 2), (1, 2)]
+            .into_iter()
+            .enumerate()
+            .map(|(id, (release, number))| model::Track {
+                id: id as Id,
+                release_id: Some(release),
+                track_no: Some(number),
+                ..Default::default()
+            })
+            .collect(),
+        ..Default::default()
+    };
+    let data = UserData::default();
+    let context = Context::new(&catalog, &data, LOCAL_USER);
+    for (order, expected) in [("album", [1, 3, 0, 2]), ("album-", [3, 1, 2, 0])] {
+        let mut tracks = [3, 0, 1, 2];
         sort(&mut tracks, Sort::parse(order).unwrap(), &context);
         assert_eq!(tracks, expected, "{order}");
     }
@@ -2217,6 +2285,119 @@ fn m0_audit_numeric_equality_near_zero_agrees_with_point_ranges_and_boolean_comp
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn m0_audit_size_queries_distinguish_adjacent_u64_values_in_every_store() {
+    let values = [
+        9_007_199_254_740_993,
+        9_007_199_254_740_992,
+        i64::MAX as u64,
+        0,
+    ];
+    let files = values
+        .into_iter()
+        .enumerate()
+        .map(|(index, size)| {
+            let mut tags = crate::tags::RawTags::default();
+            tags.insert("title", format!("Size {index}"));
+            tags.insert("artist", "Example Player");
+            tags.insert("album", "Numeric boundaries");
+            tags.properties.duration_ms = Some(size);
+            model::ScannedFile {
+                path: format!("/music/{index:02}.flac"),
+                size,
+                mtime: 1,
+                tags,
+                folder_cover: None,
+                sidecar: None,
+                integrity: None,
+                fingerprint: None,
+            }
+        })
+        .collect();
+    let built = model::build(files, vec!["/music".into()], 42, &[]);
+    let directory = crate::store_lock::test_support::Directory::new("exact_query_size");
+    let path = directory.path().join("catalog.json");
+    crate::store::save_catalog_only(&built, &path).unwrap();
+    let json = crate::store::load_catalog_only(&path);
+    let path = directory.path().join(crate::store::sqlite::FILE);
+    crate::store::save_catalog_only(&built, &path).unwrap();
+    let sqlite = crate::store::load_catalog_only(&path);
+    let cases: &[(&str, &[Id])] = &[
+        ("size:=9007199254740993", &[0]),
+        ("size:9007199254740992..9007199254740993", &[0, 1]),
+        ("size:>9007199254740992.5", &[0, 2]),
+        ("size:..9.0071992547409925e15", &[1, 3]),
+        ("size:9.007199254740993e15", &[0]),
+        ("size:9223372036854775807", &[2]),
+        ("size:>=9223372036854775808", &[]),
+        ("size:<18446744073709551616", &[0, 1, 2, 3]),
+        ("size:18446744073709551616", &[]),
+        ("size:0e99", &[3]),
+        ("size:1e-500", &[]),
+    ];
+    let mut failures = Vec::new();
+    for (phase, catalog) in [
+        ("built", Ok(Some(built))),
+        ("JSON", json),
+        ("SQLite", sqlite),
+    ] {
+        let Ok(Some(catalog)) = catalog else {
+            failures.push(format!(
+                "{phase}: reloading the saved catalogue failed: {catalog:?}"
+            ));
+            continue;
+        };
+        assert_eq!(
+            catalog
+                .files
+                .iter()
+                .map(|file| file.size)
+                .collect::<Vec<_>>(),
+            values
+        );
+        let data = UserData::default();
+        let context = Context::new(&catalog, &data, LOCAL_USER);
+        for (expression, expected) in cases {
+            let actual = run(&parse(expression).unwrap(), &context);
+            if actual != *expected {
+                failures.push(format!(
+                    "{phase}: {expression}: {actual:?}, expected {expected:?}"
+                ));
+            }
+        }
+        for (key, expected) in [
+            ("size", [3, 1, 0, 2]),
+            ("size-", [2, 0, 1, 3]),
+            ("duration", [3, 1, 0, 2]),
+            ("duration-", [2, 0, 1, 3]),
+        ] {
+            let mut ids = run(&Query::All, &context);
+            sort(&mut ids, Sort::parse(key).unwrap(), &context);
+            if ids != expected {
+                failures.push(format!("{phase}: {key}: {ids:?}, expected {expected:?}"));
+            }
+        }
+    }
+    if parse("size:9007199254740993..9007199254740992").is_ok() {
+        failures.push("an inverted range was accepted".into());
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn m0_audit_lossless_queries_require_an_identified_codec() {
+    let mut catalog = catalog();
+    catalog.files[0].properties.codec = "  ".into();
+    assert!(catalog.files[0].properties.lossless);
+    let data = UserData::default();
+    assert_eq!(titles("lossless:true", &catalog, &data).len(), 2);
+    assert_eq!(
+        titles("lossless:false", &catalog, &data),
+        titles("-lossless", &catalog, &data)
+    );
+    assert_eq!(titles("-lossless", &catalog, &data).len(), 1);
 }
 
 #[test]

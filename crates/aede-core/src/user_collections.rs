@@ -110,29 +110,85 @@ pub(super) fn read(root: &Json) -> Result<Vec<Collection>, StoreError> {
 }
 
 pub(super) fn merge(into: &mut UserData, incoming: Vec<Collection>, report: &mut Merge) {
-    for mut row in incoming {
-        // Existing local identity wins a name collision. A renamed backup row
-        // matches by ID first, but cannot overwrite another collection's name.
-        let same_id = into.collections.iter().position(|c| c.id == row.id);
-        let key = name_key(&row.name);
-        let same_name = into
-            .collections
-            .iter()
-            .position(|c| c.owner == row.owner && name_key(&c.name) == key);
-        if same_id.is_some_and(|i| into.collections[i].owner != row.owner)
-            || (same_id.is_some() && same_name.is_some() && same_id != same_name)
+    if incoming.is_empty() {
+        return;
+    }
+    let owner_name = |row: &Collection| (row.owner.clone(), name_key(&row.name));
+    let ids: BTreeMap<_, _> = into
+        .collections
+        .iter()
+        .enumerate()
+        .map(|(index, row)| (row.id.as_str(), index))
+        .collect();
+    let mut names: BTreeMap<_, _> = into
+        .collections
+        .iter()
+        .enumerate()
+        .map(|(index, row)| (owner_name(row), index))
+        .collect();
+    let mut updates = BTreeMap::new();
+    let mut claimed = BTreeSet::new();
+    let mut by_name = Vec::new();
+    for row in incoming {
+        let Some(&index) = ids.get(row.id.as_str()) else {
+            by_name.push(row);
+            continue;
+        };
+        let held = &into.collections[index];
+        let key = owner_name(&row);
+        if held.owner != row.owner
+            || held.updated_at >= row.updated_at
+            || !claimed.insert(key.clone())
         {
             report.kept += 1;
             continue;
         }
-        match same_id.or(same_name) {
-            Some(i) if into.collections[i].updated_at >= row.updated_at => report.kept += 1,
+        updates.insert(index, (key, row));
+    }
+
+    // A rename can take an occupied name if the current holder also moves.
+    // Propagate fixed-name conflicts while retaining rename chains and swaps.
+    let mut waiting = BTreeMap::new();
+    let mut blocked = Vec::new();
+    for (&index, (key, _)) in &updates {
+        if let Some(&holder) = names.get(key).filter(|&&holder| holder != index) {
+            if updates.contains_key(&holder) {
+                waiting.insert(holder, index);
+            } else {
+                blocked.push(index);
+            }
+        }
+    }
+    while let Some(index) = blocked.pop() {
+        if updates.remove(&index).is_some() {
+            report.kept += 1;
+            blocked.extend(waiting.remove(&index));
+        }
+    }
+    let updated: BTreeSet<_> = updates.keys().copied().collect();
+    for &index in &updated {
+        names.remove(&owner_name(&into.collections[index]));
+    }
+    for (index, (key, row)) in updates {
+        into.collections[index] = row;
+        names.insert(key, index);
+        report.collections += 1;
+    }
+
+    // Resolve name-only collisions after stable IDs have acquired their names.
+    for mut row in by_name {
+        let key = owner_name(&row);
+        match names.get(&key).copied() {
+            Some(i) if updated.contains(&i) || into.collections[i].updated_at >= row.updated_at => {
+                report.kept += 1;
+            }
             Some(i) => {
                 row.id = into.collections[i].id.clone();
                 into.collections[i] = row;
                 report.collections += 1;
             }
             None => {
+                names.insert(key, into.collections.len());
                 into.collections.push(row);
                 report.collections += 1;
             }

@@ -400,7 +400,7 @@ fn dispatch(
             for reference in targets {
                 let annotation = data.entry(&identity.owner, &reference, now);
                 annotation.loved = method == "star";
-                annotation.updated_at = now;
+                annotation.mark_updated(now);
             }
             Ok(json!({}))
         }
@@ -414,7 +414,7 @@ fn dispatch(
             parameters.required("rating")?;
             let annotation = data.entry(&identity.owner, &reference, now);
             annotation.rating = (rating != 0).then_some(rating as u8);
-            annotation.updated_at = now;
+            annotation.mark_updated(now);
             Ok(json!({}))
         }
         "getPlaylists" => {

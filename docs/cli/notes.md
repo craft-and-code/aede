@@ -6,9 +6,13 @@ notes lists personal notes and can filter entities carrying --tag LABEL. CSV/JSO
 
 On collisions, newer notes win and replaced values are reported; play counts retain the larger count. Importing the identical document twice is idempotent, including after a proven file move. Imported references are reconciled before merging, with the same identity and ambiguity guards; an undone track reattachment in either the import or current store still blocks inferred relocation. The export is broader than plain Markdown note text because it preserves the personal annotation structure needed to attach data again.
 
+An annotation edit keeps its last known timestamp if the system clock moves backwards. An older copy of that note, rating, favourite or relationship annotation cannot then displace the edit on import.
+
 If an imported playlist ID already belongs to a different owner, Aède preserves the local playlist and its owner. Other compatible entries in the import can still merge.
 
 Use note KIND NAME to read/write one exact note, backup for a complete data snapshot, and rules for reproducible source/graph decisions. Keep exports private because notes and file-based references can be personal. Import uses the same 64 MiB raw-input budget and validation as the personal store, including whitespace. Its normalized persistent representation must also fit that budget, including defaults added for older documents; an exceeded bound refuses the import without replacing current data.
+
+A personal document observed to change during a read is refused before merging or saving. Retry after the file is stable.
 
 Personal annotation admission refuses supplied non-null notes, tags, favourite flags, ratings and dates of the wrong type before a read/modify/save or import can replace current data. Tags must contain only strings; dates must be unsigned integers and ratings must fit their stored integer type. Missing/null legacy defaults and the existing 1–5 rating clamping remain compatible. The same guard protects relationship notes in rules bundles; unknown additional fields keep their existing compatibility.
 

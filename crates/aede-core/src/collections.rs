@@ -116,6 +116,9 @@ impl ManualCollection {
     pub fn freeze(rule: &str, context: &query::Context<'_>) -> Result<Self, String> {
         validate_smart_rule(rule)?;
         let parsed = query::parse(rule).map_err(|e| e.to_string())?;
+        if let Some((kind, value)) = query::unknown_values(&parsed, context).into_iter().next() {
+            return Err(format!("No {kind} matches {value:?}."));
+        }
         let rows = query::run(&parsed, context);
         if rows.len() > MAX_TRACKS {
             return Err("Manual collection exceeds 4096 tracks; nothing was changed.".into());
@@ -245,6 +248,11 @@ fn track_reference(token: &str) -> Result<EntityRef, String> {
         .ok_or_else(|| "Invalid manual track reference.".into())
 }
 impl Collection {
+    /// Keep edits ordered against retained backups when the system clock moves backwards.
+    pub fn mark_updated(&mut self, now: u64) {
+        self.updated_at = self.updated_at.max(self.created_at).max(now);
+    }
+
     /// Opaque optimistic edit token, not authentication or a source-integrity checksum.
     pub fn revision(&self) -> String {
         use md5::{Digest, Md5};
@@ -276,6 +284,14 @@ pub fn edit_definition(
             .encode(),
         _ => Err("Invalid collection content operation.".into()),
     }
+}
+
+/// Admit a name supplied by an editor or API selector. Older stored names remain readable.
+pub fn validate_name(name: &str) -> Result<(), &'static str> {
+    if name.trim().is_empty() || name.len() > 256 {
+        return Err("name must contain 1 to 256 bytes");
+    }
+    Ok(())
 }
 
 /// Validate a user-editable intelligent rule without accepting opaque manual membership.

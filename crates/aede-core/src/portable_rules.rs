@@ -81,6 +81,20 @@ pub fn merge_sources(held: &mut Sources, incoming: Sources) -> (usize, usize, us
     }
     (added, updated, decisions)
 }
+
+/// Stage both merged stores before publishing either replacement.
+/// The caller holds the data-directory writer lock. Each rename is independent.
+pub fn save(
+    data_dir: &std::path::Path,
+    personal: &UserData,
+    evidence: &Sources,
+) -> Result<(), crate::store::StoreError> {
+    let personal = user::stage(personal, &user::user_path(data_dir))?;
+    let sources = sources::stage(evidence, &sources::sources_path(data_dir))?;
+    personal.publish().map_err(std::io::Error::other)?;
+    sources.publish().map_err(std::io::Error::other)?;
+    Ok(())
+}
 /// Restrict portable private choices to one authenticated owner. Shared source decisions remain shared.
 pub fn for_owner(data: &UserData, owner: &str) -> UserData {
     let mut scoped = portable_user(data);
@@ -153,3 +167,7 @@ pub fn source_template(
     }
     out
 }
+
+#[cfg(test)]
+#[path = "portable_rules_tests.rs"]
+mod tests;

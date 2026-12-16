@@ -9,6 +9,72 @@ use aede_core::user::{EntityRef, LOCAL_USER};
 use support::PersonalLibrary;
 
 #[test]
+fn history_pages_native_and_client_declared_tracks_in_timestamp_order() {
+    use aede_core::user::{Play, Scrobble};
+
+    let library = PersonalLibrary::new();
+    let mut store = library.data();
+    store.record_play(Play {
+        owner: LOCAL_USER.into(),
+        track: library.track.clone(),
+        at: 100,
+        ms_played: 2000,
+        position_ms: None,
+        completed: true,
+    });
+    for (owner, filename, at_ms) in [
+        (LOCAL_USER, "older-client.flac", 99_999),
+        (LOCAL_USER, "newer-client.flac", 100_001),
+        ("other", "private-client.flac", 101_000),
+    ] {
+        store
+            .record_scrobble(Scrobble {
+                owner: owner.into(),
+                track: EntityRef::new(EntityKind::Track, format!("/music/{filename}")),
+                at_ms,
+            })
+            .unwrap();
+    }
+    library.save(&store);
+    let before = library.bytes();
+
+    for (offset, title, declared) in [
+        ("0", "newer-client.flac", true),
+        ("1", "Song", false),
+        ("2", "older-client.flac", true),
+    ] {
+        let output = library.run(&["history", "--limit", "1", "--offset", offset]);
+        assert!(output.status.success(), "{output:?}");
+        let shown = String::from_utf8(output.stdout).unwrap();
+        let lines: Vec<_> = shown
+            .lines()
+            .filter(|line| {
+                !line.contains("most played")
+                    && ["Song", "newer-client.flac", "older-client.flac"]
+                        .iter()
+                        .any(|name| line.contains(*name))
+            })
+            .collect();
+        assert_eq!(lines.len(), 1, "{shown}");
+        assert!(lines[0].contains(title), "{shown}");
+        assert_eq!(lines[0].contains("declared by client"), declared, "{shown}");
+        assert!(!shown.contains("private-client.flac"), "{shown}");
+    }
+    assert_eq!(library.bytes(), before);
+
+    store.plays.clear();
+    library.save(&store);
+    let output = library.run(&["history", "--all"]);
+    assert!(output.status.success(), "{output:?}");
+    let shown = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(shown.matches("declared by client").count(), 2, "{shown}");
+    assert!(
+        !shown.contains("no individual track listens retained"),
+        "{shown}"
+    );
+}
+
+#[test]
 fn album_json_retains_exact_totals_after_loading_and_windowing() {
     use aede_core::{model, store, tags};
     let first = (1u64 << 53) - 2;

@@ -2,6 +2,8 @@
 
 history affiche les écoutes de la plus récente à la plus ancienne, avec résumé/compteurs. play enregistre automatiquement ; played ajoute une écoute extérieure. La pagination règle l’affichage, pas les enregistrements mémorisés.
 
+Les écoutes de titres enregistrées par Aède ou saisies manuellement apparaissent dans le même ordre chronologique que les scrobbles clients. Un scrobble est affiché comme une déclaration du client, sans durée ni état de fin de lecture.
+
 Le résumé de la piste la plus écoutée s’appuie sur les compteurs conservés, même si les écoutes individuelles correspondantes ne figurent plus dans le journal.
 
 --remove demande l’effacement de tout l’historique, pas seulement la page visible. --yes évite la confirmation. played TITRE --remove retire plutôt la dernière écoute d’une seule piste. Effacer l’historique ne supprime ni musique ni notes.

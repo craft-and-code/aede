@@ -358,39 +358,21 @@ fn parse_test(field: &Field, value: &str, quoted_equality: bool) -> Result<Test,
             }
         }
     }
+    if *field == Field::Size {
+        return numeric_test(
+            value,
+            ByteBound::parse,
+            Test::CompareBytes,
+            Test::BetweenBytes,
+        );
+    }
     if is_numeric(field) {
-        // A range, either end of which may be left open: `1990..`, `..1999`.
-        if let Some((low, high)) = value.split_once("..") {
-            let low = parse_number(field, low)?;
-            let high = parse_number(field, high)?;
-            if low.is_none() && high.is_none() {
-                return Err(error("a range needs at least one bound"));
-            }
-            if let (Some(low), Some(high)) = (low, high)
-                && low > high
-            {
-                return Err(error("the lower range bound exceeds the upper bound"));
-            }
-            return Ok(Test::Between(low, high));
-        }
-        for (prefix, compare) in [
-            (">=", Compare::AtLeast),
-            ("<=", Compare::AtMost),
-            (">", Compare::Greater),
-            ("<", Compare::Less),
-            ("=", Compare::Equal),
-        ] {
-            if let Some(rest) = value.strip_prefix(prefix) {
-                let Some(number) = parse_number(field, rest)? else {
-                    return Err(error(format!("\"{rest}\" is not a number")));
-                };
-                return Ok(Test::Compare(compare, number));
-            }
-        }
-        let Some(number) = parse_number(field, value)? else {
-            return Err(error(format!("\"{value}\" is not a number")));
-        };
-        return Ok(Test::Compare(Compare::Equal, number));
+        return numeric_test(
+            value,
+            |raw| parse_number(field, raw),
+            Test::Compare,
+            Test::Between,
+        );
     }
     if !quoted_equality && let Some(exact) = value.strip_prefix('=') {
         if exact.is_empty() {
@@ -399,6 +381,40 @@ fn parse_test(field: &Field, value: &str, quoted_equality: bool) -> Result<Test,
         return Ok(Test::Is(exact.to_string()));
     }
     Ok(Test::Contains(value.to_string()))
+}
+
+fn numeric_test<Bound: PartialOrd>(
+    value: &str,
+    parse: impl Fn(&str) -> Result<Option<Bound>, QueryError>,
+    compare: impl FnOnce(Compare, Bound) -> Test,
+    between: impl FnOnce(Option<Bound>, Option<Bound>) -> Test,
+) -> Result<Test, QueryError> {
+    // Either end of a range may be left open: `1990..`, `..1999`.
+    if let Some((low, high)) = value.split_once("..") {
+        let low = parse(low)?;
+        let high = parse(high)?;
+        if low.is_none() && high.is_none() {
+            return Err(error("a range needs at least one bound"));
+        }
+        if let (Some(low), Some(high)) = (&low, &high)
+            && low > high
+        {
+            return Err(error("the lower range bound exceeds the upper bound"));
+        }
+        return Ok(between(low, high));
+    }
+    let (operator, raw) = [
+        (">=", Compare::AtLeast),
+        ("<=", Compare::AtMost),
+        (">", Compare::Greater),
+        ("<", Compare::Less),
+        ("=", Compare::Equal),
+    ]
+    .into_iter()
+    .find_map(|(prefix, operator)| value.strip_prefix(prefix).map(|raw| (operator, raw)))
+    .unwrap_or((Compare::Equal, value));
+    let number = parse(raw)?.ok_or_else(|| error(format!("\"{raw}\" is not a number")))?;
+    Ok(compare(operator, number))
 }
 
 /// Reads a number, accepting `3:45` wherever a duration is expected.

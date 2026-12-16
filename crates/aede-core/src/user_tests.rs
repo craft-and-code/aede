@@ -9,6 +9,48 @@ use super::*;
 use crate::model;
 
 #[test]
+fn clock_rollback_does_not_make_an_older_annotation_backup_replace_a_recent_edit() {
+    let source = EntityRef::new(EntityKind::Track, "/music/source.flac");
+    let target = EntityRef::new(EntityKind::Track, "/music/target.flac");
+    let relation = crate::graph::RelationRef {
+        source: source.clone(),
+        target: target.clone(),
+        kind: "alternate".into(),
+        provenance: "manual".into(),
+        source_id: None,
+    };
+    let mut current = UserData::default();
+    current.entry(LOCAL_USER, &source, 10).note = Some("copied today".into());
+    current.entry(LOCAL_USER, &target, 10).note = Some("old note".into());
+    current.relation_entry(LOCAL_USER, &relation, 10).note = Some("old relation note".into());
+    let mut backup = current.clone();
+    backup.entry(LOCAL_USER, &target, 15).mark_updated(15);
+    backup
+        .relation_entry(LOCAL_USER, &relation, 15)
+        .mark_updated(15);
+
+    current.entry(LOCAL_USER, &target, 20).mark_updated(20);
+    assert!(current.copy(LOCAL_USER, &source, &target, 12));
+    let edge = current.relation_entry(LOCAL_USER, &relation, 20);
+    edge.mark_updated(20);
+    edge.note = Some("edited today".into());
+    edge.mark_updated(12);
+    let mut current = from_json(&to_json(&current)).unwrap();
+    let result = merge(&mut current, backup);
+    assert_eq!(result.updated, 0);
+    let target = current.find(LOCAL_USER, &target).unwrap();
+    assert_eq!(
+        (target.note.as_deref(), target.updated_at),
+        (Some("copied today"), 20)
+    );
+    let edge = current.find_relation(LOCAL_USER, &relation).unwrap();
+    assert_eq!(
+        (edge.note.as_deref(), edge.updated_at),
+        (Some("edited today"), 20)
+    );
+}
+
+#[test]
 fn m1_audit_explicit_musicbrainz_references_preserve_uuid_casing_and_ambiguity() {
     let lower = "abcdefab-cdef-4abc-8def-abcdefabcdef";
     let upper = lower.to_ascii_uppercase();

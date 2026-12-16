@@ -8,9 +8,13 @@ Artist filing and set-aside release dates must be unsigned integers when supplie
 
 --export writes to standard output or --output FILE. --import FILE merges the supported aede-rules document and reports added, updated, kept, imported collections (new or replaced definitions) and imported source decisions. Export/import are mutually exclusive; --output without export is refused. Keep an ordinary backup before importing decisions you may want to reverse individually.
 
-Import also enforces that scope: bundles containing listening data, ordinary entity annotations, client preferences, playlists, playback state, file relocation evidence, or fetched records from a source other than `manual` are refused. Use notes, sources, or backup for those documents. Both store destinations are checked before either is written, so an existing symbolic link or special file cannot cause half the bundle to be applied. This preflight does not make the two file replacements a transaction against power loss or concurrent filesystem changes.
+Collection imports apply eligible renames by stable ID before matching remaining rows by name. Within one owner's collections, a rename can take a name that another accepted rename frees. A name still held by another collection stays reserved. The same rules apply to collection rows in `notes --import`.
+
+Import also enforces that scope: bundles containing listening data, ordinary entity annotations, client preferences, playlists, playback state, file relocation evidence, or fetched records from a source other than `manual` are refused. Use notes, sources, or backup for those documents. Both stores are staged and flushed before either replacement begins. A rejected destination or an interrupted staging write leaves both existing stores in place. The two final replacements remain independent.
 
 The input must resolve to an ordinary local JSON file. Directories, devices and named pipes are refused before opening, so an import cannot wait indefinitely for a pipe writer. Symbolic links to ordinary files remain accepted; missing inputs remain errors and no stdin-streaming mode is implied.
+
+If the input changes or becomes unavailable during reading, the import fails before the merge.
 
 The summary takes no writer lock. Export holds it for a consistent snapshot of both decision stores; import holds it while merging.
 

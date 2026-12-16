@@ -2,6 +2,8 @@
 
 history shows recorded listens newest first, alongside summary/count information. play records local playback automatically; played adds a listen made elsewhere. Pagination controls the displayed history, not the stored records.
 
+Native and manually recorded track listens appear alongside client scrobbles in timestamp order. A scrobble is shown as a client declaration, with no played duration or completion status.
+
 The most-played summary uses retained counters even when the corresponding individual listens are no longer in the history log.
 
 --remove asks to clear the whole personal listening history, not merely the page shown. --yes skips that confirmation. This differs from played TITLE --remove, which takes back the latest listen for one track. History clearing does not delete music or notes.

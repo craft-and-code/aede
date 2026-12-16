@@ -10,7 +10,7 @@ Bare rating/tag/note concern tracks. Use album.rating or artist.note for those l
 
 Save recurring questions with collection. --m3u exports local track paths; --csv/--json return the selected rows; pagination affects that output. Supported sorting: title, artist, album, year, duration, size, rating, played and catalog, with a trailing - to reverse. The linked grammar guide is the authoritative field/operator reference.
 
-`--sort album` treats a missing or zero disc number as disc one and then compares track positions within that disc.
+`--sort album` groups tracks by release even when several releases share a title. Within a release it orders by disc and track position, treating a missing or zero disc number as disc one.
 
 Alias: `aede find`. Options and behavior are identical.
 

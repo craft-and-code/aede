@@ -288,7 +288,7 @@ pub fn love(args: &Args) -> Res {
     if changed {
         let entry = data.entry(&owner, &reference, now);
         entry.loved = wanted;
-        entry.updated_at = now;
+        entry.mark_updated(now);
         write(args, &mut data, &catalog)?;
     }
 
@@ -332,7 +332,7 @@ pub fn rate(args: &Args) -> Res {
     if data.find(&owner, &reference).and_then(|entry| entry.rating) != stars {
         let entry = data.entry(&owner, &reference, now);
         entry.rating = stars;
-        entry.updated_at = now;
+        entry.mark_updated(now);
         write(args, &mut data, &catalog)?;
     }
 
@@ -458,7 +458,7 @@ pub fn note(args: &Args) -> Res {
                 return Ok(());
             }
             entry.note = Some(note);
-            entry.updated_at = now;
+            entry.mark_updated(now);
             write(args, &mut data, &catalog)?;
             println!(
                 "{} {} on {name}",
@@ -473,7 +473,7 @@ pub fn note(args: &Args) -> Res {
         (None, true) => {
             let had = entry.note.as_deref().is_some_and(|n| !n.trim().is_empty());
             if entry.note.take().is_some() {
-                entry.updated_at = now;
+                entry.mark_updated(now);
                 write(args, &mut data, &catalog)?;
             }
             println!(
@@ -662,7 +662,7 @@ pub fn tag(args: &Args) -> Res {
                 }
             );
         } else {
-            entry.updated_at = now;
+            entry.mark_updated(now);
             write(args, &mut data, &catalog)?;
             println!(
                 "{} {name} no longer carries {}",
@@ -695,7 +695,7 @@ pub fn tag(args: &Args) -> Res {
                 quoted(&labels)
             );
         } else {
-            entry.updated_at = now;
+            entry.mark_updated(now);
             write(args, &mut data, &catalog)?;
             println!("{} {name} is tagged {}", ui::green("→"), quoted(&added));
             let already: Vec<String> = labels
@@ -1006,6 +1006,7 @@ pub fn collection(args: &Args) -> Res {
     }
 
     if let Some(expression) = args.value("query") {
+        aede_core::collections::validate_name(&name)?;
         if expression.starts_with(aede_core::collections::PREFIX) {
             return Err("--query requires an intelligent rule; edit manual membership in Phémios or through the personal API".into());
         }
@@ -1252,9 +1253,22 @@ pub fn history(args: &Args) -> Res {
         .iter()
         .filter(|count| count.owner == owner && count.count > 0)
         .max_by(|a, b| a.count.cmp(&b.count).then_with(|| b.track.cmp(&a.track)));
-    let mut plays: Vec<&Play> = data.plays.iter().filter(|p| p.owner == owner).collect();
-    plays.reverse();
-    if plays.is_empty() && top.is_none() {
+    let mut visits: Vec<_> = data
+        .plays
+        .iter()
+        .rev()
+        .filter(|play| play.owner == owner)
+        .map(|play| ((play.at, 0), &play.track, Some(play)))
+        .collect();
+    visits.extend(
+        data.scrobbles
+            .iter()
+            .rev()
+            .filter(|play| play.owner == owner)
+            .map(|play| ((play.at_ms / 1000, play.at_ms % 1000), &play.track, None)),
+    );
+    visits.sort_by_key(|(at, _, _)| std::cmp::Reverse(*at));
+    if visits.is_empty() && top.is_none() {
         println!(
             "{}",
             ui::dim("nothing has been played yet: aede play <file>")
@@ -1264,20 +1278,20 @@ pub fn history(args: &Args) -> Res {
 
     println!("{}", ui::section("History"));
     let mut t = Table::new(&["When", "Track", "Artist", "Played"]).align(3, Align::Right);
-    let total = plays.len();
-    for play in plays.into_iter().skip(window.offset).take(window.limit) {
-        let resolved = play.track.resolve(&catalog);
+    let total = visits.len();
+    for ((at, _), track, play) in visits.into_iter().skip(window.offset).take(window.limit) {
+        let resolved = track.resolve(&catalog);
         let artist = resolved
             .and_then(|id| super::main_track_artist(&catalog, id))
             .unwrap_or_default();
         t.push(vec![
-            ui::since(play.at),
-            ui::literal(&play.track.display_name(&catalog)),
+            ui::since(at),
+            ui::literal(&track.display_name(&catalog)),
             ui::literal(&artist),
-            if play.completed {
-                text::format_duration(play.ms_played)
-            } else {
-                format!("{} (skipped)", text::format_duration(play.ms_played))
+            match play {
+                Some(play) if play.completed => text::format_duration(play.ms_played),
+                Some(play) => format!("{} (skipped)", text::format_duration(play.ms_played)),
+                None => "declared by client".into(),
             },
         ]);
     }

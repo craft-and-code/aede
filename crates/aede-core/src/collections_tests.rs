@@ -1,4 +1,43 @@
 use super::*;
+
+#[test]
+fn freezing_a_rule_refuses_unknown_vocabulary_inside_negation() {
+    let catalog = crate::model::build(
+        vec![crate::model::tests::track(
+            "/music/01.flac",
+            &[("title", "One Song"), ("album", "Album"), ("genre", "Jazz")],
+            1_000,
+        )],
+        vec!["/music".into()],
+        0,
+        &[],
+    );
+    let data = crate::user::UserData::default();
+    let context = query::Context::new(&catalog, &data, crate::user::LOCAL_USER);
+    for expression in [
+        "-genre:jazzz",
+        r#"browse-v1:{"view":"tracks","mode":"none","years":[0,9999],"alphabet":[0,26],"includeUnknownYear":true,"query":"","criteria":"NOT genre:jazzz"}"#,
+    ] {
+        assert!(validate_smart_rule(expression).is_ok(), "{expression}");
+        assert!(
+            ManualCollection::freeze(expression, &context)
+                .unwrap_err()
+                .contains("jazzz")
+        );
+        assert!(edit_definition(expression, &context, "freeze", &[]).is_err());
+    }
+
+    let matched = ManualCollection::freeze("genre:jazz", &context).unwrap();
+    assert_eq!(matched.tracks.len(), 1);
+    assert_eq!(matched.rule.as_deref(), Some("genre:jazz"));
+    assert!(
+        ManualCollection::freeze("genre:jazz title:Absent", &context)
+            .unwrap()
+            .tracks
+            .is_empty()
+    );
+}
+
 #[test]
 fn intelligent_rule_replacement_refuses_empty_invalid_and_manual_definitions() {
     for rule in ["", " ", "title:"] {

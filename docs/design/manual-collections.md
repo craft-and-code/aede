@@ -32,6 +32,8 @@ Keyboard users activate ordinary editing buttons. Confirmation dialogs use the n
 
 Bounds are 4096 stored music/radio members, 512 KiB for the complete encoded definition, 8192 bytes for a retained rule and 4096 references per edit, including at most 128 album selectors. The collection PATCH alone accepts a body up to 512 KiB; other personal writes keep their existing limits. Every edit is validated in full before the personal store is atomically saved. An opaque revision includes the name and definition, binding edits and paged playback to the selected state. Renaming therefore retires stale metadata edits as well as membership edits. It is an optimistic-concurrency token, not an authentication or audio-integrity checksum.
 
+Freezing checks the same named catalogue values as a direct query, including exclusions and extra browsing criteria. A valid rule with no matching tracks can still be frozen as an empty collection.
+
 The server owns account authorization and the writer lock. Phémios only renders modes, forwards source-qualified references and admits captured-owner responses. It reuses the existing library search, member-row presentation, private query paging and exact collection playback. Its full picker resolves artists, albums, tracks, collections and M3U files through the existing selection service, then submits one deduplicated track snapshot. No link to a source collection or recursive membership is stored. The native federation adapter translates reference arrays; it does not expand albums or implement membership semantics.
 
 ## Compatibility

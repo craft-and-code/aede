@@ -204,7 +204,7 @@ fn change_annotation(
             entry.tags.extend(tags);
         }
     }
-    entry.updated_at = now;
+    entry.mark_updated(now);
     data.forget_empty_for_catalog(catalog)?;
     Ok(())
 }

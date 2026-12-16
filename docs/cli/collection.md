@@ -6,6 +6,8 @@ New or replaced rules must contain a nonblank expression of at most 8192 UTF-8 b
 
 Names made entirely of punctuation or symbols are matched by exact spelling after trimming surrounding whitespace. For example, `?` and `!` name separate collections.
 
+When saving with `--query`, use a nonblank name of at most 256 UTF-8 bytes, as in Phémios. Older names above this limit can still be used to run or remove their collections.
+
 --remove deletes only that saved definition, not tracks or favorites. --query and --remove are incompatible. Without either, the command displays current tracks and supports the same CSV/JSON/M3U, pagination and sorting as query: title, artist, album, year, duration, size, rating, played, catalog (suffix - reverses).
 
 Output, pagination and sorting options apply only when running the collection. They are refused with --query or --remove before changing its definition.

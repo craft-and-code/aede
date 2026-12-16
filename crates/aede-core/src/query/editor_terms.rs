@@ -37,6 +37,17 @@ fn name(field: &Field) -> Result<&'static str, String> {
         .map(|(n, _)| *n)
         .ok_or_else(|| "Unsupported visual field.".into())
 }
+
+fn comparison_name(compare: Compare) -> &'static str {
+    match compare {
+        Compare::Equal => "eq",
+        Compare::Greater => "gt",
+        Compare::AtLeast => "gte",
+        Compare::Less => "lt",
+        Compare::AtMost => "lte",
+    }
+}
+
 pub(super) fn project(term: &Term) -> Result<Value, String> {
     let display = |n: f64| {
         let number = n.to_string();
@@ -62,19 +73,16 @@ pub(super) fn project(term: &Term) -> Result<Value, String> {
         Test::Contains(text) => ("contains", json!(text)),
         Test::Is(text) => ("is", json!(text)),
         Test::MusicBrainz(id) => ("mbid", json!(id)),
-        Test::Compare(compare, number) => (
-            match compare {
-                Compare::Equal => "eq",
-                Compare::Greater => "gt",
-                Compare::AtLeast => "gte",
-                Compare::Less => "lt",
-                Compare::AtMost => "lte",
-            },
-            json!(display(*number)),
-        ),
+        Test::Compare(compare, number) => (comparison_name(*compare), json!(display(*number))),
         Test::Between(low, high) => {
             result["low"] = json!(low.map(display).unwrap_or_default());
             result["high"] = json!(high.map(display).unwrap_or_default());
+            ("between", Value::Null)
+        }
+        Test::CompareBytes(compare, bound) => (comparison_name(*compare), json!(bound.as_str())),
+        Test::BetweenBytes(low, high) => {
+            result["low"] = json!(low.as_ref().map(ByteBound::as_str).unwrap_or_default());
+            result["high"] = json!(high.as_ref().map(ByteBound::as_str).unwrap_or_default());
             ("between", Value::Null)
         }
         Test::Set => ("set", Value::Null),

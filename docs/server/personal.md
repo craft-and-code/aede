@@ -400,6 +400,8 @@ With `preferred_edition_covers_v1`, `GET /api/me/v1/preferred-edition-covers` re
 
 The additive `library_m3u_scope` capability admits `library_scope: "album" | "artist" | "both"` on a library M3U publication. Omission preserves the previous both-folder behavior. Artist-only requires a shared principal-artist folder. The same original track exclusions apply to each destination; explicit inclusion remains independent. Only selected outputs are created or updated; other existing playlists and all audio originals are retained.
 
+An artist playlist skips any catalogued album directory, including an album by a different artist, so the two playlists cannot claim the same destination.
+
 Library publication validates the complete folder plan, output size and known non-regular destinations before saving the private playlist. An unavailable artist-only folder therefore refuses without creating a private export. Publication still rechecks each destination before writing; an independent filesystem failure during multi-file publication is not a cross-file transaction.
 
 

@@ -185,6 +185,26 @@ fn visual_documents_round_trip_every_condition_without_losing_scope_or_grouping(
     }
 }
 #[test]
+fn visual_size_bounds_keep_the_decimal_value_through_a_round_trip() {
+    for (rule, key, expected) in [
+        ("size:9007199254740993", "value", "9007199254740993"),
+        (
+            "size:..18446744073709551615.5",
+            "high",
+            "18446744073709551615.5",
+        ),
+    ] {
+        let inspected = inspect(rule).unwrap();
+        assert_eq!(inspected["document"]["root"][key], expected);
+        let compiled = compile(&inspected["document"]).unwrap();
+        assert_eq!(
+            parse(rule).unwrap(),
+            parse(compiled["expression"].as_str().unwrap()).unwrap()
+        );
+    }
+}
+
+#[test]
 fn browse_documents_retain_every_original_filter_and_manual_membership_is_refused() {
     let rule = r#"browse-v1:{"view":"albums","mode":"both","years":[1990,2020],"alphabet":[1,20],"includeUnknownYear":false,"query":"live","countries":[null,"FR"],"genres":["Jazz"]}"#;
     let inspected = inspect(rule).unwrap();

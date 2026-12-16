@@ -8,7 +8,11 @@ Si l’identifiant d’une playlist importée appartient déjà à un autre prop
 
 En conflit, la note la plus récente gagne et les remplacements sont signalés ; le plus grand compteur d’écoutes est conservé. Importer deux fois le même fichier n’ajoute rien, même après un déplacement de fichier démontré. Les références importées sont rapprochées avant fusion, avec les mêmes contrôles d’identité et d’ambiguïté ; un rattachement de piste annulé dans l’import ou le magasin actuel bloque toujours le déplacement déduit des preuves. L’export dépasse le simple texte Markdown car il garde la structure d’annotation permettant le rattachement.
 
+Si l’horloge système recule, une annotation modifiée conserve sa dernière date connue. Une ancienne copie de la note, de la note chiffrée, du favori ou de l’annotation de relation ne peut alors pas écraser cette modification à l’import.
+
 note TYPE NOM lit/écrit une note précise ; backup sauvegarde l’ensemble des données ; rules les décisions reproductibles de sources/graphe. Garder les exports privés : notes et références peuvent être personnelles. L’import utilise la même limite de 64 Mio d’octets bruts et la même validation que le magasin personnel, espaces compris. Sa représentation persistante normalisée doit aussi tenir dans cette limite, y compris les valeurs par défaut ajoutées aux anciens documents ; un dépassement refuse l’import sans remplacer les données actuelles.
+
+Une modification du document personnel détectée pendant sa lecture interrompt l’opération avant toute fusion ou sauvegarde. Relancez l’opération une fois le fichier stabilisé.
 
 La lecture des annotations refuse les notes, étiquettes, favoris, notes chiffrées et dates non nulles dont le type est invalide, avant qu’une modification ou un import puisse remplacer les données actuelles. Les étiquettes doivent être des chaînes ; les dates, des entiers non signés ; les notes chiffrées doivent tenir dans leur type entier stocké. Les valeurs absentes/nulles des anciens documents et le bornage existant des notes entre 1 et 5 restent compatibles. Le même contrôle protège les notes de relations dans les paquets de règles ; les champs supplémentaires inconnus conservent leur compatibilité existante.
 

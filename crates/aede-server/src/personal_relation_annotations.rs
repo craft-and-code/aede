@@ -272,7 +272,7 @@ async fn save(
                 .map_err(invalid_query)?;
             entry.note = value.note.clone();
             entry.tags.clone_from(&value.tags);
-            entry.updated_at = now;
+            entry.mark_updated(now);
             Ok(Some(value))
         })?;
         Ok(Json(serde_json::json!({"id":id,"annotation":value})))

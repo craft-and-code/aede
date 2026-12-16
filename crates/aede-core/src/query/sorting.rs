@@ -25,7 +25,7 @@ pub enum SortKey {
     /// Main artist, by filing name. Uncredited tracks precede named artists in
     /// ascending order and follow them in descending order.
     Artist,
-    /// Album title, then disc and track number.
+    /// Album title, with each release grouped by disc and track number.
     Album,
     /// Year of the album.
     Year,
@@ -104,11 +104,7 @@ pub fn sort(tracks: &mut [Id], sort: Sort, context: &Context) {
         SortKey::Artist => sort_cached(tracks, sort.descending, |track| {
             main_artist(context, track).map(|artist| artist.sort_name.as_str())
         }),
-        SortKey::Album => {
-            sort_cached(tracks, sort.descending, |track| {
-                album_position(context, track)
-            });
-        }
+        SortKey::Album => sort_albums(tracks, sort.descending, context.catalog),
         SortKey::AnnotationCreated => tracks.sort_by_cached_key(|&track| {
             let date = annotation(Scope::Track, context, track)
                 .map(|row| row.created_at)
@@ -161,7 +157,7 @@ fn sort_numbers(tracks: &mut [Id], descending: bool, field: &Field, context: &Co
             (None, Some(_)) => Ordering::Greater,
             (Some(_), None) => Ordering::Less,
             (Some(left), Some(right)) => {
-                let order = left.partial_cmp(right).unwrap_or(Ordering::Equal);
+                let order = left.cmp(right);
                 if descending { order.reverse() } else { order }
             }
         }
@@ -183,21 +179,40 @@ fn sort_field(key: SortKey) -> Option<Field> {
     })
 }
 
-/// Album title, then where the track sits in it: sorting by album and getting
-/// the tracks shuffled inside it would be half an answer.
-fn album_position(context: &Context, track: Id) -> (String, u32, u32) {
-    let catalog = context.catalog;
-    let Some(row) = catalog.track(track) else {
-        return (String::new(), 0, 0);
-    };
-    let title = row
-        .release_id
-        .and_then(|r| catalog.release(r))
-        .map(|r| text::normalize(&r.title))
-        .unwrap_or_default();
-    (
-        title,
-        row.disc_no.unwrap_or(1).max(1),
-        row.track_no.unwrap_or(0),
-    )
+/// Keep same-title releases distinct and break title ties in selection order.
+fn sort_albums(tracks: &mut [Id], descending: bool, catalog: &Catalog) {
+    let mut albums = BTreeMap::new();
+    for (index, &id) in tracks.iter().enumerate() {
+        if let Some(release) = catalog
+            .track(id)
+            .and_then(|row| row.release_id)
+            .and_then(|id| catalog.release(id))
+        {
+            albums.entry(release.id).or_insert_with(|| {
+                // The overall key reverses below. Keep same-title group ties
+                // in their original order in both directions.
+                let position = if descending {
+                    usize::MAX - index
+                } else {
+                    index
+                };
+                (text::normalize(&release.title), position)
+            });
+        }
+    }
+    sort_cached(tracks, descending, |id| {
+        let Some(row) = catalog.track(id) else {
+            return ("", None, 0, 0);
+        };
+        let (title, group) = row
+            .release_id
+            .and_then(|id| albums.get(&id))
+            .map_or(("", None), |(title, group)| (title.as_str(), Some(*group)));
+        (
+            title,
+            group,
+            row.disc_no.unwrap_or(1).max(1),
+            row.track_no.unwrap_or(0),
+        )
+    });
 }
