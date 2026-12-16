@@ -31,6 +31,7 @@ pub use dsd_pcm::{
 };
 pub use sacd::{current_sacd_size, export_sacd, sacd_size};
 pub mod transcode;
+pub(crate) use output::regular_destination;
 pub use output::{
     TemporaryOutput, file_matches_bytes, files_match, validate_destination,
     validate_filesystem_names, validate_new_publication, validate_source,
@@ -290,6 +291,7 @@ pub fn plan(catalog: &Catalog, tracks: &[Id], recipe: &Recipe) -> Plan {
     let mut image_members = BTreeMap::new();
     let mut folders: BTreeSet<&str> = BTreeSet::new();
     let mut releases: BTreeSet<Id> = BTreeSet::new();
+    let mut track_paths = BTreeMap::new();
 
     for &id in tracks {
         let Some(track) = catalog.track(id) else {
@@ -298,6 +300,15 @@ pub fn plan(catalog: &Catalog, tracks: &[Id], recipe: &Recipe) -> Plan {
         let Some(file) = catalog.file(track.file_id) else {
             continue;
         };
+        // Unwatched audio has no destination. Do not discover companions or
+        // validate export options for a source the transfer will skip.
+        if track_paths
+            .entry(file.path.as_str())
+            .or_insert_with(|| under_a_root(catalog, &file.path))
+            .is_none()
+        {
+            continue;
+        }
         if track.image_member.is_some() {
             if let Some(member) = catalog.image_entry(track) {
                 if matches!(extras, Extras::Images | Extras::All) {
@@ -378,7 +389,11 @@ pub fn plan(catalog: &Catalog, tracks: &[Id], recipe: &Recipe) -> Plan {
         .collect();
     let mut placement = Placement::default();
     for (path, kind) in wanted {
-        let Some(relative) = under_a_root(catalog, &path) else {
+        let relative = match track_paths.get(path.as_str()) {
+            Some(relative) => relative.clone(),
+            None => under_a_root(catalog, &path),
+        };
+        let Some(relative) = relative else {
             out.rootless.push(PathBuf::from(path));
             continue;
         };
@@ -441,8 +456,7 @@ pub fn plan(catalog: &Catalog, tracks: &[Id], recipe: &Recipe) -> Plan {
         });
     }
     for ((path, selection), (file, track)) in selected {
-        let Some(relative) = under_a_root(catalog, path) else {
-            out.rootless.push(PathBuf::from(path));
+        let Some(Some(relative)) = track_paths.get(path) else {
             continue;
         };
         if recipe
@@ -457,7 +471,7 @@ pub fn plan(catalog: &Catalog, tracks: &[Id], recipe: &Recipe) -> Plan {
             continue;
         }
         let result = (|| -> Result<Item, String> {
-            let (folder, leaf) = relative.rsplit_once('/').unwrap_or(("", &relative));
+            let (folder, leaf) = relative.rsplit_once('/').unwrap_or(("", relative));
             let stem = Path::new(leaf)
                 .file_stem()
                 .and_then(|s| s.to_str())
@@ -521,8 +535,7 @@ pub fn plan(catalog: &Catalog, tracks: &[Id], recipe: &Recipe) -> Plan {
             });
             continue;
         }
-        let Some(relative) = under_a_root(catalog, path) else {
-            out.rootless.push(PathBuf::from(path));
+        let Some(Some(relative)) = track_paths.get(path) else {
             continue;
         };
         let convert = conversion_for(&member.tags.properties, &member.path, recipe.convert);
@@ -543,7 +556,7 @@ pub fn plan(catalog: &Catalog, tracks: &[Id], recipe: &Recipe) -> Plan {
                 out.tags_the_target_cannot_hold += 1;
             }
         }
-        if Path::new(&relative).file_name().is_none() {
+        if Path::new(relative).file_name().is_none() {
             out.rejected.push(Failed {
                 source: PathBuf::from(path),
                 reason: "data image has no output name".into(),
@@ -580,6 +593,14 @@ pub fn plan(catalog: &Catalog, tracks: &[Id], recipe: &Recipe) -> Plan {
             contents: None,
         });
     }
+    out.rootless.extend(
+        track_paths
+            .into_iter()
+            .filter(|(_, relative)| relative.is_none())
+            .map(|(path, _)| PathBuf::from(path)),
+    );
+    out.rootless.sort_unstable();
+    out.rootless.dedup();
     out
 }
 

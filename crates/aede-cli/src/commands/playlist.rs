@@ -59,21 +59,29 @@ pub fn playlist(args: &Args) -> Res {
 
     println!("{}", ui::section("Playlists"));
     if wanted.is_empty() {
-        println!(
-            "  {}",
-            ui::yellow("no album of the catalog is in that folder")
-        );
+        let message = if publication == PublicationScope::Artist {
+            "no artist playlist for that selection"
+        } else {
+            "no album of the catalog is in that folder"
+        };
+        println!("  {}", ui::yellow(message));
         return Ok(());
     }
 
-    // Split before writing anything, so the count on screen is the work and
-    // not the library — and so a --dry-run says the same thing the real run
-    // will do rather than something close to it.
-    let (to_write, current): (Vec<_>, Vec<_>) = wanted
-        .into_iter()
-        .partition(|(path, text)| !playlist::already_says(path, text));
+    let mut to_write = Vec::new();
+    let mut current = 0;
+    let mut failures = Vec::new();
+    for (path, text) in wanted {
+        match playlist::validate_folder_output(&path) {
+            Err(error) => failures.push((path.display().to_string(), error)),
+            Ok(()) if playlist::already_says(&path, &text) => current += 1,
+            Ok(()) => to_write.push((path, text)),
+        }
+    }
 
-    if args.has("dry-run") {
+    let preview = args.has("dry-run");
+    let mut written = 0;
+    if preview {
         let mut t = Table::new(&["Playlist", "Tracks"]).align(1, Align::Right);
         for (path, text) in to_write.iter().take(20) {
             t.push(vec![
@@ -88,31 +96,25 @@ pub fn playlist(args: &Args) -> Res {
                 ui::dim(&format!("  … and {} more", to_write.len() - 20))
             );
         }
-        summarise(to_write.len(), 0, current.len(), &[]);
-        return Ok(());
-    }
-
-    let mut written = 0usize;
-    let mut failures: Vec<(String, String)> = Vec::new();
-    for (path, text) in &to_write {
-        // Catalogued folders may be on an unavailable volume. The generic
-        // export writer creates parents, but a library sidecar must not
-        // recreate a missing album/artist directory from retained metadata.
-        let result = if path.parent().is_some_and(std::path::Path::is_dir) {
-            playlist::write_atomic(path, text)
-        } else {
-            Err("playlist folder is unavailable; scan and retry".into())
-        };
-        match result {
-            Ok(()) => written += 1,
-            Err(e) => failures.push((path.display().to_string(), e.to_string())),
+    } else {
+        for (path, text) in &to_write {
+            match playlist::write_atomic(path, text) {
+                Ok(()) => written += 1,
+                Err(error) => failures.push((path.display().to_string(), error)),
+            }
         }
     }
-    summarise(0, written, current.len(), &failures);
+    summarise(
+        preview.then_some(to_write.len()),
+        written,
+        current,
+        &failures,
+    );
     if failures.is_empty() {
         Ok(())
     } else {
-        Err(format!("{} playlist(s) could not be written", failures.len()).into())
+        let operation = if preview { "prepared" } else { "written" };
+        Err(format!("{} playlist(s) could not be {operation}", failures.len()).into())
     }
 }
 
@@ -120,12 +122,16 @@ pub fn playlist(args: &Args) -> Res {
 #[path = "playlist_tests.rs"]
 mod tests;
 
-fn summarise(planned: usize, written: usize, current: usize, failures: &[(String, String)]) {
+fn summarise(
+    planned: Option<usize>,
+    written: usize,
+    current: usize,
+    failures: &[(String, String)],
+) {
     let mut t = Table::plain(2).align(1, Align::Right);
-    if planned > 0 {
+    if let Some(planned) = planned {
         t.push(vec!["To write".into(), planned.to_string()]);
-    }
-    if written > 0 || planned == 0 {
+    } else {
         t.push(vec!["Written".into(), written.to_string()]);
     }
     // Said even when it is the whole answer: a second run over an unchanged

@@ -1,6 +1,55 @@
 use super::*;
 
 #[test]
+fn a_playlist_sync_failure_preserves_the_previous_contents() {
+    let directory = crate::store_lock::test_support::Directory::new("playlist-writeback");
+    let path = directory.path().join("album.m3u");
+    std::fs::write(&path, "old.flac\n").unwrap();
+
+    let error = write_atomic_with_sync(&path, "new.flac\n", |file| {
+        assert_eq!(file.metadata()?.len(), 9);
+        Err(std::io::Error::other(
+            "the volume rejected the buffered write",
+        ))
+    })
+    .unwrap_err();
+    assert!(
+        error.contains("the volume rejected the buffered write"),
+        "{error}"
+    );
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "old.flac\n");
+    assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 1);
+
+    write_atomic(&path, "new.flac\n").unwrap();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "new.flac\n");
+}
+
+#[cfg(windows)]
+#[test]
+fn local_m3u_paths_do_not_depend_on_a_drives_working_directory() {
+    for entry in [r"C:track.flac", r"C:Album\track.flac"] {
+        assert!(local_entry_path(entry).is_none(), "{entry:?}");
+    }
+    for entry in [
+        r"C:\track.flac",
+        r"\\server\share\track.flac",
+        r"\track.flac",
+        "Album/track.flac",
+        "../track.flac",
+    ] {
+        assert_eq!(local_entry_path(entry), Some(Path::new(entry)), "{entry:?}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn local_m3u_paths_keep_native_names_with_colons_or_backslashes() {
+    for entry in ["C:track.flac", r"\track.flac", "/track.flac"] {
+        assert_eq!(local_entry_path(entry), Some(Path::new(entry)), "{entry:?}");
+    }
+}
+
+#[test]
 fn playlist_text_input_preserves_the_exact_limit_and_refuses_excess_bytes() {
     let directory = crate::store_lock::test_support::Directory::new("playlist_text_limit");
     let path = directory.path().join("selection.m3u8");
@@ -25,6 +74,40 @@ fn playlist_text_input_preserves_the_exact_limit_and_refuses_excess_bytes() {
     std::fs::write(&path, [0xff]).unwrap();
     assert!(read_text(&path).unwrap_err().contains("UTF-8"));
     assert!(read_text(directory.path()).is_err());
+}
+
+#[test]
+fn playlist_text_refuses_replacement_or_truncation_during_read() {
+    let directory = crate::store_lock::test_support::Directory::new("playlist_changed");
+    let path = directory.path().join("selection.m3u8");
+    std::fs::write(&path, "original.flac\n").unwrap();
+    let replaced = read_text_with_open(&path, |path| {
+        let file = std::fs::File::open(path)?;
+        std::fs::rename(path, path.with_extension("old"))?;
+        std::fs::write(path, "replacement.flac\n")?;
+        Ok(file)
+    });
+    assert!(
+        replaced
+            .unwrap_err()
+            .contains("playlist changed while reading")
+    );
+    assert_eq!(read_text(&path).unwrap(), "replacement.flac\n");
+
+    let truncated = read_text_with_open(&path, |path| {
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(path)?;
+        file.set_len(0)?;
+        Ok(file)
+    });
+    assert!(
+        truncated
+            .unwrap_err()
+            .contains("playlist changed while reading")
+    );
+    assert_eq!(read_text(&path).unwrap(), "");
 }
 
 fn one_track(path: &str) -> Catalog {

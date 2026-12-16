@@ -945,6 +945,38 @@ fn ogg_flac32_converts_exactly_while_unknown_cached_precision_refuses_planning()
 }
 
 #[test]
+fn verification_requires_a_decodable_frame_in_a_flac_with_a_declared_duration() {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/track.flac");
+    let bytes = std::fs::read(&fixture).unwrap();
+    assert_eq!(&bytes[..4], b"fLaC");
+    let mut end = 4;
+    loop {
+        let last = bytes[end] & 0x80 != 0;
+        let size = u32::from_be_bytes([0, bytes[end + 1], bytes[end + 2], bytes[end + 3]]);
+        end += 4 + size as usize;
+        if last {
+            break;
+        }
+    }
+    assert!(end < bytes.len());
+    let duration = crate::tags::read(&fixture).unwrap().properties.duration_ms;
+    assert!(duration.is_some_and(|ms| ms > 0));
+    verify(&fixture, duration).unwrap();
+
+    let directory = crate::store_lock::test_support::Directory::new("flac-verification");
+    let truncated = directory.path().join("only-metadata.flac");
+    std::fs::write(&truncated, &bytes[..end]).unwrap();
+    assert_eq!(
+        crate::tags::read(&truncated)
+            .unwrap()
+            .properties
+            .duration_ms,
+        duration
+    );
+    assert!(verify(&truncated, duration).is_err());
+}
+
+#[test]
 fn m0_audit_copy_verification_accepts_real_submillisecond_float_pcm_without_admitting_empty_audio()
 {
     fn wav(bits: u16, frames: u32) -> Vec<u8> {
@@ -1013,6 +1045,12 @@ fn m0_audit_copy_verification_accepts_real_submillisecond_float_pcm_without_admi
                     "PCM{bits} frames={frames} duration={:?}: {result:?}",
                     properties.duration_ms
                 ));
+            }
+            if (1..8).contains(&frames) {
+                assert!(
+                    verify(&path, Some(40)).is_err(),
+                    "PCM{bits} frames={frames}"
+                );
             }
             assert_eq!(std::fs::read(&path).unwrap(), bytes);
         }

@@ -151,7 +151,7 @@ pub fn validate_filesystem_names(base: &Path, plan: &super::Plan) -> Result<(), 
     Ok(())
 }
 
-pub(super) fn regular_destination(destination: &Path) -> Result<Option<std::fs::Metadata>, String> {
+pub(crate) fn regular_destination(destination: &Path) -> Result<Option<std::fs::Metadata>, String> {
     match std::fs::symlink_metadata(destination) {
         Ok(meta) if !meta.is_file() || meta.file_type().is_symlink() => Err(format!(
             "{}: refusing to replace or follow a non-regular destination",
@@ -180,13 +180,24 @@ impl TemporaryOutput {
     /// Call [`validate_destination`] with the chosen base before this method
     /// when writing a path taken from a copy plan.
     pub fn new(destination: &Path) -> Result<Self, String> {
+        Self::reserve(destination, true)
+    }
+
+    /// Stage a sidecar without recreating a folder that has become unavailable.
+    pub(crate) fn new_in_existing_parent(destination: &Path) -> Result<Self, String> {
+        Self::reserve(destination, false)
+    }
+
+    fn reserve(destination: &Path, create_parent: bool) -> Result<Self, String> {
         regular_destination(destination)?;
         let parent = destination
             .parent()
             .filter(|path| !path.as_os_str().is_empty())
             .unwrap_or_else(|| Path::new("."));
-        std::fs::create_dir_all(parent)
-            .map_err(|error| format!("{}: {error}", parent.display()))?;
+        if create_parent {
+            std::fs::create_dir_all(parent)
+                .map_err(|error| format!("{}: {error}", parent.display()))?;
+        }
         let parent = parent
             .canonicalize()
             .map_err(|error| format!("{}: {error}", parent.display()))?;
@@ -359,9 +370,11 @@ pub(super) fn file_matches_reader(
     let mut b = vec![0; 1 << 20];
     let mut remaining = size;
     loop {
-        let n = left.read(&mut a).map_err(|error| error.to_string())?;
+        let n = read_retry(&mut left, &mut a).map_err(|error| error.to_string())?;
         if n == 0 {
-            if remaining != 0 || right.read(&mut b).map_err(|error| error.to_string())? != 0 {
+            if remaining != 0
+                || read_retry(&mut right, &mut b).map_err(|error| error.to_string())? != 0
+            {
                 return Ok(false);
             }
             return confirm_comparison(path, &right, &before);
@@ -375,6 +388,15 @@ pub(super) fn file_matches_reader(
             .map_err(|error| error.to_string())?;
         if a[..n] != b[..n] {
             return Ok(false);
+        }
+    }
+}
+
+fn read_retry(reader: &mut impl std::io::Read, buffer: &mut [u8]) -> std::io::Result<usize> {
+    loop {
+        match reader.read(buffer) {
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            result => return result,
         }
     }
 }

@@ -424,6 +424,43 @@ fn a_file_under_no_root_is_reported_and_not_invented_a_place_for() {
 }
 
 #[test]
+fn copying_extras_skips_unwatched_audio_without_opening_its_old_folder() {
+    let temp = crate::store_lock::test_support::Directory::new("unwatched-copy-companions");
+    let watched = temp.path().join("watched");
+    let missing = temp.path().join("old-volume").join("02.flac");
+    let audio = watched.join("01.flac");
+    let picture = watched.join("cover.png");
+    std::fs::create_dir(&watched).unwrap();
+    std::fs::write(&audio, b"audio").unwrap();
+    std::fs::write(&picture, b"cover").unwrap();
+    let catalog = catalog_of(
+        &[
+            (audio.to_str().unwrap(), "Watched album"),
+            (missing.to_str().unwrap(), "Old album"),
+        ],
+        &[watched.to_str().unwrap()],
+    );
+    let mut tracks = all_tracks(&catalog);
+    tracks.extend(all_tracks(&catalog));
+
+    for extras in [Extras::Images, Extras::All] {
+        let plan = plan(
+            &catalog,
+            &tracks,
+            &Recipe {
+                extras,
+                ..Default::default()
+            },
+        );
+        assert!(plan.rejected.is_empty(), "{:?}", plan.rejected);
+        assert_eq!(plan.rootless, std::slice::from_ref(&missing));
+        assert_eq!(plan.items.len(), 2);
+        assert!(plan.items.iter().any(|item| item.source == audio));
+        assert!(plan.items.iter().any(|item| item.source == picture));
+    }
+}
+
+#[test]
 fn one_file_reached_by_two_tracks_is_copied_once() {
     let catalog = catalog_of(&[("/m/a/01.flac", "A")], &["/m"]);
     let id = catalog.tracks[0].id;

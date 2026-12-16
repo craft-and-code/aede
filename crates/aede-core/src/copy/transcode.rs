@@ -658,13 +658,23 @@ pub fn verify(destination: &Path, expected_ms: Option<u64>) -> Result<(), String
     let Some(written) = tags.properties.duration_ms else {
         return Err("what was written has no readable duration".into());
     };
+    let expected = expected_ms.filter(|ms| *ms > 0);
     if written == 0 {
         if !matches!(tags.properties.codec.as_str(), "pcm" | "pcm_float" | "flac") {
             return Err("what was written holds no audio".into());
         }
-        verify_submillisecond_pcm(destination)?;
+        if let Some(expected) = expected.filter(|ms| *ms > 1) {
+            return Err(format!(
+                "encoded audio lasts less than 1 ms, outside the tolerance for a source of {expected} ms"
+            ));
+        }
+        verify_pcm_audio(destination, true)?;
+    } else if tags.properties.container == "flac" {
+        // STREAMINFO can still advertise the full duration when the encode
+        // never wrote its first audio frame.
+        verify_pcm_audio(destination, false)?;
     }
-    let Some(expected) = expected_ms.filter(|ms| *ms > 0) else {
+    let Some(expected) = expected else {
         return Ok(());
     };
     // Applying the full two-second shortfall to short tracks could accept
@@ -682,15 +692,18 @@ pub fn verify(destination: &Path, expected_ms: Option<u64>) -> Result<(), String
     Ok(())
 }
 
-// Millisecond metadata rounds valid short PCM down to zero. Decode that bounded
-// duration to distinguish real frames from an empty or inconsistent header.
-fn verify_submillisecond_pcm(destination: &Path) -> Result<(), String> {
+// For fractional durations verify the complete bounded PCM programme. For a
+// positive FLAC duration, one decoded block establishes that audio is present.
+fn verify_pcm_audio(destination: &Path, submillisecond: bool) -> Result<(), String> {
     let mut decoder = aede_audio::decode::PcmStreamDecoder::open(destination)
         .map_err(|e| format!("what was written cannot be decoded: {e}"))?;
     let limit = u64::from(decoder.sample_rate).div_ceil(1000);
     let mut frames = 0u64;
-    while let Some(block) = decoder.next_chunk().map_err(|e| e.to_string())? {
+    while let Some(block) = decoder.next_chunk_f64().map_err(|e| e.to_string())? {
         frames += (block.len() / decoder.channels) as u64;
+        if !submillisecond && frames > 0 {
+            return Ok(());
+        }
         if frames >= limit {
             return Err("written PCM disagrees with its submillisecond duration".into());
         }

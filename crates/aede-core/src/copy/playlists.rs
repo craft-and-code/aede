@@ -145,15 +145,9 @@ fn remap(
             omitted += 1;
             continue;
         }
-        let key = match source {
-            Some(source) if !crate::playlist::is_absolute(line) => path_key(&format!(
-                "{}/{}",
-                crate::text::folder(&source.to_string_lossy()),
-                line
-            )),
-            _ => path_key(line),
-        };
-        let Some(target) = remap_target(mapping, key) else {
+        let Some(target) =
+            playlist_entry_key(source, line).and_then(|key| remap_target(mapping, key))
+        else {
             pending.clear();
             omitted += 1;
             continue;
@@ -171,6 +165,39 @@ fn remap(
         crate::playlist::push_path(&mut rendered, &path);
     }
     Ok((rendered, omitted))
+}
+
+fn playlist_entry_key(source: Option<&Path>, entry: &str) -> Option<PathKey> {
+    let Some(source) = source.map(Path::to_string_lossy) else {
+        return Some(path_key(entry));
+    };
+    if is_windows_spelling(entry) {
+        return Some(path_key(entry));
+    }
+    if is_windows_spelling(&source) {
+        if matches!(entry.as_bytes(), [drive, b':', ..] if drive.is_ascii_alphabetic()) {
+            // Drive-relative entries depend on an external working directory.
+            return None;
+        }
+        if entry.starts_with(['/', '\\']) {
+            let source = source.replace('\\', "/");
+            let root = source
+                .split('/')
+                .filter(|part| !part.is_empty())
+                .take(windows_root_depth(&source))
+                .collect::<Vec<_>>()
+                .join("/");
+            let prefix = if source.starts_with("//") { "//" } else { "" };
+            return Some(path_key(&format!("{prefix}{root}{entry}")));
+        }
+    }
+    if crate::playlist::is_absolute(entry) {
+        return Some(path_key(entry));
+    }
+    Some(path_key(&format!(
+        "{}/{entry}",
+        crate::text::folder(&source)
+    )))
 }
 
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
@@ -219,18 +246,26 @@ fn remap_target(mapping: &BTreeMap<PathKey, PathBuf>, key: PathKey) -> Option<&P
 /// Lexical normalization also supports Windows source playlists on Unix test
 /// hosts. Backslashes are separators only for a Windows absolute spelling.
 fn path_key(path: &str) -> PathKey {
-    let windows = crate::playlist::windows_absolute(path) || path.starts_with("//");
+    let windows = is_windows_spelling(path);
     let normalized = if windows {
         path.replace('\\', "/")
     } else {
         path.to_string()
+    };
+    // Keep the drive or server/share components when applying a parent entry.
+    let root_depth = if windows {
+        windows_root_depth(&normalized)
+    } else {
+        0
     };
     let mut parts = Vec::new();
     for part in normalized.split('/') {
         match part {
             "" | "." => {}
             ".." => {
-                parts.pop();
+                if parts.len() > root_depth {
+                    parts.pop();
+                }
             }
             _ => parts.push(part),
         }
@@ -258,13 +293,35 @@ fn path_key(path: &str) -> PathKey {
     }
 }
 
+fn is_windows_spelling(path: &str) -> bool {
+    crate::playlist::windows_absolute(path) || path.starts_with("//")
+}
+
+fn windows_root_depth(path: &str) -> usize {
+    if let Some(tail) = path.strip_prefix("//?/") {
+        if tail
+            .split('/')
+            .next()
+            .is_some_and(|root| root.eq_ignore_ascii_case("UNC"))
+        {
+            4
+        } else {
+            2
+        }
+    } else if path.starts_with("//") {
+        2
+    } else {
+        1
+    }
+}
+
 /// A verbatim drive or share has an ordinary alias when its names can keep their spelling.
 fn ordinary_windows_spelling(spelling: &str) -> Option<String> {
     let tail = spelling.strip_prefix("/?/")?;
     let (root, path) = tail.split_once('/')?;
     if path
         .split('/')
-        .any(|name| super::names::adapt(name).is_some())
+        .any(|name| !super::names::windows_component_keeps_spelling(name))
     {
         return None;
     }

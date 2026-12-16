@@ -524,18 +524,34 @@ fn pending_bytes(
 /// `None` rather than a guess when it will not: refusing a copy on a number
 /// nobody produced would be worse than not checking.
 fn free_space(destination: &Path) -> Option<u64> {
-    // No `libc` in this project, and one number does not justify one. `df` is
-    // specified by POSIX, present everywhere this runs, and its `-k` output is
-    // the one shape that does not vary between implementations.
+    // POSIX output keeps long filesystem names on the data row and omits the
+    // extra inode columns some platforms include by default.
     let output = std::process::Command::new("df")
-        .arg("-k")
+        .args(["-P", "-k"])
         .arg(destination)
+        .env("LC_ALL", "C")
         .output()
         .ok()?;
-    let text = String::from_utf8_lossy(&output.stdout);
-    let line = text.lines().nth(1)?;
-    let available: u64 = line.split_whitespace().nth(3)?.parse().ok()?;
-    Some(available * 1024)
+    if !output.status.success() {
+        return None;
+    }
+    parse_available_space(&String::from_utf8_lossy(&output.stdout))
+}
+
+fn parse_available_space(output: &str) -> Option<u64> {
+    let columns: Vec<_> = output.lines().nth(1)?.split_ascii_whitespace().collect();
+    // Both the filesystem and mount names can contain spaces. Locate the
+    // numeric columns before Capacity without counting words in either name.
+    let available = columns.windows(6).find_map(|columns| {
+        let [_, blocks, used, available, capacity, _] = columns else {
+            return None;
+        };
+        blocks.parse::<u64>().ok()?;
+        used.parse::<u64>().ok()?;
+        capacity.strip_suffix('%')?.parse::<u64>().ok()?;
+        available.parse::<i128>().ok()
+    })?;
+    u64::try_from(available.max(0)).ok()?.checked_mul(1024)
 }
 
 /// How many files to work on at once, which is not the same question when the

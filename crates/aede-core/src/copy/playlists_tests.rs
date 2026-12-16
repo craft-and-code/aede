@@ -335,6 +335,32 @@ fn windows_playlist_remapping_matches_ordinary_drive_and_unc_paths_to_verbatim_p
 }
 
 #[test]
+fn windows_playlist_remapping_retains_unicode_names_above_the_portable_byte_limit() {
+    let album = "音".repeat(90);
+    let track = format!("{}.flac", "楽".repeat(90));
+    assert!(album.len() > 255 && track.len() > 255);
+    for (ordinary, verbatim) in [
+        (r"C:\Music", r"\\?\C:\Music"),
+        (r"\\nas\music", r"\\?\UNC\nas\music"),
+    ] {
+        let ordinary = format!(r"{ordinary}\{album}\{track}");
+        let verbatim = format!(r"{verbatim}\{album}\{track}");
+        for (stored, entry) in [(&ordinary, &verbatim), (&verbatim, &ordinary)] {
+            let mapping = BTreeMap::from([(path_key(stored), PathBuf::from("Album/01.opus"))]);
+            let (rendered, omitted) = remap(
+                &format!("{entry}\n"),
+                None,
+                Path::new("Album/list.m3u"),
+                &mapping,
+            )
+            .unwrap();
+            assert_eq!(rendered, "01.opus\n");
+            assert_eq!(omitted, 0);
+        }
+    }
+}
+
+#[test]
 fn a_verbatim_device_like_filename_has_no_ordinary_alias() {
     let verbatim = r"\\?\C:\Music\Album\AUX.flac";
     let mapping = BTreeMap::from([(path_key(verbatim), PathBuf::from("Album/AUX_.flac"))]);
@@ -347,6 +373,58 @@ fn a_verbatim_device_like_filename_has_no_ordinary_alias() {
     .unwrap();
     assert_eq!(rendered, "AUX_.flac\n");
     assert_eq!(omitted, 1);
+}
+
+#[test]
+fn windows_playlist_parents_cannot_select_another_unc_share() {
+    for (root, other) in [
+        (r"\\nas\music", r"\\nas\other\song.flac"),
+        (r"\\?\UNC\nas\music", r"\\?\UNC\nas\other\song.flac"),
+    ] {
+        let valid = format!(r"{root}\shared.flac");
+        let mapping = BTreeMap::from([
+            (path_key(other), PathBuf::from("other-share.flac")),
+            (path_key(&valid), PathBuf::from("same-share.flac")),
+        ]);
+        let source = format!(r"{root}\Album\list.m3u");
+        let input =
+            format!("{root}\\..\\other\\song.flac\n..\\..\\other\\song.flac\n..\\shared.flac\n");
+        let (rendered, omitted) = remap(
+            &input,
+            Some(Path::new(&source)),
+            Path::new("list.m3u"),
+            &mapping,
+        )
+        .unwrap();
+        assert_eq!(rendered, "same-share.flac\n", "{root}");
+        assert_eq!(omitted, 2, "{root}");
+    }
+}
+
+#[test]
+fn windows_root_relative_entries_use_the_playlist_drive_or_share() {
+    for root in [r"C:\", r"\\nas\music\", r"\\?\UNC\nas\music\"] {
+        let rooted = format!(r"{root}track.flac");
+        let neighbour = format!(r"{root}Album\track.flac");
+        let source = format!(r"{root}Album\list.m3u");
+        assert!(playlist_entry_key(Some(Path::new(&source)), "C:track.flac").is_none());
+        let mapping = BTreeMap::from([
+            (path_key(&rooted), PathBuf::from("at-root.flac")),
+            (path_key(&neighbour), PathBuf::from("next-to-playlist.flac")),
+        ]);
+        let (rendered, omitted) = remap(
+            "\\track.flac\n/track.flac\ntrack.flac\n",
+            Some(Path::new(&source)),
+            Path::new("list.m3u"),
+            &mapping,
+        )
+        .unwrap();
+        assert_eq!(
+            rendered, "at-root.flac\nat-root.flac\nnext-to-playlist.flac\n",
+            "{root}"
+        );
+        assert_eq!(omitted, 0, "{root}");
+    }
 }
 
 #[test]

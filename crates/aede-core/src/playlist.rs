@@ -15,36 +15,59 @@ pub mod folders;
 /// Explicit catalog-only resolution of existing M3U entries.
 pub mod selection;
 
-use std::path::Path;
+use std::path::{Component, Path};
 
 use crate::model::{Catalog, EntityKind, Id};
 
 /// Read local playlist text, refusing input larger than 16 MiB.
 ///
 /// Shared by direct CLI playback and companion remapping during copying.
-/// Static special files are refused before opening; the same regular descriptor
-/// is size-checked and capped while reading in case the file grows. UTF-8 bytes,
-/// the initial BOM and line endings are preserved. Entries are never opened here.
+/// The descriptor and pathname must still describe the inspected regular file
+/// after the bounded read. UTF-8 bytes, the initial BOM and line endings are
+/// preserved. Entries are never opened here.
 pub fn read_text(path: &Path) -> Result<String, String> {
+    read_text_with_open(path, |path| std::fs::File::open(path))
+}
+
+fn read_text_with_open(
+    path: &Path,
+    open: impl FnOnce(&Path) -> std::io::Result<std::fs::File>,
+) -> Result<String, String> {
     use std::io::Read;
     const MAX_BYTES: u64 = 16 * 1024 * 1024;
-    let file = crate::tags::bytes::open_regular(path)
-        .map_err(|error| format!("{}: {error}", path.display()))?;
-    if file.metadata().map_err(|error| error.to_string())?.len() > MAX_BYTES {
+    let failure = |error| format!("{}: {error}", path.display());
+    let changed = || format!("{}: playlist changed while reading; retry", path.display());
+    let before = std::fs::metadata(path).map_err(failure)?;
+    if !before.is_file() {
+        return Err(format!(
+            "{}: playlist must be a regular file",
+            path.display()
+        ));
+    }
+    if before.len() > MAX_BYTES {
         return Err(format!(
             "{}: playlist exceeds the 16 MiB input limit",
             path.display()
         ));
     }
+    let file = open(path).map_err(failure)?;
+    let opened = file.metadata().map_err(failure)?;
+    if !opened.is_file() || !crate::scan::same_file_snapshot(&before, &opened) {
+        return Err(changed());
+    }
     let mut contents = String::new();
-    file.take(MAX_BYTES + 1)
+    (&file)
+        .take(opened.len() + 1)
         .read_to_string(&mut contents)
         .map_err(|error| format!("{}: cannot read playlist as UTF-8: {error}", path.display()))?;
-    if contents.len() as u64 > MAX_BYTES {
-        return Err(format!(
-            "{}: playlist exceeds the 16 MiB input limit",
-            path.display()
-        ));
+    let finished = file.metadata().map_err(failure)?;
+    let current = std::fs::metadata(path).map_err(failure)?;
+    if contents.len() as u64 != opened.len()
+        || !current.is_file()
+        || !crate::scan::same_file_snapshot(&opened, &finished)
+        || !crate::scan::same_file_snapshot(&opened, &current)
+    {
+        return Err(changed());
     }
     Ok(contents)
 }
@@ -70,10 +93,15 @@ pub fn entry_lines(content: &str) -> impl Iterator<Item = (usize, &str)> {
 /// explicit relative prefix. Entries with `://` or unsupported controls are refused.
 pub fn local_entry_path(entry: &str) -> Option<&Path> {
     let path = Path::new(entry);
+    // On Windows a drive without a root replaces the playlist directory on
+    // join and resolves against that drive's process working directory.
+    let drive_relative =
+        !path.is_absolute() && matches!(path.components().next(), Some(Component::Prefix(_)));
     if entry.contains("://")
         || file_scheme_tail(entry).is_some()
         || entry.contains(unsupported_control)
         || (windows_absolute(entry) && !path.is_absolute())
+        || drive_relative
     {
         return None;
     }
@@ -279,38 +307,55 @@ pub fn file_name(folder: &Path) -> String {
 /// Existing links/special files are not accepted as current output. As with
 /// the replacement writer, this is not a sandbox against concurrent path changes.
 pub fn already_says(path: &Path, content: &str) -> bool {
-    use std::io::Read;
-    let Ok(metadata) = std::fs::symlink_metadata(path) else {
-        return false;
-    };
-    if !metadata.is_file()
-        || metadata.file_type().is_symlink()
-        || metadata.len() != content.len() as u64
-    {
-        return false;
-    }
-    let Ok(mut file) = crate::tags::bytes::open_regular(path) else {
-        return false;
-    };
-    let mut buffer = [0; 8192];
-    for expected in content.as_bytes().chunks(buffer.len()) {
-        let held = &mut buffer[..expected.len()];
-        if file.read_exact(held).is_err() || held[..] != *expected {
-            return false;
-        }
-    }
-    file.read(&mut buffer[..1]).is_ok_and(|read| read == 0)
+    crate::copy::regular_destination(path)
+        .is_ok_and(|metadata| metadata.is_some_and(|file| file.len() == content.len() as u64))
+        && crate::copy::file_matches_bytes(path, content.as_bytes()).is_ok_and(|matches| matches)
 }
 
-/// Replaces a playlist only after its complete text has been written.
+/// Checks a folder playlist destination without opening or creating output files.
+pub fn validate_folder_output(path: &Path) -> Result<(), String> {
+    require_output_folder(path)?;
+    crate::copy::regular_destination(path).map(|_| ())
+}
+
+fn require_output_folder(path: &Path) -> Result<(), String> {
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    if parent.is_dir() {
+        Ok(())
+    } else {
+        Err("playlist folder is unavailable; scan and retry".into())
+    }
+}
+
+/// Replaces a playlist only after its complete text has been written and synced.
 ///
 /// Shares the exclusive temporary-output policy used by copying. A symbolic
 /// link or non-regular final path is refused; failed publication leaves the
 /// previous playlist intact and removes unfinished temporary output.
 pub fn write_atomic(path: &Path, content: &str) -> Result<(), String> {
-    let output = crate::copy::TemporaryOutput::new(path)?;
-    std::fs::write(output.path(), content)
-        .map_err(|error| format!("{}: {error}", path.display()))?;
+    write_atomic_with_sync(path, content, std::fs::File::sync_all)
+}
+
+fn write_atomic_with_sync(
+    path: &Path,
+    content: &str,
+    sync: impl FnOnce(&std::fs::File) -> std::io::Result<()>,
+) -> Result<(), String> {
+    use std::io::Write;
+    require_output_folder(path)?;
+    let output = crate::copy::TemporaryOutput::new_in_existing_parent(path)?;
+    let failure = |error| format!("{}: {error}", path.display());
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(output.path())
+        .map_err(failure)?;
+    file.write_all(content.as_bytes()).map_err(failure)?;
+    sync(&file).map_err(failure)?;
+    drop(file);
     output.publish()
 }
 

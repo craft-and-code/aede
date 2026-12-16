@@ -1,5 +1,25 @@
 use super::*;
 
+#[test]
+fn a_failed_flush_leaves_the_previous_store_intact() {
+    let directory = crate::store_lock::test_support::Directory::new("atomic_flush_failure");
+    let path = directory.path().join("user.json");
+    std::fs::write(&path, b"original bytes").unwrap();
+
+    let error = stage_with_sync(&path, b"replacement bytes", |_| {
+        assert_eq!(std::fs::read(&path).unwrap(), b"original bytes");
+        Err(io::Error::other("deferred write failed"))
+    })
+    .err()
+    .unwrap();
+    assert_eq!(error.to_string(), "deferred write failed");
+    assert_eq!(std::fs::read(&path).unwrap(), b"original bytes");
+    assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 1);
+
+    write(&path, b"replacement bytes").unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), b"replacement bytes");
+}
+
 #[cfg(unix)]
 #[test]
 fn store_replacement_preserves_permissions_and_new_stores_are_private() {

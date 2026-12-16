@@ -62,6 +62,35 @@ fn a_destination_rewritten_after_its_bytes_were_compared_is_not_verified() {
 }
 
 #[test]
+fn copy_comparison_retries_interrupted_reads_before_data_and_eof() {
+    struct InterruptibleSource<'a> {
+        data: &'a [u8],
+        interrupt: bool,
+    }
+    impl std::io::Read for InterruptibleSource<'_> {
+        fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+            self.interrupt = !self.interrupt;
+            if self.interrupt {
+                return Err(std::io::ErrorKind::Interrupted.into());
+            }
+            std::io::Read::read(&mut self.data, buffer)
+        }
+    }
+
+    let directory = crate::store_lock::test_support::Directory::new("copy_read_interrupted");
+    let path = directory.path().join("output.flac");
+    std::fs::write(&path, b"abc").unwrap();
+    for (data, expected) in [(b"abc".as_slice(), true), (b"abd".as_slice(), false)] {
+        let source = InterruptibleSource {
+            data,
+            interrupt: false,
+        };
+        assert_eq!(file_matches_reader(source, 3, &path).unwrap(), expected);
+    }
+    assert_eq!(std::fs::read(path).unwrap(), b"abc");
+}
+
+#[test]
 fn planned_byte_comparison_checks_boundaries_lengths_and_errors_without_writing() {
     let directory = crate::store_lock::test_support::Directory::new("planned_byte_comparison");
     let path = directory.path().join("playlist.m3u8");

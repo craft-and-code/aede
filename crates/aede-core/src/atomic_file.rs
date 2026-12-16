@@ -15,6 +15,19 @@ use std::path::Path;
 
 /// Writes complete bytes before replacing an ordinary file and preserves its permissions.
 pub fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    stage(path, bytes)?.publish().map_err(io::Error::other)
+}
+
+/// Prepare complete replacement bytes while leaving the destination untouched.
+pub(crate) fn stage(path: &Path, bytes: &[u8]) -> io::Result<crate::copy::TemporaryOutput> {
+    stage_with_sync(path, bytes, std::fs::File::sync_all)
+}
+
+fn stage_with_sync(
+    path: &Path,
+    bytes: &[u8],
+    sync: impl FnOnce(&std::fs::File) -> io::Result<()>,
+) -> io::Result<crate::copy::TemporaryOutput> {
     let permissions = match std::fs::symlink_metadata(path) {
         Ok(metadata) => Some(metadata.permissions()),
         Err(error) if error.kind() == io::ErrorKind::NotFound => None,
@@ -33,10 +46,12 @@ pub fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
     if let Some(permissions) = permissions {
         file.set_permissions(permissions)?;
     }
+    // A buffered write can succeed before a volume reports a writeback failure.
+    sync(&file)?;
     drop(file);
-    output.publish().map_err(io::Error::other)
+    Ok(output)
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 #[path = "atomic_file_tests.rs"]
 mod tests;

@@ -1,8 +1,8 @@
 //! Shared album/discography destinations for the CLI and explicit server publication.
 use super::Style;
 use crate::model::{Catalog, Id};
-use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
 /// Explicit folder-publication scope; legacy callers retain both destinations.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -134,17 +134,25 @@ pub fn discographies(catalog: &Catalog, scope: &[String]) -> BTreeMap<PathBuf, V
         }
     }
 
-    let roots: Vec<&str> = catalog.roots.iter().map(String::as_str).collect();
+    let reserved_folders: BTreeSet<&Path> = catalog
+        .roots
+        .iter()
+        .map(Path::new)
+        .chain(
+            catalog
+                .releases
+                .iter()
+                .map(|release| Path::new(&release.folder)),
+        )
+        .collect();
     let mut by_folder: BTreeMap<PathBuf, Vec<&crate::model::Release>> = BTreeMap::new();
     for (_, releases) in by_artist {
         let Some(folder) = crate::coverart::shared_artist_folder(&releases) else {
             continue;
         };
-        let name = folder.to_string_lossy().to_string();
-        // The root of a library is not an artist folder, and neither is a
-        // folder that *is* one of the album folders — that one already has its
-        // own playlist under the very same name.
-        if roots.contains(&name.as_str()) || releases.iter().any(|r| r.folder == name) {
+        // An album already owns this playlist name even when it belongs to a
+        // different artist or falls outside the current selection.
+        if reserved_folders.contains(folder.as_path()) {
             continue;
         }
         by_folder.entry(folder).or_default().extend(releases);

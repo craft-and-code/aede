@@ -26,6 +26,8 @@ Le dossier de base doit déjà exister. `--query` emploie la [grammaire](../quer
 
 La pochette choisie évite d’embarquer automatiquement tous les gros spectrogrammes/livrets.
 
+Les pistes sélectionnées hors des dossiers surveillés sont signalées et ignorées. Aède n’explore pas leurs dossiers pour chercher des annexes, de sorte qu’un ancien dossier indisponible ne bloque pas le reste de la copie.
+
 Tous les modes de copie des annexes respectent les dossiers exclus, y compris si une pochette du catalogue y mène par un lien. La recherche d’annexes avec `images` et `all` ignore aussi les fichiers et dossiers dont le nom commence par un point, notamment les caches de vignettes. Si le chemin d’un fichier annexe demandé ne peut pas être représenté en UTF-8, la copie s’arrête pendant la préparation.
 
 <div id="navigating-fragile-filesystems" data-legacy-anchor></div>
@@ -56,11 +58,15 @@ Chaque sortie utilise un dossier temporaire privé créé exclusivement. Les anc
 
 Après une comparaison d’octets, Aède vérifie aussi que les fichiers relus correspondent toujours à leur état à l’ouverture. Toute modification détectée pendant la comparaison est signalée comme une erreur.
 
+Aède reprend une lecture interrompue par le système, y compris lors de la vérification de fin de fichier.
+
 La comparaison des octets exige deux fichiers ordinaires et les contrôle avant de comparer leurs tailles. Un dossier est signalé comme une entrée invalide.
 
 Un fichier prévu à zéro octet doit encore être vide au moment de la copie. Si un fichier annexe grandit après la planification, cette sortie est refusée et la copie déjà présente est conservée.
 
 L’espace estimé compte seulement les écritures restantes et les encodages temporaires nécessaires à `--verify-existing`. Pour une conversion avec perte dont la durée est inconnue ou arrondie à zéro, l’estimation utilise la taille du fichier source. Une erreur de lecture des fichiers annexes demandés bloque le transfert ; un dossier illisible n’est pas considéré comme vide.
+
+Lorsque le système indique l’espace disponible, le contrôle préalable lit la capacité du système de fichiers de destination, y compris pour un partage monté dont le nom contient des espaces.
 
 Les estimations de conversion sont plafonnées uniquement après le calcul du nombre final d’octets.
 
@@ -120,7 +126,7 @@ Les métadonnées traversent selon les limites du conteneur/FFmpeg, depuis le co
 
 La conversion audio conserve les pochettes intégrées dans les formats qui les acceptent. Les pistes vidéo ordinaires sont écartées.
 
-Avec `--verify`, les lecteurs Aède vérifient la durée lisible du résultat nouvellement encodé et la comparent à la source si disponible, selon la tolérance du code. Les programmes PCM/WAV entiers ou flottants et FLAC de moins d’une milliseconde passent par un décodage natif borné : une durée arrondie à zéro n’est acceptée que si de vrais échantillons sont présents. Ce n’est pas une comparaison de tous les échantillons ni une preuve de transparence audible.
+Avec `--verify`, Aède contrôle la durée lisible du résultat encodé et la compare à la durée source si elle est connue. Un FLAC doit aussi contenir un bloc audio décodable, même si son en-tête indique une durée positive. Les sorties PCM/WAV et FLAC de moins d’une milliseconde passent par un décodage natif borné pour vérifier la présence d’échantillons. Un résultat arrondi à zéro ne peut pas valider une source de plus d’une milliseconde. Ces contrôles ne comparent pas tous les échantillons décodés.
 
 Un résultat encodé peut dépasser la durée source de deux secondes au maximum. S’il est plus court que la source, l’écart toléré correspond à la moitié de la durée source, arrondie à la milliseconde supérieure et comprise entre 250 ms et deux secondes.
 
@@ -148,7 +154,11 @@ Les fins de ligne LF et CRLF sont acceptées. Un chemin contenant un retour char
 
 Pour les chemins Windows, la copie cherche d’abord la graphie exacte. Les chemins usuels de lecteurs et de partages réseau peuvent correspondre à leur forme verbatim lorsque les noms gardent la même graphie. La copie ignore la casse seulement si une seule source sélectionnée correspond. Les entrées ambiguës sont omises et comptées.
 
-Chaque M3U/M3U8 compagnon doit être un fichier ordinaire UTF-8 de 16 Mio au maximum, comme pour la lecture en ligne de commande. Un fichier trop volumineux ou illisible bloque explicitement la préparation ; il n’est pas ignoré silencieusement.
+Les chemins sources équivalents sont comparés avant le raccourcissement portable. Un composant Unicode peut dépasser la limite de sortie de 255 octets et désigner la même source sous Windows. [Règles des chemins Windows](https://learn.microsoft.com/fr-fr/windows/win32/fileio/maximum-file-path-limitation)
+
+Dans une playlist Windows, `..` reste dans les limites du lecteur ou du partage UNC. Une entrée comme `\track.flac` part de la racine du lecteur ou du partage de la playlist. Les entrées comme `C:track.flac`, qui dépendent d’un dossier courant, sont omises.
+
+Chaque M3U/M3U8 compagnon doit être un fichier ordinaire UTF-8 de 16 Mio au maximum, comme pour la lecture en ligne de commande. Un fichier trop volumineux, illisible ou dont une modification est détectée pendant la lecture interrompt la préparation avant toute copie.
 
 La comparaison d’une playlist générée ou adaptée avec la destination existante, et la vérification du texte nouvellement écrit, utilisent un tampon de taille fixe. Un gros fichier de destination sans rapport n’est pas chargé entièrement en mémoire. Seul un texte identique est sauté ; un écart préserve toujours la destination sans --replace.
 

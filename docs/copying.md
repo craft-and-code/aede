@@ -21,6 +21,8 @@ The destination base folder must already exist. `--query` uses the [query gramma
 
 The default cover selection avoids automatically copying every large spectrogram or booklet image. The selected catalog cover is more precise than a generic image-extension filter.
 
+Selected tracks outside the watched roots are listed as skipped. Their folders are excluded from companion discovery, so an unavailable old folder does not block the rest of the copy.
+
 All companion modes respect excluded folders, including when a catalogued cover resolves through a link into an excluded folder. Companion discovery for `images` and `all` also skips files and folders whose names start with a dot, including thumbnail caches. A selected companion path that cannot be represented in UTF-8 is reported before copying starts.
 
 ## Navigating Fragile Filesystems
@@ -55,6 +57,8 @@ A successful byte comparison also checks that the files read still match their o
 
 Verification requires matching bytes through the full expected length. A short read cannot confirm a copy even if both reads have returned identical bytes so far.
 
+The byte comparison retries reads interrupted by the operating system, including the final end-of-file check.
+
 If Aède detects that a regular source changed while it was being copied or encoded, it refuses the result and preserves the existing destination.
 
 Byte comparisons open only ordinary files and check both inputs before comparing their sizes. A directory is reported as an invalid input.
@@ -79,6 +83,8 @@ The operating system may serve the read-back from cache; it is not proof of dura
 Both recorded root paths and their current resolved locations remain protected. Moving a watched folder behind a symbolic link does not make its contents a valid copy destination. An unavailable root retains the protection of its recorded path without blocking a separate external destination.
 
 The space estimate counts pending writes, excludes skipped files, and includes temporary encodes needed by `--verify-existing`. For lossy conversions with no positive duration in the catalogue, it uses the encoded source size as a fallback estimate. Failures while enumerating requested sidecars are reported and prevent the transfer; an unreadable folder is never treated as an empty folder.
+
+When the system reports available space, the preflight reads the capacity of the destination filesystem, including mounted shares whose names contain spaces.
 
 Conversion estimates are capped only after their final byte count is calculated.
 
@@ -117,7 +123,7 @@ For ordinary PCM conversions, metadata is carried where the destination containe
 
 Audio conversions carry only cover-art streams as embedded images. Ordinary video streams are omitted.
 
-Before conversion, sizes are estimates. With `--verify`, Aède's own parsers check the newly encoded result's readable duration and compare it with source duration when available, using the implementation's tolerance. Integer or floating PCM/WAV and FLAC shorter than one millisecond receive bounded native decoding to distinguish real samples from empty audio when the duration rounds down to zero. This catches incomplete output; it is not a full decoded sample comparison or proof of audible transparency.
+Before conversion, sizes are estimates. With `--verify`, Aède checks the newly encoded result's readable duration and compares it with source duration when available. FLAC also requires a decodable audio block even if its header already reports a positive duration. Integer or floating PCM/WAV and FLAC shorter than one millisecond receive bounded native decoding to check for real samples. A result rounded down to zero cannot verify a source measured at more than one millisecond. These checks do not compare every decoded sample.
 
 An encode may be at most two seconds longer than its source. For shorter outputs, the tolerance is half the source duration, rounded up to a millisecond and limited to 250 ms through two seconds.
 
@@ -139,7 +145,11 @@ Both LF and CRLF line endings are accepted. A path containing a carriage return 
 
 For Windows paths, a copied playlist first uses the exact spelling. Ordinary drive and network-share paths can match their verbatim equivalents when the names keep the same spelling. A case-insensitive match is accepted when only one selected source matches. Ambiguous entries are omitted and counted.
 
-Each source M3U/M3U8 companion must be a regular UTF-8 file no larger than 16 MiB, the same input limit used by CLI playback. Oversized or unreadable input refuses preparation explicitly; it is not silently skipped.
+Windows source aliases are compared before any portable shortening. A Unicode component can exceed the 255-byte output budget and still identify the same Windows source. [Windows path rules](https://learn.microsoft.com/en-us/windows/win32/fileio/maximum-file-path-limitation)
+
+Parent components in a Windows playlist stay within its drive root or UNC share. An entry such as `\track.flac` starts from the root of the playlist's drive or share. Drive-relative entries such as `C:track.flac`, which depend on a working directory, are omitted.
+
+Each source M3U/M3U8 companion must be a regular UTF-8 file no larger than 16 MiB, the same input limit used by CLI playback. A playlist that is oversized, unreadable or observed to change during reading stops preparation before copying.
 
 Comparing a generated or remapped playlist with an existing destination, or verifying its newly written text, uses a fixed-size buffer. An unrelated large destination is not loaded wholly into memory. Only exact text is skipped; a mismatch still preserves the destination unless --replace was requested.
 
@@ -173,5 +183,7 @@ The destination remains on the Phémios machine; an export request cannot ask A�
 ## Selected SACD and standalone DSD exports
 
 Selected SACD catalogue tracks export individually as original-bit DFF, including native DST decompression. Explicit FLAC/WAV recipes convert each selection, or a standalone DSD source, to filtered signed PCM24 at 88.2 kHz with its named channels. WAV uses a native extensible RIFF writer with a 4 GiB ceiling; FLAC streams the same PCM to FFmpeg. This is DSD-to-PCM conversion, without playback gain, normalization or transport ramps; original DFF preserves DSD instead. Numbered filenames retain the selected title, without generated embedded tags. Destination playlists reference the actual output files. See [selection, publication and format contracts](design/sacd-catalogue.md).
+
+Original DFF export checks the selected image before reading its audio and again after syncing the derivative. A detected source change refuses publication and keeps the existing destination.
 
 For an explicitly admitted mounted-share acceptance, set `AEDE_TEST_COPY_MOUNT` to a disposable-test destination and run `cargo test -p aede-core explicit_replacement_works_on_a_requested_mount -- --ignored`. The test writes only within its own temporary directory, preserves a competing existing target in new-only mode, validates intentional replacement and an untouched sibling, then removes its directory. Ordinary source checks do not write to external mounts.

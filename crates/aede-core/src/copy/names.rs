@@ -82,6 +82,28 @@ pub fn adapt(component: &str) -> Option<String> {
 }
 
 fn rewrite(component: &str) -> String {
+    let mut out = rewrite_spelling(component);
+    if out.len() > MAX_COMPONENT {
+        // Cutting can expose punctuation that was inside the original name.
+        out = shorten(&out).trim_end_matches([' ', '.']).to_string();
+        // Removing that ending can also leave a bare reserved device name.
+        if RESERVED.iter().any(|word| out.eq_ignore_ascii_case(word)) {
+            out.push(REPLACEMENT);
+        }
+    }
+    if out.is_empty() {
+        out = REPLACEMENT.to_string();
+    }
+    out
+}
+
+/// Whether an existing Windows component keeps its spelling outside the verbatim namespace.
+/// The byte limit for newly planned portable names does not apply to a source alias.
+pub(super) fn windows_component_keeps_spelling(component: &str) -> bool {
+    !component.is_empty() && rewrite_spelling(component) == component
+}
+
+fn rewrite_spelling(component: &str) -> String {
     let mut out: String = component
         .chars()
         // Keep names portable as both filesystem components and playlist entries.
@@ -110,17 +132,6 @@ fn rewrite(component: &str) -> String {
         out = format!("{stem}{REPLACEMENT}{extension}");
     }
 
-    if out.len() > MAX_COMPONENT {
-        // Cutting can expose punctuation that was inside the original name.
-        out = shorten(&out).trim_end_matches([' ', '.']).to_string();
-        // Removing that ending can also leave a bare reserved device name.
-        if RESERVED.iter().any(|word| out.eq_ignore_ascii_case(word)) {
-            out.push(REPLACEMENT);
-        }
-    }
-    if out.is_empty() {
-        out = REPLACEMENT.to_string();
-    }
     out
 }
 
