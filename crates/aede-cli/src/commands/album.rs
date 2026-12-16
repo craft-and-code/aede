@@ -5,12 +5,13 @@ use aede_core::sources;
 use aede_core::text;
 use aede_core::user::EntityRef;
 
-use super::{Res, data_dir, load, role_label, selection_output};
+use super::{Res, announce_window, data_dir, load, role_label, selection_output};
 use crate::args::Args;
 use crate::ui::{self, Align, Table};
 use aede_core::model::{DUPLICATE, OTHER_EDITION};
 
 pub fn show_album(args: &Args) -> Res {
+    let window = args.window(DEFAULT_LIMIT)?;
     let catalog = load(args)?;
     let title = args.positionals.join(" ");
     if title.trim().is_empty() {
@@ -51,7 +52,6 @@ pub fn show_album(args: &Args) -> Res {
     }
 
     let total = matches.len();
-    let window = args.window(DEFAULT_LIMIT)?;
     let matches: Vec<&Release> = matches
         .into_iter()
         .skip(window.offset)
@@ -96,14 +96,8 @@ pub fn show_album(args: &Args) -> Res {
         navigation.print();
     }
     if total > matches.len() {
-        println!(
-            "\n  {}",
-            ui::yellow(&format!(
-                "{} of {} shown — raise --limit",
-                matches.len(),
-                total
-            ))
-        );
+        println!();
+        announce_window(window, total, "album");
     } else if total > 1 {
         println!("\n  {}", ui::dim(&ui::plural(total, "album")));
     }
@@ -346,27 +340,14 @@ fn print_album(
         let Some(track) = catalog.track(track_id) else {
             continue;
         };
-        let tagged_work = catalog
-            .file(track.file_id)
+        let file = catalog.file_of_track(track);
+        let tagged_work = file
+            .as_deref()
             .and_then(|file| file.first_tag("grouping"))
             .unwrap_or("");
-        let tagged_movement = catalog
-            .file(track.file_id)
-            .map(|file| {
-                let title = file.first_tag("movement").unwrap_or("");
-                let number = file.first_tag("movementnumber").unwrap_or("");
-                let total = file.first_tag("movementtotal").unwrap_or("");
-                let position = if !number.is_empty() && !total.is_empty() {
-                    format!("{number}/{total}")
-                } else {
-                    number.to_string()
-                };
-                match (position.is_empty(), title.is_empty()) {
-                    (true, _) => title.to_string(),
-                    (false, true) => position,
-                    (false, false) => format!("{position} · {title}"),
-                }
-            })
+        let tagged_movement = file
+            .as_deref()
+            .and_then(super::track::movement_tag)
             .unwrap_or_default();
         let mut parents: Vec<_> = parent_works
             .iter()
@@ -382,7 +363,7 @@ fn print_album(
         parents.dedup_by(|left, right| {
             aede_core::musicbrainz::same_id(&left.parent.mbid, &right.parent.mbid)
         });
-        if tagged_movement.is_empty() && parents.is_empty() {
+        if tagged_work.trim().is_empty() && tagged_movement.is_empty() && parents.is_empty() {
             continue;
         }
         let parent_names: Vec<_> = parents

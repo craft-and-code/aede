@@ -4,7 +4,7 @@ track searches a local track title and presents its release position, file prope
 
 A `track:…` reference opens the exact placement. The links printed by search and graph pages use that reference, including when several tracks share a title.
 
---lyrics displays embedded or .lrc sidecar words; it does not download anything. --json separates local credits, sourced recording/work credits, exact-edition credits and parent-work provenance. Imported analyses are attributed rather than presented as fresh measurements.
+--lyrics displays embedded or .lrc sidecar words; it does not download anything. --json separates local credits, sourced recording/work credits, exact-edition credits and parent-work provenance. Imported analyses are attributed rather than presented as fresh measurements. Whole-file measurements apply to whole-file tracks, so the detail page omits them for individual SACD tracks and other image members.
 
 With `--lyrics --json`, each track also includes its lyrics source and lines, with millisecond timestamps where available. The `lyrics` field is `null` when no words are found. CSV and M3U refuse `--lyrics`.
 

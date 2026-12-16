@@ -37,6 +37,10 @@ fn m2_storage_bytes_audit_shared_image_sources_are_counted_once_per_http_group()
             entry
                 .tags
                 .insert("date", if index < 2 { "1991" } else { "1992" });
+            if index < 2 {
+                entry.tags.insert("tracknumber", (index + 1).to_string());
+                entry.tags.insert("tracktotal", "3");
+            }
             entry.tags.properties.codec = "flac".into();
             entry.tags.properties.lossless = true;
             entry.tags.properties.duration_ms = Some(duration);
@@ -185,6 +189,26 @@ fn m2_storage_bytes_audit_shared_image_sources_are_counted_once_per_http_group()
         let years = read("/api/v1/years");
         let countries = read("/api/v1/countries");
         let stats = read("/api/v1/stats");
+        let diagnosis = read("/api/v1/doctor");
+        let incomplete = diagnosis["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|issue| {
+                issue["type"] == "incomplete_album"
+                    && issue["detail"]
+                        .as_str()
+                        .is_some_and(|detail| detail.starts_with("\"Album A\""))
+            })
+            .expect("the first album has two tracks in the image and announces three");
+        assert_eq!(incomplete["file_count"], 1, "sqlite={sqlite}: {incomplete}");
+        assert_eq!(incomplete["files_truncated"], false);
+        let files = incomplete["files"].as_array().unwrap();
+        assert_eq!(files.len(), 1);
+        assert_eq!(
+            Path::new(files[0].as_str().unwrap()),
+            watched.join("album.iso")
+        );
         assert_eq!(roots["total"], 2);
         assert_eq!(roots["totals"]["tracks"], 4);
         assert_eq!(roots["totals"]["duration_ms"], 10000);

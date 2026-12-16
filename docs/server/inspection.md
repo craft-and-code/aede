@@ -44,6 +44,8 @@ curl 'http://127.0.0.1:8787/api/v1/doctor?severity=warning&limit=20'
 
 Returns a page plus `summary`, `unverified_files`, `pending_analyses`. `summary` counts all matching issues before pagination, grouped into error/warning/info. Each issue contains `type,label,severity,detail,files,file_count,files_truncated`. `type` is a machine-readable issue name; `label` and `detail` explain it. `files` previews at most 20 paths; `file_count` gives the full number and `files_truncated` tells you the preview is incomplete.
 
+Incomplete-album, mixed-quality and track-duplicate issues count each physical source once, even when several tracks are stored in the same disc image.
+
 Doctor reads current catalog, conclusions and external claims under the data lock, including integrity results saved since the last scan. It reports findings, not repairs. `unverified_files` means no saved integrity verdict, not automatically a damaged file. `pending_analyses` concerns analysis work/results. `409 store_busy` means another writer holds the lock; retry after it finishes. Invalid severity gives 400; unreadable catalog/conclusions or sources give 500, never a misleading clean report.
 
 ### HEAD /api/v1/doctor
@@ -100,7 +102,7 @@ Same validation/view, no body.
 
 ## GET /api/v1/countries
 
-Parameters: optional `q` (country/area name, ISO code or Aède-derived initials), `offset`, `limit`. Fixed artist-count/name ordering; no sort override.
+Use `q` to filter by country or area name, ISO code or Aède-derived initials. An ISO code can match several areas, including an entry named only by that code. `offset` and `limit` apply to the artist-count/name ordering.
 
 ```sh
 curl --get 'http://127.0.0.1:8787/api/v1/countries' --data-urlencode 'q=France'

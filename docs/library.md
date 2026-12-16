@@ -85,13 +85,13 @@ Every `aede scan` concludes with a comprehensive diagnostic breakdown:
 | **Files found**               | Total audio files discovered during directory traversal (duplicates removed).                         |
 | **Read from disk**            | Files selected for a fresh metadata read, including attempts that later report an error.              |
 | **Reused from previous scan** | Files unchanged in path, size, and modification timestamp; metadata loaded instantly from catalog.    |
-| **Gone since last scan**      | Files previously indexed and confirmed absent from accessible paths; removed from the index.                   |
+| **Removed from catalogue**    | Previously indexed files that leave the catalogue, for example after a deletion, exclusion or change of watched folders. |
 | **Reports read**              | Recognized external [FlacCompagnon reports](imported-analyses.md#what-another-tool-found) read during this scan. |
 | **Analyses in catalogue**     | Total external analyses held after the scan, including those retained from previous scans.             |
 | **Analyses now attached**     | Previously pending external analyses successfully linked to newly scanned files.                      |
 | **Elapsed**                   | Total wall-clock duration for storage walk and metadata ingestion.                                    |
 
-`Files found` counts discovered audio paths; retained inaccessible entries are reported separately. `Read from disk` and `Reused from previous scan` describe metadata work on discovered files. Read errors are reported below the summary. Previous entries from inaccessible paths are retained, including during a full scan, and counted separately as preserved; an unreadable folder is not treated as empty.
+`Files found` counts discovered audio paths; retained inaccessible entries are reported separately. `Read from disk` and `Reused from previous scan` describe metadata work on discovered files. Read errors are reported below the summary. Previous entries from inaccessible paths are retained, including during a full scan, and counted separately as preserved. This includes files seen during traversal that disappear before their metadata can be read.
 
 ## Vault Location, Storage Footprint & Scaling
 

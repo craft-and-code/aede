@@ -35,6 +35,7 @@ pub fn show_track(args: &Args) -> Res {
         return Err("--lyrics on track requires the terminal view or --json".into());
     }
 
+    let window = args.window(DEFAULT_LIMIT)?;
     let catalog = load(args)?;
     let held = sources::load(&sources::sources_path(&data_dir(args)))?.unwrap_or_default();
     let artists = aede_core::credit_artists::CreditArtists::new(&catalog, &held);
@@ -83,7 +84,6 @@ pub fn show_track(args: &Args) -> Res {
         .into());
     }
     let total = matches.len();
-    let window = args.window(DEFAULT_LIMIT)?;
     let matches: Vec<&Track> = matches
         .into_iter()
         .skip(window.offset)
@@ -491,7 +491,7 @@ fn print_track(catalog: &Catalog, track: &Track) {
     }
 
     if let Some(file) = file {
-        if track.sacd.is_none() {
+        if describes_whole_file(track) {
             print_analyses(catalog, file);
         }
         println!("{}", ui::section("Tags"));
@@ -607,10 +607,11 @@ fn dedupe(mut names: Vec<String>) -> Vec<String> {
     names
 }
 
-fn movement_tag(file: &aede_core::model::AudioFile) -> Option<String> {
-    let number = file.first_tag("movementnumber");
-    let total = file.first_tag("movementtotal");
-    let title = file.first_tag("movement");
+pub(super) fn movement_tag(file: &aede_core::model::AudioFile) -> Option<String> {
+    let tag = |key| file.first_tag(key).filter(|value| !value.trim().is_empty());
+    let number = tag("movementnumber");
+    let total = tag("movementtotal");
+    let title = tag("movement");
     if number.is_none() && title.is_none() {
         return None;
     }
@@ -856,13 +857,18 @@ fn as_json(
             Json::Arr(
                 catalog
                     .analyses_of(&file)
-                    .filter(|_| track.sacd.is_none() && track.image_member.is_none())
+                    .filter(|_| describes_whole_file(track))
                     .map(|record| analysis_json(record, &file))
                     .collect(),
             ),
         );
     }
     o
+}
+
+// Imported analyses identify a whole source file, without member coordinates.
+fn describes_whole_file(track: &Track) -> bool {
+    track.sacd.is_none() && track.image_member.is_none()
 }
 
 fn analysis_json(

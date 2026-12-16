@@ -12,6 +12,8 @@ Release comparisons use the type tags of the edition's tracks, including selecte
 
 Source comparisons use the literal spelling when a value consists entirely of punctuation or symbols. Missing values provide no evidence for a comparison.
 
+When two trusted providers describe the same artist, an unambiguous MusicBrainz alias is matched to the local artist. Start and end dates are compared at their shared precision. Each name in a track's credits is compared whole, so `AC/DC` and `AC` are distinct credits.
+
 When an imported report finds a FLAC MD5 mismatch, doctor reports it as an error. It also reports any successful FLAC frame checksum check. The mismatch alone leaves the cause undetermined.
 
 When several reports from the same tool remain attached to one file, `doctor` uses the latest report that applies to the current file. Different tools retain their own diagnoses.
@@ -22,6 +24,10 @@ Tag-based duplicate suggestions require a known artist, title and positive reada
 
 Duplicate suggestions compare the complete set of credited artists. `ARTISTS` takes precedence over `ARTIST`, and a different order of the same credits does not split a group.
 
+Album duplicate and alternate-edition suggestions respect explicitly tagged MusicBrainz release groups. Two distinct group UUIDs prevent an album link even when the titles, track lists and durations match.
+
+Matching Chromaprint fingerprints are evidence of acoustic similarity. Confirm file or decoded PCM equality before removing a copy. The JSON `type` for this finding retains its historical value, `the same audio`.
+
 For SACD images, missing-title and duplicate diagnostics use the selected track’s title from the cached track table. A track with no title is reported even when the disc has a title.
 
 The missing-album diagnostic applies to tracks outside a catalogue edition. An untitled SACD that was catalogued under its filename belongs to an edition.
@@ -30,11 +36,13 @@ Missing or zero disc positions participate in disc one when checking track gaps 
 
 A track without a known number can fill a gap on its disc, and any track can supply the declared total. If tracks are still missing, `doctor` reports the minimum count it can establish.
 
+When a file contains repeated track or disc totals, `doctor` uses the largest readable total, including the total in a number written as `1/12`.
+
 Missing-disc diagnosis can combine folders with the same explicit edition identifier even when their titles or artist credits differ. UUID letter case does not distinguish an edition. Where an identifier is missing, the fallback requires the same title and a known matching album artist. Symbol-only titles are compared literally. The diagnostic reads the catalogue without modifying the editions or source audio.
 
 For image members, album completeness uses each member's declared track/disc totals and embedded-art presence. A container's numbering or artwork cannot leak into another internal album. CUE selections retain their shared APE source's declared totals. These checks describe retained metadata; artwork extraction and delivery have their own supported profiles.
 
-Mixed-quality warnings compare the known codecs and sample rates of the selected programmes, including audio members inside an image. An ISO container cannot hide different member formats. Reported paths still identify the physical source files. This is recomputed from retained catalogue metadata each time `doctor` runs.
+Mixed-quality warnings compare codec names without regard to case or surrounding whitespace and use only positive sample rates. They use the selected programmes, including audio members inside an image. An ISO container can hold members with different formats. Reports of incomplete albums, mixed quality and duplicate tracks list each source file once per issue, even when several tracks refer to it. This is recomputed from retained catalogue metadata each time `doctor` runs.
 
 ## Syntax and arguments
 

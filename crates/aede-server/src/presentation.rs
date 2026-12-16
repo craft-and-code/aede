@@ -536,8 +536,13 @@ fn album_row(
                     .map(|(artist, _)| artist.id),
             );
             if let Some(file) = catalog.file(track.file_id) {
-                formats.insert(source_format(&file.properties));
-                for (name, values) in &file.tags {
+                let (properties, tags) = catalog
+                    .image_entry(track)
+                    .map_or((&file.properties, &file.tags), |member| {
+                        (&member.tags.properties, &member.tags.fields)
+                    });
+                formats.insert(source_format(properties));
+                for (name, values) in tags {
                     search.push(name.clone());
                     search.extend(values.iter().cloned());
                 }

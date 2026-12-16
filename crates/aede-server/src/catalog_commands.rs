@@ -191,7 +191,7 @@ fn selection(
     if query
         .name
         .as_deref()
-        .is_some_and(|name| text::normalize(name).is_empty())
+        .is_some_and(|name| name.trim().is_empty())
     {
         return Err(invalid_query("name must contain searchable text"));
     }
@@ -225,7 +225,17 @@ fn entity_mbid(catalog: &Catalog, kind: EntityKind, id: Id) -> Option<&str> {
 }
 
 fn named_ids(catalog: &Catalog, kind: EntityKind, name: &str) -> Vec<Id> {
-    let normalized = text::normalize(name);
+    let Some(search) = text::SearchText::new(name) else {
+        return Vec::new();
+    };
+    let literal = matches!(search, text::SearchText::Literal(_));
+    let title_matches = |key: &str, title: &str| {
+        if literal {
+            search.matches_exactly(title)
+        } else {
+            key == search.needle()
+        }
+    };
     let mut found: Vec<Id> = match kind {
         EntityKind::Artist => {
             let mut found: Vec<_> = catalog
@@ -239,9 +249,8 @@ fn named_ids(catalog: &Catalog, kind: EntityKind, name: &str) -> Vec<Id> {
                     .artists
                     .iter()
                     .filter(|row| {
-                        row.aliases
-                            .iter()
-                            .any(|alias| text::normalize(alias).contains(&normalized))
+                        (literal && !row.key.is_empty() && search.matches_exactly(&row.name))
+                            || row.aliases.iter().any(|alias| search.occurs_in(alias))
                     })
                     .map(|row| row.id),
             );
@@ -299,21 +308,21 @@ fn named_ids(catalog: &Catalog, kind: EntityKind, name: &str) -> Vec<Id> {
                 catalog
                     .recordings
                     .iter()
-                    .filter(|row| row.key == normalized)
+                    .filter(|row| title_matches(&row.key, &row.title))
                     .map(|row| row.id),
             ),
             EntityKind::Work => found.extend(
                 catalog
                     .works
                     .iter()
-                    .filter(|row| row.key == normalized)
+                    .filter(|row| title_matches(&row.key, &row.title))
                     .map(|row| row.id),
             ),
             EntityKind::ReleaseGroup => found.extend(
                 catalog
                     .release_groups
                     .iter()
-                    .filter(|row| row.key == normalized)
+                    .filter(|row| title_matches(&row.key, &row.title))
                     .map(|row| row.id),
             ),
             _ => {}
@@ -329,13 +338,12 @@ fn named_ids(catalog: &Catalog, kind: EntityKind, name: &str) -> Vec<Id> {
         .filter(|&id| {
             entity_mbid(catalog, kind, id)
                 .is_some_and(|mbid| aede_core::musicbrainz::same_id(mbid, name))
-                || entity_name(catalog, kind, id)
-                    .is_some_and(|name| text::normalize(name) == normalized)
+                || entity_name(catalog, kind, id).is_some_and(|name| search.matches_exactly(name))
                 || (kind == EntityKind::Artist
                     && catalog.artist(id).is_some_and(|row| {
                         row.aliases
                             .iter()
-                            .any(|alias| text::normalize(alias) == normalized)
+                            .any(|alias| search.matches_exactly(alias))
                     }))
         })
         .collect();

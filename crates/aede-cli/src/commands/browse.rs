@@ -187,10 +187,8 @@ pub fn list_artists(args: &Args) -> Res {
             if found.is_empty() {
                 return Err(no_country(&catalog, &held, typed).into());
             }
-            // A partial match reaching several countries covers all of them —
-            // `--country united` is both kingdoms — and says so, because a
-            // silent widening is a different question answered.
-            if how == aede_core::model::TitleMatch::Partial {
+            // Both a partial name and a shared ISO code can reach several places.
+            if how == aede_core::model::TitleMatch::Partial || found.len() > 1 {
                 let names: Vec<&str> = found.iter().map(|p| p.name.as_str()).collect();
                 widened = Some(format!("\"{typed}\" matches {}", names.join(", ")));
             }
@@ -360,7 +358,7 @@ pub fn list_artists(args: &Args) -> Res {
     Ok(())
 }
 
-/// Turns the filter options into one expression.
+/// Turns the track-based filter options into one expression.
 ///
 /// **The options are shorthand, not a second implementation.** They used to be
 /// their own filter loop, which meant `aede albums --genre metal` and
@@ -379,13 +377,6 @@ fn album_filter_expression(args: &Args) -> Result<String, Box<dyn std::error::Er
     let mut terms: Vec<String> = Vec::new();
     if let Some(artist) = args.value("artist") {
         terms.push(format!("albumartist:{}", super::quoted_query_value(artist)));
-    }
-    if let Some(raw) = args.value("year") {
-        // Read here rather than by the grammar so that the message names the
-        // option the user actually typed.
-        raw.parse::<u32>()
-            .map_err(|_| format!("--year expects a year: --year=1969, not \"{raw}\""))?;
-        terms.push(format!("year:{raw}"));
     }
     for (option, field) in [
         ("genre", "genre"),
@@ -410,9 +401,15 @@ pub fn list_albums(args: &Args) -> Res {
     let window = args.window(50)?;
 
     let filters = album_filter_expression(args)?;
+    let year = args
+        .value("year")
+        .map(|raw| {
+            raw.parse::<u32>()
+                .map_err(|_| format!("--year expects a year: --year=1969, not \"{raw}\""))
+        })
+        .transpose()?;
     let expression = args.value("query");
-    // Browse and manual definitions are complete selections. Apply the named
-    // options to their tracks before projecting the result onto albums.
+    // Apply the other track filters before projecting a query's tracks onto albums.
     let parsed = aede_core::query::parse(expression.unwrap_or(&filters))?;
     let extra_filters = if expression.is_some() && !filters.is_empty() {
         Some(aede_core::query::parse(&filters)?)
@@ -432,23 +429,28 @@ pub fn list_albums(args: &Args) -> Res {
         super::ensure_query_values(filters, &context)?;
     }
 
-    // Without a selection this is an inventory, including empty editions.
-    // A selected album is kept when any of its tracks answers: the coarser
-    // question is a fold of the finer one, so the grammar evaluates over tracks.
-    let matched: std::collections::BTreeSet<Id> = aede_core::query::run(&parsed, &context)
-        .into_iter()
-        .filter(|&id| {
-            extra_filters
-                .as_ref()
-                .is_none_or(|filters| aede_core::query::matches(filters, &context, id))
-        })
-        .filter_map(|id| catalog.track(id).and_then(|t| t.release_id))
-        .collect();
-    let has_selection = expression.is_some() || !filters.is_empty();
+    // Track selections require a matching track. The named year applies to
+    // the edition itself, like the year summary, so it can also match empty editions.
+    let matched: Option<BTreeSet<Id>> = if expression.is_some() || !filters.is_empty() {
+        Some(
+            aede_core::query::run(&parsed, &context)
+                .into_iter()
+                .filter(|&id| {
+                    extra_filters
+                        .as_ref()
+                        .is_none_or(|filters| aede_core::query::matches(filters, &context, id))
+                })
+                .filter_map(|id| catalog.track(id).and_then(|t| t.release_id))
+                .collect(),
+        )
+    } else {
+        None
+    };
     let mut rows: Vec<&aede_core::model::Release> = catalog
         .releases
         .iter()
-        .filter(|r| !has_selection || matched.contains(&r.id))
+        .filter(|r| year.is_none_or(|year| r.year == Some(year)))
+        .filter(|r| matched.as_ref().is_none_or(|ids| ids.contains(&r.id)))
         .collect();
 
     let compilations_only = args.has("compilations");

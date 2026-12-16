@@ -393,6 +393,62 @@ fn m1_audit_sourced_work_uuid_case_variants_share_navigation_and_all_evidence() 
 }
 
 #[test]
+fn alternate_titles_of_a_sourced_work_keep_the_same_trusted_recordings() {
+    let catalog = crate::model::tests::example_catalog();
+    let id = "abcdefab-cdef-4abc-8def-abcdefabcdef";
+    let records = catalog
+        .tracks
+        .iter()
+        .zip([
+            (
+                "First title",
+                id.to_ascii_uppercase(),
+                Confidence::Identified,
+            ),
+            ("Translated title", id.to_owned(), Confidence::Identified),
+            ("Unreviewed title", id.to_owned(), Confidence::matched(90)),
+        ])
+        .map(|(track, (title, mbid, confidence))| SourceRecord {
+            key: track.source_key(&catalog.file(track.file_id).unwrap().path),
+            source: MUSICBRAINZ.into(),
+            source_id: None,
+            fetched_at: 1,
+            confidence,
+            facts: Facts::Track(TrackFacts {
+                works: vec![WorkLink {
+                    mbid,
+                    title: title.into(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }),
+        })
+        .collect();
+    let held = Sources {
+        records,
+        ..Default::default()
+    };
+    let expected: Vec<_> = catalog.tracks[..2]
+        .iter()
+        .map(|track| track.recording_id)
+        .collect();
+    for query in ["First title", "Translated title", id] {
+        let works = held.find_sourced_works(&catalog, query);
+        assert_eq!(works.len(), 1, "{query}");
+        let work = &works[0];
+        if query != id {
+            assert_eq!(work.title, query);
+        }
+        let recordings: Vec<_> = work.links.iter().map(|link| link.recording_id).collect();
+        assert_eq!(recordings, expected, "{query}");
+    }
+    assert!(
+        held.find_sourced_works(&catalog, "Unreviewed title")
+            .is_empty()
+    );
+}
+
+#[test]
 fn m1_audit_contradictory_recording_facts_cannot_supply_trusted_navigation() {
     let canonical = "aaaaaaaa-1111-4111-8111-111111111111";
     let other = "bbbbbbbb-2222-4222-8222-222222222222";

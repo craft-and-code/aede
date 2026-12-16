@@ -4,11 +4,13 @@ album ouvre une parution/édition locale avec pistes ordonnées, détails techni
 
 Le panneau des sources applique [les mêmes comparaisons que doctor](doctor.md) pour le type, le label et la date de l’édition.
 
-Un identifiant MusicBrainz de parution distingue des éditions homonymes. Le groupe de parution relie l’identité d’album et les autres éditions locales. Tags œuvre/groupement/mouvement restent distincts d’une œuvre parente sourcée ; interprètes et compositeurs sont séparés.
+Un identifiant MusicBrainz de parution distingue des éditions homonymes. Le groupe de parution relie l’identité d’album et les autres éditions locales. Les tags de groupement et de mouvement restent distincts des informations sourcées sur l’œuvre parente. Pour une piste à l’intérieur d’une image, le terminal utilise les tags du membre sélectionné. Un groupement peut apparaître seul. Les interprètes et les compositeurs restent distincts.
 
 Un album daté peut afficher les membres de l’artiste à cette époque selon la source. Les appartenances insuffisamment datées sont comptées séparément, même si personne ne peut être situé dans cette année ; elles ne désignent pas des interprètes confirmés sur l’album.
 
 Les noms correspondent d’abord exactement après normalisation, puis par sous-chaîne lorsqu’aucun titre exact n’existe. Plusieurs éditions correspondantes sont montrées ensemble ; un identifiant MusicBrainz de parution limite le résultat à cette identité. --limit et --offset paginent les éditions, cinq par défaut, pour l’affichage comme pour les exports. CSV/JSON/M3U incluent toutes les pistes de ces éditions sélectionnées, sans seconde pagination des pistes. --all inclut toutes les éditions correspondantes. Continue ouvre enregistrements, artistes crédités et groupe.
+
+Le terminal indique la plage d’éditions affichée lors de la pagination. Si le décalage dépasse les éditions correspondantes, il signale une page vide.
 
 L’ordre des pistes rattache au disque 1 les pistes dont le numéro de disque est absent ou nul. Un scan ordinaire recalcule cet ordre pour les éditions existantes.
 

@@ -101,13 +101,13 @@ Chaque `aede scan` se termine par un bilan détaillé :
 | **Fichiers trouvés (`Files found`)** | Fichiers audio découverts pendant le parcours, doublons de chemins retirés. |
 | **Lus sur disque (`Read from disk`)** | Fichiers demandant une nouvelle lecture des métadonnées, y compris les tentatives signalant ensuite une erreur. |
 | **Réutilisés (`Reused from previous scan`)** | Chemin, taille et date inchangés ; métadonnées reprises directement du catalogue. |
-| **Disparus (`Gone since last scan`)** | Anciens fichiers absents du stockage, retirés proprement du catalogue. |
+| **Retirés du catalogue (`Removed from catalogue`)** | Fichiers qui sortent du catalogue, par exemple après une suppression, une exclusion ou un changement des dossiers surveillés. |
 | **Rapports lus (`Reports read`)** | [Rapports FlacCompagnon](imported-analyses.md#what-another-tool-found) reconnus et lus pendant ce scan. |
 | **Analyses dans le catalogue (`Analyses in catalogue`)** | Total des analyses externes présentes après le scan, y compris celles conservées des scans précédents. |
 | **Analyses rattachées (`Analyses now attached`)** | Analyses en attente liées avec succès aux fichiers nouvellement scannés. |
 | **Durée (`Elapsed`)** | Temps réel du parcours et de l’ingestion des métadonnées. |
 
-`Files found` compte les chemins audio découverts ; les entrées inaccessibles conservées sont indiquées séparément. `Read from disk` et `Reused from previous scan` décrivent le travail de métadonnées sur les fichiers découverts. Les erreurs de lecture sont signalées sous le bilan. Les anciennes entrées des chemins inaccessibles sont conservées, même lors d’un scan complet, et comptées séparément ; un dossier illisible n’est pas considéré comme vide.
+`Files found` compte les chemins audio découverts ; les entrées inaccessibles conservées sont indiquées séparément. `Read from disk` et `Reused from previous scan` décrivent le travail de métadonnées sur les fichiers découverts. Les erreurs de lecture sont signalées sous le bilan. Les anciennes entrées des chemins inaccessibles sont conservées, même lors d’un scan complet, et comptées séparément. Cela comprend les fichiers repérés pendant le parcours qui disparaissent avant la lecture de leurs métadonnées.
 
 <div id="vault-location-storage-footprint--scaling" data-legacy-anchor></div>
 

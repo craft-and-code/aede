@@ -31,6 +31,8 @@ Une **entité** est un artiste, album, piste, enregistrement, œuvre, groupe de 
 
 Les routes au singulier acceptent exactement l’un de `ref` ou `name`. La comparaison des noms ignore casse et accents ; une correspondance exacte normalisée passe avant une correspondance partielle. Les alias d’artistes sont reconnus. Pour les albums, enregistrements, œuvres et groupes de sorties, un identifiant MusicBrainz peut aussi être fourni dans `name`.
 
+Un titre, un label ou un genre composé uniquement de signes ou de ponctuation se sélectionne par son écriture exacte. Les noms vides sont refusés.
+
 Si plusieurs entités correspondent, Aède renvoie `409 ambiguous_entity`, avec au plus 200 candidats `{reference,name}` dans `error.candidates`. Répétez la requête avec le `ref` souhaité. Sans résultat, la réponse est `404 entity_not_found`. Fournir les deux sélecteurs, aucun sélecteur, une référence du mauvais type ou des paramètres non pris en charge produit une erreur.
 
 La navigation au singulier reprenant les commandes CLI résout les références alternatives acceptées vers la référence canonique actuelle avant de chercher l’attribution des sources. Choisir un artiste par un alias MBID non ambigu conserve donc la même origine sourcée qu’une sélection par nom.

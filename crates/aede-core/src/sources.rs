@@ -2061,27 +2061,24 @@ impl Sources {
     ///
     /// Approximate attachment records stay visible through [`Sources::work_links`]
     /// but do not become navigation targets. This is the boundary between
-    /// evidence and a relationship safe enough to traverse.
+    /// evidence and a relationship safe enough to traverse. Once a title matches,
+    /// the work includes all trusted recording links for its identifier.
     pub fn find_sourced_works(
         &self,
         catalog: &crate::model::Catalog,
         query: &str,
     ) -> Vec<SourcedWork> {
         let key = crate::text::normalize(query);
+        let links = self.observed_work_links(catalog);
         let mut grouped: BTreeMap<String, SourcedWork> = BTreeMap::new();
-        for link in self
-            .observed_work_links(catalog)
-            .into_iter()
-            .filter(|link| link.trusted)
-            .filter(|link| {
-                let title_matches = if key.is_empty() {
-                    !query.trim().is_empty() && link.work.title.trim() == query.trim()
-                } else {
-                    crate::text::normalize(&link.work.title).contains(&key)
-                };
-                crate::musicbrainz::same_id(&link.work.mbid, query) || title_matches
-            })
-        {
+        for link in links.iter().filter(|link| link.trusted).filter(|link| {
+            let title_matches = if key.is_empty() {
+                !query.trim().is_empty() && link.work.title.trim() == query.trim()
+            } else {
+                crate::text::normalize(&link.work.title).contains(&key)
+            };
+            crate::musicbrainz::same_id(&link.work.mbid, query) || title_matches
+        }) {
             let entry = grouped
                 .entry(crate::musicbrainz::id_key(&link.work.mbid).into_owned())
                 .or_insert_with(|| SourcedWork {
@@ -2092,12 +2089,23 @@ impl Sources {
             if entry.title.is_empty() && !link.work.title.is_empty() {
                 entry.title = link.work.title.clone();
             }
-            if recording_work_asserted(&link.source, &link.work) && !entry.links.contains(&link) {
+        }
+        let exact = crate::musicbrainz::id_key(query);
+        if grouped.contains_key(exact.as_ref()) {
+            grouped.retain(|id, _| id.as_str() == exact.as_ref());
+        }
+        // The title selects the work identity. A different title on another
+        // recording of that work still belongs to the selected identity.
+        for link in links
+            .into_iter()
+            .filter(|link| link.trusted && recording_work_asserted(&link.source, &link.work))
+        {
+            let id = crate::musicbrainz::id_key(&link.work.mbid);
+            if let Some(entry) = grouped.get_mut(id.as_ref())
+                && !entry.links.contains(&link)
+            {
                 entry.links.push(link);
             }
-        }
-        if let Some(exact) = grouped.remove(crate::musicbrainz::id_key(query).as_ref()) {
-            return vec![exact];
         }
         grouped.into_values().collect()
     }
@@ -2567,15 +2575,33 @@ pub fn verdict_release_label(catalog: &Catalog, release: &Release, theirs: &str)
 /// written in every shape: several tag values, or one value holding
 /// `Rock, Pop`, `Rock; Pop` or `Rock / Pop`. All of them mean a list.
 pub fn verdict_set(theirs: &[String], yours: &[String]) -> Verdict {
-    let split = |values: &[String]| -> Vec<String> {
+    compare_name_sets(theirs, yours, |values| {
         values
             .iter()
             .flat_map(|value| value.split([',', ';', '/']))
             .filter_map(crate::text::SearchText::new)
             .map(crate::text::SearchText::into_key)
             .collect()
-    };
-    let (source_names, local_names) = (split(theirs), split(yours));
+    })
+}
+
+/// Each credited artist is already a separate name. Punctuation belongs to it.
+pub(crate) fn verdict_artist_credits(theirs: &[String], yours: &[String]) -> Verdict {
+    compare_name_sets(theirs, yours, |values| {
+        values
+            .iter()
+            .filter_map(|value| crate::text::SearchText::new(value))
+            .map(crate::text::SearchText::into_key)
+            .collect()
+    })
+}
+
+fn compare_name_sets(
+    theirs: &[String],
+    yours: &[String],
+    keys: impl Fn(&[String]) -> Vec<String>,
+) -> Verdict {
+    let (source_names, local_names) = (keys(theirs), keys(yours));
     if source_names.is_empty() || local_names.is_empty() {
         return Verdict::NothingToCompare;
     }
@@ -2664,8 +2690,20 @@ pub fn sources_path(data_dir: &Path) -> std::path::PathBuf {
 /// Pretty like `user.json` and unlike the catalog: this file is small, and it
 /// is one a user may want to open to see what was fetched and from where.
 pub fn save(sources: &Sources, path: &Path) -> Result<(), crate::store::StoreError> {
-    crate::atomic_file::write(path, to_json(sources).to_string_pretty().as_bytes())?;
+    stage(sources, path)?
+        .publish()
+        .map_err(std::io::Error::other)?;
     Ok(())
+}
+
+pub(crate) fn stage(
+    sources: &Sources,
+    path: &Path,
+) -> Result<crate::copy::TemporaryOutput, crate::store::StoreError> {
+    Ok(crate::atomic_file::stage(
+        path,
+        to_json(sources).to_string_pretty().as_bytes(),
+    )?)
 }
 
 /// Reads the layer; `Ok(None)` when nothing has ever been fetched.
@@ -3530,6 +3568,7 @@ pub fn from_json(value: &Json) -> Result<Sources, crate::store::StoreError> {
                 discography_fetched_at: facts
                     .and_then(|f| f.get("discography_fetched_at"))
                     .and_then(Json::as_u64)
+                    .filter(|&at| i64::try_from(at).is_ok())
                     .filter(|_| facts.and_then(readable_discography_rows).is_some()),
                 members: facts
                     .and_then(|f| f.get("members"))

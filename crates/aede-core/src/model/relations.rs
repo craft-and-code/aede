@@ -25,7 +25,7 @@ use super::{Catalog, EntityKind, Id, Relation, Release, Track, is_performing_rol
 /// `store::FORMAT_VERSION` — refusing to load would be out of proportion, and
 /// would throw away integrity verdicts that cost hours to obtain. Bump this
 /// instead, and every catalog rebuilds its relations on the next load.
-pub const RELATION_RULES: u32 = 8;
+pub const RELATION_RULES: u32 = 9;
 
 /// Recomputes every inferred relation from the entities already in place.
 ///
@@ -251,10 +251,9 @@ fn build_entity_graph(catalog: &mut Catalog) {
 /// - a different quality — the second copy is there on purpose.
 ///
 /// Different disc positions, track positions or titles leave the releases
-/// unlinked. Recognizing a deluxe edition with bonus tracks needs stronger
-/// evidence than the local tags currently supply.
+/// unlinked. Distinct explicit MusicBrainz groups also rule out a link.
 fn build_release_relations(catalog: &mut Catalog) {
-    let mut groups: BTreeMap<(Option<Id>, &str), Vec<Id>> = BTreeMap::new();
+    let mut groups: BTreeMap<(Option<Id>, &str), Vec<&Release>> = BTreeMap::new();
     for release in &catalog.releases {
         let title = edition_title(release);
         if title.is_empty() {
@@ -263,26 +262,27 @@ fn build_release_relations(catalog: &mut Catalog) {
         groups
             .entry((release.album_artist_id, title))
             .or_default()
-            .push(release.id);
+            .push(release);
     }
 
     let mut links: Vec<(Id, Id, &'static str)> = Vec::new();
-    for ids in groups.values().filter(|ids| ids.len() > 1) {
-        for (i, &left) in ids.iter().enumerate() {
-            for &right in &ids[i + 1..] {
-                // Two albums sharing a name are not necessarily the same
-                // album: without a matching track list there is nothing
-                // reliable to say, and MusicBrainz will settle it at M1.
-                if !same_track_list(catalog, left, right) {
+    for releases in groups.values().filter(|releases| releases.len() > 1) {
+        for (i, &left) in releases.iter().enumerate() {
+            for &right in &releases[i + 1..] {
+                // A shared name and track list cannot override explicit groups.
+                if conflicting_release_groups(left, right)
+                    || !same_track_list(catalog, left.id, right.id)
+                {
                     continue;
                 }
-                let kind =
-                    if quality_fingerprint(catalog, left) == quality_fingerprint(catalog, right) {
-                        DUPLICATE
-                    } else {
-                        OTHER_EDITION
-                    };
-                links.push((left, right, kind));
+                let left_quality = quality_fingerprint(catalog, left.id);
+                let right_quality = quality_fingerprint(catalog, right.id);
+                let kind = if left_quality == right_quality {
+                    DUPLICATE
+                } else {
+                    OTHER_EDITION
+                };
+                links.push((left.id, right.id, kind));
             }
         }
     }
@@ -302,6 +302,18 @@ fn build_release_relations(catalog: &mut Catalog) {
             });
         }
     }
+}
+
+fn conflicting_release_groups(left: &Release, right: &Release) -> bool {
+    let (Some(left), Some(right)) = (
+        left.release_group_mbid.as_deref().map(str::trim),
+        right.release_group_mbid.as_deref().map(str::trim),
+    ) else {
+        return false;
+    };
+    crate::musicbrainz::valid_id(left)
+        && crate::musicbrainz::valid_id(right)
+        && !left.eq_ignore_ascii_case(right)
 }
 
 fn edition_title(release: &Release) -> &str {

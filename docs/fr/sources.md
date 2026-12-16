@@ -479,15 +479,15 @@ Par défaut, les fichiers correctement renseignés ou possédant déjà un ident
 
 ## Comparaison et détection des doublons
 
-`aede doctor` regroupe les fichiers partageant la même empreinte acoustique pour identifier des enregistrements strictement identiques, quels que soient leurs tags :
+`aede doctor` regroupe les fichiers qui partagent la même empreinte acoustique, quels que soient leurs tags. Cette correspondance est perceptive. Vérifiez l’égalité des fichiers ou du PCM décodé avant de supprimer une copie.
 
 ```
-  ! the same audio — 2 files are the same recording (379.1 kB recoverable)
+  ! matching acoustic fingerprint — 2 files share an acoustic fingerprint. Confirm file or PCM equality before removing a copy.
       /music/Copie/track07.flac
       /music/Original/01.flac
 ```
 
-Prérequis : l’outil `fpcalc` de Chromaprint, et une clé d’API AcoustID définie dans `AEDE_ACOUSTID_KEY`. Le système identifie et suggère des correspondances sans jamais modifier les fichiers audio.
+La comparaison locale utilise les empreintes déjà calculées par l’outil `fpcalc` de Chromaprint. La clé d’API AcoustID dans `AEDE_ACOUSTID_KEY` est requise pour l’identification en ligne.
 
 <div id="what-musicbrainz-does-not-contain" data-legacy-anchor></div>
 

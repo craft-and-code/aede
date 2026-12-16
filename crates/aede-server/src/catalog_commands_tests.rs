@@ -730,6 +730,67 @@ fn singular_navigation_prefers_exact_names_and_returns_usable_ambiguity_candidat
 }
 
 #[test]
+fn singular_navigation_opens_symbol_only_titles_and_names() {
+    runtime().block_on(async {
+        let state = fixture().await;
+        {
+            let mut guard = state.catalog.write().await;
+            let catalog = guard.as_mut().unwrap();
+            catalog.tracks[0].title = "!!!".into();
+            catalog.tracks[1].title = "???".into();
+            catalog.tracks[2].title = "Other!!!".into();
+            catalog.releases[0].title = "!!!".into();
+            catalog.releases[1].title = "???".into();
+            catalog.recordings[0].title = "!!!".into();
+            catalog.labels[0].name = "!!!".into();
+            catalog.labels[1].name = "???".into();
+            catalog.genres[0].name = "!!!".into();
+            catalog.works[0].title = "!!!".into();
+            catalog.release_groups[0].title = "!!!".into();
+        }
+        let (address, server) = start(state.clone()).await;
+        let found = json_response(address, &format!("/api/v1/search?q={}", encoded("!!!")));
+        let hits = found["items"].as_array().unwrap();
+        for (route, kind, field) in [
+            ("track", "track", "title"),
+            ("album", "release", "title"),
+            ("recording", "recording", "title"),
+            ("label", "label", "name"),
+            ("genre", "genre", "name"),
+            ("work", "work", "title"),
+            ("release-group", "release_group", "title"),
+        ] {
+            let hit = hits
+                .iter()
+                .find(|hit| hit["kind"] == kind && hit["name"] == "!!!")
+                .expect("the literal name is already present in search");
+            let detail = json_response(
+                address,
+                &format!("/api/v1/{route}?name={}", encoded(" !!! ")),
+            );
+            assert_eq!(detail[field], "!!!", "{route}");
+            assert_eq!(detail["reference"], hit["reference"], "{route}");
+        }
+        let missing = request(address, &format!("/api/v1/track?name={}", encoded("!")));
+        assert!(missing.starts_with("HTTP/1.1 404"), "{missing}");
+        let blank = request(address, &format!("/api/v1/track?name={}", encoded("  ")));
+        assert!(blank.starts_with("HTTP/1.1 400"), "{blank}");
+
+        state.catalog.write().await.as_mut().unwrap().tracks[1].title = "!!!".into();
+        let ambiguous = request(address, &format!("/api/v1/track?name={}", encoded("!!!")));
+        assert!(ambiguous.starts_with("HTTP/1.1 409"), "{ambiguous}");
+        assert_eq!(
+            response_json(&ambiguous)["error"]["candidates"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+        server.abort();
+    });
+}
+
+#[test]
 fn m1_audit_legacy_case_split_work_and_group_names_refuse_identity_ambiguity_explicitly() {
     runtime().block_on(async {
         let state = fixture().await;

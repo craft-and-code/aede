@@ -12,6 +12,8 @@ Le type d’une édition est comparé aux tags de ses pistes, y compris les pist
 
 Les comparaisons de sources utilisent l’orthographe littérale des valeurs composées uniquement de signes ou de ponctuation. Une valeur absente ne permet pas de conclure.
 
+Quand deux fournisseurs de confiance décrivent le même artiste, un alias MusicBrainz non ambigu est rattaché à l’artiste local. Les dates de début et de fin sont comparées à leur précision commune. Les noms crédités sur une piste sont comparés en entier. Ainsi, `AC/DC` et `AC` sont deux crédits distincts.
+
 Pour chaque fichier et chaque outil, `doctor` utilise le rapport MD5 le plus récent qui s’applique au fichier actuel. Une divergence MD5 dans ce rapport est signalée comme une erreur, même si le contrôle des trames FLAC a réussi.
 
 Les annotations personnelles de relation en attente sont signalées uniquement pour le propriétaire local du CLI. Celles d’un autre compte ne contribuent ni aux détails ni aux compteurs ; la lecture du rapport ne modifie les données enregistrées d’aucun compte.
@@ -19,6 +21,10 @@ Les annotations personnelles de relation en attente sont signalées uniquement p
 Une suggestion de doublon fondée sur les tags exige artiste, titre et durée positive lisible. Toutes les durées d’un groupe restent à trois secondes au plus de la plus courte ; des versions différentes ne sont pas réunies par une chaîne de durées intermédiaires. Cela reste une suggestion à examiner. Les pistes/disques manquants affichent les douze premières positions puis des points de suspension, même si un total erroné annonce des milliards de positions.
 
 Les suggestions de doublons comparent l’ensemble des artistes crédités. Le tag `ARTISTS` est prioritaire sur `ARTIST`. L’ordre des noms ne change pas le groupe.
+
+Les suggestions de doublons et d’éditions alternatives tiennent compte des groupes de sorties MusicBrainz renseignés dans les tags. Deux UUID de groupe distincts empêchent le rapprochement des albums, même si les titres, l’ordre des pistes et les durées concordent.
+
+Des empreintes Chromaprint identiques indiquent une similitude acoustique. Vérifiez l’égalité des fichiers ou du PCM décodé avant de supprimer une copie. Le champ JSON `type` de ce diagnostic garde sa valeur historique, `the same audio`.
 
 Pour les images SACD, les diagnostics de titre manquant et de doublon utilisent le titre de la piste dans la table mémorisée. Une piste sans titre est signalée même quand le disque porte un titre.
 
@@ -28,11 +34,13 @@ Une position de disque absente ou nulle est rattachée au disque 1 pour recherch
 
 Une piste sans numéro connu peut occuper une position libre sur son disque. Toute piste peut fournir le total déclaré. Quand des pistes manquent malgré ces positions incertaines, `doctor` indique le nombre minimum de pistes manquantes.
 
+Quand un fichier comporte plusieurs totaux de pistes ou de disques, `doctor` utilise le plus grand total lisible, y compris celui d’un numéro écrit sous la forme `1/12`.
+
 Le diagnostic de disque manquant peut rapprocher des dossiers portant le même identifiant d’édition même si leurs titres ou crédits d’artistes diffèrent. La casse de l’UUID est ignorée. Si un identifiant est absent, le rapprochement exige le même titre et le même artiste d’album connu. Les titres composés uniquement de signes sont comparés tels quels. Le diagnostic consulte le catalogue et les métadonnées mémorisées.
 
 Pour les morceaux d’une image, la complétude des albums utilise les totaux de pistes/disques et la présence de pochette intégrée de chaque membre. La numérotation ou la pochette du conteneur ne se transmet pas à un autre album interne. Les sélections CUE conservent les totaux annoncés par leur source APE partagée. Ces contrôles décrivent les métadonnées mémorisées ; extraction et transmission des pochettes suivent leurs propres profils pris en charge.
 
-Les avertissements de qualité hétérogène comparent les codecs et fréquences connus des programmes sélectionnés, y compris les morceaux contenus dans une image. Un conteneur ISO ne masque pas les différences entre membres. Les chemins du rapport continuent d’identifier les fichiers physiques. Ce diagnostic est recalculé depuis les métadonnées du catalogue à chaque exécution de `doctor`.
+Les avertissements de qualité hétérogène comparent les noms de codecs en ignorant la casse et les espaces autour du nom, et retiennent les fréquences strictement positives. Ils utilisent les caractéristiques des morceaux sélectionnés, y compris ceux contenus dans une image. Une image ISO peut contenir des morceaux de formats différents. Les diagnostics d’album incomplet, de qualité hétérogène et de doublons de pistes citent chaque fichier source une seule fois par constat, même quand plusieurs pistes y font référence. Le diagnostic est recalculé depuis les métadonnées du catalogue à chaque exécution de `doctor`.
 
 ## Syntaxe et arguments
 

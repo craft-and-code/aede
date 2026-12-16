@@ -10,6 +10,8 @@ L’import valide tout le document avant la fusion. Les marqueurs de relations c
 
 Le chemin d’import doit désigner un fichier JSON local ordinaire. Dossiers, périphériques et tubes nommés sont refusés avant ouverture ; un lien symbolique vers un fichier ordinaire reste accepté. Un refus préserve les magasins existants et libère le verrou d’écriture.
 
+L’import vérifie l’identité et la taille du fichier autour de la lecture. Un remplacement, une troncature ou une disparition détectés arrêtent l’opération avant la fusion des sources.
+
 --forget retire les preuves et leurs décisions de revue/exclusion dans la portée choisie, y compris les décisions conservées sans preuve en cache. Les preuves et décisions supprimées sont comptées séparément ; aucun tag ni fichier musical ne change. Aucun nom positionnel sauf avec --template NOM : ouvrir album/artist/track pour consulter une entité. review accepte une proposition, credit corrige un crédit précis, backup sauvegarde tout.
 
 Le résumé, la liste, l’export et le modèle lisent les données sans prendre de verrou d’écriture. Import et forget conservent ce verrou pendant les modifications.

@@ -194,6 +194,232 @@ fn search_links_open_the_exact_track_when_titles_are_shared() {
 }
 
 #[test]
+fn cli_search_resolves_retained_artist_aliases_to_one_canonical_result() {
+    let mut library = Library::new("Jazz");
+    let lead = library
+        .catalog
+        .artists
+        .iter_mut()
+        .find(|artist| artist.name == "Lead")
+        .unwrap();
+    lead.aliases = vec!["les anciens".into(), "les anciens ensemble".into()];
+    let expected_id = lead.id;
+    aede_core::store::save(
+        &library.catalog,
+        &aede_core::store::catalog_path(&library.dir),
+    )
+    .unwrap();
+
+    for query in ["Les Anciéns", "Anciens"] {
+        let output = library.success(&["search", query, "--json", "--all"]);
+        let document = json::parse(&output).unwrap();
+        let rows = document.as_arr().unwrap();
+        assert_eq!(rows.len(), 1, "{output}");
+        assert_eq!(rows[0].field_str("type").as_deref(), Some("artist"));
+        assert_eq!(rows[0].field_str("name").as_deref(), Some("Lead"));
+        assert_eq!(rows[0].field_u32("id"), Some(expected_id));
+        let human = library.success(&["search", query, "--all"]);
+        assert!(human.contains("aede artist 'Lead'"), "{human}");
+    }
+}
+
+#[test]
+fn recording_ambiguity_lists_commands_for_untagged_local_recordings() {
+    let mut library = Library::new("Jazz");
+    let mut paths = Vec::new();
+    for recording in &mut library.catalog.recordings {
+        if matches!(recording.title.as_str(), "Needle 11" | "Needle 21") {
+            recording.title = "Shared Performance".into();
+            recording.key = "shared performance".into();
+            let track = &library.catalog.tracks[recording.track_ids[0] as usize];
+            paths.push(library.catalog.files[track.file_id as usize].path.clone());
+        }
+    }
+    assert_eq!(paths.len(), 2);
+    aede_core::store::save(
+        &library.catalog,
+        &aede_core::store::catalog_path(&library.dir),
+    )
+    .unwrap();
+
+    let ambiguous = library.run(&["recording", "Shared Performance"]);
+    assert!(!ambiguous.status.success());
+    assert!(ambiguous.stdout.is_empty());
+    let error = String::from_utf8_lossy(&ambiguous.stderr);
+    assert!(error.contains("2 recordings match"), "{error}");
+    for path in &paths {
+        let reference = format!("local:{path}");
+        assert!(
+            error.contains(&format!("aede recording '{reference}'")),
+            "{error}"
+        );
+        let result = library.success(&["recording", &reference]);
+        assert!(result.contains(path), "{result}");
+        for other in paths.iter().filter(|other| *other != path) {
+            assert!(!result.contains(other), "{result}");
+        }
+    }
+}
+
+#[test]
+fn track_validates_pagination_even_without_a_match() {
+    let library = Library::new("Jazz");
+    for (arguments, expected) in [
+        (vec!["track", "Absent track", "--limit=0"], "--limit=0"),
+        (
+            vec![
+                "track",
+                "Needle 11",
+                "--artist",
+                "Absent artist",
+                "--offset=bad",
+            ],
+            "--offset expects a whole number",
+        ),
+        (
+            vec!["track", "Absent track", "--json", "--all", "--limit=1"],
+            "--all and --limit",
+        ),
+    ] {
+        let response = library.run(&arguments);
+        assert!(!response.status.success(), "{arguments:?}");
+        assert!(response.stdout.is_empty(), "{arguments:?}");
+        let error = String::from_utf8_lossy(&response.stderr);
+        assert!(error.contains(expected), "{arguments:?}: {error}");
+    }
+}
+
+#[test]
+fn album_validates_pagination_even_without_a_match() {
+    let library = Library::new("Jazz");
+    let response = library.run(&["album", "Absent album", "--json", "--offset=bad"]);
+    assert!(!response.status.success());
+    assert!(response.stdout.is_empty());
+    let error = String::from_utf8_lossy(&response.stderr);
+    assert!(error.contains("--offset expects a whole number"), "{error}");
+}
+
+fn library_with_measured_image() -> Library {
+    use aede_core::{analysis::FileAnalysis, data_image, model, store, tags::RawTags};
+
+    let mut library = Library::new("Jazz");
+    let root = library.dir.join("music");
+    std::fs::create_dir(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    let image_path = root.join("disc.iso");
+    std::fs::write(
+        &image_path,
+        include_bytes!("../../aede-core/tests/data-images/iso9660.iso"),
+    )
+    .unwrap();
+    let scanned = |name, tags, size| model::ScannedFile {
+        path: root.join(name).to_str().unwrap().to_owned(),
+        size,
+        mtime: 1,
+        tags,
+        folder_cover: None,
+        sidecar: None,
+        integrity: None,
+        fingerprint: None,
+    };
+    let track_tags = |title| {
+        let mut tags = RawTags::default();
+        tags.insert("title", title);
+        tags.insert("artist", "Lead");
+        tags.properties.container = "flac".into();
+        tags.properties.codec = "flac".into();
+        tags.properties.duration_ms = Some(2_000);
+        tags
+    };
+    let mut member = track_tags("Selected member");
+    member.insert("album", "Image edition");
+    member.insert("grouping", "Member suite");
+    member.insert("movement", "Member overture");
+    member.insert("movementnumber", "1");
+    member.insert("movementtotal", "3");
+    let mut image = RawTags::default();
+    image.insert("grouping", "Container grouping");
+    image.insert("movement", "Container movement");
+    image.properties.container = "iso".into();
+    image.properties.codec = "data-image".into();
+    let mut image_metadata = data_image::inspect(&image_path).unwrap();
+    image_metadata
+        .entries
+        .retain(|entry| entry.path == "ALBUM/01 FIRST.FLAC");
+    assert_eq!(image_metadata.entries.len(), 1);
+    image_metadata.entries[0].tags = member;
+    image.data_image = Some(image_metadata);
+    let mut catalog = model::build(
+        vec![
+            scanned("disc.iso", image, image_path.metadata().unwrap().len()),
+            scanned("ordinary.flac", track_tags("Ordinary track"), 2_048),
+        ],
+        vec![root.to_str().unwrap().to_owned()],
+        1,
+        &[],
+    );
+    catalog.analyses = catalog
+        .files
+        .iter()
+        .map(|file| FileAnalysis {
+            path: file.path.clone(),
+            source: "flaccompagnon".into(),
+            size_bytes: file.size,
+            modified_unix: file.mtime,
+            integrated_lufs: Some(-14.2),
+            ..Default::default()
+        })
+        .collect();
+    store::save(&catalog, &store::catalog_path(&library.dir)).unwrap();
+    library.catalog = catalog;
+    library
+}
+
+#[test]
+fn terminal_track_keeps_image_measurements_off_member_pages() {
+    let library = library_with_measured_image();
+    let member = library.success(&["track", "Selected member"]);
+    assert!(!member.contains("Analysed by flaccompagnon"), "{member}");
+    assert!(!member.contains("Integrated loudness"), "{member}");
+    let member_json =
+        json::parse(&library.success(&["track", "Selected member", "--json"])).unwrap();
+    let member = &member_json.as_arr().unwrap()[0];
+    assert_eq!(
+        member.field_str("image_member").as_deref(),
+        Some("ALBUM/01 FIRST.FLAC")
+    );
+    assert!(member.get("analyses").unwrap().as_arr().unwrap().is_empty());
+
+    let ordinary = library.success(&["track", "Ordinary track"]);
+    assert!(ordinary.contains("Analysed by flaccompagnon"), "{ordinary}");
+    assert!(ordinary.contains("Integrated loudness"), "{ordinary}");
+}
+
+#[test]
+fn album_movements_use_the_image_members_tags() {
+    let library = library_with_measured_image();
+    let album = library.success(&["album", "Image edition"]);
+    assert!(album.contains("Member suite"), "{album}");
+    assert!(album.contains("1/3 · Member overture"), "{album}");
+    assert!(!album.contains("Container grouping"), "{album}");
+    assert!(!album.contains("Container movement"), "{album}");
+}
+
+#[test]
+fn album_keeps_a_grouping_tag_without_a_movement() {
+    let mut library = Library::new("Jazz");
+    library.catalog.files[0]
+        .tags
+        .insert("grouping".into(), vec!["A standalone work".into()]);
+    let path = aede_core::store::catalog_path(&library.dir);
+    aede_core::store::save(&library.catalog, &path).unwrap();
+
+    let album = library.success(&["album", "Needle Album 1"]);
+    assert!(album.contains("Works and movements"), "{album}");
+    assert!(album.contains("A standalone work"), "{album}");
+}
+
+#[test]
 fn track_exports_honour_explicit_lyrics_or_refuse_the_format() {
     let mut library = Library::new("Jazz");
     let sidecar = library.dir.join("words.lrc");
@@ -785,6 +1011,25 @@ fn search_track_exports_page_after_projecting_and_deduplicating_hits() {
 }
 
 #[test]
+fn album_describes_the_last_page_and_offsets_past_the_end() {
+    let library = Library::new("Jazz");
+    let last = library.success(&["album", "Needle Album", "--all", "--offset=1"]);
+    assert!(last.contains("2–3 of 3 albums"), "{last}");
+    assert!(
+        last.contains("drop --offset to start from the first"),
+        "{last}"
+    );
+    assert!(!last.contains("raise --limit"), "{last}");
+
+    let empty = library.success(&["album", "Needle Album", "--offset=3"]);
+    assert!(
+        empty.contains("3 albums in all, and --offset=3 starts past the end"),
+        "{empty}"
+    );
+    assert!(!empty.contains("raise --limit"), "{empty}");
+}
+
+#[test]
 fn album_exports_keep_every_track_of_the_paged_editions() {
     let library = Library::new("Jazz");
     let output = library.success(&["album", "Needle Album", "--m3u", "--offset=1", "--limit=2"]);
@@ -1211,5 +1456,63 @@ fn year_exports_apply_the_requested_sort_and_refuse_an_unknown_column() {
             "years export ignored an invalid sort"
         );
         assert!(String::from_utf8_lossy(&result.stderr).contains("not something to sort on"));
+    }
+}
+
+#[test]
+fn the_album_year_option_reports_a_malformed_year() {
+    let library = Library::new("Jazz");
+    let result = library.run(&["albums", "--year=abc"]);
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("--year expects a year"));
+}
+
+#[test]
+fn drilling_into_a_year_includes_dated_editions_without_tracks() {
+    use aede_core::{model::Release, store};
+
+    let mut library = Library::new("Jazz");
+    library.catalog.releases.push(Release {
+        id: library.catalog.releases.len() as u32,
+        title: "Empty edition".into(),
+        key: "empty edition".into(),
+        folder: "/music/Empty edition".into(),
+        date: Some("2001".into()),
+        year: Some(2001),
+        ..Default::default()
+    });
+    for backend in [store::CATALOG_FILE, store::sqlite::FILE] {
+        let path = library.dir.join(backend);
+        store::save_catalog_only(&library.catalog, &path).unwrap();
+        assert_eq!(store::catalog_path(&library.dir), path);
+
+        let output = library.success(&["years", "--json"]);
+        let years = json::parse(&output).unwrap();
+        let year = years
+            .as_arr()
+            .unwrap()
+            .iter()
+            .find(|row| row.field_u32("year") == Some(2001))
+            .unwrap();
+        assert_eq!(year.field_u32("albums"), Some(2));
+        assert_eq!(year.field_u32("tracks"), Some(2));
+
+        for (extra, expected) in [
+            (vec![], vec!["Empty edition", "Needle Album 1"]),
+            (vec!["--genre", "Jazz"], vec!["Needle Album 1"]),
+            (vec!["--query", "year:2002"], vec![]),
+        ] {
+            let mut args = vec!["albums", "--year=2001", "--json", "--all"];
+            args.extend(extra);
+            let output = library.success(&args);
+            let albums = json::parse(&output).unwrap();
+            let titles: Vec<_> = albums
+                .as_arr()
+                .unwrap()
+                .iter()
+                .map(|row| row.field_str("album").unwrap())
+                .collect();
+            assert_eq!(titles, expected, "{backend}: {args:?}");
+        }
     }
 }

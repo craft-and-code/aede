@@ -7,7 +7,8 @@
 use super::*;
 use crate::model::EntityKind;
 use crate::sources::{
-    Confidence, Facts, LabelFacts, ReleaseFacts, ReviewDecision, SourceRecord, Sources, TrackFacts,
+    ArtistFacts, Confidence, Facts, LabelFacts, ReleaseFacts, ReviewDecision, SourceRecord,
+    Sources, TrackFacts,
 };
 use crate::user::EntityRef;
 
@@ -528,6 +529,110 @@ fn two_trusted_sources_contradicting_each_other_are_reported() {
         .expect("source-to-source disagreement");
     assert!(issue.detail.contains("Columbia"));
     assert!(issue.detail.contains("CBS"));
+}
+
+#[test]
+fn artist_claims_under_an_mbid_alias_are_compared_with_the_local_name() {
+    let mut catalog = catalog_with("Columbia", "1959");
+    let uuid = "acdd7f1e-cb5e-44cf-ac24-9745f65c8882";
+    let entity = EntityRef::of(&catalog, EntityKind::Artist, 0).unwrap();
+    catalog.artists[0].mbid = Some(uuid.into());
+    let claim = |key: String, source: &str, area: &str| SourceRecord {
+        key,
+        source: source.into(),
+        source_id: None,
+        fetched_at: 1,
+        confidence: Confidence::Identified,
+        facts: Facts::Artist(ArtistFacts {
+            area: Some(area.into()),
+            ..Default::default()
+        }),
+    };
+    let alias = format!("mbid:{}", uuid.to_ascii_uppercase());
+    assert_eq!(
+        EntityRef::new(EntityKind::Artist, alias.as_str()).resolve(&catalog),
+        Some(0)
+    );
+    for (provider, expected) in [("manual", 1), ("musicbrainz", 0)] {
+        let mut sources = Sources::default();
+        sources.set(claim(entity.key.clone(), "musicbrainz", "France"));
+        sources.set(claim(alias.clone(), provider, "Belgium"));
+        let found: Vec<_> = diagnose(&catalog, &sources)
+            .into_iter()
+            .filter(|issue| issue.kind == IssueKind::SourcesDisagree)
+            .collect();
+        assert_eq!(found.len(), expected, "{provider}: {found:?}");
+        if let Some(issue) = found.first() {
+            assert!(issue.detail.contains("France") && issue.detail.contains("Belgium"));
+            assert_eq!(issue.files, ["/music/Miles/Kind of Blue/01.flac"]);
+        }
+    }
+}
+
+#[test]
+fn artists_lifetime_dates_compare_at_their_shared_precision() {
+    let catalog = catalog_with("Columbia", "1959");
+    let artist = EntityRef::of(&catalog, EntityKind::Artist, 0).unwrap();
+    for (began, ended, expected) in [
+        ("1960-05-17", "1990-08-03", 0),
+        ("1961-05-17", "1990-07-03", 2),
+    ] {
+        let mut sources = Sources::default();
+        for (source, began, ended) in [("musicbrainz", "1960", "1990-08"), ("manual", began, ended)]
+        {
+            sources.set(SourceRecord {
+                key: artist.key.clone(),
+                source: source.into(),
+                source_id: None,
+                fetched_at: 1,
+                confidence: Confidence::Identified,
+                facts: Facts::Artist(ArtistFacts {
+                    began: Some(began.into()),
+                    ended: Some(ended.into()),
+                    ..Default::default()
+                }),
+            });
+        }
+        let issues = diagnose(&catalog, &sources);
+        assert_eq!(
+            issues
+                .iter()
+                .filter(|issue| issue.kind == IssueKind::SourcesDisagree)
+                .count(),
+            expected,
+            "{issues:?}"
+        );
+    }
+}
+
+#[test]
+fn track_source_credits_compare_complete_artist_names() {
+    let catalog = catalog_with("Columbia", "1959");
+    let track = EntityRef::of(&catalog, EntityKind::Track, 0).unwrap();
+    for (local, expected) in [(&["AC"][..], 1), (&["ac/dc", "Guest"], 0), (&[" "], 0)] {
+        let mut sources = Sources::default();
+        for (source, artists) in [("musicbrainz", &["AC/DC"][..]), ("manual", local)] {
+            sources.set(SourceRecord {
+                key: track.key.clone(),
+                source: source.into(),
+                source_id: None,
+                fetched_at: 1,
+                confidence: Confidence::Identified,
+                facts: Facts::Track(TrackFacts {
+                    artists: artists.iter().map(|name| (*name).into()).collect(),
+                    ..Default::default()
+                }),
+            });
+        }
+        let found: Vec<_> = diagnose(&catalog, &sources)
+            .into_iter()
+            .filter(|issue| issue.kind == IssueKind::SourcesDisagree)
+            .collect();
+        assert_eq!(found.len(), expected, "{local:?}: {found:?}");
+        if let Some(issue) = found.first() {
+            assert!(issue.detail.contains("\"AC/DC\"") && issue.detail.contains("\"AC\""));
+        }
+    }
 }
 
 #[test]

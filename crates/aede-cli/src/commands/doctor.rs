@@ -1,6 +1,6 @@
 //! The `doctor` command: what is wrong with the library.
 
-use aede_core::doctor::{self, Issue, Severity};
+use aede_core::doctor::{self, Issue, IssueKind, Severity};
 use aede_core::json::Json;
 
 use super::{Res, announce_window, data_dir, load};
@@ -123,7 +123,12 @@ fn issues_to_json(issues: &[Issue]) -> Json {
             .iter()
             .map(|i| {
                 let mut o = Json::obj();
-                o.set("type", i.kind.label().into());
+                let kind = match i.kind {
+                    // Retain the established JSON discriminator after relabelling the report.
+                    IssueKind::SameAudio => "the same audio",
+                    kind => kind.label(),
+                };
+                o.set("type", kind.into());
                 o.set("severity", i.severity().label().into());
                 o.set("detail", i.detail.clone().into());
                 o.set(

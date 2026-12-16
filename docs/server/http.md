@@ -31,6 +31,8 @@ An **entity** is an artist, release, track, recording, work, release group, labe
 
 Singular routes accept exactly one of `ref` or `name`. Names compare without case/accent sensitivity; an exact normalized match wins over partial matches. Artist aliases are recognized. Album, recording, work and release-group selectors also recognize a MusicBrainz identifier passed as `name`.
 
+A title, label or genre consisting only of punctuation or symbols is selected by its exact literal spelling. Blank names are refused.
+
 If several entities match, Aède returns `409 ambiguous_entity` and up to 200 `{reference,name}` candidates in `error.candidates`. Repeat the request with the desired candidate's `ref`. No match returns `404 entity_not_found`. Supplying both selectors, neither selector, a wrong-kind reference or unsupported parameters is an error.
 
 CLI-shaped singular navigation resolves accepted alternate references to the current canonical reference before looking up source attribution. Selecting an artist by an unambiguous MBID alias therefore retains the same sourced origin as selecting it by name.

@@ -53,12 +53,7 @@ pub enum IssueKind {
     MissingDuration,
     /// Same artist and title heard again at a near-identical duration: the copies waste space.
     DuplicateTrack,
-    /// The same audio, proved by fingerprint rather than guessed from tags.
-    ///
-    /// Stronger than [`IssueKind::DuplicateTrack`] and it catches what that
-    /// cannot: two files whose tags say quite different things, or nothing at
-    /// all, and whose sound is the same recording. A tag-based guess has to
-    /// call itself "likely"; this one does not.
+    /// Matching acoustic fingerprints, a perceptual hint independent of tags.
     SameAudio,
     /// A whole album is present twice, in the same quality: one of the two copies is dead weight.
     DuplicateAlbum,
@@ -160,11 +155,7 @@ impl IssueKind {
             IssueKind::MissingTrackNumber => "missing track number",
             IssueKind::MissingDuration => "unreadable duration",
             IssueKind::DuplicateTrack => "likely duplicate",
-            // Not "likely": the audio is the same audio. The word is what
-            // separates this from the guess above it, and a reader deciding
-            // whether to delete a file needs to know which of the two they
-            // are looking at.
-            IssueKind::SameAudio => "the same audio",
+            IssueKind::SameAudio => "matching acoustic fingerprint",
             IssueKind::DuplicateAlbum => "album present twice",
             IssueKind::OtherEdition => "album kept in two encodings",
             IssueKind::Md5Mismatch => "audio does not match its MD5",
@@ -185,17 +176,13 @@ impl IssueKind {
 /// half of a `9/12` written into the number itself, which many taggers do.
 /// `field` names the total, `numbered` the field that may carry the pair.
 ///
-/// Only the leading digits of a value are kept, and a value that does not parse
-/// is no answer rather than a wrong one. The names given here are the canonical
+/// The largest usable total across repeated values wins. Only leading digits
+/// are used, and malformed values supply no evidence. The names are canonical
 /// ones: `tags::canonical_key` has already folded `totaltracks`, `disctotal`
 /// and the rest into a single spelling, so this must not keep a second list of
 /// aliases that would then have to be maintained beside it.
 fn announced(tags: &BTreeMap<String, Vec<String>>, field: &str, numbered: &str) -> Option<u32> {
-    let first = |key: &str| {
-        tags.get(key)
-            .and_then(|values| values.first())
-            .map(String::as_str)
-    };
+    let values = |key: &str| tags.get(key).into_iter().flatten().map(String::as_str);
     let leading = |value: &str| {
         let digits: String = value
             .trim()
@@ -204,11 +191,10 @@ fn announced(tags: &BTreeMap<String, Vec<String>>, field: &str, numbered: &str) 
             .collect();
         digits.parse::<u32>().ok()
     };
-    let from_pair = first(numbered)
-        .and_then(|value| value.split_once('/').map(|(_, total)| total.to_string()))
-        .and_then(|total| leading(&total));
-    let from_field = first(field).and_then(leading);
-    from_pair.into_iter().chain(from_field).max()
+    let from_pair = values(numbered)
+        .filter_map(|value| value.split_once('/'))
+        .filter_map(|(_, total)| leading(total));
+    from_pair.chain(values(field).filter_map(leading)).max()
 }
 
 /// How many tracks the file says its disc holds, if it says so at all.
@@ -577,34 +563,43 @@ fn check_source_disagreements(
     issues: &mut Vec<Issue>,
 ) {
     use crate::sources::Facts;
+    use crate::user::EntityRef;
 
-    let mut by_entity: BTreeMap<(model::EntityKind, String), Vec<&crate::sources::SourceRecord>> =
-        BTreeMap::new();
-    for record in &sources.records {
-        if sources.is_trusted(catalog, record) {
-            by_entity
-                .entry((record.facts.kind(), record.key.clone()))
-                .or_default()
-                .push(record);
+    let mut by_entity = BTreeMap::<_, Vec<_>>::new();
+    for record in sources
+        .records
+        .iter()
+        .filter(|record| sources.is_trusted(catalog, record))
+    {
+        let mut entity = record.entity();
+        // A provider can retain the MBID spelling for an artist already filed by name.
+        if entity.kind == model::EntityKind::Artist
+            && entity.key.starts_with("mbid:")
+            && let Some(local) = entity
+                .resolve(catalog)
+                .and_then(|id| EntityRef::of(catalog, entity.kind, id))
+        {
+            entity = local;
         }
+        by_entity.entry(entity).or_default().push(record);
     }
-    for ((kind, key), records) in by_entity {
+    for (entity, records) in by_entity {
         if records.len() < 2 {
             continue;
         }
-        let entity = crate::user::EntityRef {
-            kind,
-            key: key.clone(),
-        };
         for left_index in 0..records.len() {
             for right in records.iter().skip(left_index + 1) {
                 let left = records[left_index];
+                if left.source == right.source {
+                    continue;
+                }
                 for (field, a, b) in conflicting_fields(&left.facts, &right.facts) {
                     issues.push(Issue {
                         kind: IssueKind::SourcesDisagree,
                         detail: format!(
-                            "{} {key}: {} says {field} is \"{a}\", {} says \"{b}\"",
-                            kind.as_str(),
+                            "{} {}: {} says {field} is \"{a}\", {} says \"{b}\"",
+                            entity.kind.as_str(),
+                            entity.key,
                             left.source,
                             right.source
                         ),
@@ -616,61 +611,62 @@ fn check_source_disagreements(
     }
 
     fn conflicting_fields(left: &Facts, right: &Facts) -> Vec<(&'static str, String, String)> {
+        use crate::sources::{Verdict, verdict, verdict_date};
+
         let mut out = Vec::new();
-        let compare = |out: &mut Vec<(&'static str, String, String)>,
-                       field: &'static str,
-                       a: Option<&str>,
-                       b: Option<&str>| {
-            let (Some(a), Some(b)) = (a, b) else {
-                return;
-            };
-            if matches!(
-                crate::sources::verdict(a, Some(b)),
-                crate::sources::Verdict::Differs { .. }
-            ) {
+        let mut compare = |field: &'static str,
+                           a: Option<&str>,
+                           b: Option<&str>,
+                           verdict: fn(&str, Option<&str>) -> Verdict| {
+            if let (Some(a), Some(b)) = (a, b)
+                && matches!(verdict(a, Some(b)), Verdict::Differs { .. })
+            {
                 out.push((field, a.to_string(), b.to_string()));
             }
         };
         match (left, right) {
             (Facts::Artist(a), Facts::Artist(b)) => {
-                compare(&mut out, "type", a.kind.as_deref(), b.kind.as_deref());
-                compare(&mut out, "area", a.area.as_deref(), b.area.as_deref());
+                compare("type", a.kind.as_deref(), b.kind.as_deref(), verdict);
+                compare("area", a.area.as_deref(), b.area.as_deref(), verdict);
                 compare(
-                    &mut out,
                     "begin date",
                     a.began.as_deref(),
                     b.began.as_deref(),
+                    verdict_date,
                 );
-                compare(&mut out, "end date", a.ended.as_deref(), b.ended.as_deref());
+                compare(
+                    "end date",
+                    a.ended.as_deref(),
+                    b.ended.as_deref(),
+                    verdict_date,
+                );
             }
             (Facts::Release(a), Facts::Release(b)) => {
                 compare(
-                    &mut out,
                     "release type",
                     a.primary_type.as_deref(),
                     b.primary_type.as_deref(),
+                    verdict,
                 );
-                if let (Some(a), Some(b)) = (&a.first_released, &b.first_released)
-                    && matches!(
-                        crate::sources::verdict_date(a, Some(b)),
-                        crate::sources::Verdict::Differs { .. }
-                    )
-                {
-                    out.push(("first release date", a.clone(), b.clone()));
-                }
-                compare(&mut out, "label", a.label.as_deref(), b.label.as_deref());
+                compare(
+                    "first release date",
+                    a.first_released.as_deref(),
+                    b.first_released.as_deref(),
+                    verdict_date,
+                );
+                compare("label", a.label.as_deref(), b.label.as_deref(), verdict);
             }
             (Facts::Track(a), Facts::Track(b)) => {
                 compare(
-                    &mut out,
                     "recording",
                     a.recording.as_deref(),
                     b.recording.as_deref(),
+                    verdict,
                 );
-                compare(&mut out, "title", a.title.as_deref(), b.title.as_deref());
-                compare(&mut out, "album", a.album.as_deref(), b.album.as_deref());
-                if let crate::sources::Verdict::Differs { theirs, yours } =
-                    crate::sources::verdict_set(&a.artists, &b.artists)
+                compare("title", a.title.as_deref(), b.title.as_deref(), verdict);
+                compare("album", a.album.as_deref(), b.album.as_deref(), verdict);
+                if let Verdict::Differs { theirs, yours } =
+                    crate::sources::verdict_artist_credits(&a.artists, &b.artists)
                 {
                     out.push(("artists", theirs, yours));
                 }
@@ -916,20 +912,6 @@ fn release_size(catalog: &Catalog, release_id: Id) -> u64 {
         .unwrap_or(0)
 }
 
-/// Files whose fingerprints are identical: the same audio, whatever the tags
-/// say about it.
-///
-/// This is what a fingerprint buys beyond identifying a file, and it is worth
-/// more than the identification for a library somebody has been keeping for
-/// years: [`IssueKind::DuplicateTrack`] compares artist, title and duration,
-/// so it can only find copies whose *tags* already agree. Two rips of one
-/// track filed under different titles — or under none — are invisible to it
-/// and obvious here.
-///
-/// Only files that have been fingerprinted take part, which is what makes the
-/// report honest: a library where nothing has been fingerprinted reports no
-/// identical audio, and that is a silence rather than a clean bill of health.
-/// `aede fingerprint --full` is what fills it in.
 /// Identical retained acoustic fingerprints, shared by diagnosis and the dedicated duplicate report.
 /// Fingerprint equality is perceptual evidence; it does not certify exact source PCM.
 pub fn acoustic_groups(catalog: &Catalog) -> BTreeMap<&str, Vec<&crate::model::AudioFile>> {
@@ -943,28 +925,28 @@ pub fn acoustic_groups(catalog: &Catalog) -> BTreeMap<&str, Vec<&crate::model::A
     groups
 }
 fn check_same_audio(catalog: &Catalog, issues: &mut Vec<Issue>) {
-    let groups = acoustic_groups(catalog);
-    for (_, files) in groups {
-        if files.len() < 2 {
-            continue;
-        }
-        // Everything after the first is what could go, which is the number a
-        // reader is actually deciding about.
-        let wasted = files
-            .iter()
-            .skip(1)
-            .map(|f| f.size)
-            .fold(0u64, u64::saturating_add);
+    for files in acoustic_groups(catalog).into_values() {
         issues.push(Issue {
             kind: IssueKind::SameAudio,
             detail: format!(
-                "{} files are the same recording ({} recoverable)",
-                files.len(),
-                text::format_size(wasted)
+                "{} files share an acoustic fingerprint. Confirm file or PCM equality before removing a copy.",
+                files.len()
             ),
             files: files.iter().map(|f| f.path.clone()).collect(),
         });
     }
+}
+
+fn distinct_track_paths<'a>(
+    catalog: &Catalog,
+    tracks: impl Iterator<Item = &'a model::Track>,
+) -> Vec<String> {
+    let mut files = BTreeSet::new();
+    tracks
+        .filter(|track| files.insert(track.file_id))
+        .filter_map(|track| catalog.file(track.file_id))
+        .map(|file| file.path.clone())
+        .collect()
 }
 
 /// Suggests copies with matching tagged artist/title and readable durations.
@@ -1027,12 +1009,10 @@ fn check_duplicates(catalog: &Catalog, issues: &mut Vec<Issue>) {
             if covered_by_the_album(catalog, &cluster) {
                 continue;
             }
-            let files: Vec<String> = cluster
-                .iter()
-                .filter_map(|&(id, _)| catalog.track(id))
-                .filter_map(|t| catalog.file(t.file_id))
-                .map(|f| f.path.clone())
-                .collect();
+            let files = distinct_track_paths(
+                catalog,
+                cluster.iter().filter_map(|&(id, _)| catalog.track(id)),
+            );
             let wasted: u64 = cluster
                 .iter()
                 .skip(1)
@@ -1127,11 +1107,7 @@ fn check_releases(catalog: &Catalog, issues: &mut Vec<Issue>) {
         if tracks.is_empty() {
             continue;
         }
-        let paths: Vec<String> = tracks
-            .iter()
-            .filter_map(|t| catalog.file(t.file_id))
-            .map(|f| f.path.clone())
-            .collect();
+        let paths = distinct_track_paths(catalog, tracks.iter().copied());
 
         // Gaps in the numbering, disc by disc — and what the files themselves
         // say the disc should hold, which is the only way to see the tracks
@@ -1276,19 +1252,21 @@ fn check_releases(catalog: &Catalog, issues: &mut Vec<Issue>) {
             .collect();
         let codecs: BTreeSet<_> = files
             .iter()
-            .map(|f| f.properties.codec.as_str())
-            .filter(|codec| !codec.trim().is_empty())
+            .map(|file| file.properties.codec.trim())
+            .filter(|codec| !codec.is_empty())
+            .map(str::to_ascii_lowercase)
             .collect();
-        let rates: std::collections::BTreeSet<u32> = files
+        let rates: BTreeSet<_> = files
             .iter()
-            .filter_map(|f| f.properties.sample_rate)
+            .filter_map(|file| file.properties.sample_rate)
+            .filter(|&rate| rate > 0)
             .collect();
         if codecs.len() > 1 || rates.len() > 1 {
             let mut details = Vec::new();
             if codecs.len() > 1 {
                 details.push(format!(
                     "codecs: {}",
-                    codecs.iter().copied().collect::<Vec<_>>().join(", ")
+                    codecs.into_iter().collect::<Vec<_>>().join(", ")
                 ));
             }
             if rates.len() > 1 {

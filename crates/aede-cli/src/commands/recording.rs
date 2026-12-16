@@ -3,7 +3,10 @@
 use aede_core::model::EntityKind;
 use aede_core::sources;
 
-use super::{Res, data_dir, load, navigation::Navigation};
+use super::{
+    Res, data_dir, load,
+    navigation::{Navigation, open_command},
+};
 use crate::args::Args;
 use crate::ui::{self, Table};
 
@@ -18,11 +21,21 @@ pub fn show_recording(args: &Args) -> Res {
         return Err(format!("no recording matches \"{query}\"").into());
     }
     if found.len() > 1 {
-        return Err(format!(
-            "{} recordings match \"{query}\"; use its MusicBrainz ID",
+        let mut message = format!(
+            "{} recordings match \"{query}\"; use an exact recording reference",
             found.len()
-        )
-        .into());
+        );
+        let mut commands = found
+            .iter()
+            .filter_map(|recording| open_command(&catalog, EntityKind::Recording, recording.id));
+        for command in commands.by_ref().take(30) {
+            message.push_str("\n  ");
+            message.push_str(&command);
+        }
+        if commands.next().is_some() {
+            message.push_str("\n  More matches are available in aede search.");
+        }
+        return Err(message.into());
     }
     let recording = found[0];
     println!("{}", ui::section(&ui::literal(&recording.title)));

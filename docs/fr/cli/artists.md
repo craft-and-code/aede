@@ -23,7 +23,7 @@ Aucun argument positionnel. Employer les filtres ci-dessous.
 | `--csv` | Produire un tableau CSV de ce résultat pour un tableur ; choisir un seul format de sortie. |
 | `--output FILE / -o FILE` | Écrire l’export dans FICHIER plutôt que dans le terminal. Une sélection exige --csv, --json ou --m3u ; les exports propres à une commande suivent leurs règles. |
 | `--role ROLE` | Garder les personnes ou contributions portant ce rôle ; avec credit, définir le nouveau rôle. |
-| `--country NAME` | Filtrer selon le nom de pays/zone MusicBrainz, pas un code ni un tag déduit. Récupérer les données des artistes auparavant. |
+| `--country NAME` | Filtrer par nom de pays ou de zone MusicBrainz enregistré, par son code ISO ou par les initiales affichées par `aede countries`. Un code ISO peut correspondre à plusieurs zones. |
 | `--limit N` | Afficher au plus N lignes ; entier strictement positif. La limite par défaut dépend de la page, généralement 50. |
 | `--offset N` | Ignorer N lignes avant le résultat ; N commence à 0. L’ordre reste déterministe. |
 | `--all` | Afficher toutes les lignes. Incompatible avec --limit. Certaines commandes incluent aussi des catégories habituellement masquées, précisées ci-dessous. |

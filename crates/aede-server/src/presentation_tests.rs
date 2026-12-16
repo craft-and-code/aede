@@ -2,7 +2,7 @@ use super::*;
 use crate::test_support::sample_state;
 
 #[test]
-fn m2_selectors_audit_image_member_tag_search_matches_json_and_sqlite_pages() {
+fn image_member_tags_formats_and_release_groups_match_json_and_sqlite_pages() {
     use crate::accounts_test_support::{Fixture, http, login};
     use crate::test_support::{encoded, start_server, test_runtime};
     use aede_core::{
@@ -11,6 +11,16 @@ fn m2_selectors_audit_image_member_tag_search_matches_json_and_sqlite_pages() {
         tags::RawTags,
     };
 
+    let groups = [
+        "11111111-1111-4111-8111-111111111111",
+        "22222222-2222-4222-8222-222222222222",
+        "33333333-3333-4333-8333-333333333333",
+    ];
+    let audio_formats = [
+        ("flac", "flac", 44_100, 16),
+        ("wav", "pcm", 96_000, 24),
+        ("flac", "flac", 48_000, 24),
+    ];
     test_runtime().block_on(async {
         let fixture = Fixture::new();
         let state = fixture.0.clone();
@@ -21,6 +31,12 @@ fn m2_selectors_audit_image_member_tag_search_matches_json_and_sqlite_pages() {
                     tags.insert("title", format!("Tune {index}"));
                     tags.insert("album", "Album");
                     tags.insert("artist", "Player");
+                    tags.insert("musicbrainz_releasegroupid", groups[index]);
+                    let (container, codec, rate, depth) = audio_formats[index];
+                    tags.properties.container = container.into();
+                    tags.properties.codec = codec.into();
+                    tags.properties.sample_rate = Some(rate);
+                    tags.properties.bit_depth = Some(depth);
                     if index < 2 {
                         tags.insert("comment", format!("MemberNeedle{index}"));
                         tags.insert(&format!("memberfield{index}"), "Custom value");
@@ -52,7 +68,10 @@ fn m2_selectors_audit_image_member_tag_search_matches_json_and_sqlite_pages() {
             .enumerate()
             .map(|(index, file)| {
                 let mut member = file.clone();
-                member.set("path", format!("Album/0{index}.flac").into());
+                member.set(
+                    "path",
+                    format!("Album/0{index}.{}", audio_formats[index].0).into(),
+                );
                 member
             })
             .collect();
@@ -82,7 +101,10 @@ fn m2_selectors_audit_image_member_tag_search_matches_json_and_sqlite_pages() {
         for (index, track) in tracks.iter_mut().enumerate() {
             track.set("file_id", (if index < 2 { 0u32 } else { 1u32 }).into());
             if index < 2 {
-                track.set("image_member", format!("Album/0{index}.flac").into());
+                track.set(
+                    "image_member",
+                    format!("Album/0{index}.{}", audio_formats[index].0).into(),
+                );
             }
         }
         let catalog = store::from_json(&raw).unwrap();
@@ -94,6 +116,20 @@ fn m2_selectors_audit_image_member_tag_search_matches_json_and_sqlite_pages() {
             .iter()
             .map(|track| {
                 EntityRef::of(&catalog, EntityKind::Track, track.id)
+                    .unwrap()
+                    .to_token()
+            })
+            .collect();
+        let album_refs: Vec<_> = catalog
+            .releases
+            .iter()
+            .map(|release| {
+                assert_eq!(
+                    release.release_group_id,
+                    Some(release.id),
+                    "each album has its own catalogue group"
+                );
+                EntityRef::of(&catalog, EntityKind::Release, release.id)
                     .unwrap()
                     .to_token()
             })
@@ -121,6 +157,35 @@ fn m2_selectors_audit_image_member_tag_search_matches_json_and_sqlite_pages() {
                 }
                 crate::runtime::refresh_catalog(&path, &state, &mut publication, &mut None).await;
                 assert!(state.catalog.read().await.is_none());
+            }
+            for (index, reference) in album_refs.iter().enumerate() {
+                let page = read(&format!(
+                    "/api/v1/presentation/albums?refs={}",
+                    encoded(&json!([reference]).to_string())
+                ));
+                assert_eq!(page["total"], 1, "sqlite={sqlite}: {page}");
+                let row = &page["items"][0];
+                assert_eq!(
+                    row["edition_group"], groups[index],
+                    "sqlite={sqlite}: {row}"
+                );
+                let (container, codec, rate, depth) = audio_formats[index];
+                assert_eq!(
+                    row["audio_formats"],
+                    json!([{"container":container,"codec":codec,"sample_rate":rate,"bit_depth":depth}]),
+                    "sqlite={sqlite}: {row}"
+                );
+                let fields = row["search_fields"].as_array().unwrap();
+                let tag = if index < 2 {
+                    format!("MemberNeedle{index}")
+                } else {
+                    "OrdinaryNeedle".into()
+                };
+                assert!(fields.contains(&json!(tag)), "sqlite={sqlite}: {row}");
+                assert!(
+                    !fields.contains(&json!("ContainerNeedle")),
+                    "sqlite={sqlite}: {row}"
+                );
             }
             for (query, ids) in [
                 ("MemberNeedle0", vec![0]),
@@ -1955,6 +2020,7 @@ async fn sqlite_alphabet_jumps_use_complete_filtered_order_in_both_directions() 
             confidence: Confidence::Identified,
             facts: Facts::Artist(ArtistFacts {
                 sort_name: Some("The Zêzè".into()),
+                aliases: vec!["Scène Secrète".into(), "Nom de Concert".into()],
                 ..Default::default()
             }),
         });
@@ -1974,6 +2040,16 @@ async fn sqlite_alphabet_jumps_use_complete_filtered_order_in_both_directions() 
         );
         assert_eq!(filtered["total"], 1);
         assert_eq!(filtered["items"][0]["reference"], artist["reference"]);
+        let alias = read(
+            "/api/v1/presentation/artists?view=artists&sort=name&alphabet=true&limit=1&q=scene%20secrete",
+        );
+        assert_eq!(alias["total"], 1);
+        assert_eq!(alias["items"][0]["reference"], artist["reference"]);
+        assert_eq!(alias["alphabet"], json!([{"letter":"Z","offset":0,"count":1}]));
+        let alias_boundary = read(
+            "/api/v1/presentation/artists?view=artists&sort=name&limit=1&q=secrete%20nom",
+        );
+        assert_eq!(alias_boundary["total"], 0);
         assert_eq!(
             http(
                 address,

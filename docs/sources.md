@@ -508,15 +508,15 @@ By default, properly tagged files or files already holding a MusicBrainz ID are 
 
 ## Comparison and Duplicate Detection
 
-`aede doctor` groups files sharing the same acoustic fingerprint to identify strictly identical recordings, regardless of their tags:
+`aede doctor` groups files with matching acoustic fingerprints, regardless of their tags. This is perceptual evidence. Confirm file or decoded PCM equality before removing a copy.
 
 ```
-  ! the same audio — 2 files are the same recording (379.1 kB recoverable)
+  ! matching acoustic fingerprint — 2 files share an acoustic fingerprint. Confirm file or PCM equality before removing a copy.
       /music/Copie/track07.flac
       /music/Original/01.flac
 ```
 
-Prerequisites: Chromaprint’s `fpcalc` and an AcoustID API key configured in `AEDE_ACOUSTID_KEY`. The system identifies and suggests matches, but never alters audio files.
+Local matching uses fingerprints previously generated with Chromaprint’s `fpcalc`. An AcoustID API key in `AEDE_ACOUSTID_KEY` is required for the separate online identification step.
 
 ## What MusicBrainz Does Not Contain
 

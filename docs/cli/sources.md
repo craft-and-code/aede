@@ -10,6 +10,8 @@ Import validates the entire document before merging it. Relationship-completion 
 
 The import path must resolve to an ordinary local JSON file. Directories, devices and named pipes are refused before opening; a symbolic link to an ordinary file remains supported. A refused input preserves existing stores and releases the writer lock.
 
+The import checks the file's identity and length around the read. A detected replacement, truncation or disappearance stops the operation before merging sources.
+
 --forget removes source records and their review/exclusion decisions in the selected scope, including decisions retained without a cached record. It reports removed records and decisions separately and never deletes tags or music. The command takes no positional name except with --template NAME: open album/artist/track to inspect one entity. Use review for trusting a proposal, credit for a precise credit correction, and backup for a complete recovery bundle.
 
 The summary, list, export and template read the source/catalog snapshots without taking a data writer lock. Import and forget keep the lock while applying changes.

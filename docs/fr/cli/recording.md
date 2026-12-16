@@ -2,7 +2,7 @@
 
 recording rassemble les placements locaux partageant l’identité MusicBrainz d’enregistrement. Il montre crédits et œuvres avec source/confiance. Cela distingue une performance sur plusieurs éditions de performances différentes portant le même titre.
 
-Utilisez le MBID exact pour les homonymes. Sans MBID, ouvrez l’enregistrement avec `local:` suivi du chemin complet. Un titre commençant par `local:` fonctionne aussi quand l’argument complet ne correspond ni à un identifiant exact ni à une référence locale existante.
+Si plusieurs enregistrements correspondent au titre, le message d’erreur affiche les commandes contenant leurs références exactes. Utilisez le MBID de l’enregistrement ou, en son absence, `local:` suivi de la référence complète de la source. Un titre commençant par `local:` fonctionne aussi quand l’argument complet ne correspond ni à un identifiant exact ni à une référence locale existante.
 
 Continue propose des commandes copiables vers les entités voisines. Ces pages n’ont ni CSV/JSON/M3U, pagination ou --output dans la CLI actuelle ; query/export fournissent sélections/graphe structurés.
 

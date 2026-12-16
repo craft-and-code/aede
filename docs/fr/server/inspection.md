@@ -44,6 +44,8 @@ curl 'http://127.0.0.1:8787/api/v1/doctor?severity=warning&limit=20'
 
 Renvoie une page complétée par `summary`, `unverified_files`, `pending_analyses`. `summary` compte tous les problèmes correspondant au filtre avant pagination, par gravité. Chaque problème contient `type,label,severity,detail,files,file_count,files_truncated`. `type` est un nom exploitable par un logiciel ; `label` et `detail` l’expliquent. `files` montre au plus 20 chemins ; `file_count` donne le nombre complet et `files_truncated` signale une liste tronquée.
 
+Les diagnostics d’album incomplet, de qualité hétérogène et de doublons de pistes comptent chaque fichier source une seule fois, même lorsque plusieurs pistes concernées proviennent de la même image de disque.
+
 Doctor lit catalogue, conclusions et sources actuels sous verrou, y compris les vérifications d’intégrité enregistrées depuis le dernier scan. Il constate, sans réparer. `unverified_files` signifie absence de verdict d’intégrité enregistré, pas automatiquement fichier endommagé. `pending_analyses` concerne les analyses en attente. `409 store_busy` indique une écriture en cours : réessayez après sa fin. Une gravité invalide donne 400 ; catalogue/conclusions/sources illisibles donnent 500, jamais un bilan propre trompeur.
 
 ### HEAD /api/v1/doctor
@@ -100,7 +102,7 @@ Même validation/vue, sans corps.
 
 ## GET /api/v1/countries
 
-Paramètres : `q` facultatif (nom de pays/zone, code ISO ou initiales dérivées par Aède), `offset`, `limit`. Ordre fixe par nombre d’artistes puis nom ; aucun autre tri.
+Utilisez `q` pour filtrer par nom de pays ou de zone, code ISO ou initiales dérivées par Aède. Un code ISO peut correspondre à plusieurs zones, y compris une entrée nommée uniquement par ce code. `offset` et `limit` s’appliquent au classement par nombre d’artistes puis par nom.
 
 ```sh
 curl --get 'http://127.0.0.1:8787/api/v1/countries' --data-urlencode 'q=France'

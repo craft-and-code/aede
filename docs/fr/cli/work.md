@@ -10,6 +10,8 @@ Une relation partie-d’œuvre fiable s’applique aux interprétations locales 
 
 Quand les tags locaux et des sources fiables désignent le même identifiant d’œuvre, sa liste et les liens Continue réunissent leurs enregistrements, chacun affiché une seule fois. Cette union reste la même en ouvrant l’œuvre par son identifiant, son titre local ou son titre sourcé fiable ; des titres égaux ne joignent pas des identifiants d’œuvre différents. Une proposition en attente, refusée ou conflictuelle reste une preuve ; elle ne peut ajouter d’enregistrement sans acceptation explicite.
 
+Une œuvre connue uniquement par les sources affiche aussi les mêmes enregistrements fiables sous chacun de ses titres mémorisés, y compris les traductions fournies pour différents enregistrements.
+
 Continue propose des commandes copiables vers les entités voisines. Ces pages n’ont ni CSV/JSON/M3U, pagination ou --output dans la CLI actuelle ; query/export fournissent sélections/graphe structurés.
 
 ## Syntaxe et arguments

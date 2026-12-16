@@ -663,6 +663,43 @@ fn an_album_cut_short_at_the_end_is_incomplete_too() {
 }
 
 #[test]
+fn later_number_tags_still_supply_the_declared_track_and_disc_totals() {
+    let catalog = model::build(
+        vec![file(
+            "/m/Album/first.flac",
+            &[
+                ("title", "First"),
+                ("artist", "A"),
+                ("album", "Album"),
+                ("tracknumber", "1"),
+                ("tracktotal", "unknown"),
+                ("tracktotal", "3"),
+                ("discnumber", "1/1"),
+                ("discnumber", "1/3"),
+            ],
+            Some(1000),
+            "flac",
+        )],
+        vec!["/m".into()],
+        0,
+        &[],
+    );
+    let issues = diagnose(&catalog, &crate::sources::Sources::default());
+    let gaps: BTreeSet<_> = issues
+        .iter()
+        .filter(|issue| issue.kind == IssueKind::IncompleteAlbum)
+        .map(|issue| issue.detail.as_str())
+        .collect();
+    assert_eq!(
+        gaps,
+        BTreeSet::from([
+            "\"Album\" disc 1: missing tracks 2, 3",
+            "\"Album\": missing discs 2, 3 of 3",
+        ])
+    );
+}
+
+#[test]
 fn a_total_smaller_than_what_is_there_is_a_wrong_tag_not_a_gap() {
     // A disc announcing 2 while holding 3 has a bad tag; inventing missing
     // tracks from it would report a defect that is not one.
@@ -1009,6 +1046,45 @@ fn an_unknown_codec_is_not_a_second_format_in_an_album() {
 }
 
 #[test]
+fn mixed_quality_uses_only_distinct_codec_names_and_positive_sample_rates() {
+    let first = file(
+        "/m/a/01.flac",
+        &[("title", "One"), ("album", "Album"), ("artist", "A")],
+        Some(1000),
+        "flac",
+    );
+    let mut failures = Vec::new();
+    for (codec, rate, expected) in [
+        ("flac", 0, None),
+        (" FLAC ", 44_100, None),
+        (" FLAC ", 48_000, Some("sample rates: 44100, 48000")),
+        (" PCM ", 0, Some("codecs: flac, pcm")),
+    ] {
+        let mut second = file(
+            "/m/a/02.flac",
+            &[("title", "Two"), ("album", "Album"), ("artist", "A")],
+            Some(2000),
+            codec,
+        );
+        second.tags.properties.sample_rate = Some(rate);
+        let catalog = model::build(vec![first.clone(), second], vec!["/m".into()], 0, &[]);
+        let retained = crate::store::from_json(&crate::store::to_json(&catalog)).unwrap();
+        let issues = diagnose(&retained, &crate::sources::Sources::default());
+        let mixed: Vec<_> = issues
+            .iter()
+            .filter(|issue| issue.kind == IssueKind::MixedQuality)
+            .map(|issue| issue.detail.as_str())
+            .collect();
+        if mixed.len() != usize::from(expected.is_some())
+            || expected.is_some_and(|detail| mixed != [format!("\"Album\" — {detail}")])
+        {
+            failures.push(format!("{codec:?} at {rate} Hz: {mixed:?}"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
 fn healthy_library_reports_nothing() {
     let track = |title: &'static str, n: &'static str| {
         vec![
@@ -1249,12 +1325,7 @@ fn a_clean_analysis_adds_nothing_to_report() {
 }
 
 #[test]
-fn files_with_one_fingerprint_are_the_same_audio_whatever_their_tags_say() {
-    // What a fingerprint buys beyond identifying a file, and worth more than
-    // the identification for a library somebody has kept for years: the
-    // tag-based duplicate check compares artist, title and duration, so it
-    // only finds copies whose *tags* already agree. Two rips of one track
-    // filed under different names are invisible to it.
+fn matching_fingerprints_are_reported_as_acoustic_evidence_only() {
     let mut catalog = model::build(
         vec![
             file(
@@ -1270,7 +1341,7 @@ fn files_with_one_fingerprint_are_the_same_audio_whatever_their_tags_say() {
             file(
                 "/m/Rip/track03.flac",
                 &[("title", "Track 03"), ("album", "Unknown")],
-                Some(545_000),
+                Some(550_000),
                 "flac",
             ),
         ],
@@ -1283,7 +1354,10 @@ fn files_with_one_fingerprint_are_the_same_audio_whatever_their_tags_say() {
         seconds: 545,
     };
     catalog.files[0].fingerprint = Some(print.clone());
-    catalog.files[1].fingerprint = Some(print);
+    catalog.files[1].fingerprint = Some(crate::fingerprint::Fingerprint {
+        seconds: 550,
+        ..print
+    });
 
     let issues = diagnose(&catalog, &crate::sources::Sources::default());
     let same: Vec<&Issue> = issues
@@ -1293,13 +1367,16 @@ fn files_with_one_fingerprint_are_the_same_audio_whatever_their_tags_say() {
     assert_eq!(same.len(), 1, "one report for the pair, not one each");
     assert_eq!(same[0].files.len(), 2);
     assert!(
-        same[0].detail.contains("2 files are the same recording"),
-        "{}",
-        same[0].detail
+        same[0]
+            .detail
+            .contains("2 files share an acoustic fingerprint")
     );
-    // Not "likely". The word is what separates this from the guess, and a
-    // reader deciding whether to delete a file needs to know which they have.
-    assert_eq!(IssueKind::SameAudio.label(), "the same audio");
+    assert!(same[0].detail.contains("Confirm file or PCM equality"));
+    assert!(!same[0].detail.contains("recoverable"));
+    assert_eq!(
+        IssueKind::SameAudio.label(),
+        "matching acoustic fingerprint"
+    );
 }
 
 #[test]
@@ -1610,6 +1687,22 @@ fn m0_audit_duplicate_diagnostics_use_selected_member_tags_without_container_fal
             }
         }
     }
+    let mut repeated = image(false);
+    let entries = &mut repeated.tags.data_image.as_mut().unwrap().entries;
+    entries[1].tags = entries[0].tags.clone();
+    entries[1]
+        .tags
+        .fields
+        .insert("tracknumber".into(), vec!["2".into()]);
+    let catalog = model::build(vec![repeated], vec!["/music".into()], 100, &[]);
+    let issues = diagnose(&catalog, &crate::sources::Sources::default());
+    let repeated = issues
+        .iter()
+        .find(|issue| issue.kind == IssueKind::DuplicateTrack)
+        .expect("the image contains two placements of the same tagged track");
+    assert_eq!(repeated.files, ["/music/z-disc.iso"]);
+    assert!(repeated.detail.contains("present 2 times"));
+
     for mixed_codecs in [false, true] {
         let mut physical = image(false);
         let entries = &mut physical.tags.data_image.as_mut().unwrap().entries;

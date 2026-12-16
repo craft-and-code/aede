@@ -2,7 +2,7 @@
 
 albums lists local releases/editions. Combine --artist, --year, --genre, --label, --comment and compilation filters with AND. --query keeps albums holding at least one matching track; an album annotation needs album.rating/album.tag in that expression. Sort by name/title, artist, year, tracks, duration/length or size.
 
-Without selection filters, the inventory includes valid editions with no tracks. Sorting and pagination apply to that complete release inventory. `--query` also accepts structured browse and manual collection definitions. Named filters apply to the selected tracks before those tracks are grouped by edition.
+The inventory includes valid editions with no tracks, and `--year` filters this inventory by edition year. `--query` also accepts structured browse and manual collection definitions. Track selections and other named filters require at least one matching track in the edition.
 
 Editions without a year come last in both chronological orders, `--sort year` and `--sort year-`.
 

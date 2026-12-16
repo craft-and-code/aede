@@ -38,7 +38,8 @@
 //! source or from the name itself**, never from a list this program invented:
 //!
 //! 1. the **name**, exactly: `united kingdom`;
-//! 2. the **ISO code** the source states: `gb`, `fr`, `us`;
+//! 2. the **ISO code** the source states: `gb`, `fr`, `us`, across all places
+//!    with that code, including rows whose name falls back to the code;
 //! 3. the **initials** of a multi-word name: `uk`, `nz` — computed from the
 //!    name, so no country needs to be known about in advance, and offered only
 //!    where they name one place on this shelf — see `keep_usable_initials`;
@@ -255,22 +256,16 @@ pub fn without_code(places: &[Place]) -> usize {
 
 /// Every country a typed value reaches, and how it reached them.
 ///
-/// Four steps, each derived from the source or from the name — the reasoning
-/// is on the module. The first three are reported as [`TitleMatch::Exact`]
-/// because each names exactly one country: a code and a set of initials are
-/// identifiers, not guesses, and telling a reader their `uk` "partly matched"
-/// would be false modesty about a certainty.
-///
-/// Only the substring step widens, and it says so: `united` reaches both the
-/// United Kingdom and the United States, and the caller is told so the answer
-/// can name them rather than pretend one was asked for.
+/// A full name, code or initials produces [`TitleMatch::Exact`]. An ISO code
+/// can match multiple places, since a country and some of its regions can
+/// carry the same code. A substring produces [`TitleMatch::Partial`].
 pub fn find(places: &[Place], name: &str) -> (Vec<Place>, TitleMatch) {
     let key = text::normalize(name);
     if key.is_empty() {
         return (Vec::new(), TitleMatch::Exact);
     }
     for by in [
-        |p: &Place, key: &str| p.key == key,
+        |p: &Place, key: &str| p.key == key && p.code.as_deref() != Some(key),
         |p: &Place, key: &str| p.code.as_deref() == Some(key),
         |p: &Place, key: &str| p.initials.as_deref() == Some(key),
     ] {

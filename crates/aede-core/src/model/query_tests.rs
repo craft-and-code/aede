@@ -917,6 +917,8 @@ fn release_added_date_uses_earliest_known_path_and_keeps_legacy_unknown() {
     }
     assert_eq!(catalog.release_added_at(release), Some(100));
     let first = catalog.files[0].path.clone();
+    catalog.file_added_at.insert(first.clone(), 0);
+    assert_eq!(catalog.release_added_at(release), None);
     catalog.file_added_at.remove(&first);
     assert_eq!(catalog.release_added_at(release), None);
     catalog.file_added_at.clear();

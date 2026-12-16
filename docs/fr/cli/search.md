@@ -2,6 +2,8 @@
 
 search retrouve les artistes, albums, pistes, enregistrements, œuvres, groupes de parution, labels et genres par texte libre. Les contributeurs et œuvres connus uniquement par les sources externes restent distincts des identités locales. Pour les correspondances par nom, la colonne Open propose une commande à copier pour ouvrir le résultat. Bash et Zsh acceptent aussi ces commandes quand le chemin contient une tabulation ou un saut de ligne.
 
+La recherche retrouve un artiste par son nom principal ou par un de ses alias enregistrés. Chaque artiste apparaît une seule fois sous son nom dans le catalogue.
+
 Commentaires, notes et paroles sont optionnels via --comments, --notes, --lyrics. Les paroles montrent les lignes trouvées plutôt que toute la chanson. --json garde l’origine found_in des textes. Il lit les informations mémorisées/annexes sans télécharger biographies ni paroles manquantes.
 
 Les notes personnelles restent accessibles dans la recherche lorsque leur cible est absente du catalogue. En JSON, chaque résultat de note contient sa `reference` enregistrée et `id: null` si cette référence ne peut pas être résolue.

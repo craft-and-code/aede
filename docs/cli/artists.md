@@ -25,7 +25,7 @@ No positional arguments. Use the filters listed below.
 | `--csv` | Write a CSV table of this command’s result, suitable for a spreadsheet; mutually exclusive with other output formats. |
 | `--output FILE / -o FILE` | Write an export to FILE instead of standard output. A selection needs --csv, --json or --m3u; command-specific exports have their own rules. |
 | `--role ROLE` | Keep the people or contributions with this credit role; on credit, specify the new role. |
-| `--country NAME` | Filter by MusicBrainz country/area name, not a country code or inferred tag. Fetch artist data first. |
+| `--country NAME` | Filter by a stored MusicBrainz country or area name, its ISO code, or the initials shown by `aede countries`. An ISO code can match several areas. |
 | `--limit N` | Show at most N rows; use a positive whole number. Default limits depend on the page, usually 50. |
 | `--offset N` | Skip N rows before showing the result; N starts at 0. Ordering remains deterministic. |
 | `--all` | Show every row. Refused with --limit. Some commands also use it to include normally hidden categories, explained below. |

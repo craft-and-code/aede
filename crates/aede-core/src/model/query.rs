@@ -75,7 +75,11 @@ impl Catalog {
         let mut earliest = None;
         for id in &release.track_ids {
             let file = self.file(self.track(*id)?.file_id)?;
-            let added = *self.file_added_at.get(&file.path)?;
+            let added = self
+                .file_added_at
+                .get(&file.path)
+                .copied()
+                .filter(|&at| at > 0)?;
             earliest = Some(earliest.map_or(added, |old: u64| old.min(added)));
         }
         earliest
@@ -108,7 +112,7 @@ impl Catalog {
 
     /// The canonical group an id designates, if this catalog identified it.
     pub fn release_group(&self, id: Id) -> Option<&ReleaseGroup> {
-        self.release_groups.get(id as usize)
+        by_id(&self.release_groups, id, |row| row.id)
     }
 
     /// The track an id designates, or `None` when the id is out of range.
@@ -632,35 +636,53 @@ impl Catalog {
         let needle = search.needle();
         let mut hits: Vec<SearchHit> = Vec::new();
 
-        let mut push = |kind: EntityKind, id: Id, name: &str, key: &str, detail: String| {
-            let key = if matches!(&search, text::SearchText::Literal(_)) {
+        let rank = |key: &str| match () {
+            _ if key == needle => Some(0u8),
+            _ if key.starts_with(needle) => Some(1),
+            _ if key.contains(needle) => Some(2),
+            _ => None,
+        };
+        let rank_name = |name: &str, normalized: &str| {
+            rank(if matches!(&search, text::SearchText::Literal(_)) {
                 name.trim()
             } else {
-                key
-            };
-            let score = match () {
-                _ if key == needle => 0u8,
-                _ if key.starts_with(needle) => 1,
-                _ if key.contains(needle) => 2,
-                _ => return,
-            };
-            hits.push(SearchHit {
-                kind,
-                id,
-                name: name.to_string(),
-                detail,
-                score,
-            });
+                normalized
+            })
+        };
+        let mut push = |kind: EntityKind, id: Id, name: &str, score: Option<u8>, detail: String| {
+            if let Some(score) = score {
+                hits.push(SearchHit {
+                    kind,
+                    id,
+                    name: name.to_string(),
+                    detail,
+                    score,
+                });
+            }
         };
 
         for a in &self.artists {
-            push(EntityKind::Artist, a.id, &a.name, &a.key, String::new());
+            let score = rank_name(&a.name, &a.key)
+                .into_iter()
+                .chain(
+                    a.aliases
+                        .iter()
+                        .filter_map(|alias| rank(&search.name_key(alias))),
+                )
+                .min();
+            push(EntityKind::Artist, a.id, &a.name, score, String::new());
         }
         for r in &self.releases {
             let detail = crate::catalog_export::album_artist_label(self, r)
                 .unwrap_or("—")
                 .to_owned();
-            push(EntityKind::Release, r.id, &r.title, &r.key, detail);
+            push(
+                EntityKind::Release,
+                r.id,
+                &r.title,
+                rank_name(&r.title, &r.key),
+                detail,
+            );
         }
         for t in &self.tracks {
             let key = text::normalize(&t.title);
@@ -669,14 +691,20 @@ impl Catalog {
                 .and_then(|id| self.release(id))
                 .map(|r| r.title.clone())
                 .unwrap_or_default();
-            push(EntityKind::Track, t.id, &t.title, &key, detail);
+            push(
+                EntityKind::Track,
+                t.id,
+                &t.title,
+                rank_name(&t.title, &key),
+                detail,
+            );
         }
         for recording in &self.recordings {
             push(
                 EntityKind::Recording,
                 recording.id,
                 &recording.title,
-                &recording.key,
+                rank_name(&recording.title, &recording.key),
                 ui_count(recording.track_ids.len(), "local placement"),
             );
         }
@@ -685,7 +713,7 @@ impl Catalog {
                 EntityKind::Work,
                 work.id,
                 &work.title,
-                &work.key,
+                rank_name(&work.title, &work.key),
                 ui_count(work.recording_ids.len(), "recording"),
             );
         }
@@ -694,19 +722,25 @@ impl Catalog {
                 EntityKind::ReleaseGroup,
                 group.id,
                 &group.title,
-                &group.key,
+                rank_name(&group.title, &group.key),
                 ui_count(group.release_ids.len(), "local edition"),
             );
         }
         for l in &self.labels {
-            push(EntityKind::Label, l.id, &l.name, &l.key, String::new());
+            push(
+                EntityKind::Label,
+                l.id,
+                &l.name,
+                rank_name(&l.name, &l.key),
+                String::new(),
+            );
         }
         for genre in &self.genres {
             push(
                 EntityKind::Genre,
                 genre.id,
                 &genre.name,
-                &genre.key,
+                rank_name(&genre.name, &genre.key),
                 String::new(),
             );
         }

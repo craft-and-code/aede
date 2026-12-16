@@ -288,6 +288,28 @@ fn a_code_and_a_set_of_initials_are_identifiers_and_not_guesses() {
 }
 
 #[test]
+fn a_code_only_origin_does_not_hide_named_places_with_the_same_code() {
+    let catalog = library(&["Air", "Portishead", "The Beatles"]);
+    let mut held = Sources::default();
+    says_with_code(&mut held, &catalog, "Air", Some("France"), Some("FR"));
+    says_with_code(&mut held, &catalog, "Portishead", Some("GB"), Some("GB"));
+    says_with_code(
+        &mut held,
+        &catalog,
+        "The Beatles",
+        Some("United Kingdom"),
+        Some("GB"),
+    );
+    let all = countries(&catalog, &held);
+
+    let (found, how) = find(&all, " gb ");
+    assert_eq!(how, TitleMatch::Exact);
+    let names: Vec<_> = found.iter().map(|place| place.name.as_str()).collect();
+    assert_eq!(names, ["GB", "United Kingdom"]);
+    assert_eq!(find(&all, "United Kingdom").0, [found[1].clone()]);
+}
+
+#[test]
 fn one_artist_fetched_since_the_code_was_kept_gives_the_whole_country_its_code() {
     // The code is a property of the place, not of whoever happened to be
     // asked about first — and a library part-fetched before this field

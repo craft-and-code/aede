@@ -2,6 +2,8 @@
 
 search finds catalog artists, albums, tracks, recordings, works, release groups, labels and genres by free text. It also keeps source-only contributors and parent works separate from local identities. For name matches, the Open column gives a command you can copy to select the result. Bash and Zsh also accept these commands when the selected path contains a tab or newline.
 
+An artist can match by their canonical name or any retained alias. Each matching artist appears once under their catalogue name.
+
 Comments, personal notes and lyrics are opt-in with --comments, --notes and --lyrics. Lyrics search shows matching lines rather than flooding the screen with entire songs. --json includes match origin (found_in) for prose matches. Search only reads stored/source-sidecar information; it does not fetch missing biographies or lyrics.
 
 Personal notes remain searchable while their targets are absent from the catalog. In JSON, a note row carries its saved `reference` and has `id: null` if that reference cannot be resolved.

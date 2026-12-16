@@ -4,7 +4,7 @@ track cherche un titre local et montre position dans l’édition, propriétés,
 
 Une référence `track:…` ouvre la piste exacte. Les liens de recherche et de navigation l’utilisent aussi lorsque plusieurs pistes portent le même titre.
 
---lyrics affiche les paroles intégrées ou .lrc sans rien télécharger. --json sépare crédits locaux, crédits sourcés d’enregistrement/œuvre, édition exacte et provenance d’œuvre parente. Les analyses importées sont attribuées, pas présentées comme fraîchement mesurées.
+--lyrics affiche les paroles intégrées ou .lrc sans rien télécharger. --json sépare crédits locaux, crédits sourcés d’enregistrement/œuvre, édition exacte et provenance d’œuvre parente. La fiche indique la source des analyses importées. Les mesures du fichier entier sont réservées aux pistes qui correspondent au fichier entier. Elles sont omises pour les pistes SACD individuelles et les autres pistes sélectionnées dans une image disque.
 
 Avec `--lyrics --json`, chaque piste indique aussi la source et les lignes de paroles, avec leurs horodatages en millisecondes lorsqu’ils sont disponibles. Le champ `lyrics` vaut `null` si aucune parole n’est disponible. Les formats CSV et M3U refusent `--lyrics`.
 

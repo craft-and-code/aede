@@ -2,7 +2,7 @@
 
 albums liste les parutions/éditions locales. Combiner --artist, --year, --genre, --label, --comment et compilation par ET. --query garde les albums avec au moins une piste correspondante ; une annotation d’album exige album.rating/album.tag dans l’expression. Tris : name/title, artist, year, tracks, duration/length, size.
 
-Sans filtre de sélection, l’inventaire inclut les éditions valides sans piste. Le tri et la pagination portent sur cet inventaire complet. `--query` accepte aussi les définitions structurées de navigation et de collections manuelles. Les filtres nommés s’appliquent aux pistes sélectionnées avant leur regroupement par édition.
+L’inventaire inclut les éditions valides sans piste et `--year` le filtre par année de parution. `--query` accepte aussi les définitions structurées de navigation et de collections manuelles. Les sélections de pistes et les autres filtres nommés exigent au moins une piste correspondante dans l’édition.
 
 Les éditions sans année apparaissent à la fin, en ordre chronologique `--sort year` comme en ordre inverse `--sort year-`.
 

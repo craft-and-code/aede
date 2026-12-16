@@ -8,7 +8,7 @@ The `catalogue_reference_batches_v1` capability advertises `refs` on artist and 
 
 Other supplied parameters are refused even when `separate_editions`, `alphabet` or `histogram` is false. Edition grouping cannot remove an exact requested edition from a batch.
 
-Album rows additionally expose `audio_formats`: a deterministically sorted, deduplicated array of source `(container, codec, sample_rate, bit_depth)` tuples across the edition's track files. Rates are in Hz and depths in bits; unknown values remain null. Different rate/depth combinations stay paired instead of being replaced by separate maxima. Empty editions have an empty array. This public read uses the current catalogue only, without opening audio, changing files or requesting individual track detail. Clients may omit the field for legacy-engine/cache compatibility.
+Album rows additionally expose `audio_formats`, a deterministically sorted, deduplicated array of source `(container, codec, sample_rate, bit_depth)` tuples for the edition's tracks. For disc images, the formats and tag-derived search fields come from the selected audio members. Rates are in Hz and depths in bits. Unknown values remain null, and each rate stays paired with its source depth. Empty editions have an empty array. The projection reads retained catalogue metadata. Clients may omit the field for legacy-engine/cache compatibility.
 
 Album-scoped lightweight track pages also return optional `storage:{total_bytes,discs:[{disc,bytes}]}`. It describes the full edition independently of pagination and track-text/credit filters. `disc:null` groups absent/zero disc numbers. The shared catalogue reader sums distinct physical source files with checked addition, both for the edition and each disc; a shared ISO/image counts once instead of once per virtual track. These are source-file bytes, not estimated decoded PCM or an apportioned image-track size. Missing source facts and overflow remain null. The read opens no audio and changes no persisted files. Older engines omit this additive projection.
 
@@ -56,6 +56,8 @@ Physical desktop playback, output selection and player copying remain separate c
 ## FlacCompagnon report downloads
 
 `GET /api/v1/analysis/report?ref=TOKEN` selects one current catalog track or release. `HEAD` validates the same selection without returning a body. The JSON response has the original `flaccompagnon-report` wrapper (`format`, `version`, `report.root`, `report.files`, `report.has_flac`) and an attachment filename. A track selects exactly its file entry; a release gathers distinct files in catalog track order, independent of whether original reports were stored per track, album or artist. All retained source-entry fields, including unknown future fields and original paths after relocation, are preserved. The root describes the selected catalog folder. Original sidecars are not reopened, and no scan, enrichment, re-analysis or filesystem write runs.
+
+This endpoint exports whole-file analyses. Data-image members, CUE intervals and SACD tracks return `analysis_unavailable`, including when selected through an album report. Unsigned integers in retained source entries keep their exact values through import, storage and download.
 
 Each exported entry additionally carries the exact retained measurement date as the decimal string `aede_result_at_ns`, including `"0"` for an unknown date. This metadata uses the conclusion's date, even when a legacy source entry lacks it, so a later import does not promote an old result to the download's modification time. Original measurement fields and stored source data are unchanged; the field is added or normalized only in the response and counts toward its final size limit.
 
@@ -122,7 +124,9 @@ An album presentation request filtered by `label` and without an explicit `sort`
 
 SQLite album pages accept the inclusive pair `added_min` and `added_max` (Unix seconds). The earliest source-file addition of an edition must fall in this interval, and every track source must have a known date.
 
-Indexed artist browsing consistently uses administrator-entered sort names for ordering, alphabet landmarks and name matching. The SQLite name query also searches aliases retained in the catalogue. Artist results can match their MusicBrainz ID, and album results can match the principal artist's aliases or the edition year.
+An absent or zero file-addition timestamp leaves the edition undated for this sort and filter. SQLite compares the stored timestamps as exact integers when establishing the earliest date and sorting before pagination.
+
+Indexed artist browsing uses administrator-entered sort names for ordering and alphabet landmarks. The SQLite artist name query searches both catalogue and administrator-entered sort names and aliases. Each alias is matched independently. Artist results can match their MusicBrainz ID, and album results can match the principal artist's catalogue aliases or the edition year.
 
 Album title ordering puts titles beginning with punctuation first in ascending order, before page slicing. The alphabet landmarks and initial filters associate those titles with `#`. Composer pages still order by composer first and label discographies by year when requested. The `album_picker_sort_v1` capability adds `sort=picker` to SQLite album pages without a specialised `view`. It applies the same punctuation rule and also retains leading articles when sorting.
 

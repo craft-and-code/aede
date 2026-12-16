@@ -46,6 +46,77 @@ fn the_same_album_twice_is_linked_and_qualified() {
 }
 
 #[test]
+fn explicit_release_groups_constrain_tag_based_album_links() {
+    let group = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    let other_group = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    let same_group = group.to_ascii_uppercase();
+    for (right_group, right_rate, expected) in [
+        (Some(other_group), 44_100, None),
+        (Some(other_group), 96_000, None),
+        (Some(same_group.as_str()), 44_100, Some(DUPLICATE)),
+        (None, 96_000, Some(OTHER_EDITION)),
+    ] {
+        let files = [("a", Some(group), 44_100), ("b", right_group, right_rate)]
+            .into_iter()
+            .map(|(folder, group, rate)| {
+                let mut file = track(
+                    &format!("/music/{folder}/01.flac"),
+                    &[
+                        ("album", "Record"),
+                        ("title", "Song"),
+                        ("artist", "Band"),
+                        ("tracknumber", "1"),
+                    ],
+                    60_000,
+                );
+                if let Some(group) = group {
+                    file.tags.insert("musicbrainz_releasegroupid", group);
+                }
+                file.tags.properties.sample_rate = Some(rate);
+                file
+            })
+            .collect();
+        let built = build(files, vec!["/music".into()], 0, &[]);
+        assert_eq!(built.releases.len(), 2);
+
+        let mut legacy = built.clone();
+        if expected.is_none() {
+            let old_kind = if right_rate == 44_100 {
+                DUPLICATE
+            } else {
+                OTHER_EDITION
+            };
+            for (source_id, target_id) in [(0, 1), (1, 0)] {
+                legacy.relations.push(Relation {
+                    source_kind: EntityKind::Release,
+                    source_id,
+                    target_kind: EntityKind::Release,
+                    target_id,
+                    kind: old_kind.into(),
+                    weight: 1,
+                    source: "tags".into(),
+                });
+            }
+        }
+        let mut document = crate::store::to_json(&legacy);
+        document.set("relation_rules", 8u32.into());
+        let reloaded = crate::store::from_json(&document).unwrap();
+        for catalog in [&built, &reloaded] {
+            for (source, target) in [(0, 1), (1, 0)] {
+                for kind in [DUPLICATE, OTHER_EDITION] {
+                    let links = if expected == Some(kind) {
+                        vec![target]
+                    } else {
+                        Vec::new()
+                    };
+                    assert_eq!(catalog.related_releases(source, kind), links);
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn album_duplicate_suggestions_require_known_positive_durations() {
     for (left, right) in [
         (None, None),

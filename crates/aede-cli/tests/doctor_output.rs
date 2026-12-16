@@ -85,6 +85,36 @@ fn track(album: &str) -> ScannedFile {
 }
 
 #[test]
+fn acoustic_matches_keep_the_json_type_and_explain_the_evidence() {
+    let mut files = vec![track("First album"), track("Second album")];
+    for file in &mut files {
+        file.fingerprint = Some(aede_core::fingerprint::Fingerprint {
+            data: "AQAAcxUmUaEk".into(),
+            seconds: 1,
+        });
+    }
+    let library = Library::new(files);
+    let human = library.text(&["--all"]);
+    assert!(human.contains("matching acoustic fingerprint"), "{human}");
+    assert!(!human.contains("recoverable"), "{human}");
+
+    let output = library.text(&["--json", "--all"]);
+    let report = json::parse(&output).unwrap();
+    let acoustic = report
+        .as_arr()
+        .unwrap()
+        .iter()
+        .find(|issue| issue.field_str("type").as_deref() == Some("the same audio"))
+        .unwrap();
+    let detail = acoustic.field_str("detail").unwrap();
+    assert!(
+        detail.contains("2 files share an acoustic fingerprint"),
+        "{detail}"
+    );
+    assert!(!detail.contains("recoverable"), "{detail}");
+}
+
+#[test]
 fn doctor_zero_disc_tags_agree_in_human_and_json_reports_without_rewriting_stores() {
     let mut files = Vec::new();
     for (album, numbers) in [("Complete", [1, 2]), ("Incomplete", [1, 3])] {
@@ -314,18 +344,15 @@ fn m0_audit_doctor_mixed_quality_uses_selected_member_audio() {
             if !detail.contains(wanted) || detail.contains("data-image") {
                 failures.push(format!("{name}: wrong programme-quality detail {detail:?}"));
             }
-            let paths: Vec<_> = catalog.releases[0]
-                .track_ids
+            let paths: Vec<_> = catalog
+                .files
                 .iter()
-                .map(|id| {
-                    let track = catalog.track(*id).unwrap();
-                    json::Json::Str(catalog.file(track.file_id).unwrap().path.clone())
-                })
+                .map(|file| json::Json::Str(file.path.clone()))
                 .collect();
             assert_eq!(
                 issue.get("files"),
                 Some(&json::Json::Arr(paths)),
-                "{name}: retain physical source paths"
+                "{name}: list each physical source once"
             );
         }
         let human = library.text(&["--all"]);
