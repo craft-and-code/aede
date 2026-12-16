@@ -287,12 +287,12 @@ aede fetch --identify           # ask AcoustID what it hears
 <p>Par défaut, les fichiers correctement renseignés ou possédant déjà un identifiant MusicBrainz sont ignorés.</p>
 <div id="comparison-and-duplicate-detection" data-legacy-anchor></div>
 <h2 id="comparaison-et-détection-des-doublons">Comparaison et détection des doublons<a class="heading-link" href="#comparaison-et-détection-des-doublons" aria-label="Comparaison et détection des doublons">#</a></h2>
-<p><code>aede doctor</code> regroupe les fichiers partageant la même empreinte acoustique pour identifier des enregistrements strictement identiques, quels que soient leurs tags :</p>
-<pre><code class="language-">  ! the same audio — 2 files are the same recording (379.1 kB recoverable)
+<p><code>aede doctor</code> regroupe les fichiers qui partagent la même empreinte acoustique, quels que soient leurs tags. Cette correspondance est perceptive. Vérifiez l’égalité des fichiers ou du PCM décodé avant de supprimer une copie.</p>
+<pre><code class="language-">  ! matching acoustic fingerprint — 2 files share an acoustic fingerprint. Confirm file or PCM equality before removing a copy.
       /music/Copie/track07.flac
       /music/Original/01.flac
 </code></pre>
-<p>Prérequis : l’outil <code>fpcalc</code> de Chromaprint, et une clé d’API AcoustID définie dans <code>AEDE_ACOUSTID_KEY</code>. Le système identifie et suggère des correspondances sans jamais modifier les fichiers audio.</p>
+<p>La comparaison locale utilise les empreintes déjà calculées par l’outil <code>fpcalc</code> de Chromaprint. La clé d’API AcoustID dans <code>AEDE_ACOUSTID_KEY</code> est requise pour l’identification en ligne.</p>
 <div id="what-musicbrainz-does-not-contain" data-legacy-anchor></div>
 <h2 id="ce-que-musicbrainz-ne-contient-pas">Ce que MusicBrainz ne contient pas<a class="heading-link" href="#ce-que-musicbrainz-ne-contient-pas" aria-label="Ce que MusicBrainz ne contient pas">#</a></h2>
 <ul><li><strong>Pas de biographie complète</strong> : seules sont fournies le type d’artiste, la zone, les dates et une précision d’homonymie. Wikipédia et Wikidata complètent ces informations.</li><li><p><strong>Aucun écrasement de vos fichiers</strong> : les données récupérées restent indépendantes des tags d’origine. Supprimer <code>sources.json</code> ne modifie pas vos fichiers locaux.</p></li></ul></article><footer class="guide-source"><a href="https://github.com/craft-and-code/aede/edit/main/docs/fr/sources.md">Modifier la source Markdown</a><p>Le Markdown du dépôt est la source unique de cette page.</p></footer></main>

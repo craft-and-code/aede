@@ -400,7 +400,7 @@
 <a href=#400 id=400 data-nosnippet>400</a>            <span class="kw">for </span>reference <span class="kw">in </span>targets {
 <a href=#401 id=401 data-nosnippet>401</a>                <span class="kw">let </span>annotation = data.entry(<span class="kw-2">&amp;</span>identity.owner, <span class="kw-2">&amp;</span>reference, now);
 <a href=#402 id=402 data-nosnippet>402</a>                annotation.loved = method == <span class="string">"star"</span>;
-<a href=#403 id=403 data-nosnippet>403</a>                annotation.updated_at = now;
+<a href=#403 id=403 data-nosnippet>403</a>                annotation.mark_updated(now);
 <a href=#404 id=404 data-nosnippet>404</a>            }
 <a href=#405 id=405 data-nosnippet>405</a>            <span class="prelude-val">Ok</span>(<span class="macro">json!</span>({}))
 <a href=#406 id=406 data-nosnippet>406</a>        }
@@ -414,7 +414,7 @@
 <a href=#414 id=414 data-nosnippet>414</a>            parameters.required(<span class="string">"rating"</span>)<span class="question-mark">?</span>;
 <a href=#415 id=415 data-nosnippet>415</a>            <span class="kw">let </span>annotation = data.entry(<span class="kw-2">&amp;</span>identity.owner, <span class="kw-2">&amp;</span>reference, now);
 <a href=#416 id=416 data-nosnippet>416</a>            annotation.rating = (rating != <span class="number">0</span>).then_some(rating <span class="kw">as </span>u8);
-<a href=#417 id=417 data-nosnippet>417</a>            annotation.updated_at = now;
+<a href=#417 id=417 data-nosnippet>417</a>            annotation.mark_updated(now);
 <a href=#418 id=418 data-nosnippet>418</a>            <span class="prelude-val">Ok</span>(<span class="macro">json!</span>({}))
 <a href=#419 id=419 data-nosnippet>419</a>        }
 <a href=#420 id=420 data-nosnippet>420</a>        <span class="string">"getPlaylists" </span>=&gt; {

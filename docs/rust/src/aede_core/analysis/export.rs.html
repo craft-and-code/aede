@@ -55,7 +55,7 @@
 <a href=#55 id=55 data-nosnippet>55</a>        <span class="kw">let </span>file = catalog
 <a href=#56 id=56 data-nosnippet>56</a>            .file(track.file_id)
 <a href=#57 id=57 data-nosnippet>57</a>            .ok_or(ExportError::InvalidSelection)<span class="question-mark">?</span>;
-<a href=#58 id=58 data-nosnippet>58</a>        <span class="kw">if </span>track.sacd.is_some() {
+<a href=#58 id=58 data-nosnippet>58</a>        <span class="kw">if </span>track.sacd.is_some() || track.image_member.is_some() {
 <a href=#59 id=59 data-nosnippet>59</a>            <span class="kw">return </span><span class="prelude-val">Err</span>(ExportError::MissingAnalysis);
 <a href=#60 id=60 data-nosnippet>60</a>        }
 <a href=#61 id=61 data-nosnippet>61</a>        <span class="kw">if </span>!seen.insert(<span class="kw-2">&amp;</span>file.path) {

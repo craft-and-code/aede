@@ -30,6 +30,7 @@
 <pre><code class="language-sh">curl &#x27;http://127.0.0.1:8787/api/v1/doctor?severity=warning&amp;limit=20&#x27;
 </code></pre>
 <p>Renvoie une page complétée par <code>summary</code>, <code>unverified_files</code>, <code>pending_analyses</code>. <code>summary</code> compte tous les problèmes correspondant au filtre avant pagination, par gravité. Chaque problème contient <code>type,label,severity,detail,files,file_count,files_truncated</code>. <code>type</code> est un nom exploitable par un logiciel ; <code>label</code> et <code>detail</code> l’expliquent. <code>files</code> montre au plus 20 chemins ; <code>file_count</code> donne le nombre complet et <code>files_truncated</code> signale une liste tronquée.</p>
+<p>Les diagnostics d’album incomplet, de qualité hétérogène et de doublons de pistes comptent chaque fichier source une seule fois, même lorsque plusieurs pistes concernées proviennent de la même image de disque.</p>
 <p>Doctor lit catalogue, conclusions et sources actuels sous verrou, y compris les vérifications d’intégrité enregistrées depuis le dernier scan. Il constate, sans réparer. <code>unverified_files</code> signifie absence de verdict d’intégrité enregistré, pas automatiquement fichier endommagé. <code>pending_analyses</code> concerne les analyses en attente. <code>409 store_busy</code> indique une écriture en cours : réessayez après sa fin. Une gravité invalide donne 400 ; catalogue/conclusions/sources illisibles donnent 500, jamais un bilan propre trompeur.</p>
 <h3 id="head-apiv1doctor">HEAD /api/v1/doctor<a class="heading-link" href="#head-apiv1doctor" aria-label="HEAD /api/v1/doctor">#</a></h3>
 <p>Même validation/inspection sans transmettre les problèmes. HEAD ne lance pas non plus de vérification audio.</p>
@@ -58,7 +59,7 @@
 <h3 id="head-apiv1roles">HEAD /api/v1/roles<a class="heading-link" href="#head-apiv1roles" aria-label="HEAD /api/v1/roles">#</a></h3>
 <p>Même validation/vue, sans corps.</p>
 <h2 id="get-apiv1countries">GET /api/v1/countries<a class="heading-link" href="#get-apiv1countries" aria-label="GET /api/v1/countries">#</a></h2>
-<p>Paramètres : <code>q</code> facultatif (nom de pays/zone, code ISO ou initiales dérivées par Aède), <code>offset</code>, <code>limit</code>. Ordre fixe par nombre d’artistes puis nom ; aucun autre tri.</p>
+<p>Utilisez <code>q</code> pour filtrer par nom de pays ou de zone, code ISO ou initiales dérivées par Aède. Un code ISO peut correspondre à plusieurs zones, y compris une entrée nommée uniquement par ce code. <code>offset</code> et <code>limit</code> s’appliquent au classement par nombre d’artistes puis par nom.</p>
 <pre><code class="language-sh">curl --get &#x27;http://127.0.0.1:8787/api/v1/countries&#x27; --data-urlencode &#x27;q=France&#x27;
 </code></pre>
 <p>La page ajoute <code>source,matched_by,coverage</code>. Les lignes contiennent <code>name,iso_code,derived_initials,artists,tracks,duration_ms,bytes</code>. <code>iso_code</code> est un code officiel lorsqu’il existe ; <code>derived_initials</code> aide la navigation sans être un code officiel. Une zone peut être une région. Les faits viennent de MusicBrainz déjà enregistré, pas du pays de pressage ni d’un nouveau téléchargement. <code>matched_by</code> vaut <code>exact</code>, <code>partial</code> ou null sans filtre.</p>

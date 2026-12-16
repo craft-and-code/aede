@@ -30,6 +30,7 @@
 <pre><code class="language-sh">curl &#x27;http://127.0.0.1:8787/api/v1/doctor?severity=warning&amp;limit=20&#x27;
 </code></pre>
 <p>Returns a page plus <code>summary</code>, <code>unverified_files</code>, <code>pending_analyses</code>. <code>summary</code> counts all matching issues before pagination, grouped into error/warning/info. Each issue contains <code>type,label,severity,detail,files,file_count,files_truncated</code>. <code>type</code> is a machine-readable issue name; <code>label</code> and <code>detail</code> explain it. <code>files</code> previews at most 20 paths; <code>file_count</code> gives the full number and <code>files_truncated</code> tells you the preview is incomplete.</p>
+<p>Incomplete-album, mixed-quality and track-duplicate issues count each physical source once, even when several tracks are stored in the same disc image.</p>
 <p>Doctor reads current catalog, conclusions and external claims under the data lock, including integrity results saved since the last scan. It reports findings, not repairs. <code>unverified_files</code> means no saved integrity verdict, not automatically a damaged file. <code>pending_analyses</code> concerns analysis work/results. <code>409 store_busy</code> means another writer holds the lock; retry after it finishes. Invalid severity gives 400; unreadable catalog/conclusions or sources give 500, never a misleading clean report.</p>
 <h3 id="head-apiv1doctor">HEAD /api/v1/doctor<a class="heading-link" href="#head-apiv1doctor" aria-label="HEAD /api/v1/doctor">#</a></h3>
 <p>Runs the same validation/inspection without sending findings. HEAD does not trigger an audio integrity check either.</p>
@@ -58,7 +59,7 @@
 <h3 id="head-apiv1roles">HEAD /api/v1/roles<a class="heading-link" href="#head-apiv1roles" aria-label="HEAD /api/v1/roles">#</a></h3>
 <p>Same validation/view, no body.</p>
 <h2 id="get-apiv1countries">GET /api/v1/countries<a class="heading-link" href="#get-apiv1countries" aria-label="GET /api/v1/countries">#</a></h2>
-<p>Parameters: optional <code>q</code> (country/area name, ISO code or Aède-derived initials), <code>offset</code>, <code>limit</code>. Fixed artist-count/name ordering; no sort override.</p>
+<p>Use <code>q</code> to filter by country or area name, ISO code or Aède-derived initials. An ISO code can match several areas, including an entry named only by that code. <code>offset</code> and <code>limit</code> apply to the artist-count/name ordering.</p>
 <pre><code class="language-sh">curl --get &#x27;http://127.0.0.1:8787/api/v1/countries&#x27; --data-urlencode &#x27;q=France&#x27;
 </code></pre>
 <p>The page adds <code>source,matched_by,coverage</code>. Items contain <code>name,iso_code,derived_initials,artists,tracks,duration_ms,bytes</code>. <code>iso_code</code> is an official code when available; <code>derived_initials</code> is a navigation aid, not an official country code. A place can be a region. Facts come from stored MusicBrainz data, not pressing-country tags or a new lookup. <code>matched_by</code> is <code>exact</code>, <code>partial</code> or null when unfiltered.</p>

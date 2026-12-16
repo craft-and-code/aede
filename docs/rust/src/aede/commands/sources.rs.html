@@ -352,8 +352,8 @@
 <a href=#352 id=352 data-nosnippet>352</a>    <span class="kw">let </span><span class="prelude-val">Some</span>(file) = args.value(<span class="string">"import"</span>) <span class="kw">else </span>{
 <a href=#353 id=353 data-nosnippet>353</a>        <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="string">"--import expects a file: --import=&lt;file.json&gt;"</span>.into());
 <a href=#354 id=354 data-nosnippet>354</a>    };
-<a href=#355 id=355 data-nosnippet>355</a>    aede_core::copy::validate_source(std::path::Path::new(file))<span class="question-mark">?</span>;
-<a href=#356 id=356 data-nosnippet>356</a>    <span class="kw">let </span>text = std::fs::read_to_string(file).map_err(|e| <span class="macro">format!</span>(<span class="string">"cannot read \"{file}\": {e}"</span>))<span class="question-mark">?</span>;
+<a href=#355 id=355 data-nosnippet>355</a>    <span class="kw">let </span>text = aede_core::store::read_text(std::path::Path::new(file))
+<a href=#356 id=356 data-nosnippet>356</a>        .map_err(|e| <span class="macro">format!</span>(<span class="string">"cannot read \"{file}\": {e}"</span>))<span class="question-mark">?</span>;
 <a href=#357 id=357 data-nosnippet>357</a>    <span class="kw">let </span>value =
 <a href=#358 id=358 data-nosnippet>358</a>        aede_core::json::parse(<span class="kw-2">&amp;</span>text).map_err(|e| <span class="macro">format!</span>(<span class="string">"\"{file}\" is not JSON: {e}"</span>))<span class="question-mark">?</span>;
 <a href=#359 id=359 data-nosnippet>359</a>    <span class="kw">let </span>incoming = sources::from_json(<span class="kw-2">&amp;</span>value)<span class="question-mark">?</span>;

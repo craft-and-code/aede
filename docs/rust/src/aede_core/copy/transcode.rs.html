@@ -658,49 +658,62 @@
 <a href=#658 id=658 data-nosnippet>658</a>    <span class="kw">let </span><span class="prelude-val">Some</span>(written) = tags.properties.duration_ms <span class="kw">else </span>{
 <a href=#659 id=659 data-nosnippet>659</a>        <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="string">"what was written has no readable duration"</span>.into());
 <a href=#660 id=660 data-nosnippet>660</a>    };
-<a href=#661 id=661 data-nosnippet>661</a>    <span class="kw">if </span>written == <span class="number">0 </span>{
-<a href=#662 id=662 data-nosnippet>662</a>        <span class="kw">if </span>!<span class="macro">matches!</span>(tags.properties.codec.as_str(), <span class="string">"pcm" </span>| <span class="string">"pcm_float" </span>| <span class="string">"flac"</span>) {
-<a href=#663 id=663 data-nosnippet>663</a>            <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="string">"what was written holds no audio"</span>.into());
-<a href=#664 id=664 data-nosnippet>664</a>        }
-<a href=#665 id=665 data-nosnippet>665</a>        verify_submillisecond_pcm(destination)<span class="question-mark">?</span>;
-<a href=#666 id=666 data-nosnippet>666</a>    }
-<a href=#667 id=667 data-nosnippet>667</a>    <span class="kw">let </span><span class="prelude-val">Some</span>(expected) = expected_ms.filter(|ms| <span class="kw-2">*</span>ms &gt; <span class="number">0</span>) <span class="kw">else </span>{
-<a href=#668 id=668 data-nosnippet>668</a>        <span class="kw">return </span><span class="prelude-val">Ok</span>(());
-<a href=#669 id=669 data-nosnippet>669</a>    };
-<a href=#670 id=670 data-nosnippet>670</a>    <span class="comment">// Applying the full two-second shortfall to short tracks could accept
-<a href=#671 id=671 data-nosnippet>671</a>    // an output containing only one frame of the original programme.
-<a href=#672 id=672 data-nosnippet>672</a>    </span><span class="kw">let </span>trim_tolerance = expected
-<a href=#673 id=673 data-nosnippet>673</a>        .div_ceil(<span class="number">2</span>)
-<a href=#674 id=674 data-nosnippet>674</a>        .clamp(SHORT_TRACK_MIN_TRIM_TOLERANCE_MS, DURATION_TOLERANCE_MS);
-<a href=#675 id=675 data-nosnippet>675</a>    <span class="kw">if </span>expected.saturating_sub(written) &gt; trim_tolerance
-<a href=#676 id=676 data-nosnippet>676</a>        || written.saturating_sub(expected) &gt; DURATION_TOLERANCE_MS
-<a href=#677 id=677 data-nosnippet>677</a>    {
-<a href=#678 id=678 data-nosnippet>678</a>        <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="macro">format!</span>(
-<a href=#679 id=679 data-nosnippet>679</a>            <span class="string">"encoded audio lasts {written} ms, outside the tolerance for a source of {expected} ms"
-<a href=#680 id=680 data-nosnippet>680</a>        </span>));
-<a href=#681 id=681 data-nosnippet>681</a>    }
-<a href=#682 id=682 data-nosnippet>682</a>    <span class="prelude-val">Ok</span>(())
-<a href=#683 id=683 data-nosnippet>683</a>}
-<a href=#684 id=684 data-nosnippet>684</a>
-<a href=#685 id=685 data-nosnippet>685</a><span class="comment">// Millisecond metadata rounds valid short PCM down to zero. Decode that bounded
-<a href=#686 id=686 data-nosnippet>686</a>// duration to distinguish real frames from an empty or inconsistent header.
-<a href=#687 id=687 data-nosnippet>687</a></span><span class="kw">fn </span>verify_submillisecond_pcm(destination: <span class="kw-2">&amp;</span>Path) -&gt; <span class="prelude-ty">Result</span>&lt;(), String&gt; {
-<a href=#688 id=688 data-nosnippet>688</a>    <span class="kw">let </span><span class="kw-2">mut </span>decoder = aede_audio::decode::PcmStreamDecoder::open(destination)
-<a href=#689 id=689 data-nosnippet>689</a>        .map_err(|e| <span class="macro">format!</span>(<span class="string">"what was written cannot be decoded: {e}"</span>))<span class="question-mark">?</span>;
-<a href=#690 id=690 data-nosnippet>690</a>    <span class="kw">let </span>limit = u64::from(decoder.sample_rate).div_ceil(<span class="number">1000</span>);
-<a href=#691 id=691 data-nosnippet>691</a>    <span class="kw">let </span><span class="kw-2">mut </span>frames = <span class="number">0u64</span>;
-<a href=#692 id=692 data-nosnippet>692</a>    <span class="kw">while let </span><span class="prelude-val">Some</span>(block) = decoder.next_chunk().map_err(|e| e.to_string())<span class="question-mark">? </span>{
-<a href=#693 id=693 data-nosnippet>693</a>        frames += (block.len() / decoder.channels) <span class="kw">as </span>u64;
-<a href=#694 id=694 data-nosnippet>694</a>        <span class="kw">if </span>frames &gt;= limit {
-<a href=#695 id=695 data-nosnippet>695</a>            <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="string">"written PCM disagrees with its submillisecond duration"</span>.into());
-<a href=#696 id=696 data-nosnippet>696</a>        }
-<a href=#697 id=697 data-nosnippet>697</a>    }
-<a href=#698 id=698 data-nosnippet>698</a>    <span class="kw">if </span>frames == <span class="number">0 </span>{
-<a href=#699 id=699 data-nosnippet>699</a>        <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="string">"what was written holds no audio"</span>.into());
-<a href=#700 id=700 data-nosnippet>700</a>    }
-<a href=#701 id=701 data-nosnippet>701</a>    <span class="prelude-val">Ok</span>(())
-<a href=#702 id=702 data-nosnippet>702</a>}
-<a href=#703 id=703 data-nosnippet>703</a>
-<a href=#704 id=704 data-nosnippet>704</a><span class="attr">#[cfg(test)]
-<a href=#705 id=705 data-nosnippet>705</a>#[path = <span class="string">"transcode_tests.rs"</span>]
-<a href=#706 id=706 data-nosnippet>706</a></span><span class="kw">mod </span>tests;</code></pre></div></section></main></body></html>
+<a href=#661 id=661 data-nosnippet>661</a>    <span class="kw">let </span>expected = expected_ms.filter(|ms| <span class="kw-2">*</span>ms &gt; <span class="number">0</span>);
+<a href=#662 id=662 data-nosnippet>662</a>    <span class="kw">if </span>written == <span class="number">0 </span>{
+<a href=#663 id=663 data-nosnippet>663</a>        <span class="kw">if </span>!<span class="macro">matches!</span>(tags.properties.codec.as_str(), <span class="string">"pcm" </span>| <span class="string">"pcm_float" </span>| <span class="string">"flac"</span>) {
+<a href=#664 id=664 data-nosnippet>664</a>            <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="string">"what was written holds no audio"</span>.into());
+<a href=#665 id=665 data-nosnippet>665</a>        }
+<a href=#666 id=666 data-nosnippet>666</a>        <span class="kw">if let </span><span class="prelude-val">Some</span>(expected) = expected.filter(|ms| <span class="kw-2">*</span>ms &gt; <span class="number">1</span>) {
+<a href=#667 id=667 data-nosnippet>667</a>            <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="macro">format!</span>(
+<a href=#668 id=668 data-nosnippet>668</a>                <span class="string">"encoded audio lasts less than 1 ms, outside the tolerance for a source of {expected} ms"
+<a href=#669 id=669 data-nosnippet>669</a>            </span>));
+<a href=#670 id=670 data-nosnippet>670</a>        }
+<a href=#671 id=671 data-nosnippet>671</a>        verify_pcm_audio(destination, <span class="bool-val">true</span>)<span class="question-mark">?</span>;
+<a href=#672 id=672 data-nosnippet>672</a>    } <span class="kw">else if </span>tags.properties.container == <span class="string">"flac" </span>{
+<a href=#673 id=673 data-nosnippet>673</a>        <span class="comment">// STREAMINFO can still advertise the full duration when the encode
+<a href=#674 id=674 data-nosnippet>674</a>        // never wrote its first audio frame.
+<a href=#675 id=675 data-nosnippet>675</a>        </span>verify_pcm_audio(destination, <span class="bool-val">false</span>)<span class="question-mark">?</span>;
+<a href=#676 id=676 data-nosnippet>676</a>    }
+<a href=#677 id=677 data-nosnippet>677</a>    <span class="kw">let </span><span class="prelude-val">Some</span>(expected) = expected <span class="kw">else </span>{
+<a href=#678 id=678 data-nosnippet>678</a>        <span class="kw">return </span><span class="prelude-val">Ok</span>(());
+<a href=#679 id=679 data-nosnippet>679</a>    };
+<a href=#680 id=680 data-nosnippet>680</a>    <span class="comment">// Applying the full two-second shortfall to short tracks could accept
+<a href=#681 id=681 data-nosnippet>681</a>    // an output containing only one frame of the original programme.
+<a href=#682 id=682 data-nosnippet>682</a>    </span><span class="kw">let </span>trim_tolerance = expected
+<a href=#683 id=683 data-nosnippet>683</a>        .div_ceil(<span class="number">2</span>)
+<a href=#684 id=684 data-nosnippet>684</a>        .clamp(SHORT_TRACK_MIN_TRIM_TOLERANCE_MS, DURATION_TOLERANCE_MS);
+<a href=#685 id=685 data-nosnippet>685</a>    <span class="kw">if </span>expected.saturating_sub(written) &gt; trim_tolerance
+<a href=#686 id=686 data-nosnippet>686</a>        || written.saturating_sub(expected) &gt; DURATION_TOLERANCE_MS
+<a href=#687 id=687 data-nosnippet>687</a>    {
+<a href=#688 id=688 data-nosnippet>688</a>        <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="macro">format!</span>(
+<a href=#689 id=689 data-nosnippet>689</a>            <span class="string">"encoded audio lasts {written} ms, outside the tolerance for a source of {expected} ms"
+<a href=#690 id=690 data-nosnippet>690</a>        </span>));
+<a href=#691 id=691 data-nosnippet>691</a>    }
+<a href=#692 id=692 data-nosnippet>692</a>    <span class="prelude-val">Ok</span>(())
+<a href=#693 id=693 data-nosnippet>693</a>}
+<a href=#694 id=694 data-nosnippet>694</a>
+<a href=#695 id=695 data-nosnippet>695</a><span class="comment">// For fractional durations verify the complete bounded PCM programme. For a
+<a href=#696 id=696 data-nosnippet>696</a>// positive FLAC duration, one decoded block establishes that audio is present.
+<a href=#697 id=697 data-nosnippet>697</a></span><span class="kw">fn </span>verify_pcm_audio(destination: <span class="kw-2">&amp;</span>Path, submillisecond: bool) -&gt; <span class="prelude-ty">Result</span>&lt;(), String&gt; {
+<a href=#698 id=698 data-nosnippet>698</a>    <span class="kw">let </span><span class="kw-2">mut </span>decoder = aede_audio::decode::PcmStreamDecoder::open(destination)
+<a href=#699 id=699 data-nosnippet>699</a>        .map_err(|e| <span class="macro">format!</span>(<span class="string">"what was written cannot be decoded: {e}"</span>))<span class="question-mark">?</span>;
+<a href=#700 id=700 data-nosnippet>700</a>    <span class="kw">let </span>limit = u64::from(decoder.sample_rate).div_ceil(<span class="number">1000</span>);
+<a href=#701 id=701 data-nosnippet>701</a>    <span class="kw">let </span><span class="kw-2">mut </span>frames = <span class="number">0u64</span>;
+<a href=#702 id=702 data-nosnippet>702</a>    <span class="kw">while let </span><span class="prelude-val">Some</span>(block) = decoder.next_chunk_f64().map_err(|e| e.to_string())<span class="question-mark">? </span>{
+<a href=#703 id=703 data-nosnippet>703</a>        frames += (block.len() / decoder.channels) <span class="kw">as </span>u64;
+<a href=#704 id=704 data-nosnippet>704</a>        <span class="kw">if </span>!submillisecond &amp;&amp; frames &gt; <span class="number">0 </span>{
+<a href=#705 id=705 data-nosnippet>705</a>            <span class="kw">return </span><span class="prelude-val">Ok</span>(());
+<a href=#706 id=706 data-nosnippet>706</a>        }
+<a href=#707 id=707 data-nosnippet>707</a>        <span class="kw">if </span>frames &gt;= limit {
+<a href=#708 id=708 data-nosnippet>708</a>            <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="string">"written PCM disagrees with its submillisecond duration"</span>.into());
+<a href=#709 id=709 data-nosnippet>709</a>        }
+<a href=#710 id=710 data-nosnippet>710</a>    }
+<a href=#711 id=711 data-nosnippet>711</a>    <span class="kw">if </span>frames == <span class="number">0 </span>{
+<a href=#712 id=712 data-nosnippet>712</a>        <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="string">"what was written holds no audio"</span>.into());
+<a href=#713 id=713 data-nosnippet>713</a>    }
+<a href=#714 id=714 data-nosnippet>714</a>    <span class="prelude-val">Ok</span>(())
+<a href=#715 id=715 data-nosnippet>715</a>}
+<a href=#716 id=716 data-nosnippet>716</a>
+<a href=#717 id=717 data-nosnippet>717</a><span class="attr">#[cfg(test)]
+<a href=#718 id=718 data-nosnippet>718</a>#[path = <span class="string">"transcode_tests.rs"</span>]
+<a href=#719 id=719 data-nosnippet>719</a></span><span class="kw">mod </span>tests;</code></pre></div></section></main></body></html>

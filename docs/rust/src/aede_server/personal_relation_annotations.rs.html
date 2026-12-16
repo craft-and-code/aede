@@ -272,7 +272,7 @@
 <a href=#272 id=272 data-nosnippet>272</a>                .map_err(invalid_query)<span class="question-mark">?</span>;
 <a href=#273 id=273 data-nosnippet>273</a>            entry.note = value.note.clone();
 <a href=#274 id=274 data-nosnippet>274</a>            entry.tags.clone_from(<span class="kw-2">&amp;</span>value.tags);
-<a href=#275 id=275 data-nosnippet>275</a>            entry.updated_at = now;
+<a href=#275 id=275 data-nosnippet>275</a>            entry.mark_updated(now);
 <a href=#276 id=276 data-nosnippet>276</a>            <span class="prelude-val">Ok</span>(<span class="prelude-val">Some</span>(value))
 <a href=#277 id=277 data-nosnippet>277</a>        })<span class="question-mark">?</span>;
 <a href=#278 id=278 data-nosnippet>278</a>        <span class="prelude-val">Ok</span>(Json(<span class="macro">serde_json::json!</span>({<span class="string">"id"</span>:id,<span class="string">"annotation"</span>:value})))

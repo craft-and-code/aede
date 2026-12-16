@@ -81,75 +81,93 @@
 <a href=#81 id=81 data-nosnippet>81</a>    }
 <a href=#82 id=82 data-nosnippet>82</a>    (added, updated, decisions)
 <a href=#83 id=83 data-nosnippet>83</a>}
-<a href=#84 id=84 data-nosnippet>84</a><span class="doccomment">/// Restrict portable private choices to one authenticated owner. Shared source decisions remain shared.
-<a href=#85 id=85 data-nosnippet>85</a></span><span class="kw">pub fn </span>for_owner(data: <span class="kw-2">&amp;</span>UserData, owner: <span class="kw-2">&amp;</span>str) -&gt; UserData {
-<a href=#86 id=86 data-nosnippet>86</a>    <span class="kw">let </span><span class="kw-2">mut </span>scoped = portable_user(data);
-<a href=#87 id=87 data-nosnippet>87</a>    scoped.collections.retain(|r| r.owner == owner);
-<a href=#88 id=88 data-nosnippet>88</a>    scoped.relation_annotations.retain(|r| r.owner == owner);
-<a href=#89 id=89 data-nosnippet>89</a>    scoped.set_aside.retain(|r| r.owner == owner);
-<a href=#90 id=90 data-nosnippet>90</a>    scoped.same_artist.retain(|r| r.owner == user::LOCAL_USER);
-<a href=#91 id=91 data-nosnippet>91</a>    scoped
-<a href=#92 id=92 data-nosnippet>92</a>}
-<a href=#93 id=93 data-nosnippet>93</a><span class="doccomment">/// Rebind imported personal choices to the authenticated recipient rather than trusting file-supplied owners.
-<a href=#94 id=94 data-nosnippet>94</a></span><span class="kw">pub fn </span>reown(data: <span class="kw-2">&amp;mut </span>UserData, owner: <span class="kw-2">&amp;</span>str) {
-<a href=#95 id=95 data-nosnippet>95</a>    <span class="kw">for </span>r <span class="kw">in </span><span class="kw-2">&amp;mut </span>data.collections {
-<a href=#96 id=96 data-nosnippet>96</a>        r.owner = owner.into();
-<a href=#97 id=97 data-nosnippet>97</a>    }
-<a href=#98 id=98 data-nosnippet>98</a>    <span class="kw">for </span>r <span class="kw">in </span><span class="kw-2">&amp;mut </span>data.relation_annotations {
-<a href=#99 id=99 data-nosnippet>99</a>        r.owner = owner.into();
-<a href=#100 id=100 data-nosnippet>100</a>    }
-<a href=#101 id=101 data-nosnippet>101</a>    <span class="kw">for </span>r <span class="kw">in </span><span class="kw-2">&amp;mut </span>data.set_aside {
-<a href=#102 id=102 data-nosnippet>102</a>        r.owner = owner.into();
-<a href=#103 id=103 data-nosnippet>103</a>    }
-<a href=#104 id=104 data-nosnippet>104</a>    <span class="kw">for </span>r <span class="kw">in </span><span class="kw-2">&amp;mut </span>data.same_artist {
-<a href=#105 id=105 data-nosnippet>105</a>        r.owner = owner.into();
-<a href=#106 id=106 data-nosnippet>106</a>    }
-<a href=#107 id=107 data-nosnippet>107</a>}
-<a href=#108 id=108 data-nosnippet>108</a>
-<a href=#109 id=109 data-nosnippet>109</a><span class="doccomment">/// Blank keyed artist/edition records for the existing catalogue, suitable for explicit manual enrichment.
-<a href=#110 id=110 data-nosnippet>110</a></span><span class="kw">pub fn </span>source_template(
-<a href=#111 id=111 data-nosnippet>111</a>    catalog: <span class="kw-2">&amp;</span><span class="kw">crate</span>::model::Catalog,
-<a href=#112 id=112 data-nosnippet>112</a>    source: <span class="kw-2">&amp;</span>str,
-<a href=#113 id=113 data-nosnippet>113</a>    wanted: <span class="kw-2">&amp;</span>[String],
-<a href=#114 id=114 data-nosnippet>114</a>) -&gt; Sources {
-<a href=#115 id=115 data-nosnippet>115</a>    <span class="kw">use crate</span>::{
-<a href=#116 id=116 data-nosnippet>116</a>        model::EntityKind,
-<a href=#117 id=117 data-nosnippet>117</a>        sources::{Confidence, Facts, SourceRecord},
-<a href=#118 id=118 data-nosnippet>118</a>        user::EntityRef,
-<a href=#119 id=119 data-nosnippet>119</a>    };
-<a href=#120 id=120 data-nosnippet>120</a>    <span class="kw">let </span>matches = |name: <span class="kw-2">&amp;</span>str| {
-<a href=#121 id=121 data-nosnippet>121</a>        <span class="kw">let </span>key = <span class="kw">crate</span>::text::normalize(name);
-<a href=#122 id=122 data-nosnippet>122</a>        wanted.is_empty() || wanted.iter().any(|w| key.contains(w.as_str()))
-<a href=#123 id=123 data-nosnippet>123</a>    };
-<a href=#124 id=124 data-nosnippet>124</a>    <span class="kw">let </span><span class="kw-2">mut </span>out = Sources::default();
-<a href=#125 id=125 data-nosnippet>125</a>    <span class="kw">let </span>now = <span class="kw">crate</span>::clock::now_seconds();
-<a href=#126 id=126 data-nosnippet>126</a>    <span class="kw">for </span>(kind, id, name) <span class="kw">in </span>catalog
-<a href=#127 id=127 data-nosnippet>127</a>        .artists
-<a href=#128 id=128 data-nosnippet>128</a>        .iter()
-<a href=#129 id=129 data-nosnippet>129</a>        .map(|a| (EntityKind::Artist, a.id, a.name.as_str()))
-<a href=#130 id=130 data-nosnippet>130</a>        .chain(
-<a href=#131 id=131 data-nosnippet>131</a>            catalog
-<a href=#132 id=132 data-nosnippet>132</a>                .releases
-<a href=#133 id=133 data-nosnippet>133</a>                .iter()
-<a href=#134 id=134 data-nosnippet>134</a>                .map(|r| (EntityKind::Release, r.id, r.title.as_str())),
-<a href=#135 id=135 data-nosnippet>135</a>        )
-<a href=#136 id=136 data-nosnippet>136</a>    {
-<a href=#137 id=137 data-nosnippet>137</a>        <span class="kw">if </span>matches(name)
-<a href=#138 id=138 data-nosnippet>138</a>            &amp;&amp; <span class="kw">let </span><span class="prelude-val">Some</span>(entity) = EntityRef::of(catalog, kind, id)
-<a href=#139 id=139 data-nosnippet>139</a>        {
-<a href=#140 id=140 data-nosnippet>140</a>            out.set(SourceRecord {
-<a href=#141 id=141 data-nosnippet>141</a>                key: entity.key,
-<a href=#142 id=142 data-nosnippet>142</a>                source: source.into(),
-<a href=#143 id=143 data-nosnippet>143</a>                source_id: <span class="prelude-val">None</span>,
-<a href=#144 id=144 data-nosnippet>144</a>                fetched_at: now,
-<a href=#145 id=145 data-nosnippet>145</a>                confidence: Confidence::Identified,
-<a href=#146 id=146 data-nosnippet>146</a>                facts: <span class="kw">if </span>kind == EntityKind::Artist {
-<a href=#147 id=147 data-nosnippet>147</a>                    Facts::Artist(Default::default())
-<a href=#148 id=148 data-nosnippet>148</a>                } <span class="kw">else </span>{
-<a href=#149 id=149 data-nosnippet>149</a>                    Facts::Release(Default::default())
-<a href=#150 id=150 data-nosnippet>150</a>                },
-<a href=#151 id=151 data-nosnippet>151</a>            });
-<a href=#152 id=152 data-nosnippet>152</a>        }
-<a href=#153 id=153 data-nosnippet>153</a>    }
-<a href=#154 id=154 data-nosnippet>154</a>    out
-<a href=#155 id=155 data-nosnippet>155</a>}</code></pre></div></section></main></body></html>
+<a href=#84 id=84 data-nosnippet>84</a>
+<a href=#85 id=85 data-nosnippet>85</a><span class="doccomment">/// Stage both merged stores before publishing either replacement.
+<a href=#86 id=86 data-nosnippet>86</a>/// The caller holds the data-directory writer lock. Each rename is independent.
+<a href=#87 id=87 data-nosnippet>87</a></span><span class="kw">pub fn </span>save(
+<a href=#88 id=88 data-nosnippet>88</a>    data_dir: <span class="kw-2">&amp;</span>std::path::Path,
+<a href=#89 id=89 data-nosnippet>89</a>    personal: <span class="kw-2">&amp;</span>UserData,
+<a href=#90 id=90 data-nosnippet>90</a>    evidence: <span class="kw-2">&amp;</span>Sources,
+<a href=#91 id=91 data-nosnippet>91</a>) -&gt; <span class="prelude-ty">Result</span>&lt;(), <span class="kw">crate</span>::store::StoreError&gt; {
+<a href=#92 id=92 data-nosnippet>92</a>    <span class="kw">let </span>personal = user::stage(personal, <span class="kw-2">&amp;</span>user::user_path(data_dir))<span class="question-mark">?</span>;
+<a href=#93 id=93 data-nosnippet>93</a>    <span class="kw">let </span>sources = sources::stage(evidence, <span class="kw-2">&amp;</span>sources::sources_path(data_dir))<span class="question-mark">?</span>;
+<a href=#94 id=94 data-nosnippet>94</a>    personal.publish().map_err(std::io::Error::other)<span class="question-mark">?</span>;
+<a href=#95 id=95 data-nosnippet>95</a>    sources.publish().map_err(std::io::Error::other)<span class="question-mark">?</span>;
+<a href=#96 id=96 data-nosnippet>96</a>    <span class="prelude-val">Ok</span>(())
+<a href=#97 id=97 data-nosnippet>97</a>}
+<a href=#98 id=98 data-nosnippet>98</a><span class="doccomment">/// Restrict portable private choices to one authenticated owner. Shared source decisions remain shared.
+<a href=#99 id=99 data-nosnippet>99</a></span><span class="kw">pub fn </span>for_owner(data: <span class="kw-2">&amp;</span>UserData, owner: <span class="kw-2">&amp;</span>str) -&gt; UserData {
+<a href=#100 id=100 data-nosnippet>100</a>    <span class="kw">let </span><span class="kw-2">mut </span>scoped = portable_user(data);
+<a href=#101 id=101 data-nosnippet>101</a>    scoped.collections.retain(|r| r.owner == owner);
+<a href=#102 id=102 data-nosnippet>102</a>    scoped.relation_annotations.retain(|r| r.owner == owner);
+<a href=#103 id=103 data-nosnippet>103</a>    scoped.set_aside.retain(|r| r.owner == owner);
+<a href=#104 id=104 data-nosnippet>104</a>    scoped.same_artist.retain(|r| r.owner == user::LOCAL_USER);
+<a href=#105 id=105 data-nosnippet>105</a>    scoped
+<a href=#106 id=106 data-nosnippet>106</a>}
+<a href=#107 id=107 data-nosnippet>107</a><span class="doccomment">/// Rebind imported personal choices to the authenticated recipient rather than trusting file-supplied owners.
+<a href=#108 id=108 data-nosnippet>108</a></span><span class="kw">pub fn </span>reown(data: <span class="kw-2">&amp;mut </span>UserData, owner: <span class="kw-2">&amp;</span>str) {
+<a href=#109 id=109 data-nosnippet>109</a>    <span class="kw">for </span>r <span class="kw">in </span><span class="kw-2">&amp;mut </span>data.collections {
+<a href=#110 id=110 data-nosnippet>110</a>        r.owner = owner.into();
+<a href=#111 id=111 data-nosnippet>111</a>    }
+<a href=#112 id=112 data-nosnippet>112</a>    <span class="kw">for </span>r <span class="kw">in </span><span class="kw-2">&amp;mut </span>data.relation_annotations {
+<a href=#113 id=113 data-nosnippet>113</a>        r.owner = owner.into();
+<a href=#114 id=114 data-nosnippet>114</a>    }
+<a href=#115 id=115 data-nosnippet>115</a>    <span class="kw">for </span>r <span class="kw">in </span><span class="kw-2">&amp;mut </span>data.set_aside {
+<a href=#116 id=116 data-nosnippet>116</a>        r.owner = owner.into();
+<a href=#117 id=117 data-nosnippet>117</a>    }
+<a href=#118 id=118 data-nosnippet>118</a>    <span class="kw">for </span>r <span class="kw">in </span><span class="kw-2">&amp;mut </span>data.same_artist {
+<a href=#119 id=119 data-nosnippet>119</a>        r.owner = owner.into();
+<a href=#120 id=120 data-nosnippet>120</a>    }
+<a href=#121 id=121 data-nosnippet>121</a>}
+<a href=#122 id=122 data-nosnippet>122</a>
+<a href=#123 id=123 data-nosnippet>123</a><span class="doccomment">/// Blank keyed artist/edition records for the existing catalogue, suitable for explicit manual enrichment.
+<a href=#124 id=124 data-nosnippet>124</a></span><span class="kw">pub fn </span>source_template(
+<a href=#125 id=125 data-nosnippet>125</a>    catalog: <span class="kw-2">&amp;</span><span class="kw">crate</span>::model::Catalog,
+<a href=#126 id=126 data-nosnippet>126</a>    source: <span class="kw-2">&amp;</span>str,
+<a href=#127 id=127 data-nosnippet>127</a>    wanted: <span class="kw-2">&amp;</span>[String],
+<a href=#128 id=128 data-nosnippet>128</a>) -&gt; Sources {
+<a href=#129 id=129 data-nosnippet>129</a>    <span class="kw">use crate</span>::{
+<a href=#130 id=130 data-nosnippet>130</a>        model::EntityKind,
+<a href=#131 id=131 data-nosnippet>131</a>        sources::{Confidence, Facts, SourceRecord},
+<a href=#132 id=132 data-nosnippet>132</a>        user::EntityRef,
+<a href=#133 id=133 data-nosnippet>133</a>    };
+<a href=#134 id=134 data-nosnippet>134</a>    <span class="kw">let </span>matches = |name: <span class="kw-2">&amp;</span>str| {
+<a href=#135 id=135 data-nosnippet>135</a>        <span class="kw">let </span>key = <span class="kw">crate</span>::text::normalize(name);
+<a href=#136 id=136 data-nosnippet>136</a>        wanted.is_empty() || wanted.iter().any(|w| key.contains(w.as_str()))
+<a href=#137 id=137 data-nosnippet>137</a>    };
+<a href=#138 id=138 data-nosnippet>138</a>    <span class="kw">let </span><span class="kw-2">mut </span>out = Sources::default();
+<a href=#139 id=139 data-nosnippet>139</a>    <span class="kw">let </span>now = <span class="kw">crate</span>::clock::now_seconds();
+<a href=#140 id=140 data-nosnippet>140</a>    <span class="kw">for </span>(kind, id, name) <span class="kw">in </span>catalog
+<a href=#141 id=141 data-nosnippet>141</a>        .artists
+<a href=#142 id=142 data-nosnippet>142</a>        .iter()
+<a href=#143 id=143 data-nosnippet>143</a>        .map(|a| (EntityKind::Artist, a.id, a.name.as_str()))
+<a href=#144 id=144 data-nosnippet>144</a>        .chain(
+<a href=#145 id=145 data-nosnippet>145</a>            catalog
+<a href=#146 id=146 data-nosnippet>146</a>                .releases
+<a href=#147 id=147 data-nosnippet>147</a>                .iter()
+<a href=#148 id=148 data-nosnippet>148</a>                .map(|r| (EntityKind::Release, r.id, r.title.as_str())),
+<a href=#149 id=149 data-nosnippet>149</a>        )
+<a href=#150 id=150 data-nosnippet>150</a>    {
+<a href=#151 id=151 data-nosnippet>151</a>        <span class="kw">if </span>matches(name)
+<a href=#152 id=152 data-nosnippet>152</a>            &amp;&amp; <span class="kw">let </span><span class="prelude-val">Some</span>(entity) = EntityRef::of(catalog, kind, id)
+<a href=#153 id=153 data-nosnippet>153</a>        {
+<a href=#154 id=154 data-nosnippet>154</a>            out.set(SourceRecord {
+<a href=#155 id=155 data-nosnippet>155</a>                key: entity.key,
+<a href=#156 id=156 data-nosnippet>156</a>                source: source.into(),
+<a href=#157 id=157 data-nosnippet>157</a>                source_id: <span class="prelude-val">None</span>,
+<a href=#158 id=158 data-nosnippet>158</a>                fetched_at: now,
+<a href=#159 id=159 data-nosnippet>159</a>                confidence: Confidence::Identified,
+<a href=#160 id=160 data-nosnippet>160</a>                facts: <span class="kw">if </span>kind == EntityKind::Artist {
+<a href=#161 id=161 data-nosnippet>161</a>                    Facts::Artist(Default::default())
+<a href=#162 id=162 data-nosnippet>162</a>                } <span class="kw">else </span>{
+<a href=#163 id=163 data-nosnippet>163</a>                    Facts::Release(Default::default())
+<a href=#164 id=164 data-nosnippet>164</a>                },
+<a href=#165 id=165 data-nosnippet>165</a>            });
+<a href=#166 id=166 data-nosnippet>166</a>        }
+<a href=#167 id=167 data-nosnippet>167</a>    }
+<a href=#168 id=168 data-nosnippet>168</a>    out
+<a href=#169 id=169 data-nosnippet>169</a>}
+<a href=#170 id=170 data-nosnippet>170</a>
+<a href=#171 id=171 data-nosnippet>171</a><span class="attr">#[cfg(test)]
+<a href=#172 id=172 data-nosnippet>172</a>#[path = <span class="string">"portable_rules_tests.rs"</span>]
+<a href=#173 id=173 data-nosnippet>173</a></span><span class="kw">mod </span>tests;</code></pre></div></section></main></body></html>

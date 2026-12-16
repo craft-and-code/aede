@@ -13,7 +13,7 @@
 <p><code>artist:</code> retrouve aussi le nom imprimé dans un crédit de piste ou d’édition. Le nom imprimé sur une édition reste propre à ce crédit.</p>
 <p>rating/tag/note seuls ciblent les pistes ; album.rating ou artist.note changent le niveau. loved hérite des favoris piste, album ou artiste ; track.loved le limite. Les paroles viennent des tags/.lrc. Les liens de sources de confiance participent ; propositions en attente/refusées restent seulement preuves.</p>
 <p>Enregistrer les questions récurrentes avec collection. --m3u exporte les chemins ; --csv/--json les lignes sélectionnées ; la pagination affecte l’export. Tris : title, artist, album, year, duration, size, rating, played, catalog, suffixe - pour inverser. Le guide lié fait référence pour tous les champs/opérateurs.</p>
-<p><code>--sort album</code> traite un numéro de disque absent ou égal à zéro comme le disque 1, puis compare les positions des pistes dans ce disque.</p>
+<p><code>--sort album</code> regroupe les pistes par édition, même si plusieurs éditions portent le même titre. Dans chaque édition, le tri suit le disque puis la position de la piste. Un numéro de disque absent ou égal à zéro est traité comme le disque 1.</p>
 <p>Alias : <code>aede find</code>. Options et comportement identiques.</p>
 <h2 id="syntaxe-et-arguments">Syntaxe et arguments<a class="heading-link" href="#syntaxe-et-arguments" aria-label="Syntaxe et arguments">#</a></h2>
 <pre><code class="language-text">aede query &lt;expression&gt;

@@ -63,7 +63,7 @@
 <a href=#63 id=63 data-nosnippet>63</a>    <span class="kw">let </span>changed = row.favourite != selected;
 <a href=#64 id=64 data-nosnippet>64</a>    <span class="kw">if </span>changed {
 <a href=#65 id=65 data-nosnippet>65</a>        row.favourite = selected;
-<a href=#66 id=66 data-nosnippet>66</a>        row.updated_at = row.updated_at.max(clock::now_seconds());
+<a href=#66 id=66 data-nosnippet>66</a>        row.mark_updated(clock::now_seconds());
 <a href=#67 id=67 data-nosnippet>67</a>    }
 <a href=#68 id=68 data-nosnippet>68</a>    <span class="kw">let </span>view = owner.admit(state, Json(collection_view(row)<span class="question-mark">?</span>))<span class="question-mark">?</span>;
 <a href=#69 id=69 data-nosnippet>69</a>    <span class="kw">if </span>changed {
@@ -139,7 +139,7 @@
 <a href=#139 id=139 data-nosnippet>139</a>                <span class="kw">if let </span><span class="prelude-val">Some</span>(expression) = expression {
 <a href=#140 id=140 data-nosnippet>140</a>                    row.expression = expression;
 <a href=#141 id=141 data-nosnippet>141</a>                }
-<a href=#142 id=142 data-nosnippet>142</a>                row.updated_at = clock::now_seconds();
+<a href=#142 id=142 data-nosnippet>142</a>                row.mark_updated(clock::now_seconds());
 <a href=#143 id=143 data-nosnippet>143</a>                <span class="kw">return </span><span class="prelude-val">Ok</span>(Json(collection_view(row)<span class="question-mark">?</span>));
 <a href=#144 id=144 data-nosnippet>144</a>            }
 <a href=#145 id=145 data-nosnippet>145</a>            <span class="kw">if let </span>Edit::Content(edit) = <span class="kw-2">&amp;</span>edit {
@@ -239,7 +239,7 @@
 <a href=#239 id=239 data-nosnippet>239</a>                .find(|row| row.owner == owner.id &amp;&amp; row.name == old)
 <a href=#240 id=240 data-nosnippet>240</a>                .ok_or_else(unavailable)<span class="question-mark">?</span>;
 <a href=#241 id=241 data-nosnippet>241</a>            row.name = edit.name.trim().to_owned();
-<a href=#242 id=242 data-nosnippet>242</a>            row.updated_at = clock::now_seconds();
+<a href=#242 id=242 data-nosnippet>242</a>            row.mark_updated(clock::now_seconds());
 <a href=#243 id=243 data-nosnippet>243</a>            <span class="prelude-val">Ok</span>(Json(collection_view(row)<span class="question-mark">?</span>))
 <a href=#244 id=244 data-nosnippet>244</a>        })
 <a href=#245 id=245 data-nosnippet>245</a>    })<span class="question-mark">?

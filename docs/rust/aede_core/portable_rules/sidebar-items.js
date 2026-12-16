@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"fn":["for_owner","merge_sources","parse","reown","source_template","to_json"]};
+window.SIDEBAR_ITEMS = {"fn":["for_owner","merge_sources","parse","reown","save","source_template","to_json"]};
