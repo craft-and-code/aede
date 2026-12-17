@@ -218,8 +218,13 @@ class HomeTests(unittest.TestCase):
                         self.assertIn(feature, source)
                     self.assertIn('href="https://github.com/craft-and-code/aede/releases/latest"', source)
                     anchors = checker.Page(source).ids
-                    for anchor in ("ae-audio-formats", "ae-pcm-features", "ae-native-effects", "ae-gui", "ae-launch-form"):
+                    for anchor in ("terminal", "ae-audio-formats", "ae-pcm-features", "ae-native-effects", "ae-gui", "ae-launch-form"):
                         self.assertIn(anchor, anchors)
+                    self.assertIn('aria-roledescription="carousel"' if language == "en" else 'aria-roledescription="carrousel"', source)
+                    self.assertIn('aria-label="Copy · 6 of 6"' if language == "en" else 'aria-label="Copie · 6 sur 6"', source)
+                    for example in ("artist", "album", "track", "query", "check", "copy"):
+                        self.assertIn(f'src="{prefix}assets/terminal/{example}.webp"', source)
+                        self.assertIn(f'href="{prefix}docs/{language}/cli/{example}.html"', source)
                     for cover, notice in (
                         ("abbey-road.webp", "Beatles_-_Abbey_Road.jpg"),
                         ("horace-silver.webp", "Horace_Silver_and_the_Jazz_Messengers.jpg"),

@@ -538,7 +538,7 @@ def localize_home(source: str, translations: dict, language: str) -> str:
             def attr(match):
                 raw = html.unescape(match[2])
                 return match[1] + '="' + esc(values.get(raw, raw)) + '"'
-            piece = re.sub(r'\b(title|aria-label|alt|placeholder|content)="([^"]*)"', attr, piece)
+            piece = re.sub(r'\b(title|aria-label|aria-roledescription|alt|placeholder|content)="([^"]*)"', attr, piece)
             pieces[index] = piece
         elif skipped == "script" and json_script:
             try:

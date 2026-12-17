@@ -133,13 +133,25 @@ h2 { font-size: clamp(3.1rem, 6vw, 6rem); margin-block: .69rem 1.11rem; }
 
 @media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
   .button-impact:hover::after { animation: sticker-jolt 380ms ease-out both; }
+  .terminal-jump:hover .terminal-jump-arrow { animation: terminal-arrow-drop 1.45s ease-in-out infinite; }
 }
 @keyframes sticker-jolt {
   28% { transform: translate(.58rem, .43rem) rotate(-5deg); }
   58% { transform: translate(.28rem, .52rem) rotate(2deg); }
   100% { transform: translate(.44rem, .36rem) rotate(-2deg); }
 }
+@keyframes terminal-arrow-drop {
+  0% { transform: translateY(0); animation-timing-function: ease-in; }
+  18% { transform: translateY(.48rem); animation-timing-function: ease-out; }
+  26% { transform: translateY(-.1rem); }
+  33% { transform: translateY(.18rem); }
+  40%, 100% { transform: translateY(0); }
+}
 .jump:hover { text-decoration-thickness: .16em; }
+.terminal-jump { text-decoration: none; }
+.terminal-jump-label { text-decoration: underline; text-underline-offset: inherit; }
+.terminal-jump:hover .terminal-jump-label { text-decoration-thickness: .16em; }
+.terminal-jump-arrow { color: var(--acid); }
 
 .collage {
   isolation: isolate;
@@ -245,6 +257,104 @@ h2 { font-size: clamp(3.1rem, 6vw, 6rem); margin-block: .69rem 1.11rem; }
 .capabilities { padding-inline-start: 1.13rem; margin-block: .95rem .28rem; max-inline-size: 43ch; }
 .capabilities li { padding-inline-start: .3rem; margin-block-start: .32rem; }
 .library { background: var(--chalk); color: #181713; color-scheme: light; }
+.terminal-demo {
+  max-inline-size: 55rem;
+  margin-block-end: clamp(3rem, 7vw, 6rem);
+  scroll-margin-block-start: 1.5rem;
+}
+.terminal-demo h2 { margin-block-start: 0; }
+.terminal-examples {
+  position: relative;
+  display: flex;
+  margin-block-start: 1rem;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scroll-snap-type: x mandatory;
+}
+.terminal-demo:has(.terminal-markers:not([hidden])) .terminal-examples { scrollbar-width: none; }
+.terminal-example {
+  flex: 0 0 100%;
+  min-inline-size: 0;
+  padding: .5rem;
+  scroll-snap-align: start;
+}
+.terminal-window {
+  display: block;
+  overflow: hidden;
+  border-radius: .45rem;
+  background: #171814;
+  box-shadow: .24rem .24rem 0 #211e19;
+  color-scheme: dark;
+}
+.terminal-window img { inline-size: 100%; min-inline-size: 36rem; }
+.terminal-example figcaption { margin-block-start: .8rem; }
+.terminal-command {
+  display: inline-block;
+  padding-block: .2rem;
+  font-weight: 720;
+  overflow-wrap: anywhere;
+}
+.terminal-example figcaption p { margin-block-start: .2rem; }
+.terminal-markers:not([hidden]) {
+  position: relative;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  inline-size: min(100%, 15.625rem);
+  margin: .25rem auto 0;
+  overflow: clip;
+}
+.terminal-markers button {
+  display: grid;
+  place-items: center;
+  block-size: 2.5rem;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.terminal-markers button::before {
+  content: "";
+  inline-size: .65rem;
+  block-size: .65rem;
+  border: 1px solid currentColor;
+  border-radius: 1rem;
+}
+.terminal-marker-indicator {
+  position: absolute;
+  inset: 0;
+  transform: translateX(var(--marker-position));
+  pointer-events: none;
+}
+.terminal-marker-blob {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  inline-size: 1.25rem;
+  block-size: .65rem;
+  margin-block: auto;
+  margin-inline-start: -.625rem;
+  border: 1px solid currentColor;
+  border-radius: 1rem;
+  background: currentColor;
+}
+.terminal-markers button:focus-visible, .terminal-examples:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+.terminal-markers button:focus-visible { outline-offset: -3px; }
+.terminal-status {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .terminal-examples { scroll-behavior: smooth; }
+  .terminal-marker-indicator { transition: transform 440ms cubic-bezier(.27, .8, .3, 1.06); }
+}
 .card-entry {
   background: var(--warm);
   border: 1px solid #211e19;
