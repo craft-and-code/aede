@@ -107,6 +107,37 @@ pub fn validate_position(seconds: f64) -> Result<(), String> {
     }
     Ok(())
 }
+fn open_pcm_clock<T>(
+    source_rate: u32,
+    required_rate: Option<u32>,
+    mut select: impl FnMut(Option<u32>, bool) -> Result<cpal::SupportedStreamConfig, String>,
+    mut open: impl FnMut(cpal::SupportedStreamConfig) -> Result<T, String>,
+) -> Result<T, String> {
+    if required_rate.is_some() {
+        return open(select(required_rate, true)?);
+    }
+
+    let preferred = (8_000..=384_000)
+        .contains(&source_rate)
+        .then_some(source_rate);
+    let config = select(preferred, false)?;
+    if Some(config.sample_rate()) != preferred {
+        return open(config);
+    }
+
+    // Some hosts advertise rates they cannot open. Capture the ordinary
+    // configuration before attempting to change the device clock.
+    let fallback = select(None, false)
+        .ok()
+        .filter(|fallback| fallback.sample_rate() != config.sample_rate());
+    match (open(config), fallback) {
+        (Err(preferred_error), Some(fallback)) => open(fallback).map_err(|fallback_error| {
+            format!("{preferred_error} Default PCM output also failed: {fallback_error}")
+        }),
+        (result, _) => result,
+    }
+}
+
 /// A local device stream and one bounded decoder worker, owned by the creating thread.
 /// Drop stops future production; no callback locks, logging, IPC or track-sized buffer.
 pub struct MinimalPlayer {
@@ -117,6 +148,7 @@ pub struct MinimalPlayer {
     signals: Arc<Signals>,
     gain: Arc<Gain>,
     path: PathBuf,
+    source_rate: u32,
     rate: u32,
     offset: f64,
     profile: Option<(
@@ -174,17 +206,29 @@ impl MinimalPlayer {
             .default_output_device()
             .ok_or("No audio output device found.")?;
         let render = profile.as_ref().map(|(p, _)| p.render).unwrap_or_default();
-        let config = crate::device_events::pcm_configuration_for_source(
-            &device,
-            decoder.channels as u16,
+        let source_rate = decoder.sample_rate;
+        let render::Prepared {
+            stream,
+            producer,
+            signals,
+            rate,
+            channels,
+        } = open_pcm_clock(
+            source_rate,
             render.output_rate,
-            render.output_rate.is_some(),
+            |requested, required| {
+                crate::device_events::pcm_configuration_for_source(
+                    &device,
+                    decoder.channels as u16,
+                    requested,
+                    required,
+                )
+            },
+            |config| {
+                current()?;
+                render::prepare(&device, config, render, profile.is_some(), &gain)
+            },
         )?;
-        let rate = config.sample_rate();
-        let channels = config.channels();
-        if !(8_000..=384_000).contains(&rate) {
-            return Err("Unsupported device sample rate.".into());
-        }
         current()?;
         let converter = if let Some((profile, source_gain)) = &profile {
             worker::Converter::profiled(
@@ -198,20 +242,7 @@ impl MinimalPlayer {
         } else {
             worker::Converter::new(&decoder, rate, channels, gain.value())?
         };
-        // The existing half-second Phémios budget, expressed in complete frames.
-        let (producer, consumer) =
-            crate::queue::pcm_queue::<f64>(channels as usize, render.buffer_frames(rate)?, false)
-                .map_err(|e| e.to_string())?;
         let observer = producer.observer();
-        let consumer = consumer
-            .with_reserve_frames(render.prefill_frames(rate)?)
-            .map_err(str::to_owned)?;
-        current()?;
-        let signals = Arc::new(Signals::default());
-        signals
-            .processed
-            .store(profile.is_some() || channels > 2, Ordering::Release);
-        let stream = render::build(&device, config, consumer, signals.clone(), gain.clone())?;
         current()?;
         let owned = signals.clone();
         let worker_gain = gain.clone();
@@ -242,6 +273,7 @@ impl MinimalPlayer {
             signals,
             gain,
             path: path.to_owned(),
+            source_rate,
             rate,
             offset,
             profile,
@@ -353,6 +385,11 @@ impl MinimalPlayer {
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .clone()
+    }
+    /// Decoded source PCM and opened stream rates in Hz, respectively.
+    /// For DSD converted to PCM, the first value is the listening PCM rate.
+    pub fn pcm_rates(&self) -> (u32, u32) {
+        (self.source_rate, self.rate)
     }
     /// Control-thread queue counters without touching the real-time callback.
     pub fn output_health(&self) -> crate::integrity::OutputHealth {

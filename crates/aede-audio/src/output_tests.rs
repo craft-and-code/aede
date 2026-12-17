@@ -1,5 +1,96 @@
 use super::*;
 use std::cell::Cell;
+
+fn pcm_config(rate: u32) -> cpal::SupportedStreamConfig {
+    cpal::SupportedStreamConfig::new(
+        2,
+        rate,
+        cpal::SupportedBufferSize::Unknown,
+        cpal::SampleFormat::F32,
+    )
+}
+
+#[test]
+fn automatic_pcm_opens_the_source_rate_when_supported() {
+    let output = open_pcm_clock(
+        44_100,
+        None,
+        |requested, required| {
+            assert!(!required);
+            Ok(pcm_config(requested.unwrap_or(48_000)))
+        },
+        |config| Ok(config.sample_rate()),
+    )
+    .unwrap();
+    assert_eq!(output, 44_100);
+}
+
+#[test]
+fn automatic_pcm_opens_the_device_rate_when_the_source_rate_is_unavailable() {
+    let output = open_pcm_clock(
+        44_100,
+        None,
+        |requested, required| {
+            assert!(!required);
+            assert_eq!(requested, Some(44_100));
+            Ok(pcm_config(48_000))
+        },
+        |config| Ok(config.sample_rate()),
+    )
+    .unwrap();
+    assert_eq!(output, 48_000);
+}
+
+#[test]
+fn automatic_pcm_retries_the_device_rate_if_opening_the_advertised_rate_fails() {
+    let mut opened = Vec::new();
+    let output = open_pcm_clock(
+        44_100,
+        None,
+        |requested, _| Ok(pcm_config(requested.unwrap_or(48_000))),
+        |config| {
+            let rate = config.sample_rate();
+            opened.push(rate);
+            if rate == 44_100 {
+                Err("Unsupported output format.".into())
+            } else {
+                Ok(rate)
+            }
+        },
+    )
+    .unwrap();
+    assert_eq!(output, 48_000);
+    assert_eq!(opened, [44_100, 48_000]);
+}
+
+#[test]
+fn a_profile_clock_overrides_the_source_and_does_not_fall_back() {
+    for fail in [false, true] {
+        let output = open_pcm_clock(
+            44_100,
+            Some(96_000),
+            |requested, required| {
+                assert!(required);
+                assert_eq!(requested, Some(96_000));
+                Ok(pcm_config(96_000))
+            },
+            |config| {
+                assert_eq!(config.sample_rate(), 96_000);
+                if fail {
+                    Err("Unsupported output format.".into())
+                } else {
+                    Ok(config.sample_rate())
+                }
+            },
+        );
+        if fail {
+            assert_eq!(output.unwrap_err(), "Unsupported output format.");
+        } else {
+            assert_eq!(output.unwrap(), 96_000);
+        }
+    }
+}
+
 #[test]
 fn cancellation_during_seek_preparation_cannot_replace_or_resume_the_old_stream() {
     let active = Cell::new(true);

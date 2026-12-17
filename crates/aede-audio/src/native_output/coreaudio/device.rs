@@ -71,7 +71,11 @@ fn admit_shared_clock(rate: u32, owner: Option<i32>) -> Result<(), String> {
 
 /// Shared PCM changes only the nominal clock; no exclusive lease or hardware gain is taken.
 #[cfg(feature = "device-events")]
-pub(crate) fn prepare_pcm_clock(uid: &str, rate: u32) -> Result<PcmClockWarmup, String> {
+pub(crate) fn prepare_pcm_clock(
+    uid: &str,
+    rate: u32,
+    can_warm_up: bool,
+) -> Result<PcmClockWarmup, String> {
     admit_shared_clock(rate, None)?;
     let _guard = control_guard()?;
     let device = available_device(uid)?;
@@ -82,7 +86,11 @@ pub(crate) fn prepare_pcm_clock(uid: &str, rate: u32) -> Result<PcmClockWarmup, 
             .then(|| api::get(device, hog))
             .transpose()?,
     )?;
-    let previous = api::set_confirmed(device, Property::global(b"nsrt"), f64::from(rate))
+    let clock = Property::global(b"nsrt");
+    if !can_warm_up && is_duet_3(uid) {
+        admit_unprimed_duet_clock(api::get(device, clock)?, rate)?;
+    }
+    let previous = api::set_confirmed(device, clock, f64::from(rate))
         .map_err(|error| format!("CoreAudio PCM clock preparation: {error}"))?;
     let mut settling = PCM_SETTLING
         .lock()
@@ -114,6 +122,26 @@ pub(crate) fn pcm_eof_silence(uid: &str, rate: u32) -> Duration {
 }
 
 #[cfg(feature = "device-events")]
+fn admit_unprimed_duet_clock(before: f64, after: u32) -> Result<(), String> {
+    if duet_pcm_warmup(before, after).is_some() {
+        return Err("The selected PCM clock transition requires device warmup.".into());
+    }
+    Ok(())
+}
+
+#[cfg(feature = "device-events")]
+fn duet_pcm_warmup(before: f64, after: u32) -> Option<(u64, bool)> {
+    // Duet 3 can shift its analogue programme several seconds after this HAL
+    // notification. The nominal/actual readings already match by then.
+    match (before, after) {
+        (48_000., 96_000) => Some((6, false)),
+        (96_000., 44_100) => Some((2, true)),
+        (96_000., 48_000) => Some((6, true)),
+        _ => None,
+    }
+}
+
+#[cfg(feature = "device-events")]
 fn pcm_clock_settling(
     deadlines: &mut BTreeMap<u32, ClockWarmup>,
     device: u32,
@@ -130,15 +158,7 @@ fn pcm_clock_settling(
         deadlines.remove(&device);
         return PcmClockWarmup::None;
     }
-    // Duet 3 can shift its analogue programme several seconds after this HAL
-    // notification. The nominal/actual readings already match by then.
-    let warmup = match (before, after) {
-        (48_000., 96_000) => Some((6, false)),
-        (96_000., 44_100) => Some((2, true)),
-        (96_000., 48_000) => Some((6, true)),
-        _ => None,
-    };
-    if let Some((seconds, uses_pilot)) = warmup {
+    if let Some((seconds, uses_pilot)) = duet_pcm_warmup(before, after) {
         let duration = Duration::from_secs(seconds);
         deadlines.insert(
             device,

@@ -1,6 +1,6 @@
 //! Callback-side rendering: preallocated queue, atomics and device conversion only.
 use super::*;
-use crate::queue::PcmConsumer;
+use crate::queue::{PcmConsumer, PcmProducer};
 use crate::{
     device_samples::DeviceSample,
     dsp::{OutputQuantizer, QuantizationMode},
@@ -93,7 +93,49 @@ fn handle_output_error(kind: cpal::ErrorKind, signals: &Signals) {
         signals.failed.store(true, Ordering::Release);
     }
 }
-pub(super) fn build(
+pub(super) struct Prepared {
+    pub(super) stream: cpal::Stream,
+    pub(super) producer: PcmProducer,
+    pub(super) signals: Arc<Signals>,
+    pub(super) rate: u32,
+    pub(super) channels: u16,
+}
+
+pub(super) fn prepare(
+    device: &cpal::Device,
+    config: SupportedStreamConfig,
+    render: crate::playback::RenderSettings,
+    profiled: bool,
+    gain: &Arc<Gain>,
+) -> Result<Prepared, String> {
+    let rate = config.sample_rate();
+    let channels = config.channels();
+    if render.output_rate.is_some() {
+        crate::device_events::prepare_pcm_clock(device, rate)?;
+    } else {
+        crate::device_events::prepare_automatic_pcm_clock(device, rate)?;
+    }
+    let (producer, consumer) =
+        crate::queue::pcm_queue::<f64>(usize::from(channels), render.buffer_frames(rate)?, false)
+            .map_err(|error| error.to_string())?;
+    let consumer = consumer
+        .with_reserve_frames(render.prefill_frames(rate)?)
+        .map_err(str::to_owned)?;
+    let signals = Arc::new(Signals::default());
+    signals
+        .processed
+        .store(profiled || channels > 2, Ordering::Release);
+    let stream = build(device, config, consumer, signals.clone(), gain.clone())?;
+    Ok(Prepared {
+        stream,
+        producer,
+        signals,
+        rate,
+        channels,
+    })
+}
+
+fn build(
     device: &cpal::Device,
     config: SupportedStreamConfig,
     mut ring: PcmConsumer,
@@ -104,7 +146,6 @@ pub(super) fn build(
         ($ty:ty) => {{
             let failed = signals.clone();
             let mut quantizer = OutputQuantizer::default();
-            crate::device_events::prepare_pcm_clock(device, config.sample_rate())?;
             device
                 .build_output_stream(
                     config.config(),
