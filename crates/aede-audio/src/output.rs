@@ -111,6 +111,7 @@ fn open_pcm_clock<T>(
     source_rate: u32,
     required_rate: Option<u32>,
     mut select: impl FnMut(Option<u32>, bool) -> Result<cpal::SupportedStreamConfig, String>,
+    current: impl Fn() -> Result<(), String>,
     mut open: impl FnMut(cpal::SupportedStreamConfig) -> Result<T, String>,
 ) -> Result<T, String> {
     if required_rate.is_some() {
@@ -131,9 +132,16 @@ fn open_pcm_clock<T>(
         .ok()
         .filter(|fallback| fallback.sample_rate() != config.sample_rate());
     match (open(config), fallback) {
-        (Err(preferred_error), Some(fallback)) => open(fallback).map_err(|fallback_error| {
-            format!("{preferred_error} Default PCM output also failed: {fallback_error}")
-        }),
+        (Err(preferred_error), Some(fallback)) => {
+            // A retired owner should not retry the device or report a stale
+            // configuration error as a playback failure.
+            current()?;
+            let result = open(fallback);
+            current()?;
+            result.map_err(|fallback_error| {
+                format!("{preferred_error} Default PCM output also failed: {fallback_error}")
+            })
+        }
         (result, _) => result,
     }
 }
@@ -224,6 +232,7 @@ impl MinimalPlayer {
                     required,
                 )
             },
+            current,
             |config| {
                 current()?;
                 render::prepare(&device, config, render, profile.is_some(), &gain)

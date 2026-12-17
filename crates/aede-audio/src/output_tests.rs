@@ -19,6 +19,7 @@ fn automatic_pcm_opens_the_source_rate_when_supported() {
             assert!(!required);
             Ok(pcm_config(requested.unwrap_or(48_000)))
         },
+        || Ok(()),
         |config| Ok(config.sample_rate()),
     )
     .unwrap();
@@ -35,6 +36,7 @@ fn automatic_pcm_opens_the_device_rate_when_the_source_rate_is_unavailable() {
             assert_eq!(requested, Some(44_100));
             Ok(pcm_config(48_000))
         },
+        || Ok(()),
         |config| Ok(config.sample_rate()),
     )
     .unwrap();
@@ -48,6 +50,7 @@ fn automatic_pcm_retries_the_device_rate_if_opening_the_advertised_rate_fails() 
         44_100,
         None,
         |requested, _| Ok(pcm_config(requested.unwrap_or(48_000))),
+        || Ok(()),
         |config| {
             let rate = config.sample_rate();
             opened.push(rate);
@@ -64,6 +67,32 @@ fn automatic_pcm_retries_the_device_rate_if_opening_the_advertised_rate_fails() 
 }
 
 #[test]
+fn replacing_playback_during_clock_negotiation_returns_the_admission_error() {
+    for retire_after in [1, 2] {
+        let attempts = Cell::new(0);
+        let error = open_pcm_clock(
+            44_100,
+            None,
+            |requested, _| Ok(pcm_config(requested.unwrap_or(48_000))),
+            || {
+                if attempts.get() >= retire_after {
+                    Err("Playback request was superseded.".into())
+                } else {
+                    Ok(())
+                }
+            },
+            |config| {
+                attempts.set(attempts.get() + 1);
+                Err::<u32, _>(format!("The device rejected {} Hz.", config.sample_rate()))
+            },
+        )
+        .unwrap_err();
+        assert_eq!(error, "Playback request was superseded.");
+        assert_eq!(attempts.get(), retire_after);
+    }
+}
+
+#[test]
 fn a_profile_clock_overrides_the_source_and_does_not_fall_back() {
     for fail in [false, true] {
         let output = open_pcm_clock(
@@ -74,6 +103,7 @@ fn a_profile_clock_overrides_the_source_and_does_not_fall_back() {
                 assert_eq!(requested, Some(96_000));
                 Ok(pcm_config(96_000))
             },
+            || Ok(()),
             |config| {
                 assert_eq!(config.sample_rate(), 96_000);
                 if fail {
