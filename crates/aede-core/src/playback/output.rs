@@ -154,8 +154,16 @@ impl OutputSession {
     }
 
     /// Close the input while allowing the process to play queued samples.
+    /// Use [`Self::begin_drain`] to check the child before a normal drain.
     pub fn close_input(&mut self) {
         drop(self.input.take());
+    }
+
+    /// Begin a normal drain after checking for an exit with PCM input still open.
+    pub fn begin_drain(&mut self) -> Result<(), OutputError> {
+        self.poll_finished()?;
+        self.close_input();
+        Ok(())
     }
 
     /// Return true after a successful drain, or an error for a premature/failed exit.
@@ -183,7 +191,7 @@ impl OutputSession {
 
     /// Close the input and wait for the output process to drain normally.
     pub fn finish(&mut self) -> Result<(), OutputError> {
-        self.close_input();
+        self.begin_drain()?;
         let Some(mut process) = self.process.take() else {
             self.format = None;
             return Ok(());

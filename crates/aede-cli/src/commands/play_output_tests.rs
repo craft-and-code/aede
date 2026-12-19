@@ -1,3 +1,20 @@
+#[test]
+fn a_paused_ffplay_visit_can_resume_after_the_old_output_is_retired() {
+    use super::super::PlaybackClock;
+    use super::{LocalOutput, OutputSession};
+
+    let mut output = LocalOutput::Ffplay(OutputSession::new());
+    let mut clock = PlaybackClock::new();
+    clock.paused_since = Some(std::time::Instant::now());
+    output.abort().unwrap();
+
+    clock.toggle_pause(&output).unwrap();
+    assert!(clock.paused_since.is_none());
+    clock.toggle_pause(&output).unwrap();
+    assert!(clock.paused_since.is_some());
+    assert!(matches!(output, LocalOutput::Ffplay(session) if session.process_id().is_none()));
+}
+
 #[cfg(any(
     target_os = "macos",
     target_os = "windows",
@@ -539,7 +556,7 @@ fn m3_audit_ffplay_early_success_is_not_reopened_as_a_natural_transition() {
                     output.prepare(format).unwrap();
                 }
                 output.write_all(&[0; 16]).unwrap();
-                output.close_input();
+                output.begin_drain().unwrap();
                 wait_for(|| output.drain_progress().unwrap().drained);
                 output.finish().unwrap();
                 assert_eq!(std::fs::read(&starts).unwrap().len(), run);

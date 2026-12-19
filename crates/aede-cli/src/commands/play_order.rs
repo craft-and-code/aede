@@ -152,6 +152,26 @@ impl PlaybackOrder {
         Ok(())
     }
 
+    pub(super) fn sync_for_command(
+        &mut self,
+        clock: &PlaybackClock,
+        catalog: Option<&Catalog>,
+        paths: &[PathBuf],
+        active: usize,
+        target: Option<&timeline::CommandTarget>,
+    ) -> Res {
+        if target.is_none() {
+            // ffplay has no audible checkpoint. Restore its active cycle
+            // before a shuffle change can discard the saved previous cycle.
+            self.focus(active)?;
+        }
+        self.sync(clock, catalog, paths)?;
+        if let Some(target) = target {
+            self.restore_checkpoint(&target.checkpoint, target.index, catalog, paths)?;
+        }
+        Ok(())
+    }
+
     pub(super) fn focus(&mut self, index: usize) -> Res {
         // A natural advance selects the next source before it is opened. Undo
         // that speculative step in its actual cycle, rather than finding the

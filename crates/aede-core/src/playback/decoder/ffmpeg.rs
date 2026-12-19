@@ -82,6 +82,7 @@ impl FfmpegStream {
                 "-hide_banner",
                 "-loglevel",
                 "error",
+                "-xerror",
                 "-nostdin",
                 "-protocol_whitelist",
                 "file,pipe",
@@ -186,3 +187,7 @@ impl Drop for FfmpegStream {
         }
     }
 }
+
+#[cfg(all(test, unix))]
+#[path = "ffmpeg_tests.rs"]
+mod tests;

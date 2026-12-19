@@ -46,6 +46,10 @@ impl PlaybackLyrics {
         self.visits.clear();
     }
 
+    pub(super) fn discard(&mut self, token: usize) {
+        self.visits.retain(|visit| visit.token != token);
+    }
+
     pub(super) fn begin(
         &mut self,
         token: usize,
@@ -53,7 +57,8 @@ impl PlaybackLyrics {
         source: SourceChoice<'_>,
     ) -> io::Result<()> {
         let words = match (source.current, source.allow_local) {
-            (Some(current), _) => lyrics::read_current(current),
+            (Some(current), true) => lyrics::read_current_with_adjacent(current),
+            (Some(current), false) => lyrics::read_current(current),
             (None, true) => lyrics::read_local(path),
             (None, false) => {
                 eprintln!("Lyrics unavailable: this selection has no verified track lyrics");

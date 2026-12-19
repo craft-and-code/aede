@@ -42,7 +42,7 @@ pub(super) trait SessionOutput: PlaybackOutput {
     }
     fn needs_reopen(&mut self, format: PcmFormat) -> Result<bool, Box<dyn Error>>;
     fn prepare(&mut self, format: PcmFormat) -> Result<PcmFormat, Box<dyn Error>>;
-    fn close_input(&mut self);
+    fn begin_drain(&mut self) -> Res;
     fn drain_progress(&mut self) -> Result<output::DrainProgress, Box<dyn Error>>;
     fn host_tail(&self) -> Duration;
     fn finish(&mut self) -> Res;
@@ -79,8 +79,8 @@ impl SessionOutput for LocalOutput {
     fn prepare(&mut self, format: PcmFormat) -> Result<PcmFormat, Box<dyn Error>> {
         self.prepare(format)
     }
-    fn close_input(&mut self) {
-        self.close_input();
+    fn begin_drain(&mut self) -> Res {
+        self.begin_drain()
     }
     fn drain_progress(&mut self) -> Result<output::DrainProgress, Box<dyn Error>> {
         self.drain_progress()
@@ -123,9 +123,9 @@ impl PendingTrack {
             + Duration::from_nanos((self.frames % rate) * 1_000_000_000 / rate)
     }
 
-    fn interrupted_duration(&self, clock: &PlaybackClock) -> Duration {
+    fn interrupted_duration(&self, active_ms: u64) -> Duration {
         self.submitted_duration().min(Duration::from_millis(
-            clock.active_ms().saturating_sub(self.active_started_ms),
+            active_ms.saturating_sub(self.active_started_ms),
         ))
     }
 }
@@ -290,7 +290,7 @@ impl<'a> PlaybackRecords<'a> {
         Ok(())
     }
 
-    fn estimated_position_ms(&self, index: usize, clock: &PlaybackClock) -> u64 {
+    fn estimated_position_ms(&self, index: usize, active_ms: u64) -> u64 {
         self.pending
             .values()
             .rev()
@@ -298,7 +298,7 @@ impl<'a> PlaybackRecords<'a> {
             .map(|record| {
                 record
                     .offset_ms
-                    .saturating_add(milliseconds(self.listen_duration(record, clock)))
+                    .saturating_add(milliseconds(self.listen_duration(record, Some(active_ms))))
             })
             .or_else(|| {
                 self.last_position
@@ -321,7 +321,7 @@ impl<'a> PlaybackRecords<'a> {
         self.segment_started(record) || !record.played_before.is_zero()
     }
 
-    fn publish(&mut self, token: usize, completed: bool, clock: Option<&PlaybackClock>) -> Res {
+    fn publish(&mut self, token: usize, completed: bool, active_ms: Option<u64>) -> Res {
         let mut record = self
             .pending
             .remove(&token)
@@ -329,16 +329,7 @@ impl<'a> PlaybackRecords<'a> {
         if !self.started(&record) {
             return Ok(());
         }
-        let played = if !self.segment_started(&record) {
-            Duration::ZERO
-        } else if self.strict {
-            self.consumed_duration(&record)
-        } else {
-            clock.map_or_else(
-                || record.submitted_duration(),
-                |clock| record.interrupted_duration(clock),
-            )
-        };
+        let played = self.listen_duration(&record, active_ms);
         self.last_position = Some((
             record.index,
             record.offset_ms.saturating_add(milliseconds(played)),
@@ -389,7 +380,7 @@ impl<'a> PlaybackRecords<'a> {
         Ok(())
     }
 
-    fn carry_seek(&mut self, current: Option<usize>, index: usize, clock: &PlaybackClock) -> Res {
+    fn carry_seek(&mut self, current: Option<usize>, index: usize, active_ms: u64) -> Res {
         let current = current.or_else(|| {
             self.pending
                 .iter()
@@ -403,21 +394,17 @@ impl<'a> PlaybackRecords<'a> {
             && self.started(&record)
         {
             report_meter(&mut record.meter);
-            let played = record
-                .played_before
-                .saturating_add(self.listen_duration(&record, clock));
+            let segment = self.listen_duration(&record, Some(active_ms));
             self.last_position = Some((
                 index,
-                record
-                    .offset_ms
-                    .saturating_add(milliseconds(self.listen_duration(&record, clock))),
+                record.offset_ms.saturating_add(milliseconds(segment)),
             ));
             self.resume = Some(ResumeListen {
                 index,
                 path: record.path,
                 selection: record.selection,
                 started: record.started,
-                played,
+                played: record.played_before.saturating_add(segment),
             });
         }
         let tokens = self.pending.keys().copied().collect::<Vec<_>>();
@@ -426,12 +413,12 @@ impl<'a> PlaybackRecords<'a> {
                 .pending
                 .get(&token)
                 .is_some_and(|record| record.complete && self.fully_consumed(record));
-            self.publish(token, complete, (!complete).then_some(clock))?;
+            self.publish(token, complete, (!complete).then_some(active_ms))?;
         }
         Ok(())
     }
 
-    fn finish(&mut self, completed: bool, clock: &PlaybackClock) -> Res {
+    fn finish(&mut self, completed: bool, active_ms: u64) -> Res {
         let tokens = self.pending.keys().copied().collect::<Vec<_>>();
         for token in tokens {
             let earlier_native = (self.strict || self.native_clock)
@@ -441,7 +428,7 @@ impl<'a> PlaybackRecords<'a> {
                     .pending
                     .get(&token)
                     .is_some_and(|record| record.complete && self.fully_consumed(record));
-            self.publish(token, natural, (!natural).then_some(clock))?;
+            self.publish(token, natural, (!natural).then_some(active_ms))?;
         }
         self.finish_resume()
     }
@@ -456,13 +443,14 @@ impl<'a> PlaybackRecords<'a> {
             + Duration::from_nanos((frames % rate) * 1_000_000_000 / rate)
     }
 
-    fn listen_duration(&self, record: &PendingTrack, clock: &PlaybackClock) -> Duration {
-        if !self.segment_started(record) {
-            Duration::ZERO
-        } else if self.strict {
+    fn listen_duration(&self, record: &PendingTrack, active_ms: Option<u64>) -> Duration {
+        if self.native_clock || self.strict {
             self.consumed_duration(record)
         } else {
-            record.interrupted_duration(clock)
+            active_ms.map_or_else(
+                || record.submitted_duration(),
+                |active_ms| record.interrupted_duration(active_ms),
+            )
         }
     }
 
@@ -594,8 +582,11 @@ pub(super) fn submit_block<'a>(
         submitted(Submitted::Complete { span, samples })?;
         if span.complete
             && let Some(timeline) = &mut clock.timeline
+            && !timeline.completed(span.token)?
+            && let Some(lyrics) = &mut clock.lyrics
         {
-            timeline.completed(span.token)?;
+            // A visit without PCM never becomes the displayed lyric occurrence.
+            lyrics.discard(span.token);
         }
     }
     Ok(PlaybackEnd::Natural)
@@ -651,7 +642,7 @@ fn drain_output_with<O: SessionOutput>(
     mut active_ms: impl FnMut(&PlaybackClock) -> u64,
     mut wait: impl FnMut(),
 ) -> Result<PlaybackEnd, Box<dyn Error>> {
-    output.close_input();
+    output.begin_drain()?;
     let mut drain = DrainWait::new(active_ms(clock));
     loop {
         if let Some(action) = control(output, clock)? {
@@ -885,6 +876,7 @@ fn play_selection_with<O: SessionOutput>(
     let mut seek_ms = options.seek_ms;
     let mut initial_seek_pending = true;
     let mut token = 0usize;
+    let mut interrupted_at_ms = None;
     let result = (|| -> Res {
         while let Some(index) = order.current() {
             records.observe_consumption(output)?;
@@ -1006,9 +998,10 @@ fn play_selection_with<O: SessionOutput>(
                         };
                         if end == PlaybackEnd::Natural {
                             playback_clock.clear_visualizer();
-                            records.observe_consumption(output)?;
-                            records.finish(true, &playback_clock)?;
-                            return Err(error);
+                            let history = records
+                                .observe_consumption(output)
+                                .and_then(|()| records.finish(true, playback_clock.active_ms()));
+                            return finish_playback(Err(error), history);
                         }
                         playback_clock.clear_visualizer();
                         eprintln!("Warning: could not prepare the next track: {error}");
@@ -1087,7 +1080,7 @@ fn play_selection_with<O: SessionOutput>(
                             if end != PlaybackEnd::Natural {
                                 return Ok(end);
                             }
-                            records.finish(true, &playback_clock)?;
+                            records.finish(true, playback_clock.active_ms())?;
                             return Err(error);
                         }
                     };
@@ -1097,7 +1090,7 @@ fn play_selection_with<O: SessionOutput>(
                         if end != PlaybackEnd::Natural {
                             return Ok(end);
                         }
-                        records.finish(true, &playback_clock)?;
+                        records.finish(true, playback_clock.active_ms())?;
                         records.reset_output();
                         reset_display(&mut playback_clock);
                     }
@@ -1109,7 +1102,7 @@ fn play_selection_with<O: SessionOutput>(
                             if end != PlaybackEnd::Natural {
                                 return Ok(end);
                             }
-                            records.finish(true, &playback_clock)?;
+                            records.finish(true, playback_clock.active_ms())?;
                             return Err(error);
                         }
                     };
@@ -1138,7 +1131,7 @@ fn play_selection_with<O: SessionOutput>(
                         &mut playback_clock,
                         |output, clock| {
                             records.observe_consumption(output)?;
-                            records.finish(true, clock)?;
+                            records.finish(true, clock.active_ms())?;
                             records.reset_output();
                             Ok(())
                         },
@@ -1328,10 +1321,8 @@ fn play_selection_with<O: SessionOutput>(
                     }
                 }
             })()?;
-            if end != PlaybackEnd::Stop {
-                order.sync(&playback_clock, catalog, paths)?;
-            }
             let end = if end == PlaybackEnd::Natural {
+                order.sync(&playback_clock, catalog, paths)?;
                 if !seek_reached_eof && output.stopped_early()? {
                     return Err("audio output stopped before the selection ended".into());
                 }
@@ -1354,14 +1345,12 @@ fn play_selection_with<O: SessionOutput>(
                 } else {
                     end
                 };
-                if end != PlaybackEnd::Stop {
-                    order.sync(&playback_clock, catalog, paths)?;
-                }
                 if end == PlaybackEnd::Natural {
+                    order.sync(&playback_clock, catalog, paths)?;
                     playback_clock.clear_visualizer();
                     if order.continues() {
                         records.observe_consumption(output)?;
-                        records.finish(true, &playback_clock)?;
+                        records.finish(true, playback_clock.active_ms())?;
                         order.advance(end, 0)?;
                         seek_ms = 0;
                         if let Some(lyrics) = &mut playback_clock.lyrics {
@@ -1376,7 +1365,7 @@ fn play_selection_with<O: SessionOutput>(
                         continue;
                     }
                     records.observe_consumption(output)?;
-                    records.finish(true, &playback_clock)?;
+                    records.finish(true, playback_clock.active_ms())?;
                     order.advance(end, 0)?;
                     return Ok(());
                 }
@@ -1384,6 +1373,10 @@ fn play_selection_with<O: SessionOutput>(
             } else {
                 end
             };
+            // ffplay has no consumption counter. Close the estimate before
+            // killing/waiting for its process or cleaning up the old track.
+            let active_ms = playback_clock.active_ms();
+            interrupted_at_ms = Some(active_ms);
             records.observe_consumption(output)?;
             let target = (!seeking)
                 .then(|| command_target(output, &mut playback_clock))
@@ -1392,16 +1385,14 @@ fn play_selection_with<O: SessionOutput>(
                 seek_ms
             } else {
                 target.as_ref().map_or_else(
-                    || records.estimated_position_ms(cursor, &playback_clock),
+                    || records.estimated_position_ms(cursor, active_ms),
                     |target| target.position_ms,
                 )
             };
             if end != PlaybackEnd::Stop {
+                order.sync_for_command(&playback_clock, catalog, paths, cursor, target.as_ref())?;
                 if let Some(target) = &target {
-                    order.restore_checkpoint(&target.checkpoint, target.index, catalog, paths)?;
                     cursor = target.index;
-                } else {
-                    order.focus(cursor)?;
                 }
             }
             playback_clock.clear_visualizer();
@@ -1422,13 +1413,13 @@ fn play_selection_with<O: SessionOutput>(
                 records.carry_seek(
                     target.as_ref().map(|target| target.token),
                     cursor,
-                    &playback_clock,
+                    active_ms,
                 )?;
                 seek_ms = position_ms.saturating_add_signed(delta);
                 records.last_position = Some((cursor, seek_ms));
                 println!("Seeking: {}.{:03} s", seek_ms / 1000, seek_ms % 1000);
             } else {
-                records.finish(false, &playback_clock)?;
+                records.finish(false, active_ms)?;
                 let Some(next) = order.advance(end, position_ms)? else {
                     return Ok(());
                 };
@@ -1444,10 +1435,12 @@ fn play_selection_with<O: SessionOutput>(
             }
             records.reset_output();
             playback_clock.reset_elapsed();
+            interrupted_at_ms = None;
         }
         Ok(())
     })();
     if result.is_err() {
+        let active_ms = interrupted_at_ms.unwrap_or_else(|| playback_clock.active_ms());
         playback_clock.clear_visualizer();
         if let Err(error) = records.observe_consumption(output) {
             eprintln!("Warning: could not refresh consumed output frames: {error}");
@@ -1461,7 +1454,7 @@ fn play_selection_with<O: SessionOutput>(
         {
             eprintln!("Warning: could not discard loudness capture: {error}");
         }
-        records.finish(false, &playback_clock)?;
+        return finish_playback(result, records.finish(false, active_ms));
     }
     result
 }

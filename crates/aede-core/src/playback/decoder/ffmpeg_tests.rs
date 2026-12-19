@@ -1,0 +1,32 @@
+use super::*;
+use crate::playback::temporary_source::TemporarySource;
+use std::os::unix::fs::PermissionsExt;
+
+#[test]
+fn a_fallback_decoder_error_after_pcm_is_not_reported_as_eof() {
+    let input = TemporarySource::wav(b"fixture");
+    let program = input.path().with_file_name("fake-ffmpeg");
+    std::fs::write(
+        &program,
+        r#"#!/bin/sh
+printf '\000\000\000\000\000\000\000\000'
+printf 'audio decoding failed\n' >&2
+for argument in "$@"; do
+    if [ "$argument" = "-xerror" ]; then
+        exit 1
+    fi
+done
+exit 0
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+    let mut stream =
+        FfmpegStream::open_with_program(input.path(), 8_000, 1, program.to_str().unwrap()).unwrap();
+    assert_eq!(stream.next_chunk().unwrap(), Some(vec![0.]));
+    assert!(
+        matches!(stream.next_chunk(), Err(Error::External(message)) if message.contains("audio decoding failed"))
+    );
+    assert_eq!(std::fs::read(input.path()).unwrap(), b"fixture");
+}

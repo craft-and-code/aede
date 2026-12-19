@@ -165,14 +165,16 @@ pub(super) fn play_selection(
             || std::thread::sleep(Duration::from_millis(10)),
         );
         paused = visit.paused;
-        history.send(PlaybackRecord::History(HistoryItem {
-            path: path.clone(),
-            selection: selections[index],
-            started,
-            played_ms: visit.played_ms,
-            completed: visit.completed,
-        }))?;
-        let end = result?;
+        let history_result = history
+            .send(PlaybackRecord::History(HistoryItem {
+                path: path.clone(),
+                selection: selections[index],
+                started,
+                played_ms: visit.played_ms,
+                completed: visit.completed,
+            }))
+            .map_err(|_| "listening history worker stopped".into());
+        let end = finish_playback(result, history_result)?;
         if source.samples == 0 && order.repeats() {
             return Err("an empty DSD source cannot repeat indefinitely".into());
         }

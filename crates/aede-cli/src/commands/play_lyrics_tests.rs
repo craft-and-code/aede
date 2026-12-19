@@ -49,7 +49,10 @@ impl Display {
     }
 
     fn completed(&mut self, token: usize) -> io::Result<()> {
-        self.clock.completed(token)
+        if !self.clock.completed(token)? {
+            self.lyrics.discard(token);
+        }
+        Ok(())
     }
 
     fn has_capacity(&self) -> bool {
@@ -230,6 +233,60 @@ fn blank_cues_clear_the_current_words_and_plain_text_is_a_bounded_preview() {
 }
 
 #[test]
+fn a_catalogued_file_discovers_new_adjacent_lyrics_without_using_them_for_a_member() {
+    let folder =
+        std::env::temp_dir().join(format!("aede_play_adjacent_lyrics_{}", std::process::id()));
+    std::fs::create_dir(&folder).unwrap();
+    let folder = folder.canonicalize().unwrap();
+    let audio = folder.join("track.wav");
+    std::fs::write(&audio, "fixture").unwrap();
+    let metadata = std::fs::metadata(&audio).unwrap();
+    let modified = metadata
+        .modified()
+        .unwrap()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap();
+    std::fs::write(lyrics::sidecar_of(&audio), "[00:01]adjacent words").unwrap();
+    let current = |tag| lyrics::CurrentTrack {
+        path: &audio,
+        size: metadata.len(),
+        mtime: modified.as_secs(),
+        mtime_subseconds: modified.subsec_nanos(),
+        tag,
+        sidecar: None,
+    };
+
+    let mut display = PlaybackLyrics::new();
+    for (token, tag, allow_local) in [
+        (1, None, true),
+        (2, None, false),
+        (3, Some("[00:01]embedded words"), true),
+    ] {
+        display
+            .begin(
+                token,
+                &audio,
+                SourceChoice {
+                    current: Some(current(tag)),
+                    allow_local,
+                },
+            )
+            .unwrap();
+    }
+    std::fs::remove_dir_all(folder).unwrap();
+
+    assert_eq!(
+        display.visits[0].words.as_ref().unwrap().text(),
+        "adjacent words"
+    );
+    assert!(display.visits[1].words.is_none());
+    assert_eq!(
+        display.visits[2].words.as_ref().unwrap().text(),
+        "embedded words"
+    );
+}
+
+#[test]
 fn lyric_and_label_controls_cannot_inject_terminal_commands_or_overflow_the_width() {
     let mut display = display();
     display.enqueue(1, words("[00:00]\u{1b}[2J malicious\n[00:00]translated\n[00:00]three\n[00:00]four\n[00:00]five"), "\u{1b}[31m bad\nlabel", format(), 0).unwrap();
@@ -258,6 +315,7 @@ fn bounded_lookahead_keeps_empty_occurrences_from_starving_playback() {
     );
     assert!(display.updates(Some(0), 0, 80).is_empty());
     assert!(display.has_capacity());
+    assert!(display.lyrics.visits.is_empty());
     display
         .enqueue(MAX_PENDING + 1, None, "no words", format(), 0)
         .unwrap();
@@ -395,6 +453,25 @@ fn flushing_delayed_src_releases_full_lyric_lookahead_without_losing_occurrences
         &mut clock,
         &mut completions,
     );
+    let empty_token = token + 1;
+    clock
+        .timeline
+        .as_mut()
+        .unwrap()
+        .begin(empty_token, output_format, 0, None, "empty after flush")
+        .unwrap();
+    clock
+        .lyrics
+        .as_mut()
+        .unwrap()
+        .enqueue(empty_token, words("[00:00]unheard"));
+    session.begin_track(empty_token, 0.0).unwrap();
+    submit(
+        session.end_track().unwrap(),
+        &mut output,
+        &mut clock,
+        &mut completions,
+    );
     submit(
         session.finish().unwrap(),
         &mut output,
@@ -403,8 +480,9 @@ fn flushing_delayed_src_releases_full_lyric_lookahead_without_losing_occurrences
     );
     let consumed = output.consumed_frames().unwrap();
     assert_eq!(consumed, expected_first_group + 48_000u64.div_ceil(44_100));
-    assert_eq!(completions, (1..=token).collect::<Vec<_>>());
+    assert_eq!(completions, (1..=empty_token).collect::<Vec<_>>());
     let position = clock.timeline.as_mut().unwrap().position(Some(consumed), 0);
+    assert_eq!(position.unwrap().token, token);
     clock.lyrics.as_mut().unwrap().updates(position, 80);
     assert!(clock.lyrics.as_ref().unwrap().visits.is_empty());
     assert!(

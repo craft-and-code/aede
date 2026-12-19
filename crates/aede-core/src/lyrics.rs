@@ -24,7 +24,10 @@ use std::path::{Path, PathBuf};
 
 #[path = "lyrics_source.rs"]
 mod source;
-pub use source::{CurrentTrack, ReadError, TimingCache, has_source, read_current, read_local};
+pub use source::{
+    CurrentTrack, ReadError, TimingCache, has_source, read_current, read_current_with_adjacent,
+    read_local,
+};
 
 #[path = "lyrics_timeline.rs"]
 mod timeline;
@@ -328,7 +331,6 @@ fn timestamps(line: &str) -> (Vec<i64>, &str) {
 /// `mm:ss`, `mm:ss.cc` or `mm:ss.mmm`, in milliseconds.
 fn moment(inner: &str) -> Option<i64> {
     let (minutes, rest) = inner.split_once(':')?;
-    let minutes: i64 = minutes.trim().parse().ok()?;
     let (seconds, fraction) = match rest.split_once(['.', ':']) {
         Some((seconds, fraction)) => {
             if fraction.is_empty() || !fraction.bytes().all(|byte| byte.is_ascii_digit()) {
@@ -338,7 +340,20 @@ fn moment(inner: &str) -> Option<i64> {
         }
         None => (rest, ""),
     };
-    let seconds: i64 = seconds.trim().parse().ok()?;
+    let minutes = minutes.trim();
+    let seconds = seconds.trim();
+    if !minutes
+        .bytes()
+        .chain(seconds.bytes())
+        .all(|byte| byte.is_ascii_digit())
+    {
+        return None;
+    }
+    let minutes: i64 = minutes.parse().ok()?;
+    let seconds: i64 = seconds.parse().ok()?;
+    if seconds >= 60 {
+        return None;
+    }
     // Two digits are hundredths, three are milliseconds — both are written.
     let fraction: i64 = match fraction.len() {
         0 => 0,
@@ -348,8 +363,7 @@ fn moment(inner: &str) -> Option<i64> {
     };
     minutes
         .checked_mul(60_000)?
-        .checked_add(seconds.checked_mul(1_000)?)?
-        .checked_add(fraction)
+        .checked_add(seconds * 1_000 + fraction)
 }
 
 #[cfg(test)]

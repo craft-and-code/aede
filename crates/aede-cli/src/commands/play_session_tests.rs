@@ -51,7 +51,7 @@ fn failed_resume_preserves_the_pause_boundary_in_partial_history() {
         clock.toggle_pause(&CannotResume).unwrap_err().to_string(),
         "output refused to resume"
     );
-    records.finish(false, &clock).unwrap();
+    records.finish(false, clock.active_ms()).unwrap();
     let PlaybackRecord::History(history) = received.try_recv().unwrap() else {
         panic!("expected a partial listening event");
     };
@@ -66,6 +66,93 @@ fn failed_resume_preserves_the_pause_boundary_in_partial_history() {
     clock.toggle_pause(&Vec::<u8>::new()).unwrap();
     assert!(clock.paused_since.is_none());
     assert!(clock.paused_duration >= paused_for);
+}
+
+#[test]
+fn ffplay_history_excludes_time_spent_retiring_the_output() {
+    let format = PcmFormat::new(48_000, 2).unwrap();
+    for seek in [false, true] {
+        let (sender, received) = mpsc::sync_channel(4);
+        let mut records = PlaybackRecords::new(&sender);
+        let mut clock = PlaybackClock::new();
+        let anchor = Instant::now();
+        clock.started = anchor;
+        clock.paused_since = Some(anchor);
+        records
+            .begin(1, 0, Path::new("buffered.flac"), format, &clock)
+            .unwrap();
+        records
+            .submitted(Submitted::Bytes {
+                token: 1,
+                count: 19_200 * 2 * 8,
+            })
+            .unwrap();
+        // 400 ms were submitted. The interruption arrived after 100 ms,
+        // and retiring the process delayed history publication by 500 ms.
+        clock.paused_since = Some(anchor + Duration::from_millis(100));
+        let interrupted_at_ms = clock.active_ms();
+        clock.paused_since = Some(anchor + Duration::from_millis(600));
+        assert_eq!(clock.active_ms(), 600);
+        if seek {
+            records.carry_seek(Some(1), 0, interrupted_at_ms).unwrap();
+            assert!(received.try_recv().is_err());
+            records.finish_resume().unwrap();
+        } else {
+            records.finish(false, interrupted_at_ms).unwrap();
+        }
+        let PlaybackRecord::History(history) = received.try_recv().unwrap() else {
+            panic!("expected a partial listening event");
+        };
+        assert_eq!(history.played_ms, 100, "seek={seek}");
+        assert!(!history.completed);
+        assert!(received.try_recv().is_err());
+    }
+}
+
+#[test]
+fn a_paused_device_failure_surfaces_without_another_key_press() {
+    struct FaultingDevice;
+
+    impl Write for FaultingDevice {
+        fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+            panic!("a paused device must not receive PCM")
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl PlaybackOutput for FaultingDevice {
+        fn check_device(&self) -> Res {
+            Err("audio device disconnected".into())
+        }
+
+        fn pause(&self) -> Res {
+            Ok(())
+        }
+
+        fn resume(&self) -> Res {
+            panic!("the failed device must not resume")
+        }
+    }
+
+    let mut waits = 0;
+    let error = wait_for_pause_action(&FaultingDevice, || {
+        waits += 1;
+        assert_eq!(waits, 1);
+        Ok(controls::WaitResult::TimedOut)
+    })
+    .unwrap_err();
+    assert_eq!(error.to_string(), "audio device disconnected");
+
+    let mut keys = [
+        controls::WaitResult::TimedOut,
+        controls::WaitResult::Ready(Some(Action::Stop)),
+    ]
+    .into_iter();
+    let action = wait_for_pause_action(&Vec::<u8>::new(), || Ok(keys.next().unwrap())).unwrap();
+    assert_eq!(action, Some(Action::Stop));
 }
 
 struct PartialThenBroken {
@@ -158,7 +245,9 @@ fn interrupted_partial_submission_keeps_accepted_frames_in_incomplete_history() 
     let record = records.pending.get(&token).expect("pending listen");
     assert_eq!(record.frames, 64);
     assert_eq!(record.meter.snapshot().expect("meter").frames, 0);
-    records.finish(false, &clock).expect("incomplete history");
+    records
+        .finish(false, clock.active_ms())
+        .expect("incomplete history");
     let PlaybackRecord::History(history) = receive.try_recv().expect("history event") else {
         panic!("expected a listening history event");
     };
@@ -284,7 +373,7 @@ fn delayed_src_frames_keep_the_previous_tracks_listening_identity() {
     .expect("tail submission");
     assert!(receive.try_recv().is_err());
     records
-        .finish(true, &clock)
+        .finish(true, clock.active_ms())
         .expect("drained output history");
     let PlaybackRecord::History(second) = receive.try_recv().expect("second history") else {
         panic!("expected second listening history");
@@ -440,7 +529,7 @@ fn direct_pcm_submission_preserves_original_samples_and_each_tracks_progress() {
     assert_eq!(first_history.played_ms, 1);
     assert!(first_history.completed);
     records
-        .finish(true, &clock)
+        .finish(true, clock.active_ms())
         .expect("complete second history");
     let PlaybackRecord::History(second_history) = receive.try_recv().expect("second history")
     else {
@@ -576,7 +665,9 @@ fn byte_fallback_failure_keeps_only_complete_frames_of_the_exact_accepted_prefix
     assert_eq!(record.submitted_bytes, 1031);
     assert_eq!(record.frames, 64);
     assert_eq!(record.meter.sample_peak_snapshot().frames, 0);
-    records.finish(false, &clock).expect("incomplete history");
+    records
+        .finish(false, clock.active_ms())
+        .expect("incomplete history");
     let PlaybackRecord::History(history) = receive.try_recv().expect("history") else {
         panic!("expected listening history");
     };
@@ -600,7 +691,7 @@ fn repeated_tiny_seek_segments_are_rounded_once_when_the_listen_is_saved() {
         records
             .submitted(Submitted::Bytes { token, count: 8 })
             .unwrap();
-        records.carry_seek(None, 0, &clock).unwrap();
+        records.carry_seek(None, 0, clock.active_ms()).unwrap();
     }
     records.finish_resume().unwrap();
     let PlaybackRecord::History(listen) = receive
@@ -817,7 +908,7 @@ impl PlaybackOutput for CommandPositionOutput {
 }
 
 #[test]
-fn m3_audit_native_seek_and_previous_follow_consumed_frames_without_changing_history() {
+fn native_seek_previous_and_history_follow_consumed_frames() {
     let input = PcmFormat::new(44_100, 2).unwrap();
     let paths = vec![PathBuf::from("previous.wav"), PathBuf::from("current.wav")];
     let mut failures = Vec::new();
@@ -857,10 +948,7 @@ fn m3_audit_native_seek_and_previous_follow_consumed_frames_without_changing_his
             submitted_bytes: 0,
             consumed: heard_ms.map(|_| 0),
         };
-        assert!(
-            !output.requires_exact(),
-            "ordinary native playback retains estimated history"
-        );
+        assert!(!output.requires_exact());
         records.observe_consumption(&output).unwrap();
         records.begin(1, 0, &paths[0], format, &clock).unwrap();
         session.begin_track(1, 0.).unwrap();
@@ -940,7 +1028,7 @@ fn m3_audit_native_seek_and_previous_follow_consumed_frames_without_changing_his
         let target = command_target(&output, &mut clock);
         assert_eq!(target.is_some(), heard_ms.is_some());
         let position_ms = target.as_ref().map_or_else(
-            || records.estimated_position_ms(1, &clock),
+            || records.estimated_position_ms(1, clock.active_ms()),
             |target| {
                 assert_eq!(target.index, 1);
                 target.position_ms
@@ -975,13 +1063,14 @@ fn m3_audit_native_seek_and_previous_follow_consumed_frames_without_changing_his
                 "{name}: Previous selected {selected:?}, expected {expected_index}"
             ));
         }
-        records.finish(false, &clock).unwrap();
+        records.finish(false, clock.active_ms()).unwrap();
         let PlaybackRecord::History(current) = received.try_recv().unwrap() else {
             panic!("expected current ordinary visit history");
         };
         assert_eq!(
-            current.played_ms, 3400,
-            "{name}: ordinary history retains its submitted/active-time estimate"
+            current.played_ms,
+            heard_ms.unwrap_or(3400),
+            "{name}: history uses consumption when available"
         );
         assert!(!current.completed);
         assert!(received.try_recv().is_err());
@@ -1056,7 +1145,7 @@ fn m3_audit_repeated_index_seek_carries_only_the_heard_token_and_discards_unstar
         );
         assert_eq!(target.position_ms, heard * 1000 / 8_000);
         records
-            .carry_seek(Some(target.token), target.index, &clock)
+            .carry_seek(Some(target.token), target.index, clock.active_ms())
             .unwrap();
         assert!(
             received.try_recv().is_err(),
@@ -1078,12 +1167,12 @@ fn m3_audit_repeated_index_seek_carries_only_the_heard_token_and_discards_unstar
         output.consumed = Some(8);
         records.observe_consumption(&output).unwrap();
         clock.started = anchor - Duration::from_millis(1);
-        records.finish(false, &clock).unwrap();
+        records.finish(false, clock.active_ms()).unwrap();
         let PlaybackRecord::History(history) = received.try_recv().unwrap() else {
             panic!("one real resumed visit");
         };
         assert_eq!(history.path, paths[0]);
-        assert_eq!(history.played_ms, if heard == 0 { 1 } else { 1001 });
+        assert_eq!(history.played_ms, heard * 1000 / 8_000 + 1);
         assert!(!history.completed);
         assert!(
             received.try_recv().is_err(),
@@ -1120,15 +1209,12 @@ fn m3_audit_native_history_keeps_its_last_counter_when_output_fails_before_clean
     clock.started = anchor - Duration::from_secs(2);
     output.consumed = None;
     records.observe_consumption(&output).unwrap();
-    records.finish(false, &clock).unwrap();
+    records.finish(false, clock.active_ms()).unwrap();
     let PlaybackRecord::History(history) = received.try_recv().unwrap() else {
         panic!("heard prefix");
     };
     assert_eq!(history.path, Path::new("heard.wav"));
-    assert_eq!(
-        history.played_ms, 1000,
-        "ordinary duration remains estimated"
-    );
+    assert_eq!(history.played_ms, 500);
     assert!(!history.completed);
     assert!(
         received.try_recv().is_err(),
@@ -1164,8 +1250,9 @@ fn m3_audit_seek_continuations_keep_heard_history_before_the_next_segment_starts
                 .unwrap();
             output.consumed = Some(1600);
             records.observe_consumption(&output).unwrap();
-            clock.started = anchor - Duration::from_millis(200);
-            records.carry_seek(Some(1), 0, &clock).unwrap();
+            clock.started = anchor - Duration::from_millis(500);
+            assert_eq!(records.estimated_position_ms(0, clock.active_ms()), 200);
+            records.carry_seek(Some(1), 0, clock.active_ms()).unwrap();
             assert!(received.try_recv().is_err());
             records.reset_output();
             output.consumed = Some(0);
@@ -1182,7 +1269,7 @@ fn m3_audit_seek_continuations_keep_heard_history_before_the_next_segment_starts
                 .unwrap();
             clock.started = anchor - Duration::from_millis(700);
             if seek_again {
-                records.carry_seek(Some(2), 0, &clock).unwrap();
+                records.carry_seek(Some(2), 0, clock.active_ms()).unwrap();
                 assert!(received.try_recv().is_err());
                 records.reset_output();
                 records.observe_consumption(&output).unwrap();
@@ -1198,7 +1285,7 @@ fn m3_audit_seek_continuations_keep_heard_history_before_the_next_segment_starts
                     .unwrap();
                 clock.started = anchor - Duration::from_millis(1200);
             }
-            records.finish(false, &clock).unwrap();
+            records.finish(false, clock.active_ms()).unwrap();
             let PlaybackRecord::History(history) = received.try_recv().unwrap() else {
                 panic!("a seek continuation preserves its heard prefix");
             };
@@ -1244,7 +1331,7 @@ fn m3_audit_seek_after_a_completed_visit_tail_does_not_capture_a_prefetched_repe
     };
     assert_eq!(history.played_ms, 1000);
     assert!(history.completed);
-    records.carry_seek(Some(1), 0, &clock).unwrap();
+    records.carry_seek(Some(1), 0, clock.active_ms()).unwrap();
     assert!(
         records.resume.is_none(),
         "never take the unheard token of the same index"

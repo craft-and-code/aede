@@ -3,7 +3,8 @@
 use std::error::Error;
 use std::io;
 #[cfg(not(windows))]
-use std::sync::mpsc::Receiver;
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::time::Duration;
 
 #[cfg(unix)]
 use super::super::terminal_mode::TerminalMode;
@@ -27,6 +28,11 @@ pub(super) enum Action {
     SeekRelative(i64),
     CycleRepeat,
     CycleShuffle,
+}
+
+pub(super) enum WaitResult {
+    Ready(Option<Action>),
+    TimedOut,
 }
 
 #[cfg(any(unix, test))]
@@ -182,11 +188,32 @@ impl Controls {
         self.input.borrow_mut().poll()
     }
 
+    #[cfg(any(
+        target_os = "macos",
+        target_os = "windows",
+        all(target_os = "linux", any(target_env = "gnu", feature = "dop-alsa"))
+    ))]
     pub(super) fn wait(&self) -> io::Result<Option<Action>> {
         #[cfg(not(windows))]
         return Ok(self.actions.recv().ok());
         #[cfg(windows)]
         self.input.borrow_mut().wait()
+    }
+
+    pub(super) fn wait_for(&self, interval: Duration) -> io::Result<WaitResult> {
+        #[cfg(not(windows))]
+        return Ok(match self.actions.recv_timeout(interval) {
+            Ok(action) => WaitResult::Ready(Some(action)),
+            Err(RecvTimeoutError::Disconnected) => WaitResult::Ready(None),
+            Err(RecvTimeoutError::Timeout) => WaitResult::TimedOut,
+        });
+        #[cfg(windows)]
+        if let Some(action) = self.poll()? {
+            Ok(WaitResult::Ready(Some(action)))
+        } else {
+            std::thread::sleep(interval);
+            Ok(WaitResult::TimedOut)
+        }
     }
 }
 

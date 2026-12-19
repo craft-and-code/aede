@@ -12,6 +12,25 @@ use aede_core::model::{Artist, AudioFile, Catalog, Release, Track};
 use aede_core::user;
 
 #[test]
+fn playback_reports_both_the_output_and_history_failures() {
+    let error = super::finish_playback::<()>(
+        Err("output disconnected".into()),
+        Err("could not lock personal data".into()),
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(error.starts_with("output disconnected"));
+    assert!(error.contains("could not lock personal data"));
+    assert_eq!(super::finish_playback(Ok(7), Ok(())).unwrap(), 7);
+    assert_eq!(
+        super::finish_playback(Ok(()), Err("history worker panicked".into()))
+            .unwrap_err()
+            .to_string(),
+        "history worker panicked"
+    );
+}
+
+#[test]
 fn playback_tone_options_are_bounded_and_flat_by_default() {
     let flat = Args::parse(["play".into(), "song.flac".into()]);
     assert!(super::tone_controls(&flat).expect("default tone").is_flat());
@@ -300,6 +319,8 @@ fn a_saved_collection_plays_its_current_query_result_in_catalog_order() {
     let mut data = user::UserData::default();
     data.save_collection(user::LOCAL_USER, "Blue songs", "title:Blue", 1)
         .unwrap();
+    data.save_collection(user::LOCAL_USER, "Blue / Mix", "title:Blue", 1)
+        .unwrap();
     user::save(&data, &user::user_path(&root)).unwrap();
     let args = Args::parse([
         "play".to_string(),
@@ -320,6 +341,12 @@ fn a_saved_collection_plays_its_current_query_result_in_catalog_order() {
             .paths,
         expected
     );
+    for name in ["collection:Blue / Mix", "Blue / Mix"] {
+        assert_eq!(
+            resolve(name, Some(&catalog), Some(&args)).unwrap().paths,
+            expected
+        );
+    }
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -625,6 +652,7 @@ fn an_artist_name_plays_own_albums_in_year_and_track_order() {
             id: 0,
             name: "Ozzy Osbourne".into(),
             key: "ozzy osbourne".into(),
+            aliases: vec!["Example/Ozzy".into()],
             ..Default::default()
         }],
         releases: vec![
@@ -666,14 +694,14 @@ fn an_artist_name_plays_own_albums_in_year_and_track_order() {
             .collect(),
         ..Default::default()
     };
-    let paths = resolve("ozzy", Some(&catalog), None).unwrap().paths;
-    assert_eq!(
-        paths
-            .iter()
-            .map(|p| p.to_string_lossy().to_string())
-            .collect::<Vec<_>>(),
-        ["earlier/01.flac", "later/01.flac", "later/02.flac"]
-    );
+    let expected = ["earlier/01.flac", "later/01.flac", "later/02.flac"].map(PathBuf::from);
+    for name in ["ozzy", "Example/Ozzy"] {
+        assert_eq!(resolve(name, Some(&catalog), None).unwrap().paths, expected);
+    }
+    for name in ["Example/Ozz", "./Example/Ozzy"] {
+        let error = resolve(name, Some(&catalog), None).err().unwrap();
+        assert!(error.to_string().contains("no file or folder"), "{error}");
+    }
 }
 
 #[test]

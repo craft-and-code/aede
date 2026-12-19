@@ -262,10 +262,34 @@ fn read_sidecar(audio: &Path, path: &Path) -> Result<Option<Lyrics>, ReadError> 
 /// this detects ordinary replacement races but cannot eliminate every concurrent
 /// ancestor-directory change through pathname-based standard-library APIs.
 pub fn read_current(source: CurrentTrack<'_>) -> Result<Option<Lyrics>, ReadError> {
+    read_catalogued(source, false)
+}
+
+/// Read verified catalogue lyrics for a whole file, also checking its `.lrc` path.
+///
+/// When the catalogue has neither usable tag lyrics nor a sidecar path, this
+/// can discover a new adjacent LRC without rescanning or reading audio tags.
+/// Selected programmes inside a file must use [`read_current`] instead.
+pub fn read_current_with_adjacent(source: CurrentTrack<'_>) -> Result<Option<Lyrics>, ReadError> {
+    read_catalogued(source, true)
+}
+
+fn read_catalogued(
+    source: CurrentTrack<'_>,
+    discover_adjacent: bool,
+) -> Result<Option<Lyrics>, ReadError> {
     let (audio, opened) = open_audio(&source)?;
     let lyrics = tag_lyrics(source.path, source.tag)?;
     let lyrics = match (lyrics, source.sidecar) {
         (None, Some(path)) => read_sidecar(source.path, path)?,
+        (None, None) if discover_adjacent => {
+            let sidecar = super::sidecar_of(source.path);
+            if sidecar.is_file() {
+                read_sidecar(source.path, &sidecar)?
+            } else {
+                None
+            }
+        }
         (lyrics, _) => lyrics,
     };
     if !audio_matches(

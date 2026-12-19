@@ -98,3 +98,31 @@ fn preparing_output_refuses_an_observed_exit_with_open_input_for_any_next_format
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+#[cfg(unix)]
+#[test]
+fn an_output_already_exited_with_open_input_cannot_begin_or_finish_a_drain() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let directory = crate::store_lock::test_support::Directory::new("output-drain-early-exit");
+    let program = directory.path().join("sink");
+    std::fs::write(&program, "#!/bin/sh\nexit 0\n").unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let format = OutputFormat::new(44_100, 2).unwrap();
+    for finish in [false, true] {
+        let mut output = OutputSession::with_program(program.clone());
+        output.prepare(format).unwrap();
+        assert!(output.process.as_mut().unwrap().wait().unwrap().success());
+        assert!(output.input.is_some());
+        let result = if finish {
+            output.finish()
+        } else {
+            output.begin_drain()
+        };
+        assert!(
+            matches!(result, Err(OutputError::Device(error)) if error.kind() == std::io::ErrorKind::BrokenPipe)
+        );
+        assert!(output.process_id().is_none());
+        assert!(output.format().is_none());
+    }
+}

@@ -159,13 +159,14 @@ impl SessionOutput for EligibleSink {
         self.consumed.set(self.stream_frames);
         Ok(())
     }
-    fn close_input(&mut self) {
+    fn begin_drain(&mut self) -> Res {
         self.closed = true;
         self.consumed.set(if self.fail_drain {
             self.consume_before_failure.min(self.stream_frames)
         } else {
             self.stream_frames
         });
+        Ok(())
     }
     fn drain_progress(&mut self) -> Result<output::DrainProgress, Box<dyn Error>> {
         if self.fail_drain {
@@ -331,6 +332,51 @@ fn strict_output_failure_records_only_consumed_audio_before_abort_resets_the_clo
     assert!(!records[0].completed);
 }
 
+#[test]
+fn strict_output_failure_survives_a_closed_history_channel() {
+    let paths = [fixture("track.wav")];
+    let options = crate::args::PlaybackOptions::default();
+    let mut normalization = ReadyNormalization::new(
+        &paths,
+        false,
+        None,
+        Path::new("unused-strict-normalization-cache"),
+        NormalizationMode::Off,
+    )
+    .unwrap();
+    let mut order = PlaybackOrder::new(&paths, None, &options).unwrap();
+    let (sender, receiver) = mpsc::sync_channel(1);
+    drop(receiver);
+    let mut sink = EligibleSink {
+        fail_drain: true,
+        consume_before_failure: 4410,
+        ..Default::default()
+    };
+
+    let error = play_selection_with(
+        &paths,
+        None,
+        &mut normalization,
+        None,
+        &mut sink,
+        &sender,
+        SelectionSettings {
+            album_dsp: Default::default(),
+            profile: None,
+            normalization_mode: NormalizationMode::Off,
+            tone: ToneControls::FLAT,
+            order: &mut order,
+            options,
+        },
+    )
+    .unwrap_err()
+    .to_string();
+
+    assert!(sink.aborted);
+    assert!(error.starts_with("simulated strict host failure"));
+    assert!(error.contains("listening history worker stopped"));
+}
+
 #[cfg(unix)]
 #[test]
 fn m3_audit_failed_strict_stop_preserves_consumed_history_and_the_host_error() {
@@ -482,8 +528,9 @@ impl SessionOutput for ProcessedSink {
         self.closed = false;
         Ok(format)
     }
-    fn close_input(&mut self) {
+    fn begin_drain(&mut self) -> Res {
         self.closed = true;
+        Ok(())
     }
     fn drain_progress(&mut self) -> Result<output::DrainProgress, Box<dyn Error>> {
         Ok(output::DrainProgress {
@@ -1502,9 +1549,10 @@ impl SessionOutput for LookaheadOccurrenceOutput {
         Ok(format)
     }
 
-    fn close_input(&mut self) {
+    fn begin_drain(&mut self) -> Res {
         self.closed = true;
         self.consumed = self.accepted_frames;
+        Ok(())
     }
 
     fn drain_progress(&mut self) -> Result<output::DrainProgress, Box<dyn Error>> {

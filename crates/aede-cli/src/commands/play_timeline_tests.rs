@@ -95,10 +95,7 @@ fn zero_length_occurrences_release_the_bound_and_resets_discard_the_previous_out
             .begin(MAX_PENDING, format(), 0, None, "overflow")
             .is_err()
     );
-    let empty = timeline.position(Some(0), 0).unwrap();
-    assert_eq!(empty.token, MAX_PENDING - 1);
-    assert_eq!(empty.position_ms, 0);
-    assert!(empty.completed);
+    assert!(timeline.position(Some(0), 0).is_none());
     assert!(timeline.has_capacity());
 
     let changed = PcmFormat::new(44_100, 1).unwrap();
@@ -114,6 +111,43 @@ fn zero_length_occurrences_release_the_bound_and_resets_discard_the_previous_out
         .unwrap();
     timeline.submitted(MAX_PENDING, 44_100 * 8, 10_000).unwrap();
     assert_eq!(timeline.position(Some(0), 10_000).unwrap().position_ms, 0);
+}
+
+#[test]
+fn empty_occurrence_does_not_replace_the_audible_position_or_command_target() {
+    let paths = [
+        std::path::PathBuf::from("first.wav"),
+        std::path::PathBuf::from("empty.wav"),
+        std::path::PathBuf::from("next.wav"),
+    ];
+    let options = crate::args::PlaybackOptions::default();
+    let mut order = super::super::PlaybackOrder::new(&paths, None, &options).unwrap();
+    let mut timeline = PlaybackTimeline::new();
+    timeline.begin(1, format(), 0, None, "first").unwrap();
+    timeline.bind_playback(1, 0, order.checkpoint()).unwrap();
+    timeline.submitted(1, 48_000 * 16, 0).unwrap();
+    timeline.completed(1).unwrap();
+    order
+        .advance(super::super::PlaybackEnd::Natural, 0)
+        .unwrap();
+    order.activated();
+    timeline.begin(2, format(), 0, Some(0), "empty").unwrap();
+    timeline.bind_playback(2, 1, order.checkpoint()).unwrap();
+    timeline.completed(2).unwrap();
+    timeline.begin(3, format(), 0, None, "next").unwrap();
+
+    let position = timeline.position(Some(48_000), 1_000).unwrap();
+    assert_eq!((position.token, position.position_ms), (1, 1_000));
+    assert!(position.completed);
+    let target = timeline.command_target(Some(48_000), 1_000).unwrap();
+    assert_eq!(
+        (target.token, target.index, target.position_ms),
+        (1, 0, 1_000)
+    );
+    assert_eq!(timeline.visits.len(), 1);
+
+    timeline.submitted(3, 48_000 * 16, 1_000).unwrap();
+    assert_eq!(timeline.position(Some(48_001), 1_000).unwrap().token, 3);
 }
 
 #[test]
@@ -144,6 +178,43 @@ fn partial_frame_writes_count_only_complete_audio_and_labels_are_safe_before_ren
     timeline.submitted_bytes = u64::MAX;
     assert!(timeline.submitted(1, 1, 0).is_err());
     assert_eq!(timeline.submitted_bytes, u64::MAX);
+}
+
+#[test]
+fn next_at_a_native_track_boundary_does_not_skip_the_unheard_successor() {
+    use super::super::{PlaybackEnd, PlaybackOrder};
+
+    let paths = ["first.wav", "second.wav", "third.wav"].map(std::path::PathBuf::from);
+    let options = crate::args::PlaybackOptions::default();
+    let mut order = PlaybackOrder::new(&paths, None, &options).unwrap();
+    let mut timeline = PlaybackTimeline::new();
+    for (index, label) in ["first", "second"].into_iter().enumerate() {
+        timeline.begin(index, format(), 0, None, label).unwrap();
+        timeline
+            .bind_playback(index, index, order.checkpoint())
+            .unwrap();
+        timeline.submitted(index, 48_000 * 16, 0).unwrap();
+        timeline.completed(index).unwrap();
+        order.advance(PlaybackEnd::Natural, 0).unwrap();
+        order.activated();
+    }
+
+    let display = timeline.position(Some(48_000), 1_000).unwrap();
+    assert_eq!((display.token, display.position_ms), (1, 0));
+    let target = timeline.command_target(Some(48_000), 1_000).unwrap();
+    assert_eq!((target.token, target.position_ms), (0, 1_000));
+    order
+        .restore_checkpoint(&target.checkpoint, target.index, None, &paths)
+        .unwrap();
+    assert_eq!(
+        order
+            .advance(PlaybackEnd::Next, target.position_ms)
+            .unwrap(),
+        Some(1)
+    );
+
+    let target = timeline.command_target(Some(48_001), 1_000).unwrap();
+    assert_eq!((target.token, target.position_ms), (1, 0));
 }
 
 #[test]

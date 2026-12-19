@@ -158,14 +158,15 @@ impl PlaybackTimeline {
         })
     }
 
-    pub(super) fn completed(&mut self, token: usize) -> io::Result<()> {
+    /// Marks a visit complete and reports whether it submitted audio.
+    pub(super) fn completed(&mut self, token: usize) -> io::Result<bool> {
         let visit = self
             .visits
             .iter_mut()
             .find(|visit| visit.token == token)
             .ok_or_else(|| io::Error::other("playback end refers to an unknown occurrence"))?;
         visit.complete = true;
-        Ok(())
+        Ok(visit.start_byte.is_some())
     }
 
     pub(super) fn set_duration(&mut self, token: usize, duration_ms: u64) -> io::Result<()> {
@@ -183,6 +184,15 @@ impl PlaybackTimeline {
         consumed_frames: Option<u64>,
         active_ms: u64,
     ) -> Option<Position<'_>> {
+        self.position_at(consumed_frames, active_ms, false)
+    }
+
+    fn position_at(
+        &mut self,
+        consumed_frames: Option<u64>,
+        active_ms: u64,
+        hold_at_boundary: bool,
+    ) -> Option<Position<'_>> {
         let format = self.format?;
         let frame_bytes = u64::from(format.channels()) * 8;
         let submitted_frames = self.submitted_bytes / frame_bytes;
@@ -199,21 +209,27 @@ impl PlaybackTimeline {
             .front()
             .is_some_and(|visit| visit.complete && played_frames >= visit.end_byte / frame_bytes)
         {
-            if let Some(visit) = self.visits.pop_front() {
+            if let Some(visit) = self.visits.pop_front()
+                && visit.start_byte.is_some()
+            {
                 self.last_completed = Some(visit);
             }
         }
+        // At a shared boundary the display can show the new track at 0:00,
+        // but a command still targets the track that supplied the last frame.
+        let hold_previous = hold_at_boundary && self.last_completed.is_some();
         let (visit, completed) = match self.visits.front() {
             Some(visit)
-                if visit
-                    .start_byte
-                    .is_some_and(|start| played_frames >= start / frame_bytes) =>
+                if visit.start_byte.is_some_and(|start| {
+                    let first_frame = start / frame_bytes;
+                    played_frames > first_frame || (played_frames == first_frame && !hold_previous)
+                }) =>
             {
                 (visit, false)
             }
             _ => (self.last_completed.as_ref()?, true),
         };
-        let start_frame = visit.start_byte.unwrap_or(visit.end_byte) / frame_bytes;
+        let start_frame = visit.start_byte? / frame_bytes;
         if played_frames < start_frame {
             return None;
         }
@@ -241,7 +257,7 @@ impl PlaybackTimeline {
         active_ms: u64,
     ) -> Option<CommandTarget> {
         let position = self
-            .position(consumed_frames, active_ms)
+            .position_at(consumed_frames, active_ms, true)
             .map(|position| (position.token, position.position_ms));
         let (token, position_ms) = position.or_else(|| {
             self.visits

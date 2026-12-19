@@ -284,8 +284,8 @@ impl SessionOutput for RepresentationSink {
         self.transport.ensure_started()
     }
 
-    fn close_input(&mut self) {
-        self.transport.close_input();
+    fn begin_drain(&mut self) -> Res {
+        self.transport.begin_drain()
     }
 
     fn drain_progress(&mut self) -> Result<output::DrainProgress, Box<dyn Error>> {

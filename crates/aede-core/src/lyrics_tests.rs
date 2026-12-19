@@ -61,6 +61,27 @@ fn an_unrepresentable_timestamp_stays_readable_as_plain_lyrics() {
 }
 
 #[test]
+fn out_of_range_lrc_clock_fields_remain_readable_without_cues() {
+    for raw in [
+        "[00:60]seconds overflow",
+        "[05:99.1]seconds overflow",
+        "[-01:12]negative minutes",
+        "[00:-1]negative seconds",
+        "[+01:05]signed minutes",
+        "[00:+5]signed seconds",
+    ] {
+        let expected = vec![Line {
+            at_ms: None,
+            text: raw.into(),
+        }];
+        assert_eq!(parse(raw), expected);
+        assert_eq!(parse_complete(raw, MAX_TEXT_BYTES).unwrap(), expected);
+        assert!(!from_tag("track.flac", raw).unwrap().synced());
+    }
+    assert_eq!(parse("[62:59.999]long track")[0].at_ms, Some(3_779_999));
+}
+
+#[test]
 fn a_chorus_timed_twice_appears_twice() {
     // `[00:12][01:44] the chorus` is one line sung twice, and a reader that
     // kept only the first would leave a player silent at its second turn.

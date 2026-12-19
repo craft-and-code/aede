@@ -2,8 +2,8 @@
 
 use std::error::Error;
 use std::fs;
-use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::io::{self, Write};
+use std::path::{Component, Path, PathBuf};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -32,7 +32,7 @@ mod timeline;
 
 #[path = "play_controls.rs"]
 mod controls;
-use controls::{Action, Controls};
+use controls::{Action, Controls, WaitResult};
 
 #[path = "play_output.rs"]
 mod output;
@@ -256,9 +256,21 @@ pub fn play(args: &Args) -> Res {
     drop(history_send);
     let history_result = history_worker
         .join()
-        .map_err(|_| "listening history worker panicked")?;
-    playback_result?;
-    Ok(history_result?)
+        .unwrap_or_else(|_| Err("listening history worker panicked".into()))
+        .map_err(Into::into);
+    finish_playback(playback_result, history_result)
+}
+
+fn finish_playback<T>(
+    playback: Result<T, Box<dyn Error>>,
+    history: Res,
+) -> Result<T, Box<dyn Error>> {
+    match (playback, history) {
+        (Err(playback), Err(history)) => {
+            Err(format!("{playback}\nListening history failed ({history})").into())
+        }
+        (playback, history) => playback.and_then(|value| history.map(|()| value)),
+    }
 }
 
 fn normalization_mode(args: &Args) -> Result<Option<NormalizationMode>, Box<dyn Error>> {
@@ -545,7 +557,7 @@ fn control_action(
     };
     loop {
         let action = if clock.paused_since.is_some() {
-            controls.wait()?
+            wait_for_pause_action(output, || controls.wait_for(Duration::from_millis(25)))?
         } else {
             controls.poll()?
         };
@@ -564,6 +576,18 @@ fn control_action(
     }
 }
 
+fn wait_for_pause_action(
+    output: &impl PlaybackOutput,
+    mut wait: impl FnMut() -> io::Result<WaitResult>,
+) -> Result<Option<Action>, Box<dyn Error>> {
+    loop {
+        match wait()? {
+            WaitResult::Ready(action) => return Ok(action),
+            WaitResult::TimedOut => output.check_device()?,
+        }
+    }
+}
+
 trait PlaybackOutput: Write {
     fn requires_exact(&self) -> bool {
         false
@@ -571,6 +595,9 @@ trait PlaybackOutput: Write {
     /// Frames handed to the native device callback, when this output can report them.
     fn consumed_frames(&self) -> Option<u64> {
         None
+    }
+    fn check_device(&self) -> Res {
+        Ok(())
     }
     /// Accept PCM from its original samples or encoded transport bytes. The
     /// byte offset and return value retain arbitrary partial-write semantics.
@@ -614,6 +641,9 @@ impl PlaybackOutput for LocalOutput {
     }
     fn consumed_frames(&self) -> Option<u64> {
         self.consumed_frames()
+    }
+    fn check_device(&self) -> Res {
+        self.check_device()
     }
     fn write_pcm(
         &mut self,
@@ -680,6 +710,16 @@ fn resolve_selection(
     catalog: Option<&Catalog>,
     args: Option<&Args>,
 ) -> Result<PlaybackSelection, Box<dyn Error>> {
+    let missing_catalog = "no catalog for name lookup; run aede scan <folder> first";
+    if let Some(name) = raw.strip_prefix("collection:") {
+        let catalog = catalog.ok_or(missing_catalog)?;
+        return collection_paths(
+            args.ok_or("collection lookup needs a data folder")?,
+            catalog,
+            name,
+        )
+        .map(PlaybackSelection::mixed);
+    }
     let path = Path::new(raw);
     if path.is_file() {
         return if is_m3u(path) {
@@ -696,18 +736,21 @@ fn resolve_selection(
         }
         return Ok(PlaybackSelection::mixed(paths));
     }
-    if path.components().count() > 1 || path.is_absolute() {
-        return Err(format!("no file or folder at {}", path.display()).into());
+    let missing_path = || format!("no file or folder at {}", path.display());
+    if path
+        .components()
+        .any(|part| !matches!(part, Component::Normal(_)))
+    {
+        return Err(missing_path().into());
     }
-    let catalog = catalog.ok_or("no catalog for name lookup; run aede scan <folder> first")?;
-    if let Some(name) = raw.strip_prefix("collection:") {
-        return collection_paths(
-            args.ok_or("collection lookup needs a data folder")?,
-            catalog,
-            name,
-        )
-        .map(PlaybackSelection::mixed);
-    }
+    let looks_like_path = path.components().count() > 1;
+    let catalog = catalog.ok_or_else(|| {
+        if looks_like_path {
+            missing_path()
+        } else {
+            missing_catalog.to_owned()
+        }
+    })?;
     let (artists, artist_match) = catalog.find_artists(raw);
     let (releases, release_match) = catalog.find_releases(raw);
     let (tracks, track_match) = catalog.find_tracks(raw);
@@ -721,21 +764,28 @@ fn resolve_selection(
     if !tracks.is_empty() && track_match == TitleMatch::Exact {
         return paths_for_tracks(catalog, &tracks).map(PlaybackSelection::mixed);
     }
-    if !artists.is_empty() {
-        return paths_for_artists(catalog, &artists, raw, args).map(PlaybackSelection::mixed);
-    }
-    if !releases.is_empty() {
-        return paths_for_releases(catalog, releases.iter().map(|r| r.id).collect(), raw, args)
-            .map(PlaybackSelection::album);
-    }
-    if !tracks.is_empty() {
-        return paths_for_tracks(catalog, &tracks).map(PlaybackSelection::mixed);
+    // A name can contain a separator. For an ambiguous relative path, require
+    // an exact match so a mistyped path cannot start unrelated audio.
+    if !looks_like_path {
+        if !artists.is_empty() {
+            return paths_for_artists(catalog, &artists, raw, args).map(PlaybackSelection::mixed);
+        }
+        if !releases.is_empty() {
+            return paths_for_releases(catalog, releases.iter().map(|r| r.id).collect(), raw, args)
+                .map(PlaybackSelection::album);
+        }
+        if !tracks.is_empty() {
+            return paths_for_tracks(catalog, &tracks).map(PlaybackSelection::mixed);
+        }
     }
     if let Some(args) = args {
         let data = super::user_data(args, catalog)?;
         if data.collection(LOCAL_USER, raw).is_some() {
             return collection_paths(args, catalog, raw).map(PlaybackSelection::mixed);
         }
+    }
+    if looks_like_path {
+        return Err(missing_path().into());
     }
     Err(format!("no artist, album, track or collection matches \"{raw}\"").into())
 }

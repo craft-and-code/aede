@@ -1432,10 +1432,10 @@ impl LocalOutput {
         }
     }
 
-    pub(super) fn close_input(&mut self) {
+    pub(super) fn begin_drain(&mut self) -> Result<(), Box<dyn Error>> {
         match self {
             Self::Unopened { .. } => {}
-            Self::Ffplay(output) => output.close_input(),
+            Self::Ffplay(output) => return Ok(output.begin_drain()?),
             #[cfg(any(
                 target_os = "macos",
                 target_os = "windows",
@@ -1445,26 +1445,28 @@ impl LocalOutput {
             #[cfg(all(target_os = "linux", target_env = "gnu"))]
             Self::Alsa { output, .. } => output.close_input(),
         }
+        Ok(())
     }
 
     pub(super) fn stopped_early(&mut self) -> Result<bool, Box<dyn Error>> {
+        if let Self::Ffplay(output) = self {
+            return Ok(output.poll_finished()?);
+        }
+        self.check_device()?;
+        Ok(false)
+    }
+
+    pub(super) fn check_device(&self) -> Result<(), Box<dyn Error>> {
         match self {
-            Self::Ffplay(output) => Ok(output.poll_finished()?),
             #[cfg(any(
                 target_os = "macos",
                 target_os = "windows",
                 all(target_os = "linux", target_env = "gnu")
             ))]
-            Self::Native { output, .. } => {
-                output.check()?;
-                Ok(false)
-            }
+            Self::Native { output, .. } => Ok(output.check()?),
             #[cfg(all(target_os = "linux", target_env = "gnu"))]
-            Self::Alsa { output, .. } => {
-                output.check()?;
-                Ok(false)
-            }
-            _ => Ok(false),
+            Self::Alsa { output, .. } => Ok(output.check()?),
+            _ => Ok(()),
         }
     }
 
@@ -1606,7 +1608,10 @@ impl Write for LocalOutput {
 
 #[cfg(unix)]
 fn signal_player(process_id: Option<u32>, signal: &str) -> Result<(), Box<dyn Error>> {
-    let process_id = process_id.ok_or("audio output has no process")?;
+    // Transport may still be paused while a replacement output is pending.
+    let Some(process_id) = process_id else {
+        return Ok(());
+    };
     let status = Command::new("kill")
         .arg(format!("-{signal}"))
         .arg(process_id.to_string())
@@ -1618,8 +1623,11 @@ fn signal_player(process_id: Option<u32>, signal: &str) -> Result<(), Box<dyn Er
 }
 
 #[cfg(not(unix))]
-fn signal_player(_process_id: Option<u32>, _signal: &str) -> Result<(), Box<dyn Error>> {
-    Err("ffplay terminal controls are unavailable on this platform".into())
+fn signal_player(process_id: Option<u32>, _signal: &str) -> Result<(), Box<dyn Error>> {
+    if process_id.is_some() {
+        return Err("ffplay terminal controls are unavailable on this platform".into());
+    }
+    Ok(())
 }
 
 #[cfg(test)]

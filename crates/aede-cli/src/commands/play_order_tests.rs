@@ -105,6 +105,38 @@ fn interrupting_preparation_of_a_new_cycle_returns_to_the_active_cycle() {
 }
 
 #[test]
+fn shuffle_change_and_previous_resolve_the_active_cycle_without_a_native_cursor() {
+    let paths = paths();
+    let options = PlaybackOptions {
+        repeat: Repeat::All,
+        shuffle: PlaybackShuffle::Random,
+        seed: Some(42),
+        ..Default::default()
+    };
+    let mut order = PlaybackOrder::new(&paths, None, &options).unwrap();
+    let original = order.queue.order().to_vec();
+    let active = *original.last().unwrap();
+    for _ in 0..paths.len() {
+        order.advance(PlaybackEnd::Natural, 1_000).unwrap();
+    }
+    let mut clock = PlaybackClock::new();
+    clock.repeat = Repeat::All;
+    clock.shuffle = PlaybackShuffle::Off;
+    clock.shuffle_revision = 1;
+
+    order
+        .sync_for_command(&clock, None, &paths, active, None)
+        .unwrap();
+    assert_eq!(order.current(), Some(active));
+    assert_eq!(order.queue.order(), original);
+    assert_eq!(order.queue.seed(), None);
+    assert_eq!(
+        order.advance(PlaybackEnd::Previous, 1_000).unwrap(),
+        Some(original[original.len() - 2])
+    );
+}
+
+#[test]
 fn m3_audit_order_checkpoints_share_a_cycle_and_repeat_one_visits() {
     let paths = paths();
     let options = PlaybackOptions {

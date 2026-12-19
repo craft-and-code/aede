@@ -68,7 +68,7 @@ impl SessionOutput for FakeOutput {
         let format = self.negotiated.unwrap_or(format);
         if format != self.format {
             if !self.closed {
-                self.close_input();
+                self.begin_drain()?;
                 self.finish()?;
             }
             self.reopened += 1;
@@ -77,8 +77,9 @@ impl SessionOutput for FakeOutput {
         }
         Ok(format)
     }
-    fn close_input(&mut self) {
+    fn begin_drain(&mut self) -> Res {
         self.closed = true;
+        Ok(())
     }
     fn drain_progress(&mut self) -> Result<output::DrainProgress, Box<dyn Error>> {
         if self.error_at.is_some_and(|at| self.time.get() >= at) {
