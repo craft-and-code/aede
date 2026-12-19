@@ -75,11 +75,36 @@ fn invalid_terminal_proof_cannot_complete_or_restart_the_native_visit() {
     output.receive(&tx.encode(&[1, -1]).unwrap()).unwrap();
     let mut eof = footer(&mut tx);
     eof["frames"] = serde_json::json!(2);
-    assert!(output.finish(&eof).is_err());
+    let error = output.finish(&eof).unwrap_err();
     assert!(!output.received_verified());
-    assert!(!output.snapshot().completed);
-    assert!(output.poll_admitted(|| Ok(())).is_err());
+    let snapshot = output.snapshot();
+    assert!(snapshot.stopped);
+    assert!(!snapshot.completed);
+    assert_eq!(snapshot.error.as_deref(), Some(error.as_str()));
+    assert_eq!(output.poll_admitted(|| Ok(())).unwrap_err(), error);
     assert_eq!(r.opened.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn a_retired_owner_discards_pending_pcm_and_keeps_the_reason_in_the_snapshot() {
+    let (mut output, mut tx, record) = fixture();
+    let packet = tx.encode(&vec![1; tx.max_frames() * 2]).unwrap();
+    output.receive(&packet).unwrap();
+    assert!(output.pending());
+    let error = "playback owner retired";
+    assert_eq!(
+        output.poll_admitted(|| Err(error.into())).unwrap_err(),
+        error
+    );
+    assert!(!output.pending());
+    let snapshot = output.snapshot();
+    assert!(snapshot.stopped);
+    assert!(!snapshot.completed);
+    assert_eq!(snapshot.error.as_deref(), Some(error));
+    assert_eq!(output.receive(&packet).unwrap_err(), error);
+    assert_eq!(output.poll_admitted(|| Ok(())).unwrap_err(), error);
+    assert_eq!(record.opened.load(Ordering::SeqCst), 0);
+    assert!(record.bytes.lock().unwrap().is_empty());
 }
 
 #[test]

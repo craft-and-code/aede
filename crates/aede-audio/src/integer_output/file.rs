@@ -36,6 +36,7 @@ pub struct FilePlayer {
     info: Info,
     controls: Arc<Controls>,
     worker: Option<JoinHandle<Result<(), String>>>,
+    close_error: Option<String>,
 }
 impl FilePlayer {
     pub fn open_admitted(
@@ -97,6 +98,7 @@ impl FilePlayer {
             info,
             controls,
             worker: Some(worker),
+            close_error: None,
         };
         if let Err(error) = player.wait_ready(0) {
             return match player.close() {
@@ -156,19 +158,20 @@ impl FilePlayer {
             std::thread::sleep(Duration::from_millis(2));
         }
     }
+    /// Retire the source and restore its device. Repeated calls retain a failure.
     pub fn close(&mut self) -> Result<(), String> {
+        let Some(worker) = self.worker.take() else {
+            return self.close_error.clone().map_or(Ok(()), Err);
+        };
+        self.controls.cancel.store(true, Ordering::Release);
         if let Ok(_state) = self.controls.state.lock() {
             self.controls.accepting.store(false, Ordering::Release);
         }
-        self.controls.cancel.store(true, Ordering::Release);
-        let result = if let Some(worker) = self.worker.take() {
-            worker
-                .join()
-                .map_err(|_| "integer source worker panicked".to_owned())
-                .and_then(|v| v)
-        } else {
-            Ok(())
-        };
+        let result = worker
+            .join()
+            .map_err(|_| "integer source worker panicked".to_owned())
+            .and_then(|v| v);
+        self.close_error = result.as_ref().err().cloned();
         if let Ok(mut state) = self.controls.state.lock() {
             state.output.stopped = true;
             if let Err(error) = &result {
@@ -181,7 +184,9 @@ impl FilePlayer {
 }
 impl Drop for FilePlayer {
     fn drop(&mut self) {
-        if let Err(error) = self.close() {
+        if self.worker.is_some()
+            && let Err(error) = self.close()
+        {
             eprintln!("integer player cleanup failed: {error}");
         }
     }

@@ -132,6 +132,7 @@ fn an_accepted_seek_cannot_inherit_completion_or_be_lost_to_terminal_retirement(
         },
         controls: ctl.clone(),
         worker: Some(worker),
+        close_error: None,
     };
     player.seek_frame(31).unwrap();
     assert!(!player.snapshot().unwrap().output.completed);
@@ -143,4 +144,33 @@ fn an_accepted_seek_cannot_inherit_completion_or_be_lost_to_terminal_retirement(
     assert_eq!(ctl.seek.load(Ordering::Acquire), u64::MAX);
     player.close().unwrap();
     assert!(player.snapshot().unwrap().output.stopped);
+}
+
+#[test]
+fn closing_a_file_player_keeps_the_first_native_retirement_error() {
+    let ctl = Arc::new(controls(u64::MAX));
+    let other = ctl.clone();
+    let worker = std::thread::spawn(move || {
+        while !other.cancel.load(Ordering::Acquire) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        Err("device restoration failed".to_owned())
+    });
+    let mut player = super::super::FilePlayer {
+        info: Info {
+            format: IntegerPcmFormat::new(8000, crate::dsp::ChannelLayout::STEREO, 32).unwrap(),
+            total_frames: Some(100),
+        },
+        controls: ctl,
+        worker: Some(worker),
+        close_error: None,
+    };
+
+    let first = player.close().unwrap_err();
+    assert_eq!(first, "device restoration failed");
+    let snapshot = player.snapshot().unwrap();
+    assert!(snapshot.output.stopped);
+    assert!(!snapshot.output.completed);
+    assert_eq!(snapshot.output.error.as_deref(), Some(first.as_str()));
+    assert_eq!(player.close().unwrap_err(), first);
 }

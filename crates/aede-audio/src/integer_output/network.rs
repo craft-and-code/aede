@@ -10,7 +10,7 @@ pub struct NetworkOutput {
     pending: Vec<i32>,
     offset: usize,
     sealed: bool,
-    failed: bool,
+    failure: Option<String>,
 }
 impl NetworkOutput {
     pub fn open(context: Context, device: &str, settings: Settings) -> Result<Self, String> {
@@ -24,7 +24,7 @@ impl NetworkOutput {
             pending: Vec::new(),
             offset: 0,
             sealed: false,
-            failed: false,
+            failure: None,
         })
     }
     pub fn context(&self) -> &Context {
@@ -36,8 +36,9 @@ impl NetworkOutput {
         self.offset < self.pending.len()
     }
     pub fn receive(&mut self, bytes: &[u8]) -> Result<(), String> {
+        self.check_failure()?;
         let result = (|| {
-            if self.failed || self.sealed || self.pending() {
+            if self.sealed || self.pending() {
                 return Err("integer packet cannot replace pending or sealed data".into());
             }
             self.pending = self.receiver.receive(bytes)?;
@@ -54,8 +55,9 @@ impl NetworkOutput {
     }
     /// Only a complete SDK wire comparison may close the native source queue.
     pub fn finish(&mut self, eof: &Value) -> Result<(), String> {
+        self.check_failure()?;
         let result = (|| {
-            if self.failed || self.sealed || self.pending() {
+            if self.sealed || self.pending() {
                 return Err("integer EOF precedes complete submission".into());
             }
             self.receiver.finish(eof)?;
@@ -72,17 +74,16 @@ impl NetworkOutput {
         &mut self,
         current: impl Fn() -> Result<(), String>,
     ) -> Result<Snapshot, String> {
-        let result = (|| {
-            if self.failed {
-                return Err("integer visit has failed".into());
-            }
-            current()?;
-            self.pump()?;
-            let mut state = self.output.poll_admitted(current)?;
-            state.completed &= self.sealed && self.receiver.verified();
-            Ok(state)
-        })();
-        self.check_result(result)
+        self.check_failure()?;
+        let prepared = current().and_then(|()| self.pump());
+        self.check_result(prepared)?;
+        // The native poll retires its own output on failure and reports cleanup.
+        let mut state = self
+            .output
+            .poll_admitted(current)
+            .map_err(|error| self.remember_failure(error))?;
+        state.completed &= self.sealed && self.receiver.verified();
+        Ok(state)
     }
     /// Source frames handed to the native callback, independently of received or queued frames.
     pub fn consumed_frames(&self) -> u64 {
@@ -99,12 +100,15 @@ impl NetworkOutput {
         }
     }
     pub fn received_verified(&self) -> bool {
-        !self.failed && self.receiver.verified()
+        self.failure.is_none() && self.receiver.verified()
     }
     pub fn snapshot(&self) -> Snapshot {
-        let mut s = self.output.snapshot();
-        s.completed &= self.sealed && self.received_verified();
-        s
+        let mut snapshot = self.output.snapshot();
+        snapshot.completed &= self.sealed && self.received_verified();
+        if let Some(error) = &self.failure {
+            snapshot.error = Some(error.clone());
+        }
+        snapshot
     }
     pub fn pause(&self, paused: bool) {
         self.output.pause(paused);
@@ -112,18 +116,29 @@ impl NetworkOutput {
     pub fn close(&mut self) -> Result<(), String> {
         self.output.close()
     }
+    fn check_failure(&self) -> Result<(), String> {
+        self.failure
+            .as_ref()
+            .map_or(Ok(()), |error| Err(error.clone()))
+    }
     fn check_result<T>(&mut self, result: Result<T, String>) -> Result<T, String> {
         match result {
             Ok(value) => Ok(value),
             Err(error) => {
-                self.failed = true;
-                match self.output.close() {
-                    Ok(()) => Err(error),
-                    Err(cleanup) if cleanup == error => Err(error),
-                    Err(cleanup) => Err(format!("{error}; {cleanup}")),
-                }
+                let error = match self.output.close() {
+                    Ok(()) => error,
+                    Err(cleanup) if cleanup == error => error,
+                    Err(cleanup) => format!("{error}; {cleanup}"),
+                };
+                Err(self.remember_failure(error))
             }
         }
+    }
+    fn remember_failure(&mut self, error: String) -> String {
+        self.pending.clear();
+        self.offset = 0;
+        self.failure = Some(error.clone());
+        error
     }
 }
 
