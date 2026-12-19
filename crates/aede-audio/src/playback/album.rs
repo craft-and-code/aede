@@ -1,7 +1,7 @@
 //! Portable per-album EQ/gain, independent of device/headphone/output settings.
 use super::{PlaybackProfile, equalizer_json};
 use crate::dsp::{ChannelLayout, equalizer::EqualizerProfile, multichannel};
-use serde_json::{Value, json};
+use serde_json::json;
 /// Bound excludes IRs and device resources; personal APIs keep a bounded document.
 pub const MAX_ALBUM_PROFILE_BYTES: usize = 8192;
 /// Immutable correction intent; only the source adapter selects its album/owner.
@@ -16,7 +16,7 @@ impl AlbumProfile {
         if text.len() > MAX_ALBUM_PROFILE_BYTES {
             return Err("Album DSP profile is too large.".into());
         }
-        let value: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+        let value = super::UniqueProfileJson::parse(text).map_err(|e| e.to_string())?;
         let obj = value.as_object().ok_or("Invalid album DSP profile.")?;
         if obj
             .keys()
@@ -33,7 +33,7 @@ impl AlbumProfile {
                     && super::PREAMP_DB_LIMITS[0] <= *v
                     && *v <= super::PREAMP_DB_LIMITS[1]
             })
-            .ok_or("Invalid album preamp.")? as f64;
+            .ok_or("Invalid album preamp.")?;
         let equalizer = equalizer_json::parse(value.get("equalizer"))?;
         let result = Self { equalizer, preamp };
         result.profile().validate()?;
@@ -85,7 +85,17 @@ impl AlbumProfile {
             8 => ChannelLayout::from_mask(0x63f).map_err(|e| e.to_string())?,
             _ => return Err("Unsupported album mixer bus.".into()),
         };
-        self.for_bus(source, layout)
+        let mut profile = self.for_bus(source, layout)?;
+        if source == ChannelLayout::Mask(0x4)
+            && channels == 8
+            && let Some(profile) = &mut profile
+        {
+            // A padded eight-slot mixer carries either native centre or its stereo fallback.
+            let equalizer = profile.channels[2].equalizer.clone();
+            profile.channels[0].equalizer = equalizer.clone();
+            profile.channels[1].equalizer = equalizer;
+        }
+        Ok(profile)
     }
     /// Adapt an album's channel intent to the renderer's already-mapped fixed-width bus.
     pub fn for_bus(
@@ -100,9 +110,22 @@ impl AlbumProfile {
             return Err("Independent album EQ requires a stereo source.".into());
         }
         let mut profile = multichannel::Profile::identity(bus).map_err(|e| e.to_string())?;
+        let centre_slot = if source == ChannelLayout::Mask(0x4) && bus.channels() > 2 {
+            let mask = bus
+                .mask()
+                .filter(|&mask| mask & 0x4 != 0)
+                .ok_or("Album EQ requires the centre speaker on the selected bus.")?;
+            Some((mask & 0x3).count_ones() as usize)
+        } else {
+            None
+        };
         profile.enabled = true;
         for (index, channel) in profile.channels.iter_mut().enumerate() {
-            if (source.channels() <= 2 || !self.equalizer.channels_linked) && index > 1 {
+            let applies = centre_slot.map_or_else(
+                || index < 2 || (source.channels() > 2 && self.equalizer.channels_linked),
+                |slot| index == slot,
+            );
+            if !applies {
                 continue;
             }
             channel.equalizer = self.equalizer.channel_settings(index.min(1)).clone();

@@ -143,6 +143,7 @@ dependencies = [
 name = "aede-presets"
 version = "0.8.0"
 dependencies = [
+ "serde",
  "serde_json",
 ]
 

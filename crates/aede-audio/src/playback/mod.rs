@@ -58,6 +58,8 @@ mod profile_json;
 pub use effects_view::diagnostics_json;
 
 #[cfg(feature = "profiles-json")]
+pub use aede_presets::UniqueJson as UniqueProfileJson;
+#[cfg(feature = "profiles-json")]
 pub use profile_json::MAX_PROFILE_BYTES;
 
 #[cfg(feature = "profiles-json")]

@@ -1,4 +1,5 @@
 use super::*;
+use serde_json::Value;
 #[test]
 fn album_documents_extract_only_eq_gain_and_leave_the_output_profile_unchanged() {
     let mut source = PlaybackProfile::neutral();
@@ -31,6 +32,46 @@ fn album_documents_extract_only_eq_gain_and_leave_the_output_profile_unchanged()
         );
     }
 }
+#[test]
+fn centre_mono_album_eq_follows_the_mapped_speaker_on_native_and_stereo_routes() {
+    let centre = ChannelLayout::Mask(0x4);
+    let wide = ChannelLayout::Mask(0x63f);
+    let mut correction = PlaybackProfile::neutral();
+    correction.effects.equalizer.enabled = true;
+    correction.effects.equalizer.bands[0].enabled = true;
+    correction.effects.equalizer.bands[0].gain_db = 6.;
+    let album = AlbumProfile::from_profile(&correction).unwrap();
+    let input: Vec<_> = (0..256)
+        .map(|n| 0.125 * (f64::from(n) * 0.035).sin())
+        .collect();
+    let mut mono = multichannel::Processor::new(
+        48_000,
+        centre,
+        album.source_profile(centre).unwrap().unwrap(),
+    )
+    .unwrap();
+    let expected = mono.push(&input).unwrap();
+    assert_ne!(expected, input.as_slice());
+
+    let native = album.for_bus(centre, wide).unwrap().unwrap();
+    for (slot, channel) in native.channels.iter().enumerate() {
+        assert_eq!(channel.equalizer.active(), slot == 2);
+    }
+    for layout in [wide, ChannelLayout::STEREO] {
+        let mapper = super::super::SpeakerMapper::new(centre, layout).unwrap();
+        let mapped = |sample| mapper.frame([sample, 0., 0., 0., 0., 0., 0., 0.]).unwrap();
+        let bus: Vec<_> = input.iter().copied().flat_map(&mapped).collect();
+        let expected: Vec<_> = expected.iter().copied().flat_map(mapped).collect();
+        let mut processor = multichannel::Processor::new(
+            48_000,
+            wide,
+            album.fixed_bus(centre, 8).unwrap().unwrap(),
+        )
+        .unwrap();
+        assert_eq!(processor.push(&bus).unwrap(), expected.as_slice());
+    }
+}
+
 #[test]
 fn album_documents_refuse_output_resources_unknown_fields_and_bad_values() {
     let album = AlbumProfile::from_profile(&PlaybackProfile::neutral()).unwrap();

@@ -1,7 +1,7 @@
 //! Local renderer presets; catalogue locks/accounts never own this library.
 use super::Res;
 use crate::args::Args;
-use aede_audio::playback::PresetStore as Store;
+use aede_audio::playback::{PresetStore as Store, UniqueProfileJson};
 use aede_core::json::{self, Json};
 use std::{fs, io::Read, path::Path};
 fn bounded(path: &Path, limit: usize) -> Result<String, Box<dyn std::error::Error>> {
@@ -119,7 +119,12 @@ pub fn presets(args: &Args) -> Res {
             let profile=aede_audio::playback::PlaybackProfile::load(Path::new(path))?.document()?;
             request.set(if verb == "save" { "name" } else { "id" },(*name).into()); request.set("profile",json::parse(&profile.to_string())?);
         },
-        ["import",path] => { request.set("document",json::parse(&bounded(Path::new(path),aede_audio::playback::MAX_PRESET_DOCUMENT_BYTES)?)?); },
+        ["import", path] => {
+            let text = bounded(Path::new(path), aede_audio::playback::MAX_PRESET_DOCUMENT_BYTES)?;
+            // Validate the original keys before converting to the CLI's request representation.
+            UniqueProfileJson::parse(&text)?;
+            request.set("document", json::parse(&text)?);
+        },
         ["import-autoeq",name,path] => {
             let text=bounded(Path::new(path),aede_audio::playback::MAX_AUTOEQ_BYTES)?;
             let profile=store.profile("builtin-protected")?.import_autoeq(&text,0,aede_audio::playback::CorrectionMetadata {name:Some((*name).into()),..Default::default()},false)?;

@@ -5,6 +5,8 @@
 //! No command opens audio, changes a running player or contacts a service.
 mod library;
 mod store;
+mod unique_json;
+pub use unique_json::UniqueJson;
 /// Largest canonical profile, including inline resources.
 pub const MAX_PROFILE_BYTES: usize = 4 * 1024 * 1024;
 /// The audio owner supplies the sole DSP codec and its read-only templates.
@@ -66,7 +68,7 @@ fn parse(text: &str, limit: usize) -> Result<Value, String> {
     if text.len() > limit {
         return Err("Preset document exceeds its size limit.".into());
     }
-    serde_json::from_str(text).map_err(|e| format!("Invalid preset JSON: {e}"))
+    UniqueJson::parse(text).map_err(|e| format!("Invalid preset JSON: {e}"))
 }
 fn version(value: &Value) -> Result<(), String> {
     if value["version"].as_u64() != Some(1) {

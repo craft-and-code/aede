@@ -85,6 +85,22 @@ fn portable_presets_work_without_catalogue_and_need_explicit_deletion() {
     );
 }
 #[test]
+fn preset_import_refuses_a_repeated_profile_setting_without_saving() {
+    let library = Library::new("ambiguous_import");
+    fs::create_dir_all(&library.0).unwrap();
+    let path = library.0.join("import.json");
+    fs::write(
+        &path,
+        r#"{"format":"aede-dsp-preset","version":1,"name":"Desk","profile":{"version":1,"normalize":"off","bass":0,"treble":0,"preamp":12,"preamp":0}}"#,
+    )
+    .unwrap();
+
+    let imported = library.run(&["presets", "import", path.to_str().unwrap()]);
+    assert!(!imported.status.success());
+    assert!(String::from_utf8_lossy(&imported.stderr).contains("duplicate JSON field"));
+    assert!(!library.0.join("library.json").exists());
+}
+#[test]
 fn preset_playback_rejects_conflicting_options_before_opening_output() {
     let library = Library::new("options");
     for extra in [

@@ -326,5 +326,5 @@ fn json_value(text: &str) -> Result<Value, String> {
     if text.len() > MAX_PROFILE_BYTES {
         return Err("Playback profile exceeds its size budget.".into());
     }
-    serde_json::from_str(text).map_err(|_| "Invalid playback profile JSON.".to_string())
+    super::UniqueProfileJson::parse(text).map_err(|e| format!("Invalid playback profile JSON: {e}"))
 }

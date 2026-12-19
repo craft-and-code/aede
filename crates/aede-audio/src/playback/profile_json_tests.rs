@@ -1,4 +1,4 @@
-use super::super::PlaybackProfile;
+use super::super::{AlbumProfile, PlaybackProfile};
 use serde_json::json;
 #[test]
 fn portable_profiles_round_trip_inline_stereo_and_mono_ir_without_leaking_paths() {
@@ -52,6 +52,36 @@ fn version_legacy_and_resource_limits_are_explicit() {
     }
     assert!(PlaybackProfile::from_json(&" ".repeat(4 * 1024 * 1024 + 1)).is_err());
 }
+#[test]
+fn profile_json_refuses_repeated_settings_at_each_nesting_level() {
+    let profile = PlaybackProfile::neutral();
+    let full = r#"{"version":1,"normalize":"off","bass":2,"bass":0,"treble":0,"preamp":0}"#;
+    assert!(
+        PlaybackProfile::from_json(full)
+            .unwrap_err()
+            .contains("duplicate")
+    );
+
+    let patch = r#"{"render":{"buffer_ms":20,"buffer_m\u0073":40}}"#;
+    assert!(profile.merge_json(patch).unwrap_err().contains("duplicate"));
+    assert_eq!(profile.merge_json(r#"{"bass":2}"#).unwrap().bass, 2.);
+
+    let album = r#"{"version":1,"equalizer":{"enabled":true,"enabled":false},"preamp":0}"#;
+    assert!(
+        AlbumProfile::parse(album)
+            .unwrap_err()
+            .contains("duplicate")
+    );
+
+    let operation = r#"{"action":"render_patch","sample_rate":48000,"settings":{"buffer_ms":20,"buffer_ms":40}}"#;
+    assert!(
+        profile
+            .editor_operation(operation)
+            .unwrap_err()
+            .contains("duplicate")
+    );
+}
+
 #[test]
 fn profile_file_loading_is_bounded_and_refuses_symlinks() {
     let path = std::env::temp_dir().join(format!("aede-profile-{}.json", std::process::id()));

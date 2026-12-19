@@ -102,7 +102,7 @@ impl PlaybackProfile {
         if request.len() > MAX_EDITOR_REQUEST_BYTES {
             return Err("Profile editor request is too large.".into());
         }
-        let value: Value = serde_json::from_str(request).map_err(|e| e.to_string())?;
+        let value = super::UniqueProfileJson::parse(request).map_err(|e| e.to_string())?;
         let rate = value["sample_rate"]
             .as_u64()
             .and_then(|n| u32::try_from(n).ok())
@@ -140,7 +140,7 @@ impl PlaybackProfile {
             next.preamp = value["preamp"]
                 .as_f64()
                 .filter(|v| v.is_finite())
-                .ok_or("Invalid album preamp.")? as f64;
+                .ok_or("Invalid album preamp.")?;
             next.validate()?;
             return Ok(
                 json!({"version":1,"profile":next.document()?,"view":next.equalizer_view(rate)?}),
