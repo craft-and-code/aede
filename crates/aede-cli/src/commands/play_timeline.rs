@@ -11,6 +11,40 @@ use crate::ui;
 
 pub(super) const MAX_PENDING: usize = 64;
 
+#[derive(Default)]
+pub(super) struct EstimatedPcmClock {
+    anchor: Option<(u64, u64)>,
+}
+
+impl EstimatedPcmClock {
+    pub(super) fn submitted(
+        &mut self,
+        previous_frames: u64,
+        next_frames: u64,
+        active_ms: u64,
+        sample_rate: u32,
+    ) {
+        if next_frames > previous_frames
+            && (self.anchor.is_none() || self.frames_at(active_ms, sample_rate) > previous_frames)
+        {
+            // Time after the estimate reached the end of submitted PCM
+            // cannot count toward frames that only arrive now.
+            self.anchor = Some((active_ms, previous_frames));
+        }
+    }
+
+    pub(super) fn progress_at(&self, active_ms: u64) -> (u64, u64) {
+        self.anchor.map_or((0, 0), |(anchor_ms, frames)| {
+            (frames, active_ms.saturating_sub(anchor_ms))
+        })
+    }
+
+    fn frames_at(&self, active_ms: u64, sample_rate: u32) -> u64 {
+        let (frames, elapsed_ms) = self.progress_at(active_ms);
+        frames.saturating_add(elapsed_ms.saturating_mul(u64::from(sample_rate)) / 1_000)
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct SourceOffset {
     frames: u64,
@@ -59,7 +93,8 @@ struct Visit {
     token: usize,
     label: String,
     offset: SourceOffset,
-    duration_ms: Option<u64>,
+    estimated_duration_ms: Option<u64>,
+    source_duration_ms: Option<u64>,
     start_byte: Option<u64>,
     end_byte: u64,
     complete: bool,
@@ -96,7 +131,7 @@ pub(super) struct PlaybackTimeline {
     last_completed: Option<Visit>,
     submitted_bytes: u64,
     format: Option<PcmFormat>,
-    estimated_anchor: Option<(u64, u64)>,
+    estimated_clock: EstimatedPcmClock,
 }
 
 impl PlaybackTimeline {
@@ -106,7 +141,7 @@ impl PlaybackTimeline {
             last_completed: None,
             submitted_bytes: 0,
             format: None,
-            estimated_anchor: None,
+            estimated_clock: EstimatedPcmClock::default(),
         }
     }
 
@@ -119,7 +154,7 @@ impl PlaybackTimeline {
         self.last_completed = None;
         self.submitted_bytes = 0;
         self.format = None;
-        self.estimated_anchor = None;
+        self.estimated_clock = EstimatedPcmClock::default();
     }
 
     pub(super) fn begin(
@@ -143,7 +178,8 @@ impl PlaybackTimeline {
             token,
             label: ui::truncate(&ui::literal(label).replace(['\n', '\t'], " "), 80),
             offset,
-            duration_ms,
+            estimated_duration_ms: duration_ms,
+            source_duration_ms: None,
             start_byte: None,
             end_byte: self.submitted_bytes,
             complete: false,
@@ -200,29 +236,15 @@ impl PlaybackTimeline {
             .ok_or_else(|| io::Error::other("playback output counter exhausted"))?;
         if let Some(format) = self.format {
             let frame_bytes = u64::from(format.channels()) * 8;
-            let previous_frames = self.submitted_bytes / frame_bytes;
-            if next / frame_bytes > previous_frames
-                && (self.estimated_anchor.is_none()
-                    || self.estimated_frames(active_ms, format.sample_rate()) > previous_frames)
-            {
-                // Time after the estimate reached the end of submitted PCM
-                // cannot count toward frames that only arrive now.
-                self.estimated_anchor = Some((active_ms, previous_frames));
-            }
+            self.estimated_clock.submitted(
+                self.submitted_bytes / frame_bytes,
+                next / frame_bytes,
+                active_ms,
+                format.sample_rate(),
+            );
         }
         self.submitted_bytes = next;
         Ok(())
-    }
-
-    fn estimated_frames(&self, active_ms: u64, sample_rate: u32) -> u64 {
-        self.estimated_anchor.map_or(0, |(anchor_ms, frames)| {
-            frames.saturating_add(
-                active_ms
-                    .saturating_sub(anchor_ms)
-                    .saturating_mul(u64::from(sample_rate))
-                    / 1000,
-            )
-        })
     }
 
     pub(super) fn submitted_frames(&self) -> u64 {
@@ -251,7 +273,7 @@ impl PlaybackTimeline {
             .iter_mut()
             .find(|visit| visit.token == token)
             .ok_or_else(|| io::Error::other("playback duration refers to an unknown occurrence"))?;
-        visit.duration_ms = Some(duration_ms);
+        visit.source_duration_ms = Some(duration_ms);
         Ok(())
     }
 
@@ -273,7 +295,10 @@ impl PlaybackTimeline {
         let frame_bytes = u64::from(format.channels()) * 8;
         let submitted_frames = self.submitted_bytes / frame_bytes;
         let played_frames = consumed_frames
-            .unwrap_or_else(|| self.estimated_frames(active_ms, format.sample_rate()))
+            .unwrap_or_else(|| {
+                self.estimated_clock
+                    .frames_at(active_ms, format.sample_rate())
+            })
             .min(submitted_frames);
         while self
             .visits
@@ -304,12 +329,16 @@ impl PlaybackTimeline {
             return None;
         }
         let heard_frames = played_frames.min(visit.end_byte / frame_bytes) - start_frame;
-        let position_ms = visit.offset.position_ms(heard_frames, format.sample_rate());
+        // The converter's final output frame can extend past decoded source EOF.
+        let position_ms = visit
+            .offset
+            .position_ms(heard_frames, format.sample_rate())
+            .min(visit.source_duration_ms.unwrap_or(u64::MAX));
         Some(Position {
             token: visit.token,
             output_frames: played_frames,
             position_ms,
-            duration_ms: visit.duration_ms,
+            duration_ms: visit.source_duration_ms.or(visit.estimated_duration_ms),
             label: &visit.label,
             estimated: consumed_frames.is_none(),
             completed,

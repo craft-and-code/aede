@@ -491,6 +491,39 @@ fn a_required_clock_takes_priority_over_preferred_sample_format_and_channel_widt
     );
 }
 
+#[cfg(any(
+    target_os = "macos",
+    target_os = "windows",
+    all(target_os = "linux", target_env = "gnu")
+))]
+#[test]
+fn a_non_pcm_eight_channel_config_does_not_hide_the_stereo_fallback() {
+    use cpal::{SampleFormat, SupportedBufferSize, SupportedStreamConfigRange};
+    let range = |channels, sample| {
+        SupportedStreamConfigRange::new(
+            channels,
+            48_000,
+            48_000,
+            SupportedBufferSize::Unknown,
+            sample,
+        )
+    };
+    let surround =
+        super::PcmStreamFormat::with_layout(48_000, aede_dsp::ChannelLayout::Mask(0x3f)).unwrap();
+    let request = super::route::NativeRequest::default();
+    for (sample, expected_width, expected_layout) in [
+        (SampleFormat::DsdU8, 2, aede_dsp::ChannelLayout::STEREO),
+        (SampleFormat::F32, 8, aede_dsp::ChannelLayout::Mask(0x63f)),
+    ] {
+        let configs = vec![range(2, SampleFormat::F32), range(8, sample)];
+        let (hardware, logical) =
+            super::native::matching_config(surround, &request, configs).unwrap();
+        assert_eq!(hardware.channels(), expected_width);
+        assert_eq!(logical.layout(), expected_layout);
+        assert_eq!(logical.sample_rate(), 48_000);
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn m3_audit_ffplay_early_success_is_not_reopened_as_a_natural_transition() {

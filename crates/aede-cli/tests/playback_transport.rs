@@ -493,6 +493,43 @@ fn terminal_repeat_all_returns_to_the_selection_start_without_losing_order() {
 }
 
 #[test]
+fn terminal_repeat_all_keeps_playing_when_the_selection_contains_an_empty_track() {
+    let mut library = Library::new();
+    let first = library.wav("first.wav", 24_000, 2_000);
+    let second = library.wav("second-empty.wav", 0, 0);
+    let result = library.terminal(&[&first, &second], "repeat-all");
+    result.assert_success();
+    let history = result.history().expect("repeated audible track");
+    let first = first.canonicalize().unwrap();
+    assert!(history.plays.iter().filter(|play| play.completed).count() >= 2);
+    assert!(
+        history
+            .plays
+            .iter()
+            .all(|play| std::path::Path::new(&play.track.key) == first.as_path())
+    );
+}
+
+#[test]
+fn repeat_all_stops_when_every_track_is_empty() {
+    let mut library = Library::new();
+    let first = library.wav("first-empty.wav", 0, 0);
+    let second = library.wav("second-empty.wav", 0, 0);
+    let result = library.play(&[&first, &second], &["--repeat", "all"], false);
+    assert!(!result.output.status.success());
+    assert!(
+        String::from_utf8_lossy(&result.output.stderr)
+            .contains("cannot repeat a selection of empty audio tracks")
+    );
+    assert!(result.pcm.is_empty());
+    assert!(
+        result
+            .history()
+            .is_none_or(|history| history.plays.is_empty())
+    );
+}
+
+#[test]
 fn terminal_forward_and_backward_seek_keep_one_partial_listen_without_caching_fragments() {
     let mut library = Library::new();
     let track = library.timeline("timeline.wav", 24);

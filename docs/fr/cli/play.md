@@ -14,6 +14,8 @@ AEDE_AUDIO_BACKEND choisit la sortie locale : absent, essayer native puis ffplay
 
 `--dsp-profile FILE` charge le profil complet partagé Aède : préampli, graves/aigus, égaliseur paramétrique de 1 à 32 bandes, convolution à coefficients intégrés, crossfeed et protection true peak. Le profil sélectionne DSP et ne se combine pas avec `--normalize`, `--bass` ou `--treble`, une route originale DoP/bit-perfect ou `--list-devices`. Un document version 1 contient `version`, `processing`, `normalize`, `bass`, `treble`, `preamp` et les effets facultatifs ; les valeurs et ressources sont validées par le même code que les clients natifs. Les analyses restent faites sur la source originale. Voir le [contrat partagé](../../design/shared-audio.md). Les profils peuvent aussi conserver les preuves d’une correction acoustique guidée et les réglages de routage, gain/polarité, délai, EQ et IR mono des canaux source avant réduction en stéréo. La disposition des canaux doit correspondre exactement. Ces traitements sont refusés dans les modes de restitution des bits originaux. La capture microphone relève du service SDK/client natif explicite ; lancer la lecture CLI ne déclenche aucune mesure.
 
+Les fichiers de profil et les imports de préréglages refusent les clés JSON répétées, y compris dans les réglages imbriqués.
+
 La normalisation d’album préparée conserve un gain fixe. Chaque réutilisation vérifie l’identité source de tous les membres de l’album, y compris ceux déjà joués. Une source modifiée provoque un refus et demande un nouveau démarrage, plutôt que réutiliser une ancienne mesure ou changer le gain au milieu de l’album.
 
 ## Syntaxe et arguments
@@ -139,17 +141,19 @@ Pendant une pause, Aède vérifie la sortie native et ffplay entre deux attentes
 
 Le décodeur rouvre la source puis décode progressivement le début pour l’écarter, avec une mémoire de travail bornée. Cette partie sautée ne passe ni dans le DSP, ni dans la sortie, ni dans l’historique. La position est arrondie vers le bas à une trame source ; son affichage utilise les millisecondes. Le déplacement n’est pas instantané par index : son coût augmente avec la position visée, et une lecture lente du fichier ou du décodeur peut retarder une commande entre deux contrôles d’annulation. Le déplacement réinitialise l’audio en attente et l’état DSP.
 
-Plusieurs déplacements pendant une même visite créent une seule écoute incomplète, excluant pauses et parties sautées. Les segments inférieurs à une milliseconde sont cumulés avant l’arrondi final. Une visite partielle ne publie jamais une mesure de loudness du morceau entier. Sur la sortie native, en mode ordinaire comme en mode strict, l’historique compte les trames consommées pour chaque morceau. Une écoute complète exige la fin normale de la source et la consommation de ses trames. Avec ffplay, la durée d’une écoute interrompue est estimée à partir des trames soumises et du temps actif écoulé entre l’envoi de la première trame complète et l’interruption. Le transport natif distant compte séparément les trames confirmées par le client. Vérifier la lecture physique au DAC demande une mesure distincte.
+Plusieurs déplacements pendant une même visite créent une seule écoute incomplète, excluant pauses et parties sautées. Les segments inférieurs à une milliseconde sont cumulés avant l’arrondi final. Une visite partielle ne publie jamais une mesure de loudness du morceau entier. Sur la sortie native, en mode ordinaire comme en mode strict, l’historique compte les trames consommées pour chaque morceau. Une écoute complète exige la fin normale de la source et la consommation de ses trames. Avec ffplay, la durée d’une écoute interrompue est estimée à partir des trames soumises et du temps actif. L’estimation s’arrête à la dernière trame soumise et reprend à l’arrivée d’une nouvelle trame complète. Le transport natif distant compte séparément les trames confirmées par le client. Vérifier la lecture physique au DAC demande une mesure distincte.
 
 Si la sortie refuse la reprise, l’historique local ordinaire conserve la limite atteinte avant la pause. Le temps passé en pause ne devient jamais du temps d’écoute.
 
-Aède surveille la sortie pendant qu’il attend de pouvoir préparer d’autres occurrences. Si la sortie native ne consomme plus de trames pendant cinq secondes de lecture active, Aède signale une erreur et conserve l’historique correspondant aux trames consommées.
+Aède surveille la sortie pendant l’attente d’espace pour envoyer du PCM ou préparer d’autres occurrences, ainsi que pendant la vidange du périphérique. Si la sortie native ne consomme plus de trames pendant cinq secondes de lecture active, Aède signale une erreur et conserve l’historique correspondant aux trames consommées.
+
+Une fois la durée confirmée par le décodage, elle borne la position affichée et le point de départ d’un déplacement, même quand la dernière trame rééchantillonnée est arrondie au-dessus de la fin de la source.
 
 Si la lecture et l’enregistrement de l’historique échouent tous deux, la CLI signale les deux erreurs.
 
 ## Répétition
 
-`off` joue chaque occurrence une fois puis s’arrête. `one` recommence l’occurrence actuelle à sa fin naturelle. `all` entame un nouveau cycle complet après la dernière occurrence. Suivant contourne la répétition du morceau ; après la dernière occurrence, il arrête avec off ou one et commence le cycle suivant avec all. Arrêt termine toujours la session. Un fichier audio vide ne peut pas boucler indéfiniment.
+`off` joue chaque occurrence une fois puis s’arrête. `one` recommence l’occurrence actuelle à sa fin naturelle. `all` entame un nouveau cycle complet après la dernière occurrence. Suivant contourne la répétition du morceau ; après la dernière occurrence, il arrête avec off ou one et commence le cycle suivant avec all. Arrêt termine toujours la session. En lecture PCM, `all` passe les pistes vides et s’arrête avec une erreur si toute la sélection est vide. En mode `one`, une piste vide provoque un arrêt avec une erreur.
 
 Avec mélange et répétition complète, chaque cycle utilise une nouvelle graine dérivée de la précédente. Précédent peut revenir au cycle antérieur conservé ; avancer à nouveau réutilise le cycle suivant déjà préparé. File, modes et position ne sont pas persistés à la fermeture de la commande. Le worker d’historique séparé conserve au plus 64 événements en attente. Un stockage durablement lent freine la lecture au lieu de faire croître la mémoire indéfiniment. Cela peut retarder l’audio et les commandes jusqu’à la progression du stockage, particulièrement avec des morceaux répétés extrêmement courts.
 
@@ -197,7 +201,7 @@ La lecture dans le Terminal affiche le morceau courant, la position écoulée et
 
 Avec la sortie native, la position suit les compteurs de trames consommées, attribuées à l’occurrence courante plutôt qu’au morceau décodé en avance. Avec ffplay, `~` signale une estimation fondée sur le temps de lecture actif ; la mise en tampon et les blocages de sortie peuvent réduire sa précision. Aucune de ces horloges ne mesure la latence physique du périphérique. La durée totale vient d’abord des métadonnées du fichier. En fin de piste, Aède additionne les trames source sautées lors du déplacement et les trames décodées ensuite, puis arrondit le total à la milliseconde inférieure. Une durée indisponible apparaît sous la forme `--:--`, sans pourcentage. Une durée totale trop courte limite la barre, sans masquer la position écoulée observée.
 
-Quand l’estimation ffplay atteint la fin de l’audio envoyé, elle repart de cette trame à l’arrivée du PCM suivant. La progression, les paroles et le spectre suivent tous cette estimation.
+Quand l’estimation ffplay atteint la fin de l’audio envoyé, elle repart de cette trame à l’arrivée du PCM suivant. La progression, les paroles, le spectre et les commandes de lecture suivent cette estimation. Au raccord, Suivant, Précédent et le déplacement relatif ciblent encore l’occurrence précédente jusqu’à la première trame estimée lue du morceau suivant.
 
 ## Spectre dans le Terminal
 
@@ -244,5 +248,7 @@ Guide détaillé existant : [design/playback.md](../../design/playback.md).
 ## Sortie locale et appareils réseau
 
 La lecture ordinaire utilise CPAL en priorité sur macOS, Windows et Linux glibc lorsqu’un appareil compatible peut être ouvert. ffplay sert de repli automatique/explicite et de sortie pour le binaire musl statique. `AEDE_AUDIO_BACKEND=native aede play /chemin/vers/morceau.flac` exige la sortie native et signale le problème au lieu de changer de sortie. Le mode strict dispose de la route ALSA directe Linux décrite plus haut. L’historique des écoutes sur la sortie native suit le compteur logiciel de trames consommées. Vérifier la lecture physique au DAC demande une mesure distincte.
+
+Lorsque le DSP conserve les canaux source, le lecteur natif peut utiliser une configuration PCM huit canaux compatible pour préserver les enceintes, ou réduire le signal vers une sortie PCM stéréo disponible. Les configurations huit canaux hors PCM sont écartées à cette étape.
 
 Pour un appareil SlimProto, UPnP AV ou OpenHome, utiliser la [diffusion vers un appareil](../server/devices.md). Les premiers profils transmettent les originaux encodés que l’appareil décode ; sortie CPAL locale et DSP serveur restent des fonctions distinctes.

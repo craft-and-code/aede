@@ -2,6 +2,20 @@ use std::io;
 
 use super::*;
 
+#[test]
+fn image_member_labels_stay_on_one_line_and_have_a_filename_fallback() {
+    let path = "album/02 Piano\tsolo.flac";
+    assert_eq!(
+        playback_member_label(Some("Piano\nsolo\tlive"), path),
+        "Piano solo live"
+    );
+    assert_eq!(
+        playback_member_label(Some(" \n\t "), path),
+        "02 Piano solo.flac"
+    );
+    assert_eq!(playback_member_label(None, path), "02 Piano solo.flac");
+}
+
 struct CannotResume;
 
 impl Write for CannotResume {
@@ -246,7 +260,7 @@ fn interrupted_partial_submission_keeps_accepted_frames_in_incomplete_history() 
     let record = records.pending.get(&token).expect("pending listen");
     assert_eq!(record.frames, 64);
     assert_eq!(record.meter.snapshot().expect("meter").frames, 0);
-    let interrupted_at = record.first_frame_ms.unwrap() + 1_000;
+    let interrupted_at = clock.active_ms() + 1_000;
     records
         .finish(false, interrupted_at)
         .expect("incomplete history");
@@ -257,6 +271,98 @@ fn interrupted_partial_submission_keeps_accepted_frames_in_incomplete_history() 
     assert_eq!(history.played_ms, 64 * 1000 / 48_000);
     assert!(!history.completed);
     assert!(receive.try_recv().is_err());
+}
+
+#[test]
+fn native_pcm_submission_times_out_only_when_consumption_stops_and_keeps_heard_history() {
+    struct BackpressuredOutput {
+        attempts: usize,
+        consumed: u64,
+        recovers: bool,
+    }
+
+    impl Write for BackpressuredOutput {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.attempts += 1;
+            match self.attempts {
+                1 => Ok(800 * 8),
+                4 | 7 if self.recovers => {
+                    self.consumed += 80;
+                    Err(io::ErrorKind::WouldBlock.into())
+                }
+                9 if self.recovers => Ok(bytes.len()),
+                _ => Err(io::ErrorKind::WouldBlock.into()),
+            }
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl PlaybackOutput for BackpressuredOutput {
+        fn consumed_frames(&self) -> Option<u64> {
+            Some(self.consumed)
+        }
+
+        fn pause(&self) -> Res {
+            Ok(())
+        }
+
+        fn resume(&self) -> Res {
+            Ok(())
+        }
+    }
+
+    let format = PcmFormat::new(8_000, 1).unwrap();
+    for recovers in [false, true] {
+        let (sender, received) = mpsc::sync_channel(4);
+        let mut records = PlaybackRecords::new(&sender);
+        records
+            .begin(1, 0, Path::new("queued.wav"), format)
+            .unwrap();
+        let mut session = PcmSession::new(format, 8_000, ToneControls::FLAT).unwrap();
+        session.begin_track(1, 0.).unwrap();
+        let mut output = BackpressuredOutput {
+            attempts: 0,
+            consumed: 80,
+            recovers,
+        };
+        let active_ms = std::cell::Cell::new(0);
+        let mut clock = PlaybackClock::new();
+        let result = submit_block_with_wait(
+            session.push_source(&[0.125; 1_600]).unwrap(),
+            &mut output,
+            None,
+            &mut clock,
+            |event| records.submitted(event),
+            |_| active_ms.get(),
+            || {
+                let next = active_ms.get() + 1_000;
+                assert!(next <= 8_000, "write loop ignored a stalled native queue");
+                active_ms.set(next);
+            },
+        );
+        records.observe_consumption(&output).unwrap();
+        if recovers {
+            assert_eq!(result.unwrap(), PlaybackEnd::Natural);
+            assert_eq!(records.pending[&1].frames, 1_600);
+        } else {
+            assert!(
+                result
+                    .unwrap_err()
+                    .to_string()
+                    .contains("PCM submission stalled")
+            );
+            assert_eq!(records.pending[&1].frames, 800);
+            records.finish(false, active_ms.get()).unwrap();
+            assert!(
+                matches!(received.try_recv().unwrap(), PlaybackRecord::History(item)
+                if item.played_ms == 10 && !item.completed)
+            );
+            assert!(received.try_recv().is_err());
+        }
+    }
 }
 
 #[test]
@@ -319,7 +425,7 @@ fn delayed_src_frames_keep_the_previous_tracks_listening_identity() {
     )
     .expect("first submission");
     records
-        .source_finished(10, None)
+        .source_finished(10, source_duration_ms(0, 120, 44_100), None)
         .expect("first source ended");
     submit_block(
         session.end_track().expect("first source boundary"),
@@ -355,7 +461,7 @@ fn delayed_src_frames_keep_the_previous_tracks_listening_identity() {
     assert!(first.completed);
     assert!(receive.try_recv().is_err());
     records
-        .source_finished(11, None)
+        .source_finished(11, source_duration_ms(0, 5_000, 44_100), None)
         .expect("second source ended");
     submit_block(
         session.end_track().expect("second source boundary"),
@@ -666,7 +772,7 @@ fn byte_fallback_failure_keeps_only_complete_frames_of_the_exact_accepted_prefix
     assert_eq!(record.submitted_bytes, 1031);
     assert_eq!(record.frames, 64);
     assert_eq!(record.meter.sample_peak_snapshot().frames, 0);
-    let interrupted_at = record.first_frame_ms.unwrap() + 1_000;
+    let interrupted_at = clock.active_ms() + 1_000;
     records
         .finish(false, interrupted_at)
         .expect("incomplete history");
@@ -741,6 +847,64 @@ fn local_history_cursor_combines_the_source_seek_and_consumed_frames() {
 }
 
 #[test]
+fn local_end_positions_stop_at_decoded_duration_after_resampler_rounding() {
+    let (sender, _) = mpsc::sync_channel(4);
+    let mut records = PlaybackRecords::new(&sender);
+    let format = PcmFormat::new(8_000, 1).unwrap();
+    let path = PathBuf::from("resampled.wav");
+    let mut order =
+        PlaybackOrder::new(std::slice::from_ref(&path), None, &Default::default()).unwrap();
+    records.begin(1, 0, &path, format).unwrap();
+    let mut display = timeline::PlaybackTimeline::new();
+    display
+        .begin(
+            1,
+            format,
+            timeline::SourceOffset::ZERO,
+            Some(250),
+            "resampled",
+        )
+        .unwrap();
+    display.bind_playback(1, 0, order.checkpoint()).unwrap();
+    display.submitted(1, 8_000 * 8, 0).unwrap();
+    records
+        .submitted(Submitted::Bytes {
+            token: 1,
+            count: 8_000 * 8,
+            active_ms: 0,
+        })
+        .unwrap();
+    assert_eq!(display.position(Some(4_000), 0).unwrap().position_ms, 500);
+
+    // At 44.1 kHz these source frames end just before a whole second. The
+    // converter's whole output-frame count reaches one second at 8 kHz.
+    let source_end = source_duration_ms(0, 44_099, 44_100);
+    assert_eq!(source_end, 999);
+    assert_eq!((44_099_u64 * 8_000).div_ceil(44_100), 8_000);
+    records.source_finished(1, source_end, None).unwrap();
+    display.set_duration(1, source_end).unwrap();
+    display.completed(1).unwrap();
+    for consumed in [Some(8_000), None] {
+        let end = display.position(consumed, 1_100).unwrap();
+        assert_eq!(end.duration_ms, Some(999));
+        assert_eq!(end.position_ms, 999);
+        assert_eq!(end.output_frames, 8_000);
+        assert_eq!(
+            display.command_target(consumed, 1_100).unwrap().position_ms,
+            999
+        );
+    }
+    assert_eq!(records.estimated_position_ms(0, 1_100), 999);
+    records
+        .observe_consumption(&CommandPositionOutput {
+            submitted_bytes: 8_000 * 8,
+            consumed: Some(8_000),
+        })
+        .unwrap();
+    assert_eq!(records.estimated_position_ms(0, 0), 999);
+}
+
+#[test]
 fn ffplay_history_and_seek_clock_start_at_the_first_complete_submitted_frame() {
     let (sender, receiver) = mpsc::sync_channel(1);
     let mut records = PlaybackRecords::new(&sender);
@@ -769,6 +933,40 @@ fn ffplay_history_and_seek_clock_start_at_the_first_complete_submitted_frame() {
     assert!(matches!(
         receiver.try_recv().unwrap(),
         PlaybackRecord::History(item) if item.played_ms == 25 && !item.completed
+    ));
+}
+
+#[test]
+fn ffplay_history_and_seek_clock_exclude_a_gap_before_a_pcm_refill() {
+    let (sender, receiver) = mpsc::sync_channel(1);
+    let mut records = PlaybackRecords::new(&sender);
+    let format = PcmFormat::new(8_000, 2).unwrap();
+    records
+        .begin(1, 0, Path::new("refill.wav"), format)
+        .unwrap();
+    for (count, active_ms) in [(800 * 16, 100), (15, 1_100)] {
+        records
+            .submitted(Submitted::Bytes {
+                token: 1,
+                count,
+                active_ms,
+            })
+            .unwrap();
+    }
+    assert_eq!(records.estimated_position_ms(0, 1_199), 100);
+    records
+        .submitted(Submitted::Bytes {
+            token: 1,
+            count: 800 * 16 - 15,
+            active_ms: 1_200,
+        })
+        .unwrap();
+    assert_eq!(records.estimated_position_ms(0, 1_200), 100);
+    assert_eq!(records.estimated_position_ms(0, 1_225), 125);
+    records.finish(false, 1_225).unwrap();
+    assert!(matches!(
+        receiver.try_recv().unwrap(),
+        PlaybackRecord::History(item) if item.played_ms == 125 && !item.completed
     ));
 }
 
@@ -1021,6 +1219,56 @@ impl PlaybackOutput for CommandPositionOutput {
 }
 
 #[test]
+fn ffplay_transport_targets_the_estimated_visit_when_a_successor_is_buffered() {
+    let paths = ["first.wav", "second.wav", "third.wav"].map(PathBuf::from);
+    let options = crate::args::PlaybackOptions::default();
+    let mut order = PlaybackOrder::new(&paths, None, &options).unwrap();
+    let format = PcmFormat::new(8_000, 2).unwrap();
+    let mut timeline = timeline::PlaybackTimeline::new();
+    for (index, label) in ["first", "second"].into_iter().enumerate() {
+        timeline
+            .begin(index, format, timeline::SourceOffset::ZERO, None, label)
+            .unwrap();
+        timeline
+            .bind_playback(index, index, order.checkpoint())
+            .unwrap();
+        timeline.submitted(index, 8_000 * 16, 0).unwrap();
+        timeline.completed(index).unwrap();
+        if index == 0 {
+            order.advance(PlaybackEnd::Natural, 0).unwrap();
+            order.activated();
+        }
+    }
+    assert_eq!(order.current(), Some(1));
+
+    let output = CommandPositionOutput {
+        submitted_bytes: 0,
+        consumed: None,
+    };
+    let mut clock = PlaybackClock::new();
+    clock.timeline = Some(timeline);
+    for (elapsed_ms, expected_index, expected_position) in
+        [(500, 0, 500), (1_000, 0, 1_000), (1_125, 1, 125)]
+    {
+        clock.paused_since = Some(clock.started + Duration::from_millis(elapsed_ms));
+        let target = command_target(&output, &mut clock).unwrap();
+        assert_eq!(
+            (target.index, target.position_ms),
+            (expected_index, expected_position)
+        );
+        order
+            .sync_for_command(&clock, None, &paths, 1, Some(&target))
+            .unwrap();
+        assert_eq!(
+            order
+                .advance(PlaybackEnd::Next, target.position_ms)
+                .unwrap(),
+            Some(expected_index + 1)
+        );
+    }
+}
+
+#[test]
 fn native_seek_previous_and_history_follow_consumed_frames() {
     let input = PcmFormat::new(44_100, 2).unwrap();
     let paths = vec![PathBuf::from("previous.wav"), PathBuf::from("current.wav")];
@@ -1144,16 +1392,21 @@ fn native_seek_previous_and_history_follow_consumed_frames() {
         clock.started = anchor - Duration::from_millis(4400);
         assert_eq!(clock.active_ms(), 4400);
         records.observe_consumption(&output).unwrap();
-        let target = command_target(&output, &mut clock);
-        assert_eq!(target.is_some(), heard_ms.is_some());
-        let position_ms = target.as_ref().map_or_else(
-            || records.estimated_position_ms(1, clock.active_ms()),
-            |target| {
-                assert_eq!(target.index, 1);
-                target.position_ms
-            },
-        );
-        let expected = offset_ms + heard_ms.unwrap_or(3400);
+        let expected = if let Some(ms) = heard_ms {
+            offset_ms + ms
+        } else {
+            assert_eq!(records.estimated_position_ms(1, clock.active_ms()), 3400);
+            clock
+                .timeline
+                .as_mut()
+                .unwrap()
+                .position(None, 4400)
+                .unwrap()
+                .position_ms
+        };
+        let target = command_target(&output, &mut clock).unwrap();
+        assert_eq!(target.index, 1);
+        let position_ms = target.position_ms;
         if position_ms != expected {
             failures.push(format!(
                 "{name}: command position {position_ms} != {expected}"
@@ -1168,13 +1421,9 @@ fn native_seek_previous_and_history_follow_consumed_frames() {
                 ));
             }
         }
-        if let Some(target) = target {
-            order
-                .restore_checkpoint(&target.checkpoint, target.index, None, &paths)
-                .unwrap();
-        } else {
-            order.focus(1).unwrap();
-        }
+        order
+            .restore_checkpoint(&target.checkpoint, target.index, None, &paths)
+            .unwrap();
         let selected = order.advance(PlaybackEnd::Previous, position_ms).unwrap();
         let expected_index = if expected <= 3000 { 0 } else { 1 };
         if selected != Some(expected_index) {

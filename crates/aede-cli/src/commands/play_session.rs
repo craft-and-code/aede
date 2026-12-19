@@ -1,6 +1,6 @@
 //! Local transport around the shared, continuous PCM processing session.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use aede_core::playback::exact_output::ExactOutputFormat;
 use aede_core::playback::format::IntegerPcmFormat;
@@ -103,11 +103,12 @@ struct PendingTrack {
     path: PathBuf,
     selection: Option<aede_core::sacd::Selection>,
     started: u64,
-    first_frame_ms: Option<u64>,
+    estimated_clock: timeline::EstimatedPcmClock,
     format: PcmFormat,
     frames: u64,
     submitted_bytes: u64,
     complete: bool,
+    source_duration_ms: Option<u64>,
     meter: OutputMeter,
     loudness: Option<gain_plan::LoudnessUpdate>,
     offset: timeline::SourceOffset,
@@ -118,20 +119,20 @@ struct PendingTrack {
 
 impl PendingTrack {
     fn submitted_duration(&self) -> Duration {
+        self.duration_of_frames(self.frames)
+    }
+
+    fn duration_of_frames(&self, frames: u64) -> Duration {
         let rate = u64::from(self.format.sample_rate());
-        Duration::from_secs(self.frames / rate)
-            + Duration::from_nanos((self.frames % rate) * 1_000_000_000 / rate)
+        Duration::from_secs(frames / rate)
+            + Duration::from_nanos((frames % rate) * 1_000_000_000 / rate)
     }
 
     fn interrupted_duration(&self, active_ms: u64) -> Duration {
-        self.submitted_duration().min(Duration::from_millis(
-            self.active_after_submission(active_ms),
-        ))
-    }
-
-    fn active_after_submission(&self, active_ms: u64) -> u64 {
-        self.first_frame_ms
-            .map_or(0, |first_frame_ms| active_ms.saturating_sub(first_frame_ms))
+        let (frames, elapsed_ms) = self.estimated_clock.progress_at(active_ms);
+        self.duration_of_frames(frames)
+            .saturating_add(Duration::from_millis(elapsed_ms))
+            .min(self.submitted_duration())
     }
 }
 
@@ -205,11 +206,12 @@ impl<'a> PlaybackRecords<'a> {
                 started: resumed
                     .as_ref()
                     .map_or_else(clock::now_seconds, |listen| listen.started),
-                first_frame_ms: None,
+                estimated_clock: timeline::EstimatedPcmClock::default(),
                 format,
                 frames: 0,
                 submitted_bytes: 0,
                 complete: false,
+                source_duration_ms: None,
                 meter,
                 loudness: None,
                 offset,
@@ -223,11 +225,18 @@ impl<'a> PlaybackRecords<'a> {
         Ok(())
     }
 
-    fn source_finished(&mut self, token: usize, update: Option<gain_plan::LoudnessUpdate>) -> Res {
-        self.pending
+    fn source_finished(
+        &mut self,
+        token: usize,
+        duration_ms: u64,
+        update: Option<gain_plan::LoudnessUpdate>,
+    ) -> Res {
+        let record = self
+            .pending
             .get_mut(&token)
-            .ok_or("playback track record is missing")?
-            .loudness = update;
+            .ok_or("playback track record is missing")?;
+        record.source_duration_ms = Some(duration_ms);
+        record.loudness = update;
         Ok(())
     }
 
@@ -252,10 +261,14 @@ impl<'a> PlaybackRecords<'a> {
                     .checked_add(count as u64)
                     .ok_or("playback output counter exhausted")?;
                 record.submitted_bytes = record.submitted_bytes.saturating_add(count as u64);
-                record.frames = record.submitted_bytes / (u64::from(record.format.channels()) * 8);
-                if record.frames > 0 {
-                    record.first_frame_ms.get_or_insert(active_ms);
-                }
+                let frames = record.submitted_bytes / (u64::from(record.format.channels()) * 8);
+                record.estimated_clock.submitted(
+                    record.frames,
+                    frames,
+                    active_ms,
+                    record.format.sample_rate(),
+                );
+                record.frames = frames;
                 Ok(())
             }
             Submitted::Padding { count } => {
@@ -435,10 +448,7 @@ impl<'a> PlaybackRecords<'a> {
     }
 
     fn consumed_duration(&self, record: &PendingTrack) -> Duration {
-        let frames = self.consumed_for(record);
-        let rate = u64::from(record.format.sample_rate());
-        Duration::from_secs(frames / rate)
-            + Duration::from_nanos((frames % rate) * 1_000_000_000 / rate)
+        record.duration_of_frames(self.consumed_for(record))
     }
 
     fn consumed_for(&self, record: &PendingTrack) -> u64 {
@@ -449,14 +459,20 @@ impl<'a> PlaybackRecords<'a> {
 
     fn segment_position_ms(&self, record: &PendingTrack, active_ms: Option<u64>) -> u64 {
         let rate = record.format.sample_rate();
-        if self.native_clock || self.strict {
-            return record.offset.position_ms(self.consumed_for(record), rate);
-        }
-        let submitted = record.offset.position_ms(record.frames, rate);
-        active_ms.map_or(submitted, |active_ms| {
-            let elapsed = record.active_after_submission(active_ms);
-            submitted.min(record.offset.position_ms(elapsed, 1_000))
-        })
+        let position_ms = if self.native_clock || self.strict {
+            record.offset.position_ms(self.consumed_for(record), rate)
+        } else {
+            let submitted = record.offset.position_ms(record.frames, rate);
+            active_ms.map_or(submitted, |active_ms| {
+                let (frames, elapsed_ms) = record.estimated_clock.progress_at(active_ms);
+                record
+                    .offset
+                    .position_ms(frames, rate)
+                    .saturating_add(elapsed_ms)
+                    .min(submitted)
+            })
+        };
+        position_ms.min(record.source_duration_ms.unwrap_or(u64::MAX))
     }
 
     fn listen_duration(&self, record: &PendingTrack, active_ms: Option<u64>) -> Duration {
@@ -538,9 +554,30 @@ pub(super) fn submit_block<'a>(
     output: &mut impl PlaybackOutput,
     controls: Option<&Controls>,
     clock: &mut PlaybackClock,
+    submitted: impl FnMut(Submitted<'_>) -> Res,
+) -> Result<PlaybackEnd, Box<dyn Error>> {
+    submit_block_with_wait(
+        block,
+        output,
+        controls,
+        clock,
+        submitted,
+        PlaybackClock::active_ms,
+        || std::thread::sleep(Duration::from_millis(5)),
+    )
+}
+
+fn submit_block_with_wait<'a>(
+    block: impl Into<DriverBlock<'a>>,
+    output: &mut impl PlaybackOutput,
+    controls: Option<&Controls>,
+    clock: &mut PlaybackClock,
     mut submitted: impl FnMut(Submitted<'_>) -> Res,
+    mut active_ms: impl FnMut(&PlaybackClock) -> u64,
+    mut wait: impl FnMut(),
 ) -> Result<PlaybackEnd, Box<dyn Error>> {
     let block = block.into();
+    let mut backpressure = None;
     for span in block.spans {
         let samples = &block.samples[span.samples.clone()];
         let sample_bytes = if block.integers.is_some() { 4 } else { 8 };
@@ -559,13 +596,14 @@ pub(super) fn submit_block<'a>(
             match write {
                 Ok(0) => return Err("audio output closed before accepting PCM".into()),
                 Ok(count) if count <= bytes.len() - byte_offset => {
+                    backpressure = None;
                     if block
                         .exact_frame_bytes
                         .is_some_and(|frame_bytes| !count.is_multiple_of(frame_bytes))
                     {
                         return Err("exact output accepted an incomplete frame".into());
                     }
-                    let active_ms = clock.active_ms();
+                    let active_ms = active_ms(clock);
                     if !block.tail_samples.is_empty()
                         && span.samples.start >= block.tail_samples.start
                     {
@@ -595,7 +633,14 @@ pub(super) fn submit_block<'a>(
                 Ok(_) => return Err("audio output reported an invalid write length".into()),
                 Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
                 Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                    std::thread::sleep(Duration::from_millis(5));
+                    let active_ms = active_ms(clock);
+                    if backpressure
+                        .get_or_insert_with(|| ConsumptionWatch::new(active_ms))
+                        .stalled(active_ms, output.consumed_frames())
+                    {
+                        return Err("native PCM submission stalled: no consumed-frame progress for 5 seconds".into());
+                    }
+                    wait();
                 }
                 Err(error) => return Err(format!("audio output closed: {error}").into()),
             }
@@ -639,12 +684,9 @@ fn command_target(
     output: &impl PlaybackOutput,
     clock: &mut PlaybackClock,
 ) -> Option<timeline::CommandTarget> {
-    let consumed = output.consumed_frames()?;
+    let consumed = output.consumed_frames();
     let active_ms = clock.active_ms();
-    clock
-        .timeline
-        .as_mut()?
-        .command_target(Some(consumed), active_ms)
+    clock.timeline.as_mut()?.command_target(consumed, active_ms)
 }
 
 fn drain_output(
@@ -790,6 +832,13 @@ pub(super) struct SelectionSettings<'a> {
     pub(super) options: crate::args::PlaybackOptions,
 }
 
+fn playback_member_label(title: Option<&str>, path: &str) -> String {
+    let title = title
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| aede_core::text::file_name(path));
+    crate::ui::literal(title).replace(['\n', '\t'], " ")
+}
+
 fn current_lyrics_source<'a>(
     index: usize,
     path: &'a Path,
@@ -897,11 +946,7 @@ fn play_selection_with<O: SessionOutput>(
     );
     for (index, label) in labels.iter_mut().enumerate() {
         if let Some(member) = normalization.source_member(index) {
-            *label = member
-                .tags
-                .first("title")
-                .map(str::to_owned)
-                .unwrap_or_else(|| aede_core::text::file_name(&member.path).to_owned());
+            *label = playback_member_label(member.tags.first("title"), &member.path);
         }
     }
     // Index catalog evidence once, restricted to this selection. Repeated
@@ -922,6 +967,7 @@ fn play_selection_with<O: SessionOutput>(
     let mut cursor = order.current().unwrap_or(0);
     let mut seek_ms = options.seek_ms;
     let mut initial_seek_pending = true;
+    let mut empty_occurrences = BTreeSet::new();
     let mut token = 0usize;
     let mut interrupted_at_ms = None;
     let result = (|| -> Res {
@@ -1320,8 +1366,22 @@ fn play_selection_with<O: SessionOutput>(
                         )?
                     } else {
                         order.sync(&playback_clock, catalog, paths)?;
-                        if source_frames == 0 && !skipped_source && order.repeats() {
-                            return Err("cannot repeat an empty audio track".into());
+                        let empty_source = source_frames == 0 && !skipped_source;
+                        match playback_clock.repeat {
+                            Repeat::One if empty_source => {
+                                return Err("cannot repeat an empty audio track".into());
+                            }
+                            Repeat::All if empty_source => {
+                                // Two shuffled cycles can pass the same empty entry
+                                // before reaching another source with audio.
+                                empty_occurrences.insert(index);
+                                if empty_occurrences.len() == paths.len() {
+                                    return Err(
+                                        "cannot repeat a selection of empty audio tracks".into()
+                                    );
+                                }
+                            }
+                            _ => empty_occurrences.clear(),
                         }
                         let update = if exact {
                             None
@@ -1335,13 +1395,13 @@ fn play_selection_with<O: SessionOutput>(
                                 }
                             }
                         };
-                        records.source_finished(token, update)?;
+                        let duration_ms = source_duration_ms(
+                            skipped_source_frames,
+                            source_frames,
+                            track.source_format().sample_rate(),
+                        );
+                        records.source_finished(token, duration_ms, update)?;
                         if let Some(timeline) = &mut playback_clock.timeline {
-                            let duration_ms = source_duration_ms(
-                                skipped_source_frames,
-                                source_frames,
-                                track.source_format().sample_rate(),
-                            );
                             timeline.set_duration(token, duration_ms)?;
                             durations.insert(index, Some(duration_ms));
                         }

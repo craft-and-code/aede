@@ -161,7 +161,7 @@ impl PlaybackOrder {
         target: Option<&timeline::CommandTarget>,
     ) -> Res {
         if target.is_none() {
-            // ffplay has no audible checkpoint. Restore its active cycle
+            // Before the timeline has a target, restore the active cycle
             // before a shuffle change can discard the saved previous cycle.
             self.focus(active)?;
         }

@@ -14,6 +14,8 @@ AEDE_AUDIO_BACKEND chooses local output: unset tries native then ffplay; native 
 
 `--dsp-profile FILE` loads the complete shared Aède profile: preamp, shelves, 1–32 parametric bands, inline convolution, crossfeed and true-peak protection. It selects DSP and refuses separate `--normalize`, `--bass` or `--treble`, original-bit DoP/bit-perfect routes and `--list-devices`. Version-one documents contain `version`, `processing`, `normalize`, `bass`, `treble`, `preamp` and optional effects, validated by the same code as native clients. Analyses still read original source audio. See the [shared contract](../design/shared-audio.md). Profiles can also retain independent guided room-EQ evidence and source-channel routing/gain/polarity/delay/EQ/mono IR before stereo downmix. Source controls require an exact known speaker mask and are refused on a different layout. Original-bit routes refuse active correction; analyses and source integrity still observe unmodified decoder PCM. Microphone acquisition is an explicit optional SDK/native-client service, not an automatic CLI playback action.
 
+Profile files and portable preset imports reject repeated JSON keys, including within nested settings.
+
 Prepared album normalization retains one fixed gain. Each reuse checks the source identities of every album member, including members already played. A changed source refuses playback and requires a new start instead of applying an old measurement or changing gain midway through the album.
 
 ## Syntax and arguments
@@ -135,17 +137,19 @@ While paused, Aède checks both native output and ffplay between keyboard waits.
 
 The decoder reopens the source and progressively discards the prefix, with bounded working memory. It does not send skipped audio through the DSP, output or listening history. This is sample-based positioning, rounded down to a source frame; the displayed position uses milliseconds. It is not an indexed instant seek: work grows with the target position and slow file/decoder reads can delay a control between cancellation checks. Moving resets queued audio and DSP state.
 
-Multiple moves during one visit create one incomplete listening record, excluding pauses and skipped prefixes. Submillisecond segments accumulate before the final millisecond rounding. A partial-track visit never publishes a full-track loudness measurement. Ordinary and strict native history count the frames consumed by the output for each track. Source EOF and output consumption are both required for native completion. With ffplay, interrupted listening duration is estimated from submitted frames and active time between the first complete frame submitted and the interruption. The remote native transport separately counts client-acknowledged frames. These are software counters and estimates. Physical DAC playback requires a separate measurement.
+Multiple moves during one visit create one incomplete listening record, excluding pauses and skipped prefixes. Submillisecond segments accumulate before the final millisecond rounding. A partial-track visit never publishes a full-track loudness measurement. Ordinary and strict native history count the frames consumed by the output for each track. Source EOF and output consumption are both required for native completion. With ffplay, interrupted listening duration is estimated from submitted frames and active time. The estimate stops when it reaches the last submitted frame and resumes when another complete frame arrives. The remote native transport separately counts client-acknowledged frames. These are software counters and estimates. Physical DAC playback requires a separate measurement.
 
 If the output refuses to resume, ordinary local history retains the pause boundary. The paused interval never becomes listening time.
 
-Aède checks the output while waiting for space to prepare more occurrences. If native consumption stalls for five seconds of active playback, Aède reports an output error and keeps the history supported by consumed frames.
+Aède checks the output while waiting to submit more PCM, prepare more occurrences or finish draining the device. If native consumption stalls for five seconds of active playback, Aède reports an output error and keeps the history supported by consumed frames.
+
+Once decoding confirms the source duration, it bounds the displayed position and the position used as the starting point for a seek, including when the final resampled frame rounds up.
 
 If playback and history recording both fail, the CLI reports both errors.
 
 ## Repetition
 
-`off` plays every occurrence once and stops. `one` restarts the current occurrence at natural EOF. `all` starts another complete cycle after the final occurrence. Next bypasses repeat-one; Next after the last occurrence stops with repeat off or one, and starts the next cycle with repeat all. Stop always ends the session. Empty audio cannot repeat indefinitely.
+`off` plays every occurrence once and stops. `one` restarts the current occurrence at natural EOF. `all` starts another complete cycle after the final occurrence. Next bypasses repeat-one; Next after the last occurrence stops with repeat off or one, and starts the next cycle with repeat all. Stop always ends the session. For PCM playback, repeat-all skips empty tracks and stops with an error if the whole selection is empty. Repeat-one stops with an error on an empty track.
 
 With shuffle and repeat-all, each cycle uses a new seed derived from the previous one. Previous can return to the retained preceding cycle; advancing again reuses the already planned forward cycle. No queue, mode or position is persisted when the command exits. The separate history worker queues at most 64 events; persistently slow storage back-pressures playback instead of growing memory indefinitely. This can delay audio and controls until storage advances, especially with extremely short repeated tracks.
 
@@ -193,7 +197,7 @@ Terminal playback shows the current track, elapsed position and total duration, 
 
 Native output follows its consumed-frame counters, attributed to the current occurrence rather than the track being decoded ahead. With ffplay, `~` marks an estimate based on active playback time; buffering and output stalls can reduce its accuracy. Neither clock measures physical device latency. The total initially comes from file metadata. At EOF, Aède adds the source frames skipped during a seek to the frames decoded afterwards, then rounds down to whole milliseconds. An unavailable duration is shown as `--:--`, without a percentage. An inaccurate short total clamps the bar, not the observed elapsed position.
 
-When the ffplay estimate reaches the end of the submitted audio, it resumes from that frame when more PCM arrives. The position, lyrics and spectrum all use that estimate.
+When the ffplay estimate reaches the end of the submitted audio, it resumes from that frame when more PCM arrives. The position, lyrics, spectrum and transport commands all use that estimate. At a track boundary, Next, Previous and relative seek still target the preceding occurrence until the first frame of the successor is estimated to have played.
 
 ## Terminal spectrum
 
@@ -240,6 +244,8 @@ Detailed existing guide: [design/playback.md](../design/playback.md).
 ## Local output and network devices
 
 Ordinary playback prefers CPAL on macOS, Windows and glibc Linux when a compatible device can open. ffplay is the explicit/automatic fallback and the static-musl output path. `AEDE_AUDIO_BACKEND=native aede play /path/to/song.flac` requires native output and reports why it cannot open instead of falling back. Strict mode uses the dedicated macOS USB CoreAudio or direct Linux ALSA route described above. Native listening history follows the output's software consumption counter. Physical DAC playback requires a separate measurement.
+
+When DSP retains source channels, the native CLI can use a compatible eight-channel PCM configuration to preserve the speakers or downmix to an available stereo PCM route. A device's non-PCM eight-channel configurations are ignored for this decision.
 
 For SlimProto, UPnP AV or OpenHome equipment, use [device casting](../server/devices.md). These first profiles send original encoded files for device-side decoding; local CPAL output and server DSP are separate from that transport.
 

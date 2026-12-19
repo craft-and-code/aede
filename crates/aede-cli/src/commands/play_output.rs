@@ -273,8 +273,8 @@ mod native {
         let mut input = input;
         let mut configs = channel_configs(input.channels(), &all_configs);
         if configs.is_empty() && input.channels() > 2 {
-            let layout = if all_configs.iter().any(|c| c.channels() == 8)
-                && input.layout().mask().is_some_and(|m| m & !0x63f == 0)
+            let layout = if input.layout().mask().is_some_and(|m| m & !0x63f == 0)
+                && !channel_configs(8, &all_configs).is_empty()
             {
                 aede_dsp::ChannelLayout::Mask(0x63f)
             } else {
