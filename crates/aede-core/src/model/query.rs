@@ -13,11 +13,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::text;
+use crate::{tags::AudioProperties, text};
 
 use super::{
-    Artist, AudioFile, Catalog, EntityKind, Genre, GenreLink, Id, Label, Recording, Relation,
-    Release, ReleaseGroup, Track, Work, is_performing_role,
+    Artist, AudioFile, Catalog, Credit, EntityKind, Genre, GenreLink, Id, Label, Recording,
+    Relation, Release, ReleaseGroup, Track, Work, is_performing_role,
 };
 
 #[cfg(test)]
@@ -125,6 +125,15 @@ impl Catalog {
         by_id(&self.recordings, id, |row| row.id)
     }
 
+    /// Valid local MusicBrainz identity for the recorded performance.
+    pub(crate) fn recording_uuid(&self, id: Id) -> Option<&str> {
+        self.recording(id)?
+            .mbid
+            .as_deref()
+            .map(str::trim)
+            .filter(|id| crate::musicbrainz::valid_id(id))
+    }
+
     /// Every local placement of one recording, in catalog order.
     pub fn tracks_of_recording(&self, recording_id: Id) -> Vec<Id> {
         self.recording(recording_id)
@@ -217,6 +226,24 @@ impl Catalog {
     pub fn image_entry(&self, track: &Track) -> Option<&crate::data_image::Entry> {
         let name = track.image_member.as_ref()?;
         self.file(track.file_id)?.data_image.as_ref()?.entry(name)
+    }
+
+    /// Borrow the selected programme's properties without copying its tag map.
+    pub(crate) fn track_properties(&self, track: &Track) -> Option<&AudioProperties> {
+        self.image_entry(track)
+            .map(|entry| &entry.tags.properties)
+            .or_else(|| self.file(track.file_id).map(|file| &file.properties))
+    }
+
+    /// Read all values for a tag on the selected programme.
+    pub(crate) fn track_tag_values(&self, track: &Track, key: &str) -> &[String] {
+        match self.image_entry(track) {
+            Some(entry) => entry.tags.all(key),
+            None => self
+                .file(track.file_id)
+                .and_then(|file| file.tags.get(key))
+                .map_or(&[], Vec::as_slice),
+        }
     }
 
     /// Track-level tags and properties while retaining the physical source stamp.
@@ -758,8 +785,10 @@ impl Catalog {
 
     /// Finds an artist by name, up to normalization.
     pub fn find_artist(&self, name: &str) -> Option<&Artist> {
-        let key = text::normalize(name);
-        self.artists.iter().find(|a| a.key == key)
+        let search = text::SearchText::new(name)?;
+        self.artists
+            .iter()
+            .find(|artist| artist_name_key(artist, &search) == search.needle())
     }
 
     /// Every artist whose name matches, exactly or failing that partially.
@@ -778,11 +807,14 @@ impl Catalog {
     /// returning the same [`TitleMatch`], so a caller can say which of the two
     /// happened and refuse to arbitrate between several.
     pub fn find_artists(&self, name: &str) -> (Vec<&Artist>, TitleMatch) {
-        let key = text::normalize(name);
-        if key.is_empty() {
+        let Some(search) = text::SearchText::new(name) else {
             return (Vec::new(), TitleMatch::Exact);
-        }
-        let exact: Vec<&Artist> = self.artists.iter().filter(|a| a.key == key).collect();
+        };
+        let exact: Vec<&Artist> = self
+            .artists
+            .iter()
+            .filter(|artist| artist_name_key(artist, &search) == search.needle())
+            .collect();
         if !exact.is_empty() {
             return (exact, TitleMatch::Exact);
         }
@@ -793,7 +825,7 @@ impl Catalog {
                 artist
                     .aliases
                     .iter()
-                    .any(|alias| text::normalize(alias) == key)
+                    .any(|alias| search.matches_exactly(alias))
             })
             .collect();
         if !aliases.is_empty() {
@@ -803,11 +835,8 @@ impl Catalog {
             .artists
             .iter()
             .filter(|artist| {
-                artist.key.contains(&key)
-                    || artist
-                        .aliases
-                        .iter()
-                        .any(|alias| text::normalize(alias).contains(&key))
+                artist_name_key(artist, &search).contains(search.needle())
+                    || artist.aliases.iter().any(|alias| search.occurs_in(alias))
             })
             .collect();
         (partial, TitleMatch::Partial)
@@ -1057,30 +1086,23 @@ impl Catalog {
     /// for it yields every track of the releases they sign — otherwise the
     /// answer would be empty for the one role every album artist holds.
     pub fn tracks_of_artist_in_role(&self, artist_id: Id, role: &str) -> Vec<Id> {
-        let mut tracks: BTreeSet<Id> = BTreeSet::new();
-        for credit in self
-            .credits
+        self.credits
             .iter()
             .filter(|c| c.artist_id == artist_id && c.role == role)
-        {
-            match credit.entity_kind {
-                EntityKind::Track => {
-                    tracks.insert(credit.entity_id);
-                }
-                EntityKind::Release => {
-                    if let Some(release) = self.release(credit.entity_id) {
-                        tracks.extend(release.track_ids.iter().copied());
-                    }
-                }
-                EntityKind::Artist
-                | EntityKind::Recording
-                | EntityKind::Work
-                | EntityKind::ReleaseGroup
-                | EntityKind::Label
-                | EntityKind::Genre => {}
-            }
+            .flat_map(|credit| self.tracks_for_credit(credit).iter().copied())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect()
+    }
+
+    pub(crate) fn tracks_for_credit<'a>(&'a self, credit: &'a Credit) -> &'a [Id] {
+        match credit.entity_kind {
+            EntityKind::Track => std::slice::from_ref(&credit.entity_id),
+            EntityKind::Release => self
+                .release(credit.entity_id)
+                .map_or(&[], |release| release.track_ids.as_slice()),
+            _ => &[],
         }
-        tracks.into_iter().collect()
     }
 
     /// The roles one artist holds, with how many credits each.
@@ -1116,15 +1138,24 @@ impl Catalog {
     /// Matching is done on the normalized form, so accents and case are no
     /// obstacle — a comment is prose, and prose is typed carelessly.
     pub fn tracks_with_comment(&self, text: &str) -> Vec<Id> {
+        self.matching_comments(text)
+            .into_iter()
+            .map(|(track, _)| track)
+            .collect()
+    }
+
+    /// Find each matching track once, with its first comment value that matches.
+    pub fn matching_comments(&self, text: &str) -> Vec<(Id, &str)> {
         let Some(search) = text::SearchText::new(text) else {
             return Vec::new();
         };
         self.tracks
             .iter()
             .filter_map(|track| {
-                self.comment_of_track(track.id)
-                    .filter(|comment| search.occurs_in(comment))
-                    .map(|_| track.id)
+                self.comments_of_track(track.id)
+                    .iter()
+                    .find(|comment| search.occurs_in(comment))
+                    .map(|comment| (track.id, comment.as_str()))
             })
             .collect()
     }
@@ -1172,13 +1203,23 @@ impl Catalog {
             .collect()
     }
 
-    /// The comment stored for a track's selected audio, when there is one.
+    /// The first comment stored for a track's selected audio, when there is one.
     pub fn comment_of_track(&self, track_id: Id) -> Option<&str> {
-        let track = self.track(track_id)?;
-        match self.image_entry(track) {
-            Some(entry) => entry.tags.first("comment"),
-            None => self.file(track.file_id)?.first_tag("comment"),
-        }
+        self.comments_of_track(track_id).first().map(String::as_str)
+    }
+
+    pub(crate) fn comments_of_track(&self, track_id: Id) -> &[String] {
+        let Some(track) = self.track(track_id) else {
+            return &[];
+        };
+        self.track_tag_values(track, "comment")
+    }
+}
+
+fn artist_name_key<'a>(artist: &'a Artist, search: &text::SearchText<'_>) -> &'a str {
+    match search {
+        text::SearchText::Folded(_) => &artist.key,
+        text::SearchText::Literal(_) => artist.name.trim(),
     }
 }
 

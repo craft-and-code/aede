@@ -364,7 +364,7 @@ fn check_tracks(catalog: &Catalog, issues: &mut Vec<Issue>) {
                 files: vec![path.clone()],
             });
         }
-        if track.duration_ms.is_none() || track.duration_ms == Some(0) {
+        if track.duration_ms.is_none() {
             issues.push(Issue {
                 kind: IssueKind::MissingDuration,
                 detail: "duration not determined: file possibly corrupted".into(),
@@ -981,47 +981,23 @@ fn check_duplicates(catalog: &Catalog, issues: &mut Vec<Issue>) {
             .push((track.id, duration));
     }
 
-    for ((artists, title), mut entries) in groups {
+    for ((artists, title), entries) in groups {
         if entries.len() < 2 {
             continue;
         }
-        entries.sort_by_key(|&(_, duration)| duration);
-
-        // Every member must be close to the shortest version. Comparing only
-        // neighbours would chain studio and live performances into one group.
-        let mut cluster = vec![entries[0]];
-        let mut clusters = Vec::new();
-        for &entry in &entries[1..] {
-            let first = cluster.first().map(|&(_, d)| d).unwrap_or(0);
-            if entry.1.abs_diff(first) <= 3_000 {
-                cluster.push(entry);
-            } else {
-                clusters.push(std::mem::take(&mut cluster));
-                cluster = vec![entry];
-            }
-        }
-        clusters.push(cluster);
-
-        for cluster in clusters.into_iter().filter(|c| c.len() > 1) {
+        for cluster in duplicate_clusters(catalog, entries)
+            .into_iter()
+            .filter(|cluster| cluster.len() > 1)
+        {
             // A copied album would otherwise be reported once per track: the
             // album-level issue already names the two folders, and thirteen
             // lines saying the same thing bury everything else.
             if covered_by_the_album(catalog, &cluster) {
                 continue;
             }
-            let files = distinct_track_paths(
-                catalog,
-                cluster.iter().filter_map(|&(id, _)| catalog.track(id)),
-            );
-            let wasted: u64 = cluster
-                .iter()
-                .skip(1)
-                .filter_map(|&(id, _)| catalog.track(id))
-                // A selected programme does not make its shared container disposable.
-                .filter(|track| track.image_member.is_none() && track.sacd.is_none())
-                .filter_map(|t| catalog.file(t.file_id))
-                .map(|f| f.size)
-                .fold(0u64, u64::saturating_add);
+            let tracks = cluster.iter().filter_map(|&(id, _)| catalog.track(id));
+            let files = distinct_track_paths(catalog, tracks.clone());
+            let wasted = recoverable_track_bytes(catalog, tracks);
             issues.push(Issue {
                 kind: IssueKind::DuplicateTrack,
                 detail: format!(
@@ -1034,6 +1010,70 @@ fn check_duplicates(catalog: &Catalog, issues: &mut Vec<Issue>) {
             });
         }
     }
+}
+
+fn duplicate_clusters(catalog: &Catalog, entries: Vec<(Id, u64)>) -> Vec<Vec<(Id, u64)>> {
+    let recording = |track: Id| {
+        catalog
+            .track(track)
+            .and_then(|track| catalog.recording_uuid(track.recording_id))
+            .map(crate::musicbrainz::id_key)
+    };
+    let mut known = entries.iter().filter_map(|&(id, _)| recording(id));
+    let conflicting = known
+        .next()
+        .is_some_and(|first| known.any(|id| id != first));
+    let partitions = if conflicting {
+        // An unidentified track cannot bridge two explicitly distinct recordings.
+        let mut by_recording = BTreeMap::<_, Vec<_>>::new();
+        for entry in entries {
+            by_recording
+                .entry(recording(entry.0))
+                .or_default()
+                .push(entry);
+        }
+        by_recording.into_values().collect()
+    } else {
+        vec![entries]
+    };
+
+    let mut clusters = Vec::new();
+    for mut entries in partitions {
+        entries.sort_by_key(|&(_, duration)| duration);
+        let mut cluster = Vec::new();
+        for entry in entries {
+            // Compare with the shortest duration to avoid chains of different takes.
+            if cluster
+                .first()
+                .is_some_and(|&(_, shortest)| entry.1.abs_diff(shortest) > 3_000)
+            {
+                clusters.push(std::mem::take(&mut cluster));
+            }
+            cluster.push(entry);
+        }
+        clusters.push(cluster);
+    }
+    clusters
+}
+
+fn recoverable_track_bytes<'a>(
+    catalog: &Catalog,
+    tracks: impl Iterator<Item = &'a model::Track>,
+) -> u64 {
+    let mut seen = BTreeSet::new();
+    let whole_files = tracks
+        .filter(|track| track.image_member.is_none() && track.sacd.is_none())
+        .filter(|track| seen.insert(track.file_id))
+        .filter_map(|track| catalog.file(track.file_id));
+    let mut largest = 0;
+    let mut recoverable = 0u64;
+    for file in whole_files {
+        // Keep the largest complete copy for a conservative estimate. Summing
+        // only the other copies also preserves saturation for very large sets.
+        recoverable = recoverable.saturating_add(largest.min(file.size));
+        largest = largest.max(file.size);
+    }
+    recoverable
 }
 
 /// Fallback for folders that lack explicit edition evidence.
@@ -1051,19 +1091,31 @@ fn edition_key(release: &model::Release) -> Option<Cow<'_, str>> {
     release
         .mbid
         .as_deref()
-        .filter(|id| !id.trim().is_empty())
+        .map(str::trim)
+        .filter(|id| crate::musicbrainz::valid_id(id))
         .map(crate::musicbrainz::id_key)
 }
 
-#[derive(Default)]
-struct AlbumDiscs {
-    all: BTreeSet<u32>,
-    unidentified: BTreeSet<u32>,
+fn release_group_key(release: &model::Release) -> Option<Cow<'_, str>> {
+    release
+        .release_group_mbid
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| crate::musicbrainz::valid_id(id))
+        .map(crate::musicbrainz::id_key)
 }
+
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct DiscEvidence<'a> {
+    group: Option<Cow<'a, str>>,
+    identified_edition: bool,
+}
+
+type AlbumDiscs<'a> = BTreeMap<u32, BTreeSet<DiscEvidence<'a>>>;
 
 #[derive(Default)]
 struct DiscIndex<'a> {
-    albums: BTreeMap<(String, Id), AlbumDiscs>,
+    albums: BTreeMap<(String, Id), AlbumDiscs<'a>>,
     editions: BTreeMap<Cow<'a, str>, BTreeSet<u32>>,
 }
 
@@ -1071,18 +1123,24 @@ struct DiscIndex<'a> {
 fn discs_by_album(catalog: &Catalog) -> DiscIndex<'_> {
     let mut out = DiscIndex::default();
     for release in &catalog.releases {
-        let mut album = album_key(release).map(|key| out.albums.entry(key).or_default());
-        let mut edition = edition_key(release).map(|key| out.editions.entry(key).or_default());
-        for track in release.track_ids.iter().filter_map(|&id| catalog.track(id)) {
-            let disc = track.disc_no.unwrap_or(1).max(1);
-            if let Some(discs) = edition.as_mut() {
-                discs.insert(disc);
-            }
-            if let Some(album) = album.as_mut() {
-                album.all.insert(disc);
-                if edition.is_none() {
-                    album.unidentified.insert(disc);
-                }
+        let edition = edition_key(release);
+        let discs: BTreeSet<_> = release
+            .track_ids
+            .iter()
+            .filter_map(|&id| catalog.track(id))
+            .map(|track| track.disc_no.unwrap_or(1).max(1))
+            .collect();
+        let evidence = DiscEvidence {
+            group: release_group_key(release),
+            identified_edition: edition.is_some(),
+        };
+        if let Some(edition) = edition {
+            out.editions.entry(edition).or_default().extend(&discs);
+        }
+        if let Some(key) = album_key(release) {
+            let album = out.albums.entry(key).or_default();
+            for disc in discs {
+                album.entry(disc).or_default().insert(evidence.clone());
             }
         }
     }
@@ -1090,7 +1148,8 @@ fn discs_by_album(catalog: &Catalog) -> DiscIndex<'_> {
 }
 
 #[derive(Default)]
-struct DiscTracks {
+struct DiscTracks<'a> {
+    members: Vec<&'a model::Track>,
     numbered: Vec<u32>,
     unnumbered: usize,
     announced: u32,
@@ -1107,7 +1166,7 @@ fn check_releases(catalog: &Catalog, issues: &mut Vec<Issue>) {
         if tracks.is_empty() {
             continue;
         }
-        let paths = distinct_track_paths(catalog, tracks.iter().copied());
+        let album_paths = || distinct_track_paths(catalog, tracks.iter().copied());
 
         // Gaps in the numbering, disc by disc — and what the files themselves
         // say the disc should hold, which is the only way to see the tracks
@@ -1115,11 +1174,12 @@ fn check_releases(catalog: &Catalog, issues: &mut Vec<Issue>) {
         // 9 of 12 looks perfectly whole: there is nothing between 1 and 9 left
         // to be missing. That is exactly the shape an interrupted rip has, so
         // the check was blind to its most common case.
-        let mut by_disc: BTreeMap<u32, DiscTracks> = BTreeMap::new();
-        for track in &tracks {
+        let mut by_disc = BTreeMap::<u32, DiscTracks<'_>>::new();
+        for &track in &tracks {
             let entry = by_disc
                 .entry(track.disc_no.unwrap_or(1).max(1))
                 .or_default();
+            entry.members.push(track);
             match track.track_no {
                 Some(0) => (),
                 Some(no) => entry.numbered.push(no),
@@ -1153,7 +1213,7 @@ fn check_releases(catalog: &Catalog, issues: &mut Vec<Issue>) {
                             if missing == 1 { "track" } else { "tracks" },
                             tracks.unnumbered
                         ),
-                        files: paths.clone(),
+                        files: distinct_track_paths(catalog, tracks.members.iter().copied()),
                     });
                 }
                 continue;
@@ -1174,7 +1234,7 @@ fn check_releases(catalog: &Catalog, issues: &mut Vec<Issue>) {
                         list.join(", "),
                         if missing.len() > 12 { "…" } else { "" }
                     ),
-                    files: paths.clone(),
+                    files: distinct_track_paths(catalog, tracks.members.iter().copied()),
                 });
             }
         }
@@ -1188,32 +1248,22 @@ fn check_releases(catalog: &Catalog, issues: &mut Vec<Issue>) {
             .iter()
             .map(|t| t.disc_no.unwrap_or(1).max(1))
             .collect();
+        let highest_present = present.last().copied().unwrap_or(1);
         let announced = tracks
             .iter()
             .filter_map(|track| announced_tags(catalog, track))
             .filter_map(announced_discs)
-            .max();
+            .max()
+            .filter(|&total| total >= highest_present);
         // Same rule as the tracks: a total smaller than what is here is a wrong
         // tag rather than a missing disc.
-        let ceiling = present
-            .iter()
-            .copied()
-            .max()
-            .unwrap_or(1)
-            .max(announced.unwrap_or(0));
+        let ceiling = announced.unwrap_or(highest_present);
         let edition = edition_key(release);
         let same_edition = edition
             .as_deref()
             .and_then(|id| discs_elsewhere.editions.get(id));
-        let same_album = album_key(release)
-            .and_then(|key| discs_elsewhere.albums.get(&key))
-            .map(|album| {
-                if edition.is_some() {
-                    &album.unidentified
-                } else {
-                    &album.all
-                }
-            });
+        let group = release_group_key(release);
+        let same_album = album_key(release).and_then(|key| discs_elsewhere.albums.get(&key));
         let missing: Vec<u32> = (1..=ceiling)
             .filter(|n| !present.contains(n))
             // Not missing, merely somewhere else: a set laid out as two folders
@@ -1222,7 +1272,16 @@ fn check_releases(catalog: &Catalog, issues: &mut Vec<Issue>) {
             // releases, each of which would otherwise report the other as
             // missing. Look for it in the library before calling it lost.
             .filter(|n| !same_edition.is_some_and(|discs| discs.contains(n)))
-            .filter(|n| !same_album.is_some_and(|discs| discs.contains(n)))
+            .filter(|n| {
+                !same_album
+                    .and_then(|discs| discs.get(n))
+                    .is_some_and(|evidence| {
+                        evidence.iter().any(|disc| {
+                            (edition.is_none() || !disc.identified_edition)
+                                && (group.is_none() || disc.group.is_none() || disc.group == group)
+                        })
+                    })
+            })
             .take(13)
             .collect();
         if !missing.is_empty() {
@@ -1240,7 +1299,7 @@ fn check_releases(catalog: &Catalog, issues: &mut Vec<Issue>) {
                         None => String::new(),
                     }
                 ),
-                files: paths.clone(),
+                files: album_paths(),
             });
         }
 
@@ -1282,7 +1341,7 @@ fn check_releases(catalog: &Catalog, issues: &mut Vec<Issue>) {
             issues.push(Issue {
                 kind: IssueKind::MixedQuality,
                 detail: format!("\"{}\" — {}", release.title, details.join("; ")),
-                files: paths.clone(),
+                files: album_paths(),
             });
         }
 
@@ -1318,8 +1377,8 @@ mod source_tests;
 ///
 /// Two shapes are reported, and each has to earn it.
 ///
-/// **An initialism.** `O. Osbourne` beside `Ozzy Osbourne`: the same number of
-/// words, each word either identical or a single letter that opens the other.
+/// **An initialism.** `O. Osbourne` beside `Ozzy Osbourne`: the same final word
+/// and one spelling consistently abbreviates the earlier words of the other.
 /// Tight enough to stand on its own — the abbreviated spelling usually lives on
 /// a different album, so there is nothing else to corroborate it with.
 ///
@@ -1352,7 +1411,7 @@ fn check_same_person(catalog: &Catalog, issues: &mut Vec<Issue>) {
             }
             let together = || shares_a_release(catalog, one.id, other.id);
             let why = if initialism(&one.key, &other.key) {
-                "one is the other with a first name reduced to its initial"
+                "the shorter spelling uses initials for given names"
             } else if shortened(&one.key, &other.key) && together() {
                 "one is the other without its first name, and both are credited on one album"
             } else {
@@ -1395,28 +1454,26 @@ fn check_same_person(catalog: &Catalog, issues: &mut Vec<Issue>) {
 /// `true` when two normalised names differ only by a first name reduced to its
 /// initial: `o osbourne` and `ozzy osbourne`.
 ///
-/// Word for word, so a shared letter anywhere else cannot trigger it, and at
-/// least one word has to actually be an initial — otherwise two identical names
-/// would qualify, and they are one row already.
+/// At least one earlier word must be abbreviated, and every abbreviation
+/// must run in the same direction for the shorter spelling to be a variant.
 fn initialism(one: &str, other: &str) -> bool {
-    let (a, b): (Vec<&str>, Vec<&str>) = (one.split(' ').collect(), other.split(' ').collect());
-    if a.len() != b.len() || a.len() < 2 {
+    let (a, b): (Vec<&str>, Vec<&str>) = (
+        one.split_whitespace().collect(),
+        other.split_whitespace().collect(),
+    );
+    let (Some((last_a, first_a)), Some((last_b, first_b))) = (a.split_last(), b.split_last())
+    else {
         return false;
-    }
-    let mut abbreviated = false;
-    for (left, right) in a.iter().zip(&b) {
-        if left == right {
-            continue;
-        }
-        let opens = |short: &str, full: &str| {
-            short.chars().count() == 1 && full.starts_with(short) && full.chars().count() > 1
-        };
-        match opens(left, right) || opens(right, left) {
-            true => abbreviated = true,
-            false => return false,
-        }
-    }
-    abbreviated
+    };
+    let abbreviates = |short: &[&str], full: &[&str]| {
+        short.iter().zip(full).all(|(&short, &full)| {
+            short == full || (short.chars().count() == 1 && full.starts_with(short))
+        })
+    };
+    last_a == last_b
+        && first_a.len() == first_b.len()
+        && first_a != first_b
+        && (abbreviates(first_a, first_b) || abbreviates(first_b, first_a))
 }
 
 /// `true` when one name's words are the tail of the other's: `osbourne` inside

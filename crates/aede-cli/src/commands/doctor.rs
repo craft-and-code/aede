@@ -9,6 +9,15 @@ use crate::ui::{self, Align, Table};
 
 pub fn show_doctor(args: &Args) -> Res {
     let window = args.window(25)?;
+    let severity = match args.value("severity") {
+        None => None,
+        Some("error" | "errors") => Some(Severity::Error),
+        Some("warning" | "warnings") => Some(Severity::Warning),
+        Some("info" | "infos") => Some(Severity::Info),
+        Some(other) => {
+            return Err(format!("--severity takes error, warning or info: got \"{other}\"").into());
+        }
+    };
     let catalog = load(args)?;
     let sources = super::sources_held(args)?;
     let mut issues = doctor::diagnose(&catalog, &sources);
@@ -26,20 +35,7 @@ pub fn show_doctor(args: &Args) -> Res {
             .then_with(|| left.detail.cmp(&right.detail))
     });
 
-    // A level nobody recognises used to leave the filter off entirely: the
-    // whole diagnosis came back under a name that had asked for a third of it,
-    // and nothing said so. Same fault as `--year=abc`, same answer.
-    if let Some(filter) = args.value("severity") {
-        let wanted = match filter {
-            "error" | "errors" => Severity::Error,
-            "warning" | "warnings" => Severity::Warning,
-            "info" | "infos" => Severity::Info,
-            other => {
-                return Err(
-                    format!("--severity takes error, warning or info: got \"{other}\"").into(),
-                );
-            }
-        };
+    if let Some(wanted) = severity {
         issues.retain(|i| i.severity() == wanted);
     }
 

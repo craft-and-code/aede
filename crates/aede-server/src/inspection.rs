@@ -759,14 +759,14 @@ fn search_items(catalog: &Catalog, wanted: &str, comments: bool) -> Vec<SearchIt
     if comments {
         items.extend(
             catalog
-                .tracks_with_comment(wanted)
+                .matching_comments(wanted)
                 .into_iter()
-                .filter_map(|id| {
+                .filter_map(|(id, comment)| {
                     catalog.track(id).map(|track| SearchItem {
                         kind: "track",
                         reference: reference(catalog, EntityKind::Track, id),
                         name: track.title.clone(),
-                        context: catalog.comment_of_track(id).unwrap_or_default().to_string(),
+                        context: comment.to_owned(),
                         found_in: "comment",
                     })
                 }),

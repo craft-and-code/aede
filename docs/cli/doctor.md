@@ -8,6 +8,8 @@ Use --severity to focus on one class and --all to inspect the complete report. -
 
 The terminal report counts files without a stored integrity verdict and files without a supported checksum on separate lines. `aede check` can establish a verdict for files in the first group when their format provides a supported checksum.
 
+A suggested artist match based on initials requires the same final word in both names and a single spelling that abbreviates the other's given names, as in `O. Osbourne` and `Ozzy Osbourne`.
+
 Release comparisons use the type tags of the edition's tracks, including selected members of disc images. A type disagreement identifies the file that supplied the tag. A source label can match any complete label name on the edition. Dates are compared up to their shared precision, so `1959-08` agrees with `1959-08-17`.
 
 Source comparisons use the literal spelling when a value consists entirely of punctuation or symbols. Missing values provide no evidence for a comparison.
@@ -24,7 +26,9 @@ Tag-based duplicate suggestions require a known artist, title and positive reada
 
 Duplicate suggestions compare the complete set of credited artists. `ARTISTS` takes precedence over `ARTIST`, and a different order of the same credits does not split a group.
 
-Album duplicate and alternate-edition suggestions respect explicitly tagged MusicBrainz release groups. Two distinct group UUIDs prevent an album link even when the titles, track lists and durations match.
+Within the same tagged title and artist set, different valid MusicBrainz recording UUIDs produce separate duplicate candidates. If those UUIDs conflict, tracks without a valid UUID are considered together separately. The space estimate for a track duplicate group keeps the largest whole-file copy and counts the other distinct whole files. Selections inside shared images contribute no bytes.
+
+Album duplicate and alternate-edition suggestions require the same compilation status. A conflict between valid MusicBrainz release-group UUIDs or between the recording UUIDs of corresponding tracks prevents an album link even when titles and durations match.
 
 Matching Chromaprint fingerprints are evidence of acoustic similarity. Confirm file or decoded PCM equality before removing a copy. The JSON `type` for this finding retains its historical value, `the same audio`.
 
@@ -32,13 +36,15 @@ For SACD images, missing-title and duplicate diagnostics use the selected trackâ
 
 The missing-album diagnostic applies to tracks outside a catalogue edition. An untitled SACD that was catalogued under its filename belongs to an edition.
 
+The unreadable-duration diagnostic requires an unknown duration. A known duration stored as 0 ms may represent audio shorter than one millisecond.
+
 Missing or zero disc positions participate in disc one when checking track gaps and missing discs, including matches across sibling folders. Mixing absent, zero and explicit disc-one tags cannot invent a separate disc or split one track sequence. Positive disc positions and declared totals retain their usual checks; raw tags are not rewritten.
 
-A track without a known number can fill a gap on its disc, and any track can supply the declared total. If tracks are still missing, `doctor` reports the minimum count it can establish.
+A track without a known number can fill a gap on its disc, and any track can supply the declared total. If tracks are still missing, `doctor` reports the minimum count it can establish. A missing-track warning lists the physical sources on the affected disc.
 
-When a file contains repeated track or disc totals, `doctor` uses the largest readable total, including the total in a number written as `1/12`.
+When a file contains repeated track or disc totals, `doctor` uses the largest readable total, including the total in a number written as `1/12`. A declared disc total below a known disc position is omitted from the warning. Gaps between known discs are still reported.
 
-Missing-disc diagnosis can combine folders with the same explicit edition identifier even when their titles or artist credits differ. UUID letter case does not distinguish an edition. Where an identifier is missing, the fallback requires the same title and a known matching album artist. Symbol-only titles are compared literally. The diagnostic reads the catalogue without modifying the editions or source audio.
+Missing-disc diagnosis can combine folders with the same valid MusicBrainz edition UUID even when their titles or artist credits differ. UUIDs are compared case-insensitively. Where an identifier is missing or malformed, the fallback requires the same title and a known matching album artist. Different valid release-group UUIDs disqualify that fallback. Symbol-only titles are compared literally. The diagnostic reads the catalogue without modifying the editions or source audio.
 
 For image members, album completeness uses each member's declared track/disc totals and embedded-art presence. A container's numbering or artwork cannot leak into another internal album. CUE selections retain their shared APE source's declared totals. These checks describe retained metadata; artwork extraction and delivery have their own supported profiles.
 
@@ -74,7 +80,7 @@ aede doctor --json
 
 ## Result and errors
 
-Human output counts all severity-filtered issues, groups them by kind, then shows the requested page of details. Control characters in metadata and paths are displayed literally; JSON retains their original values. Invalid windows are refused even when a filter leaves no issues. Read the diagnostic reasons; a completed process is not an independent integrity or audio-quality guarantee. Invalid command syntax/options normally exit with code 2; handler failures normally exit with code 1. Local interruption differs from a delegated server task, as explained in [cancel](cancel.md).
+Human output counts all severity-filtered issues, groups them by kind, then shows the requested page of details. Control characters in metadata and paths are displayed literally; JSON retains their original values. Pagination and severity are validated before the catalogue is read. Read the diagnostic reasons; a completed process is not an independent integrity or audio-quality guarantee. Invalid command syntax/options normally exit with code 2; handler failures normally exit with code 1. Local interruption differs from a delegated server task, as explained in [cancel](cancel.md).
 
 ## Related reading
 

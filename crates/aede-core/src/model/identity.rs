@@ -59,9 +59,8 @@ use crate::text;
 
 /// The name every spelling of one artist is filed under.
 ///
-/// Keys and values are normalised names. A name that is nobody's alias is
-/// absent rather than mapped to itself, so the common case costs one lookup
-/// that misses.
+/// Keys and values use normalized names, with literal spellings when
+/// normalization erases them. A name that is nobody's alias is absent.
 pub type Aliases = HashMap<String, String>;
 
 /// What one file says about one artist, when it says it unambiguously.
@@ -115,14 +114,16 @@ pub fn aliases(said: impl Iterator<Item = Said>, chosen: &[Chosen]) -> Aliases {
     // survives where nobody has said otherwise, and a set would throw it away.
     let mut seen: HashMap<String, HashMap<String, usize>> = HashMap::new();
     for Said { mbid, name } in said {
-        let key = text::normalize(&name);
-        if mbid.trim().is_empty() || key.is_empty() {
+        let Some(spelling) = text::SearchText::new(&name) else {
+            continue;
+        };
+        if mbid.trim().is_empty() {
             continue;
         }
         *seen
             .entry(crate::musicbrainz::id_key(&mbid).into_owned())
             .or_default()
-            .entry(key)
+            .entry(spelling.into_key())
             .or_insert(0) += 1;
     }
 

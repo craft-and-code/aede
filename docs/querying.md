@@ -34,12 +34,13 @@ A standalone empty quoted condition (`""` or `''`) means all tracks. It remains 
 | `album`                  | Text         | Album title                   | `album:"Kind of Blue"`                     |
 | `recording`              | Text         | Recorded performance title    | `recording:"So What"`                      |
 | `work`                   | Text         | Composition title              | `work:"All Along the Watchtower"`           |
+| `movement`               | Text         | Movement name or number        | `movement:Allegro`, `movement:=2`           |
 | `releasegroup`           | Text         | Title shared by editions       | `releasegroup:"Kind of Blue"`              |
 | `genre`                  | Text         | Musical genre                 | `genre:=Jazz`, `genre:metal`               |
 | `label`                  | Text         | Record label imprint          | `label:"Blue Note"`                        |
 | `year`                   | Range/Number | Release year                  | `year:1994`, `year:1985..1995`             |
 | `duration`               | Duration     | Track length                  | `duration:..4:00`, `duration:3:30..5:00`   |
-| `size`                   | Bytes        | File size in bytes            | `size:>50000000`                           |
+| `size`                   | Bytes        | Size of the selected file or image member | `size:>50000000`              |
 | `codec` / `format`       | Text         | Audio codec or container      | `codec:flac`, `format:mp3`                 |
 | `bitrate` / `samplerate` | Number       | Audio stream parameters       | `bitrate:>=320`, `samplerate:96000`       |
 | `lossless`               | Boolean      | Lossless compression status   | `lossless:true`, `-lossless`               |
@@ -57,6 +58,8 @@ A standalone empty quoted condition (`""` or `''`) means all tracks. It remains 
 | `note`                   | Text         | User Markdown note content    | `note:remaster`, `artist.note:concert`     |
 
 Text comparisons search the named field’s titles or names, including artist aliases. `album:13` matches any album title containing `13`, while `album:=13` requires the full title to be `13`. To compare a MusicBrainz identifier, use an explicit exact comparison such as `album.mbid:=<ID>` or `performer.mbid:=<ID>`. Existing rules that used identifiers as text can be updated to this syntax.
+
+`albumartist:` matches the edition's primary album artist. On ordinary local editions with a primary album artist, it also matches co-credited album artists. Compilations with no primary artist are searchable as `Various Artists`. `albumartist.mbid:` matches known MusicBrainz identifiers of the applicable artists. `work:` includes every local `WORK` or grouping value alongside known composition titles. `movement:` includes all stored movement names and numbers. For a track inside a disc image, these tags come from the selected member.
 
 Exact comparisons also use full names when checking the known genres, labels and people. If the catalogue contains `Acid Jazz`, `genre:jazz` finds it and `genre:="Acid Jazz"` selects it exactly. `genre:=jazz` requires a separate genre named `Jazz`.
 

@@ -1105,6 +1105,127 @@ fn local_work_tag_is_searchable_without_inventing_a_work_identity() {
 }
 
 #[test]
+fn album_artist_queries_include_every_local_album_credit() {
+    const CO_ARTIST: &str = "00000000-0000-0000-0000-000000000075";
+    let mut c = model::build(
+        vec![
+            model::tests::track(
+                "/music/Collaboration/01.flac",
+                &[
+                    ("title", "Collaboration"),
+                    ("album", "Shared Edition"),
+                    ("albumartists", "Principal"),
+                    ("albumartists", "Co Artist"),
+                    ("artist", "Guest"),
+                ],
+                1000,
+            ),
+            model::tests::track(
+                "/music/Loose/artist.flac",
+                &[("artist", "Co Artist"), ("musicbrainz_artistid", CO_ARTIST)],
+                1000,
+            ),
+            model::tests::track(
+                "/music/Solo/01.flac",
+                &[
+                    ("title", "Fallback"),
+                    ("album", "Solo Edition"),
+                    ("artist", "Solo"),
+                ],
+                1000,
+            ),
+        ],
+        vec!["/music".into()],
+        0,
+        &[],
+    );
+    let data = UserData::default();
+    let cases: [(&str, &[&str]); 5] = [
+        ("albumartist:=Principal", &["Collaboration"]),
+        ("albumartist:=\"Co Artist\"", &["Collaboration"]),
+        (
+            "albumartist.mbid:=00000000-0000-0000-0000-000000000075",
+            &["Collaboration"],
+        ),
+        ("albumartist:=Solo", &["Fallback"]),
+        ("albumartist:=Guest", &[]),
+    ];
+    for (expression, expected) in cases {
+        assert_eq!(
+            titles(expression, &c, &data).as_slice(),
+            expected,
+            "{expression}"
+        );
+    }
+
+    let edition = c
+        .releases
+        .iter()
+        .position(|release| release.title == "Shared Edition")
+        .unwrap();
+    c.releases[edition].album_artist_id = None;
+    assert!(titles("albumartist:=Principal", &c, &data).is_empty());
+    assert!(titles(&format!("albumartist.mbid:={CO_ARTIST}"), &c, &data).is_empty());
+
+    c.releases[edition].is_compilation = true;
+    assert!(titles("albumartist:=\"Co Artist\"", &c, &data).is_empty());
+    assert_eq!(
+        titles("albumartist:=\"Various Artists\"", &c, &data),
+        ["Collaboration"]
+    );
+}
+
+#[test]
+fn work_and_movement_queries_read_all_values_of_the_selected_member() {
+    let mut member = model::tests::track(
+        "/virtual/member.flac",
+        &[
+            ("title", "Two movements"),
+            ("work", "First work"),
+            ("work", "Second work"),
+            ("movement", "Allegro"),
+            ("movement", "Andante"),
+            ("movementnumber", "1"),
+            ("movementnumber", "2"),
+        ],
+        1000,
+    );
+    member.tags.properties.container = "flac".into();
+    member.tags.properties.sample_rate = Some(96_000);
+    member.tags.properties.bit_depth = Some(24);
+    member.tags.properties.channels = Some(2);
+    member.tags.properties.bitrate_kbps = Some(900);
+    let mut image = model::tests::track("/music/disc.iso", &[("work", "Container work")], 1000);
+    image.tags.properties.container = "iso".into();
+    image.tags.properties.codec = "data-image".into();
+    image.tags.properties.lossless = false;
+    image.tags.properties.sample_rate = Some(44_100);
+    image.tags.data_image = Some(crate::data_image::Metadata {
+        filesystem: "iso9660".into(),
+        entries: vec![crate::data_image::Entry {
+            path: "member.flac".into(),
+            size: 20,
+            tags: member.tags,
+            cue: None,
+        }],
+    });
+    let catalog = model::build(vec![image], vec!["/music".into()], 0, &[]);
+    assert!(catalog.works.is_empty());
+    let data = UserData::default();
+    assert!(titles("work:=\"Container work\"", &catalog, &data).is_empty());
+    assert!(titles("samplerate:44100", &catalog, &data).is_empty());
+    for query in [
+        "work:=\"First work\"",
+        "work:=\"Second work\"",
+        "movement:=Andante",
+        "movement:=2",
+        "lossless codec:=flac container:=flac samplerate:96000 bitrate:900 bitdepth:24 channels:2 size:20 duration:1",
+    ] {
+        assert_eq!(titles(query, &catalog, &data), ["Two movements"], "{query}");
+    }
+}
+
+#[test]
 fn relational_fields_project_the_graph_back_onto_tracks() {
     let c = model::build(
         vec![

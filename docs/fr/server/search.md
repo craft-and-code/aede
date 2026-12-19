@@ -13,6 +13,8 @@ curl --get 'http://127.0.0.1:8787/api/v1/search' \
 
 Renvoie HTTP 200 et une page classée par pertinence. Chaque résultat contient `kind,reference,name,context,found_in`. `kind` indique le type d’entité ; `context` apporte une explication lisible. `found_in:"name"` signale un nom. Avec `comments=true`, les **commentaires de tags de fichiers** correspondants sont ajoutés avec `found_in:"comment"` ; ce ne sont pas vos notes Markdown personnelles. Une piste peut apparaître deux fois si son nom et son commentaire correspondent. Un client doit gérer une référence null plutôt que l’assimiler à un indice.
 
+Un résultat de commentaire contient le premier commentaire enregistré qui correspond à la recherche pour cette piste, y compris pour les pistes dans une image disque.
+
 Un `q` vide/trop long, un paramètre inconnu/répété ou une valeur comments autre que true/false produit `400 invalid_query`. Aucun résultat donne une page vide. `429 inspection_busy` invite à attendre la fin d’autres inspections.
 
 ### HEAD /api/v1/search

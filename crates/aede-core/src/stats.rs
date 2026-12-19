@@ -261,14 +261,17 @@ pub fn compute(catalog: &Catalog) -> Stats {
 /// We count tracks, not credits: an artist who is both performer and composer
 /// of a piece must not count it twice.
 pub fn top_artists(catalog: &Catalog, limit: usize) -> Vec<(Id, usize)> {
-    top_by_role(catalog, limit, model::is_performing_role)
+    top_by_credit(catalog, limit, |credit| {
+        credit.entity_kind == EntityKind::Track && model::is_performing_role(&credit.role)
+    })
 }
 
 /// The most credited writers and producers, by number of distinct tracks.
+/// Release-level credits cover that edition's tracks.
 pub fn top_writers(catalog: &Catalog, limit: usize) -> Vec<(Id, usize)> {
-    top_by_role(catalog, limit, |role| {
+    top_by_credit(catalog, limit, |credit| {
         matches!(
-            role,
+            credit.role.as_str(),
             "composer"
                 | "writer"
                 | "lyricist"
@@ -280,17 +283,18 @@ pub fn top_writers(catalog: &Catalog, limit: usize) -> Vec<(Id, usize)> {
     })
 }
 
-fn top_by_role(
+fn top_by_credit(
     catalog: &Catalog,
     limit: usize,
-    includes: impl Fn(&str) -> bool,
+    includes: impl Fn(&model::Credit) -> bool,
 ) -> Vec<(Id, usize)> {
     let mut sets: BTreeMap<Id, std::collections::BTreeSet<Id>> = BTreeMap::new();
-    for credit in &catalog.credits {
-        if credit.entity_kind == EntityKind::Track && includes(&credit.role) {
+    for credit in catalog.credits.iter().filter(|credit| includes(credit)) {
+        let tracks = catalog.tracks_for_credit(credit);
+        if !tracks.is_empty() {
             sets.entry(credit.artist_id)
                 .or_default()
-                .insert(credit.entity_id);
+                .extend(tracks.iter().copied());
         }
     }
     let counts = sets.into_iter().map(|(id, set)| (id, set.len())).collect();

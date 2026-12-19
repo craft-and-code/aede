@@ -50,6 +50,21 @@ fn unsafe_controls(text: &str) -> bool {
 }
 
 #[test]
+fn doctor_reports_an_invalid_severity_before_reading_the_catalogue() {
+    let library = PersonalLibrary::new();
+    let missing_data = library.dir.join("missing-doctor-data");
+    let output = run(&missing_data, &["doctor", "--severity=critical"]);
+    assert!(!output.status.success());
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        error.contains("--severity takes error, warning or info"),
+        "{error}"
+    );
+    assert!(output.stdout.is_empty());
+    assert!(!missing_data.exists());
+}
+
+#[test]
 fn fingerprint_missing_and_full_are_distinct_cli_modes() {
     let library = PersonalLibrary::new();
     let result = run(&library.dir, &["fingerprint", "--missing", "--full"]);
@@ -271,6 +286,91 @@ fn reset_and_missing_data_diagnostics_escape_the_data_path_and_preserve_the_cata
         assert_eq!(snapshots(&data), before);
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn roots_requires_one_remove_path_and_only_defers_actual_changes() {
+    let library = PersonalLibrary::new();
+    let watched = library.dir.join("Separate shelf");
+    std::fs::create_dir(&watched).unwrap();
+    let watched = watched.canonicalize().unwrap();
+    let prefix = watched.with_file_name("Separate");
+    let mut catalog = library.catalog.clone();
+    catalog.roots = vec![watched.to_str().unwrap().into()];
+    let path = store::catalog_path(&library.dir);
+    store::save_catalog_only(&catalog, &path).unwrap();
+    let before = snapshots(&library.dir);
+
+    let args = [
+        "roots",
+        "--remove",
+        prefix.to_str().unwrap(),
+        "shelf",
+        "--no-scan",
+    ];
+    let ambiguous = run(&library.dir, &args);
+    assert!(!ambiguous.status.success(), "{ambiguous:?}");
+    assert!(String::from_utf8_lossy(&ambiguous.stderr).contains("exactly one folder"));
+    let listing = run(&library.dir, &["roots", "--no-scan"]);
+    assert!(!listing.status.success(), "{listing:?}");
+    assert_eq!(snapshots(&library.dir), before);
+
+    let removed = run(
+        &library.dir,
+        &["roots", "--remove", watched.to_str().unwrap(), "--no-scan"],
+    );
+    assert!(removed.status.success(), "{removed:?}");
+    assert!(
+        store::load_catalog_only(&path)
+            .unwrap()
+            .unwrap()
+            .roots
+            .is_empty()
+    );
+}
+
+#[test]
+fn deferred_root_changes_keep_the_independent_conclusions_document_verbatim() {
+    use aede_core::conclusions;
+
+    for sqlite in [false, true] {
+        let library = PersonalLibrary::new();
+        let watched = library.dir.join("music");
+        std::fs::create_dir(&watched).unwrap();
+        let watched = watched.canonicalize().unwrap();
+        let mut catalog = library.catalog.clone();
+        catalog.roots = vec![watched.to_str().unwrap().into()];
+        let path = library.dir.join(if sqlite {
+            store::sqlite::FILE
+        } else {
+            store::CATALOG_FILE
+        });
+        store::save_catalog_only(&catalog, &path).unwrap();
+
+        let independent = conclusions::conclusions_path(&library.dir);
+        let mut retained = conclusions::to_json(&conclusions::Conclusions::default());
+        retained.set("future_field", "keep this data and formatting".into());
+        let original = format!("{}\n", retained.to_string_pretty());
+        std::fs::write(&independent, &original).unwrap();
+        let result = run(
+            &library.dir,
+            &["roots", "--exclude", watched.to_str().unwrap(), "--no-scan"],
+        );
+        assert!(result.status.success(), "{result:?}");
+        assert_eq!(std::fs::read_to_string(&independent).unwrap(), original);
+        assert_eq!(
+            store::load_catalog_only(&path).unwrap().unwrap().excluded,
+            catalog.roots
+        );
+        assert_eq!(library.data().annotations.len(), 1);
+
+        let unreadable = b"unfinished conclusions";
+        std::fs::write(&independent, unreadable).unwrap();
+        let listing = run(&library.dir, &["roots"]);
+        assert!(listing.status.success(), "{listing:?}");
+        assert!(String::from_utf8_lossy(&listing.stdout).contains("Never read"));
+        assert_eq!(std::fs::read(independent).unwrap(), unreadable.as_slice());
+    }
 }
 
 #[cfg(unix)]

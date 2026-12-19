@@ -3,7 +3,7 @@ use crate::args::Args;
 
 fn expression(words: &[&str]) -> String {
     let args = Args::parse(words.iter().map(|w| w.to_string()));
-    album_filter_expression(&args).expect("a readable expression")
+    album_filter_expression(&args)
 }
 
 #[test]
@@ -35,14 +35,8 @@ fn each_track_filter_option_becomes_one_term() {
         expression(&["albums", "--comment", "vinyl"]),
         "comment:vinyl"
     );
-    assert_eq!(
-        expression(&["albums", "--compilations"]),
-        "compilation:true"
-    );
-    assert_eq!(
-        expression(&["albums", "--no-compilations"]),
-        "compilation:false"
-    );
+    assert_eq!(expression(&["albums", "--compilations"]), "");
+    assert_eq!(expression(&["albums", "--no-compilations"]), "");
     assert_eq!(expression(&["albums"]), "", "no filter is no expression");
 
     // A name with spaces has to survive being put into a query, or

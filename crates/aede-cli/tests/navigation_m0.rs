@@ -599,6 +599,41 @@ fn search_links_keep_album_titles_that_look_like_options() {
 }
 
 #[test]
+fn search_links_disambiguate_album_titles_that_are_another_editions_reference() {
+    use aede_core::{model::EntityKind, store, text, user::EntityRef};
+
+    let mut library = Library::new("Jazz");
+    let reference = |index: usize, library: &Library| {
+        EntityRef::of(
+            &library.catalog,
+            EntityKind::Release,
+            library.catalog.releases[index].id,
+        )
+        .unwrap()
+        .to_token()
+    };
+    let title = reference(1, &library);
+    library.catalog.releases[0].key = text::normalize(&title);
+    library.catalog.releases[0].title.clone_from(&title);
+    store::save_catalog_only(&library.catalog, &store::catalog_path(&library.dir)).unwrap();
+
+    let exact = reference(0, &library);
+    let search = library.success(&["search", &title, "--all"]);
+    assert!(
+        search.contains(&format!("aede album '{exact}'")),
+        "{search}"
+    );
+    let output = library.success(&["album", &exact, "--json"]);
+    let parsed = json::parse(&output).unwrap();
+    let rows = parsed.as_arr().unwrap();
+    assert_eq!(rows.len(), 2);
+    assert!(
+        rows.iter()
+            .all(|row| row.field_str("album").as_deref() == Some(title.as_str()))
+    );
+}
+
+#[test]
 fn compilation_track_exports_use_the_same_album_artist_as_the_album() {
     let mut library = Library::new("Jazz");
     let compilation = &mut library.catalog.releases[0];
@@ -1515,4 +1550,47 @@ fn drilling_into_a_year_includes_dated_editions_without_tracks() {
             assert_eq!(titles, expected, "{backend}: {args:?}");
         }
     }
+}
+
+#[test]
+fn compilation_flags_filter_editions_even_when_no_tracks_are_catalogued() {
+    use aede_core::{model::Release, store};
+
+    let mut library = Library::new("Jazz");
+    for (title, is_compilation) in [("Empty anthology", true), ("Empty studio edition", false)] {
+        library.catalog.releases.push(Release {
+            id: library.catalog.releases.len() as u32,
+            title: title.into(),
+            key: title.to_lowercase(),
+            folder: format!("/music/{title}"),
+            year: Some(1998),
+            is_compilation,
+            ..Default::default()
+        });
+    }
+    for backend in [store::CATALOG_FILE, store::sqlite::FILE] {
+        store::save_catalog_only(&library.catalog, &library.dir.join(backend)).unwrap();
+        for (flag, expected) in [
+            ("--compilations", "Empty anthology"),
+            ("--no-compilations", "Empty studio edition"),
+        ] {
+            let output = library.success(&["albums", "--year=1998", flag, "--json"]);
+            let parsed = json::parse(&output).unwrap();
+            let rows = parsed.as_arr().unwrap();
+            assert_eq!(rows.len(), 1, "{backend} {flag}: {output}");
+            assert_eq!(rows[0].field_str("album").as_deref(), Some(expected));
+
+            let output = library.success(&[
+                "albums",
+                "--year=1998",
+                flag,
+                "--query",
+                "genre:Jazz",
+                "--json",
+            ]);
+            assert!(json::parse(&output).unwrap().as_arr().unwrap().is_empty());
+        }
+    }
+    let invalid = library.run(&["albums", "--compilations", "--no-compilations", "--json"]);
+    assert!(!invalid.status.success());
 }

@@ -277,6 +277,87 @@ fn graph_personal_scope_keeps_own_annotations_without_exporting_another_account(
 }
 
 #[test]
+fn raw_exports_list_each_related_identity_once_in_source_order() {
+    use crate::{model, store, tags::RawTags};
+
+    let source = |album: &str, title, artists: &[&str], genre| {
+        let mut tags = RawTags::default();
+        tags.insert("album", album);
+        tags.insert("title", title);
+        for &artist in artists {
+            tags.insert("artist", artist);
+        }
+        tags.insert("genre", genre);
+        tags.insert("producer", "Producer");
+        model::ScannedFile {
+            path: format!("/music/{album}/01.flac"),
+            size: 100,
+            mtime: 1,
+            tags,
+            folder_cover: None,
+            sidecar: None,
+            integrity: None,
+            fingerprint: None,
+        }
+    };
+    let mut built = model::build(
+        vec![
+            source("First album", "First song", &["Zeta", "Alpha"], "Soul;Jazz"),
+            source("Second album", "Second song", &["Solo"], "Folk"),
+        ],
+        vec!["/music".into()],
+        1,
+        &[],
+    );
+    let first = &built.tracks[0];
+    let second = &built.tracks[1];
+    let releases = [second.release_id.unwrap(), first.release_id.unwrap()];
+    let tracks = [second.id, first.id, second.id];
+
+    let mut repeated_credit = built
+        .credits
+        .iter()
+        .find(|credit| {
+            credit.entity_kind == EntityKind::Track
+                && credit.entity_id == first.id
+                && credit.role == "main"
+        })
+        .unwrap()
+        .clone();
+    repeated_credit.credited_as = Some("Alternate credit spelling".into());
+    built.credits.push(repeated_credit);
+    let repeated_genre = built
+        .genre_links
+        .iter()
+        .find(|link| link.entity_kind == EntityKind::Release && link.entity_id == releases[1])
+        .unwrap()
+        .clone();
+    built.genre_links.push(repeated_genre);
+
+    let json = store::from_json(&store::to_json(&built)).unwrap();
+    let fixture = crate::store_lock::test_support::Directory::new("export_relationship_names");
+    let path = fixture.path().join(store::sqlite::FILE);
+    store::save_catalog_only(&built, &path).unwrap();
+    let sqlite = store::load_catalog_only(&path).unwrap().unwrap();
+    for catalogue in [&built, &json, &sqlite] {
+        let (header, rows) = album_rows(catalogue, &releases);
+        let albums: Value = serde_json::from_str(&rows_json(&header, &rows)).unwrap();
+        assert_eq!(albums[0]["album"], "Second album");
+        assert_eq!(albums[0]["genres"], "Folk");
+        assert_eq!(albums[1]["album"], "First album");
+        assert_eq!(albums[1]["genres"], "Soul / Jazz");
+
+        let (header, rows) = track_rows(catalogue, &tracks);
+        let tracks: Value = serde_json::from_str(&rows_json(&header, &rows)).unwrap();
+        assert_eq!(tracks[0]["title"], "Second song");
+        assert_eq!(tracks[0]["artist"], "Solo");
+        assert_eq!(tracks[1]["title"], "First song");
+        assert_eq!(tracks[1]["artist"], "Zeta / Alpha");
+        assert_eq!(tracks[2], tracks[0]);
+    }
+}
+
+#[test]
 fn m0_audit_query_exports_preserve_selected_programme_formats_and_physical_evidence() {
     use crate::{
         model, query,

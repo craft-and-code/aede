@@ -216,6 +216,57 @@ fn m1_audit_declared_entity_identifiers_match_uuid_case_and_keep_legacy_literal(
 }
 
 #[test]
+fn symbolic_artist_names_remain_distinct_and_keep_exact_navigation() {
+    use crate::{store, store_lock::test_support::Directory, user::EntityRef};
+
+    let mbid = "f31ea1c4-03b0-4bdb-92b4-9cbdbe58f63b";
+    let catalog = build(
+        vec![
+            track(
+                "/music/first.flac",
+                &[("artist", "!!!"), ("musicbrainz_artistid", mbid)],
+                1,
+            ),
+            track("/music/second.flac", &[("artist", "†††")], 1),
+            track(
+                "/music/alias.flac",
+                &[("artist", "Other Spelling"), ("musicbrainz_artistid", mbid)],
+                1,
+            ),
+        ],
+        vec!["/music".into()],
+        1,
+        &[],
+    );
+    let directory = Directory::new("symbolic-artists");
+    for filename in [store::CATALOG_FILE, store::sqlite::FILE] {
+        let path = directory.path().join(filename);
+        store::save_catalog_only(&catalog, &path).unwrap();
+        let restored = store::load_catalog_only(&path).unwrap().unwrap();
+        assert_eq!(restored.artists.len(), 2);
+        for (name, count) in [("!!!", 2), ("†††", 1)] {
+            let artist = restored.find_artist(name).unwrap();
+            let (matches, kind) = restored.find_artists(name);
+            assert_eq!(kind, TitleMatch::Exact);
+            assert_eq!(
+                matches.iter().map(|row| row.id).collect::<Vec<_>>(),
+                [artist.id]
+            );
+            assert_eq!(restored.tracks_of_artist(artist.id).len(), count);
+            let reference = EntityRef::of(&restored, EntityKind::Artist, artist.id).unwrap();
+            assert_eq!(reference.key, name);
+            assert_eq!(reference.resolve(&restored), Some(artist.id));
+        }
+        let (alias, kind) = restored.find_artists("OTHER SPELLING");
+        assert_eq!(kind, TitleMatch::Exact);
+        assert_eq!(alias.len(), 1);
+        assert_eq!(alias[0].name, "!!!");
+        assert!(restored.find_artists("???").0.is_empty());
+        assert!(restored.find_artist(" ").is_none());
+    }
+}
+
+#[test]
 fn artist_lookup_keeps_merged_spellings_and_preserves_ambiguous_aliases() {
     let mut catalog = build(
         vec![

@@ -6,6 +6,33 @@ fn a_printed_name_is_one_safe_shell_argument() {
 }
 
 #[test]
+fn genre_links_use_the_catalogue_id_in_a_partial_graph() {
+    let catalog = Catalog {
+        genres: vec![
+            aede_core::model::Genre {
+                id: 1,
+                name: "Bé-bop".into(),
+                key: "be bop".into(),
+            },
+            aede_core::model::Genre {
+                id: 4,
+                name: "Hard Bop".into(),
+                key: "hard bop".into(),
+            },
+        ],
+        ..Default::default()
+    };
+    assert_eq!(
+        open_command(&catalog, EntityKind::Genre, 1).as_deref(),
+        Some("aede genre 'Bé-bop'")
+    );
+    assert_eq!(
+        open_command(&catalog, EntityKind::Genre, 4).as_deref(),
+        Some("aede genre 'Hard Bop'")
+    );
+}
+
+#[test]
 fn graph_pages_prefer_identifiers_that_remove_title_ambiguity() {
     let mut catalog = Catalog::default();
     catalog.recordings.push(aede_core::model::Recording {

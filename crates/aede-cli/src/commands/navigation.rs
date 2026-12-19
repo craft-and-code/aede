@@ -145,7 +145,7 @@ pub fn open_command(catalog: &Catalog, kind: EntityKind, id: Id) -> Option<Strin
         EntityKind::Release => {
             let release = catalog.release(id)?;
             let opens_only_this_release = |query| {
-                let (releases, _) = catalog.find_releases(query);
+                let (releases, _) = super::album::albums_matching(catalog, query);
                 matches!(releases.as_slice(), [found] if found.id == id)
             };
             let identity = release
@@ -174,7 +174,7 @@ pub fn open_command(catalog: &Catalog, kind: EntityKind, id: Id) -> Option<Strin
         EntityKind::Work => ("work", catalog.work(id)?.mbid.clone()),
         EntityKind::ReleaseGroup => ("release-group", catalog.release_group(id)?.mbid.clone()),
         EntityKind::Label => ("label", catalog.label(id)?.name.clone()),
-        EntityKind::Genre => ("genre", catalog.genres.get(id as usize)?.name.clone()),
+        EntityKind::Genre => ("genre", catalog.genre(id)?.name.clone()),
     };
     Some(entity_command(command, &value))
 }

@@ -9,6 +9,29 @@ use super::*;
 use crate::model;
 
 #[test]
+fn genre_references_keep_the_display_name_when_catalogue_ids_are_sparse() {
+    let catalog = Catalog {
+        genres: vec![
+            model::Genre {
+                id: 1,
+                name: "Bé-bop".into(),
+                key: "be bop".into(),
+            },
+            model::Genre {
+                id: 4,
+                name: "Hard Bop".into(),
+                key: "hard bop".into(),
+            },
+        ],
+        ..Default::default()
+    };
+    for (id, name) in [(1, "Bé-bop"), (4, "Hard Bop")] {
+        let reference = EntityRef::of(&catalog, EntityKind::Genre, id).unwrap();
+        assert_eq!(reference.display_name(&catalog), name);
+    }
+}
+
+#[test]
 fn clock_rollback_does_not_make_an_older_annotation_backup_replace_a_recent_edit() {
     let source = EntityRef::new(EntityKind::Track, "/music/source.flac");
     let target = EntityRef::new(EntityKind::Track, "/music/target.flac");

@@ -125,8 +125,8 @@ pub fn search(args: &Args) -> Res {
     // Kept apart from the hits above rather than merged into them: a hit found
     // in a comment was found by another route, and the reader has to be able to
     // tell which. The same reason an imported analysis sits in its own panel.
-    let in_comments: Vec<Id> = if args.has("comments") {
-        catalog.tracks_with_comment(&query)
+    let in_comments = if args.has("comments") {
+        catalog.matching_comments(&query)
     } else {
         Vec::new()
     };
@@ -157,7 +157,11 @@ pub fn search(args: &Args) -> Res {
         .map(|h| h.id)
         .collect();
     let mut included: BTreeSet<Id> = ids.iter().copied().collect();
-    for &id in in_comments.iter().chain(in_lyrics.iter().map(|(id, _)| id)) {
+    for &id in in_comments
+        .iter()
+        .map(|(id, _)| id)
+        .chain(in_lyrics.iter().map(|(id, _)| id))
+    {
         if included.insert(id) {
             ids.push(id);
         }
@@ -355,7 +359,7 @@ fn print_json(
     hits: &[aede_core::model::SearchHit],
     sourced_contributors: &[SourcedContributor],
     sourced_parents: &[ParentWorkHit],
-    in_comments: &[Id],
+    in_comments: &[(Id, &str)],
     in_lyrics: &[(Id, String)],
     in_notes: &[(aede_core::user::EntityRef, String)],
     args: &Args,
@@ -421,7 +425,7 @@ fn print_json(
         );
         rows.push(row);
     }
-    for &id in in_comments.iter().skip(window.offset).take(window.limit) {
+    for &(id, comment) in in_comments.iter().skip(window.offset).take(window.limit) {
         let Some(track) = catalog.track(id) else {
             continue;
         };
@@ -429,14 +433,7 @@ fn print_json(
         o.set("type", EntityKind::Track.as_str().into());
         o.set("id", id.into());
         o.set("name", track.title.clone().into());
-        o.set(
-            "context",
-            catalog
-                .comment_of_track(id)
-                .unwrap_or_default()
-                .to_string()
-                .into(),
-        );
+        o.set("context", comment.into());
         o.set("found_in", "comment".to_string().into());
         rows.push(o);
     }
@@ -472,7 +469,6 @@ fn print_json(
     super::export::emit(args, &Json::Arr(rows).to_string_pretty())
 }
 
-/// The tracks whose comment carries the text, in their own section.
 /// The tracks whose words carry the text, in their own section.
 ///
 /// One line per hit, not one song: a cell holding four hundred lines is a table
@@ -506,7 +502,7 @@ fn print_lyric_hits(catalog: &Catalog, found: &[(Id, String)], window: Window) {
     announce_window(window, found.len(), "line");
 }
 
-fn print_comment_hits(catalog: &Catalog, tracks: &[Id], window: Window) {
+fn print_comment_hits(catalog: &Catalog, tracks: &[(Id, &str)], window: Window) {
     if tracks.is_empty() {
         println!("  {}", ui::dim("nothing in the comments"));
         return;
@@ -516,7 +512,7 @@ fn print_comment_hits(catalog: &Catalog, tracks: &[Id], window: Window) {
         .limit(0, 30)
         .limit(1, 25)
         .limit(2, 45);
-    for &id in tracks.iter().skip(window.offset).take(window.limit) {
+    for &(id, comment) in tracks.iter().skip(window.offset).take(window.limit) {
         let Some(track) = catalog.track(id) else {
             continue;
         };
@@ -528,7 +524,7 @@ fn print_comment_hits(catalog: &Catalog, tracks: &[Id], window: Window) {
         t.push(vec![
             ui::literal(&track.title),
             ui::literal(&album),
-            ui::literal(catalog.comment_of_track(id).unwrap_or_default()),
+            ui::literal(comment),
         ]);
     }
     print!("{}", t.render());

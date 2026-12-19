@@ -148,9 +148,14 @@ fn prose_search_matches_punctuation_literally_in_comments_notes_and_lyrics() {
 
     let scratch = fixtures::Scratch::new();
     let (mut catalog, _) = fixtures::library([CHILD; 2], [PARENT; 2], [PERSON; 2]);
-    catalog.files[0]
-        .tags
-        .insert("comment".into(), vec!["Éclat !!! en studio".into()]);
+    catalog.files[0].tags.insert(
+        "comment".into(),
+        vec![
+            "First pressing".into(),
+            "Éclat !!! en studio".into(),
+            "Autre éclat !!!".into(),
+        ],
+    );
     catalog.files[0]
         .tags
         .insert("lyrics".into(), vec!["[00:01]Un éclat !!!".into()]);

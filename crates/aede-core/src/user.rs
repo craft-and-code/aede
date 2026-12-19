@@ -327,7 +327,7 @@ impl EntityRef {
             EntityKind::Work => catalog.work(id).map(|w| w.title.clone()),
             EntityKind::ReleaseGroup => catalog.release_group(id).map(|g| g.title.clone()),
             EntityKind::Label => catalog.label(id).map(|l| l.name.clone()),
-            EntityKind::Genre => catalog.genres.get(id as usize).map(|g| g.name.clone()),
+            EntityKind::Genre => catalog.genre(id).map(|g| g.name.clone()),
         });
         named.unwrap_or_else(|| match self.kind {
             // A path is unreadable in a column; its file name is not.

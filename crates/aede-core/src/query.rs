@@ -917,8 +917,8 @@ fn flag_of(field: &Field, context: &Context, track: Id) -> bool {
         Field::Lossless => context
             .catalog
             .track(track)
-            .and_then(|t| context.catalog.file_of_track(t))
-            .and_then(|f| f.properties.known_losslessness())
+            .and_then(|t| context.catalog.track_properties(t))
+            .and_then(|properties| properties.known_losslessness())
             .unwrap_or(false),
         Field::Compilation => context
             .catalog
@@ -946,8 +946,7 @@ fn flag_of(field: &Field, context: &Context, track: Id) -> bool {
 fn number_of(field: &Field, context: &Context, track: Id) -> Option<u64> {
     let catalog = context.catalog;
     let track_row = catalog.track(track)?;
-    let file_view = catalog.file_of_track(track_row);
-    let file = file_view.as_deref();
+    let properties = || catalog.track_properties(track_row);
     match field {
         Field::Year => track_row
             .release_id
@@ -958,11 +957,11 @@ fn number_of(field: &Field, context: &Context, track: Id) -> Option<u64> {
         Field::Size => catalog
             .image_entry(track_row)
             .map(|e| e.size)
-            .or_else(|| file.map(|f| f.size)),
-        Field::Bitrate => file.and_then(|f| f.properties.bitrate_kbps).map(u64::from),
-        Field::SampleRate => file.and_then(|f| f.properties.sample_rate).map(u64::from),
-        Field::BitDepth => file.and_then(|f| f.properties.bit_depth).map(u64::from),
-        Field::Channels => file.and_then(|f| f.properties.channels).map(u64::from),
+            .or_else(|| catalog.file(track_row.file_id).map(|file| file.size)),
+        Field::Bitrate => properties().and_then(|p| p.bitrate_kbps).map(u64::from),
+        Field::SampleRate => properties().and_then(|p| p.sample_rate).map(u64::from),
+        Field::BitDepth => properties().and_then(|p| p.bit_depth).map(u64::from),
+        Field::Channels => properties().and_then(|p| p.channels).map(u64::from),
         Field::Played => {
             let reference = scoped(Scope::Track, context, track)?;
             Some(u64::from(context.local.play_count(
@@ -983,7 +982,6 @@ fn values_of(field: &Field, context: &Context, track: Id, mbids: bool) -> Vec<St
     let Some(track_row) = catalog.track(track) else {
         return Vec::new();
     };
-    let file = || catalog.file_of_track(track_row);
     let release = track_row.release_id.and_then(|r| catalog.release(r));
     match field {
         Field::Title => vec![track_row.title.clone()],
@@ -1014,11 +1012,10 @@ fn values_of(field: &Field, context: &Context, track: Id, mbids: bool) -> Vec<St
                 .unwrap_or_default();
             // A local WORK/grouping tag is searchable even without an MBID.
             // This is text on one file, not a new canonical work identity.
-            if !mbids
-                && let Some(work_tag) =
-                    file().and_then(|file| file.first_tag("grouping").map(str::to_owned))
-            {
-                push_unique(&mut values, work_tag);
+            if !mbids {
+                for work_tag in catalog.track_tag_values(track_row, "grouping") {
+                    push_unique(&mut values, work_tag.clone());
+                }
             }
             if let Some(works) = context.sourced.works.get(&track_row.recording_id) {
                 for work in works {
@@ -1038,28 +1035,47 @@ fn values_of(field: &Field, context: &Context, track: Id, mbids: bool) -> Vec<St
             }
             values
         }
-        Field::Movement => file()
-            .map(|file| {
-                ["movement", "movementnumber"]
-                    .into_iter()
-                    .filter_map(|tag| file.first_tag(tag).map(str::to_string))
-                    .collect()
-            })
-            .unwrap_or_default(),
+        Field::Movement => ["movement", "movementnumber"]
+            .into_iter()
+            .flat_map(|tag| catalog.track_tag_values(track_row, tag))
+            .cloned()
+            .collect(),
         Field::ReleaseGroup => release
             .and_then(|r| r.release_group_id)
             .and_then(|id| catalog.release_group(id))
             .map(|group| vec![if mbids { &group.mbid } else { &group.title }.clone()])
             .unwrap_or_default(),
         Field::AlbumArtist => {
-            release.map_or_else(Vec::new, |release| match release.album_artist_id {
-                Some(artist) => artist_values(catalog, artist, mbids),
-                None if !mbids => crate::catalog_export::album_artist_label(catalog, release)
+            let Some(release) = release else {
+                return Vec::new();
+            };
+            let Some(artist) = release.album_artist_id else {
+                // A retained credit cannot replace an absent primary identity.
+                if mbids {
+                    return Vec::new();
+                }
+                return crate::catalog_export::album_artist_label(catalog, release)
                     .map(str::to_owned)
                     .into_iter()
-                    .collect(),
-                None => Vec::new(),
-            })
+                    .collect();
+            };
+            let mut values = artist_values(catalog, artist, mbids);
+            if release.is_compilation {
+                return values;
+            }
+            for credit in context
+                .local
+                .credits(catalog, EntityKind::Release, release.id)
+                .iter()
+            {
+                if credit.role == "album" {
+                    extend_artist_values(catalog, credit.artist_id, &mut values, mbids);
+                    if !mbids && let Some(credited_as) = &credit.credited_as {
+                        push_unique(&mut values, credited_as.clone());
+                    }
+                }
+            }
+            values
         }
         Field::Genre => {
             let mut names: Vec<String> = context
@@ -1095,9 +1111,7 @@ fn values_of(field: &Field, context: &Context, track: Id, mbids: bool) -> Vec<St
                 })
             })
             .unwrap_or_default(),
-        Field::Comment => file()
-            .and_then(|f| f.tags.get("comment").cloned())
-            .unwrap_or_default(),
+        Field::Comment => catalog.comments_of_track(track).to_vec(),
         // The tag first, because it costs nothing — raw tags are in the
         // catalog. The sidecar is only opened when the tag holds nothing, and
         // only for the tracks that have one, which is what keeps a search
@@ -1149,19 +1163,21 @@ fn values_of(field: &Field, context: &Context, track: Id, mbids: bool) -> Vec<St
         Field::Reference => EntityRef::of(catalog, EntityKind::Track, track)
             .map(|r| vec![r.to_token()])
             .unwrap_or_default(),
-        Field::Container => file()
-            .map(|f| vec![f.properties.container.clone()])
+        Field::Container => catalog
+            .track_properties(track_row)
+            .map(|properties| vec![properties.container.clone()])
             .unwrap_or_default(),
         Field::Path => catalog
             .file(track_row.file_id)
             .map(|f| vec![f.path.clone()])
             .unwrap_or_default(),
-        Field::Codec => file()
-            .map(|f| {
+        Field::Codec => catalog
+            .track_properties(track_row)
+            .map(|properties| {
                 vec![
-                    f.properties.codec.clone(),
-                    f.properties.container.clone(),
-                    f.properties.quality_label(),
+                    properties.codec.clone(),
+                    properties.container.clone(),
+                    properties.quality_label(),
                 ]
             })
             .unwrap_or_default(),

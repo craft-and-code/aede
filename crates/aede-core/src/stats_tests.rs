@@ -260,16 +260,8 @@ fn album_artist_count_includes_co_credits_and_catalogue_fallbacks() {
 
 #[test]
 fn writers_ranking_counts_writing_and_production_roles_once_per_track() {
-    let mut recorded = track(
-        "/m/album/01.flac",
-        "Performer",
-        "Album",
-        "2000",
-        "flac",
-        true,
-        16,
-        44_100,
-    );
+    let make = |path, album| track(path, "Performer", album, "2000", "flac", true, 16, 44_100);
+    let mut recorded = make("/m/album/01.flac", "Album");
     for (role, artist) in [
         ("composer", "Writer"),
         ("lyricist", "Writer"),
@@ -277,12 +269,25 @@ fn writers_ranking_counts_writing_and_production_roles_once_per_track() {
         ("producer", "Producer"),
         ("executive_producer", "Producer"),
         ("co_producer", "Co-producer"),
+        ("albumproducer", "Producer"),
+        ("albumproducer", "Edition producer"),
+        ("albumarranger", "Arranger"),
         ("engineer", "Engineer"),
+        ("albumengineer", "Edition engineer"),
         ("mixer", "Mixer"),
     ] {
         recorded.tags.insert(role, artist);
     }
-    let catalogue = model::build(vec![recorded], vec!["/m".into()], 0, &[]);
+    let catalogue = model::build(
+        vec![
+            recorded,
+            make("/m/album/02.flac", "Album"),
+            make("/m/other/01.flac", "Other Album"),
+        ],
+        vec!["/m".into()],
+        0,
+        &[],
+    );
     let credits: BTreeMap<_, _> = top_writers(&catalogue, usize::MAX)
         .into_iter()
         .map(|(id, count)| (catalogue.artist(id).unwrap().name.as_str(), count))
@@ -290,13 +295,14 @@ fn writers_ranking_counts_writing_and_production_roles_once_per_track() {
     assert_eq!(
         credits,
         BTreeMap::from([
-            ("Arranger", 1),
+            ("Arranger", 2),
             ("Co-producer", 1),
-            ("Producer", 1),
+            ("Edition producer", 2),
+            ("Producer", 2),
             ("Writer", 1)
         ])
     );
-    assert_eq!(catalogue.artists_in_role("engineer").len(), 1);
+    assert_eq!(catalogue.artists_in_role("engineer").len(), 2);
 }
 
 #[test]

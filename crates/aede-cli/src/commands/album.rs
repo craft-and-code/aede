@@ -10,6 +10,20 @@ use crate::args::Args;
 use crate::ui::{self, Align, Table};
 use aede_core::model::{DUPLICATE, OTHER_EDITION};
 
+pub(super) fn albums_matching<'a>(
+    catalog: &'a Catalog,
+    title: &str,
+) -> (Vec<&'a Release>, TitleMatch) {
+    if let Some(release) = EntityRef::parse_token(title)
+        .filter(|reference| reference.kind == EntityKind::Release)
+        .and_then(|reference| reference.resolve(catalog))
+        .and_then(|id| catalog.release(id))
+    {
+        return (vec![release], TitleMatch::Exact);
+    }
+    catalog.find_releases(title)
+}
+
 pub fn show_album(args: &Args) -> Res {
     let window = args.window(DEFAULT_LIMIT)?;
     let catalog = load(args)?;
@@ -17,14 +31,7 @@ pub fn show_album(args: &Args) -> Res {
     if title.trim().is_empty() {
         return Err("give a title: aede album \"Kind of Blue\"".into());
     }
-    let exact = EntityRef::parse_token(&title)
-        .filter(|reference| reference.kind == EntityKind::Release)
-        .and_then(|reference| reference.resolve(&catalog))
-        .and_then(|id| catalog.release(id));
-    let (mut matches, kind) = exact.map_or_else(
-        || catalog.find_releases(&title),
-        |release| (vec![release], TitleMatch::Exact),
-    );
+    let (mut matches, kind) = albums_matching(&catalog, &title);
     if matches.is_empty()
         && let Some(hit) = catalog
             .search(&title, 1)

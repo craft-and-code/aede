@@ -750,7 +750,9 @@ impl Builder {
     /// agree, or a listing shows `O. Osbourne` and a query for `ozzy osbourne`
     /// finds it, which is worse than either alone.
     fn intern_artist(&mut self, name: &str) -> Id {
-        let spelling = text::normalize(name);
+        let spelling = text::SearchText::new(name)
+            .map(text::SearchText::into_key)
+            .unwrap_or_default();
         let key = super::identity::filed_as(&self.aliases, &spelling).to_string();
         if let Some(&id) = self.artists.get(&key) {
             return id;
@@ -797,7 +799,9 @@ impl Builder {
         let Some(artist) = self.catalog.artists.get_mut(id as usize) else {
             return;
         };
-        if artist.name != artist.key || text::normalize(name) != artist.key {
+        if artist.name != artist.key
+            || !text::SearchText::new(name).is_some_and(|spelling| spelling.needle() == artist.key)
+        {
             return;
         }
         artist.name = name.trim().to_string();

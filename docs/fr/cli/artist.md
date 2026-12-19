@@ -4,6 +4,8 @@ artist ouvre un artiste local par nom ou identifiant MusicBrainz. La carte disti
 
 La recherche locale privilégie un nom canonique exact, puis un alias conservé exact, avant les correspondances partielles sur les noms et alias. Un alias ambigu conserve tous ses candidats sans choisir silencieusement un artiste. Les annotations d’artiste utilisent la même recherche.
 
+Les noms d’artiste tels que `!!!` conservent leur orthographe littérale dans le catalogue et la recherche. Un scan normal reconstruit ces identités à partir des tags conservés.
+
 --role limite les contributions, --with sélectionne les pistes communes à un autre artiste local, --members montre les membres datés. Les albums peuvent déduire la formation de leur année à partir des dates sourcées ; aucune formation historique n’est inventée.
 
 Pour un artiste local, --role réunit les crédits des tags et les crédits sourcés fiables résolus sans ambiguïté vers cet artiste : crédits d’enregistrement, interprétations concernées par une composition et crédits d’une édition. Cette résolution utilise le MBID exact ou une redirection vérifiée et fiable ; un crédit manuel nommé explicitement peut conserver l’artiste local choisi sans MBID. Plusieurs preuves ne dupliquent pas une piste. Un nom identique ne suffit pas à joindre une autre identité source ; les propositions en attente, rejetées ou exclues individuellement restent hors de la sélection.

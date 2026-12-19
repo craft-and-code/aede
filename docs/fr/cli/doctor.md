@@ -8,6 +8,8 @@ Lire la raison et la commande proposée. Un doublon ou une suggestion de fusion 
 
 Le rapport du terminal indique sur deux lignes distinctes les fichiers sans verdict enregistré et ceux sans somme de contrôle prise en charge. `aede check` peut établir un verdict pour les premiers si leur format fournit une somme de contrôle prise en charge.
 
+Pour suggérer un rapprochement sur la base d’initiales, le rapport exige le même dernier mot et une graphie qui abrège les prénoms de l’autre, comme `O. Osbourne` et `Ozzy Osbourne`.
+
 Le type d’une édition est comparé aux tags de ses pistes, y compris les pistes sélectionnées dans une image de disque. En cas de désaccord, le rapport indique le fichier qui fournit le tag. Un label indiqué par une source peut correspondre à n’importe quel nom complet de label de l’édition. Les dates sont comparées à leur précision commune. Ainsi, `1959-08` concorde avec `1959-08-17`.
 
 Les comparaisons de sources utilisent l’orthographe littérale des valeurs composées uniquement de signes ou de ponctuation. Une valeur absente ne permet pas de conclure.
@@ -22,7 +24,9 @@ Une suggestion de doublon fondée sur les tags exige artiste, titre et durée po
 
 Les suggestions de doublons comparent l’ensemble des artistes crédités. Le tag `ARTISTS` est prioritaire sur `ARTIST`. L’ordre des noms ne change pas le groupe.
 
-Les suggestions de doublons et d’éditions alternatives tiennent compte des groupes de sorties MusicBrainz renseignés dans les tags. Deux UUID de groupe distincts empêchent le rapprochement des albums, même si les titres, l’ordre des pistes et les durées concordent.
+À titre et artistes crédités identiques, les UUID d’enregistrement MusicBrainz valides et distincts forment des groupes de doublons séparés. En cas de conflit, les pistes sans UUID valide sont examinées ensemble dans leur propre groupe. Pour estimer l’espace récupérable, `doctor` conserve le fichier complet le plus volumineux et additionne les autres fichiers complets distincts. Les pistes contenues dans une image commune ne contribuent pas à cette estimation.
+
+Les suggestions de doublons et d’éditions alternatives exigent le même statut de compilation. Deux UUID valides et distincts de groupe de parutions, ou d’enregistrement pour deux pistes correspondantes, empêchent le rapprochement des albums même si leurs titres et leurs durées concordent.
 
 Des empreintes Chromaprint identiques indiquent une similitude acoustique. Vérifiez l’égalité des fichiers ou du PCM décodé avant de supprimer une copie. Le champ JSON `type` de ce diagnostic garde sa valeur historique, `the same audio`.
 
@@ -30,13 +34,15 @@ Pour les images SACD, les diagnostics de titre manquant et de doublon utilisent 
 
 Le diagnostic d’album manquant concerne les pistes extérieures à une édition du catalogue. Un SACD sans titre indexé sous son nom de fichier appartient à une édition.
 
+Le diagnostic de durée illisible concerne les durées inconnues. Une durée connue et enregistrée à 0 ms peut correspondre à un signal de moins d’une milliseconde.
+
 Une position de disque absente ou nulle est rattachée au disque 1 pour rechercher les pistes et disques manquants, y compris entre dossiers apparentés. Mélanger des tags absents, à zéro et explicitement à un ne crée pas un disque distinct et ne sépare pas une même suite de pistes. Les positions positives et les totaux annoncés gardent leurs contrôles ; les tags originaux ne sont pas réécrits.
 
-Une piste sans numéro connu peut occuper une position libre sur son disque. Toute piste peut fournir le total déclaré. Quand des pistes manquent malgré ces positions incertaines, `doctor` indique le nombre minimum de pistes manquantes.
+Une piste sans numéro connu peut occuper une position libre sur son disque. Toute piste peut fournir le total déclaré. Quand des pistes manquent malgré ces positions incertaines, `doctor` indique le nombre minimum de pistes manquantes. L’avertissement cite les fichiers sources du disque concerné.
 
-Quand un fichier comporte plusieurs totaux de pistes ou de disques, `doctor` utilise le plus grand total lisible, y compris celui d’un numéro écrit sous la forme `1/12`.
+Quand un fichier comporte plusieurs totaux de pistes ou de disques, `doctor` utilise le plus grand total lisible, y compris celui d’un numéro écrit sous la forme `1/12`. Si un disque présent porte un numéro supérieur au total déclaré, l’avertissement omet ce total et signale quand même les positions manquantes.
 
-Le diagnostic de disque manquant peut rapprocher des dossiers portant le même identifiant d’édition même si leurs titres ou crédits d’artistes diffèrent. La casse de l’UUID est ignorée. Si un identifiant est absent, le rapprochement exige le même titre et le même artiste d’album connu. Les titres composés uniquement de signes sont comparés tels quels. Le diagnostic consulte le catalogue et les métadonnées mémorisées.
+Le diagnostic de disque manquant peut rapprocher des dossiers portant le même UUID d’édition MusicBrainz valide même si leurs titres ou crédits d’artistes diffèrent. La casse de l’UUID est ignorée. Si un identifiant est absent ou mal formé, le rapprochement exige le même titre et le même artiste d’album connu. Deux UUID de groupes de parutions valides et distincts empêchent ce rapprochement. Les titres composés uniquement de signes sont comparés tels quels. Le diagnostic consulte le catalogue et les métadonnées mémorisées.
 
 Pour les morceaux d’une image, la complétude des albums utilise les totaux de pistes/disques et la présence de pochette intégrée de chaque membre. La numérotation ou la pochette du conteneur ne se transmet pas à un autre album interne. Les sélections CUE conservent les totaux annoncés par leur source APE partagée. Ces contrôles décrivent les métadonnées mémorisées ; extraction et transmission des pochettes suivent leurs propres profils pris en charge.
 
@@ -72,7 +78,7 @@ aede doctor --json
 
 ## Résultat et erreurs
 
-L’affichage humain compte tous les problèmes filtrés par niveau, les regroupe par type puis présente la page de détails demandée. Les caractères de contrôle des métadonnées et chemins sont affichés littéralement ; le JSON conserve leurs valeurs originales. Une pagination invalide est refusée même si le filtre ne laisse aucun problème. Lire les raisons des diagnostics ; finir le processus ne garantit ni intégrité indépendante ni qualité sonore. Erreurs de syntaxe/options : généralement code 2 ; échecs de traitement : généralement code 1. Une interruption locale diffère d’une tâche serveur déléguée, comme expliqué dans [cancel](cancel.md).
+L’affichage humain compte tous les problèmes filtrés par niveau, les regroupe par type puis présente la page de détails demandée. Les caractères de contrôle des métadonnées et chemins sont affichés littéralement ; le JSON conserve leurs valeurs originales. La pagination et le niveau de sévérité sont validés avant la lecture du catalogue. Lire les raisons des diagnostics ; finir le processus ne garantit ni intégrité indépendante ni qualité sonore. Erreurs de syntaxe/options : généralement code 2 ; échecs de traitement : généralement code 1. Une interruption locale diffère d’une tâche serveur déléguée, comme expliqué dans [cancel](cancel.md).
 
 ## Pour continuer
 

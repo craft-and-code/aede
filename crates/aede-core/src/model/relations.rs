@@ -25,7 +25,7 @@ use super::{Catalog, EntityKind, Id, Relation, Release, Track, is_performing_rol
 /// `store::FORMAT_VERSION` — refusing to load would be out of proportion, and
 /// would throw away integrity verdicts that cost hours to obtain. Bump this
 /// instead, and every catalog rebuilds its relations on the next load.
-pub const RELATION_RULES: u32 = 9;
+pub const RELATION_RULES: u32 = 11;
 
 /// Recomputes every inferred relation from the entities already in place.
 ///
@@ -250,17 +250,17 @@ fn build_entity_graph(catalog: &mut Catalog) {
 ///   copies, and one of them is wasted space;
 /// - a different quality — the second copy is there on purpose.
 ///
-/// Different disc positions, track positions or titles leave the releases
-/// unlinked. Distinct explicit MusicBrainz groups also rule out a link.
+/// Disc positions, track positions, titles and compilation status must agree.
+/// Distinct explicit MusicBrainz groups also rule out a link.
 fn build_release_relations(catalog: &mut Catalog) {
-    let mut groups: BTreeMap<(Option<Id>, &str), Vec<&Release>> = BTreeMap::new();
+    let mut groups: BTreeMap<(Option<Id>, &str, bool), Vec<&Release>> = BTreeMap::new();
     for release in &catalog.releases {
         let title = edition_title(release);
         if title.is_empty() {
             continue;
         }
         groups
-            .entry((release.album_artist_id, title))
+            .entry((release.album_artist_id, title, release.is_compilation))
             .or_default()
             .push(release);
     }
@@ -340,6 +340,7 @@ fn same_track_list(catalog: &Catalog, left: Id, right: Id) -> bool {
             && !a.2.is_empty()
             && a.2 == b.2
             && matches!((a.3, b.3), (Some(a), Some(b)) if a > 0 && b > 0 && a.abs_diff(b) <= 3_000)
+            && !matches!((a.4, b.4), (Some(a), Some(b)) if !a.eq_ignore_ascii_case(b))
     })
 }
 
@@ -353,9 +354,10 @@ fn track_position_and_title(track: &Track) -> (u32, u32, String) {
     )
 }
 
-/// Disc and track positions, titles and durations of a release, in a comparable
-/// order.
-fn track_list(catalog: &Catalog, release_id: Id) -> Vec<(u32, u32, String, Option<u64>)> {
+type TrackListEntry<'a> = (u32, u32, String, Option<u64>, Option<&'a str>);
+
+/// Disc and track positions, titles, durations and recording identities in comparable order.
+fn track_list(catalog: &Catalog, release_id: Id) -> Vec<TrackListEntry<'_>> {
     let Some(release) = catalog.release(release_id) else {
         return Vec::new();
     };
@@ -365,7 +367,13 @@ fn track_list(catalog: &Catalog, release_id: Id) -> Vec<(u32, u32, String, Optio
         .filter_map(|&id| catalog.track(id))
         .map(|track| {
             let (disc, number, title) = track_position_and_title(track);
-            (disc, number, title, track.duration_ms)
+            (
+                disc,
+                number,
+                title,
+                track.duration_ms,
+                catalog.recording_uuid(track.recording_id),
+            )
         })
         .collect();
     out.sort();

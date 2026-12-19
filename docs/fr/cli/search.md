@@ -8,7 +8,7 @@ Commentaires, notes et paroles sont optionnels via --comments, --notes, --lyrics
 
 Les notes personnelles restent accessibles dans la recherche lorsque leur cible est absente du catalogue. En JSON, chaque résultat de note contient sa `reference` enregistrée et `id: null` si cette référence ne peut pas être résolue.
 
-Pour une piste dans une image disque, `--comments` recherche le commentaire du fichier audio sélectionné dans l’image.
+`--comments` parcourt tous les commentaires et affiche le premier qui correspond pour chaque piste. Pour une piste dans une image disque, la recherche utilise les commentaires du fichier audio sélectionné.
 
 Une recherche composée uniquement de signes ou de ponctuation trouve les commentaires, notes, paroles et titres d’œuvres parentes issues des sources contenant exactement ces caractères. La recherche de texte ignore la casse et les accents.
 

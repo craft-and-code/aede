@@ -3,11 +3,11 @@
 use crate::{
     graph::GraphEdge,
     json::Json,
-    model::{Catalog, EntityKind, Id},
+    model::{Catalog, EntityKind, Id, Track},
     user::{self, RelationAnnotation},
 };
 use serde_json::Value;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 const NUMERIC_COLUMNS: &[&str] = &[
     "tracks",
     "albums",
@@ -90,6 +90,15 @@ pub fn album_artist_label<'a>(
 /// Shared raw per-edition rows for JSON and CSV exports.
 pub fn album_rows(catalog: &Catalog, releases: &[Id]) -> (Vec<&'static str>, Vec<Vec<String>>) {
     let mut rows: Vec<Vec<String>> = Vec::new();
+    let genres = relationship_names(
+        releases,
+        catalog
+            .genre_links
+            .iter()
+            .filter(|link| link.entity_kind == EntityKind::Release)
+            .map(|link| (link.entity_id, link.genre_id)),
+        |id| catalog.genre(id).map(|genre| genre.name.as_str()),
+    );
     let header = vec![
         "album_artist",
         "album",
@@ -114,7 +123,7 @@ pub fn album_rows(catalog: &Catalog, releases: &[Id]) -> (Vec<&'static str>, Vec
         "folder",
     ];
     for release in releases.iter().filter_map(|&id| catalog.release(id)) {
-        let tracks: Vec<&crate::model::Track> = release
+        let tracks: Vec<&Track> = release
             .track_ids
             .iter()
             .filter_map(|&id| catalog.track(id))
@@ -129,8 +138,7 @@ pub fn album_rows(catalog: &Catalog, releases: &[Id]) -> (Vec<&'static str>, Vec
         // still belong to the distinct physical files that contain them.
         let properties: Vec<_> = tracks
             .iter()
-            .filter_map(|track| catalog.file_of_track(track))
-            .map(|file| file.properties.clone())
+            .filter_map(|track| catalog.track_properties(track))
             .collect();
 
         let discs = catalog.release_disc_count(release.id);
@@ -167,11 +175,6 @@ pub fn album_rows(catalog: &Catalog, releases: &[Id]) -> (Vec<&'static str>, Vec
                     .all(|p| p.known_losslessness() == Some(true)))
             .then_some(true)
         };
-        let genres: Vec<String> = catalog
-            .genres_of(EntityKind::Release, release.id)
-            .into_iter()
-            .map(|g| g.name.clone())
-            .collect();
         let mut seen_labels = BTreeSet::new();
         let labels: Vec<&str> = release
             .label_ids
@@ -202,7 +205,10 @@ pub fn album_rows(catalog: &Catalog, releases: &[Id]) -> (Vec<&'static str>, Vec
             release.catalog_number.clone().unwrap_or_default(),
             release.barcode.clone().unwrap_or_default(),
             release.media.clone().unwrap_or_default(),
-            genres.join(" / "),
+            genres
+                .get(&release.id)
+                .map(|names| names.join(" / "))
+                .unwrap_or_default(),
             integrity_of(&files).into(),
             release.mbid.clone().unwrap_or_default(),
             release.folder.clone(),
@@ -216,6 +222,15 @@ pub fn album_rows(catalog: &Catalog, releases: &[Id]) -> (Vec<&'static str>, Vec
 /// The track table, once, for the same reason.
 pub fn track_rows(catalog: &Catalog, tracks: &[Id]) -> (Vec<&'static str>, Vec<Vec<String>>) {
     let mut rows: Vec<Vec<String>> = Vec::new();
+    let performers = relationship_names(
+        tracks,
+        catalog
+            .credits
+            .iter()
+            .filter(|credit| credit.entity_kind == EntityKind::Track && credit.role == "main")
+            .map(|credit| (credit.entity_id, credit.artist_id)),
+        |id| catalog.artist(id).map(|artist| artist.name.as_str()),
+    );
     let header = vec![
         "artist",
         "album_artist",
@@ -241,17 +256,13 @@ pub fn track_rows(catalog: &Catalog, tracks: &[Id]) -> (Vec<&'static str>, Vec<V
     for track in tracks.iter().filter_map(|&id| catalog.track(id)) {
         let release = track.release_id.and_then(|id| catalog.release(id));
         let file = catalog.file(track.file_id);
-        let selected = catalog.file_of_track(track);
-        let properties = selected.as_ref().map(|file| &file.properties);
-        let performers: Vec<String> = catalog
-            .credits_on(EntityKind::Track, track.id)
-            .into_iter()
-            .filter(|(_, role)| *role == "main")
-            .map(|(a, _)| a.name.clone())
-            .collect();
+        let properties = catalog.track_properties(track);
 
         let row = [
-            performers.join(" / "),
+            performers
+                .get(&track.id)
+                .map(|names| names.join(" / "))
+                .unwrap_or_default(),
             release
                 .and_then(|r| album_artist_label(catalog, r))
                 .unwrap_or_default()
@@ -289,7 +300,7 @@ pub fn track_rows(catalog: &Catalog, tracks: &[Id]) -> (Vec<&'static str>, Vec<V
                     .filter(|&rate| rate > 0),
             ),
             number(properties.and_then(|p| p.known_losslessness())),
-            integrity_of(&file.into_iter().collect::<Vec<_>>()).into(),
+            integrity_of(file.as_slice()).into(),
             track.isrc.clone().unwrap_or_default(),
             track.mbid.clone().unwrap_or_default(),
             file.map(|f| f.path.clone()).unwrap_or_default(),
@@ -297,6 +308,29 @@ pub fn track_rows(catalog: &Catalog, tracks: &[Id]) -> (Vec<&'static str>, Vec<V
         rows.push(row.to_vec());
     }
     (header, rows)
+}
+
+/// Visit each relationship once and keep the first occurrence of each identity.
+fn relationship_names<'a>(
+    selected: &[Id],
+    links: impl Iterator<Item = (Id, Id)>,
+    name: impl Fn(Id) -> Option<&'a str>,
+) -> BTreeMap<Id, Vec<&'a str>> {
+    let mut names: BTreeMap<Id, Vec<&str>> = BTreeMap::new();
+    if selected.is_empty() {
+        return names;
+    }
+    let selected: BTreeSet<_> = selected.iter().copied().collect();
+    let mut seen = BTreeSet::new();
+    for (entity_id, linked_id) in links {
+        if selected.contains(&entity_id)
+            && seen.insert((entity_id, linked_id))
+            && let Some(name) = name(linked_id)
+        {
+            names.entry(entity_id).or_default().push(name);
+        }
+    }
+    names
 }
 
 /// Integrity of a set of files, in one word.

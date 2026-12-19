@@ -369,11 +369,7 @@ pub fn list_artists(args: &Args) -> Res {
 /// an album listing means the **album artist**, so it becomes `albumartist:`
 /// and not `artist:`. Mapping it to `artist:` would have quietly started
 /// listing every album Ozzy appears on as a guest under "albums by Ozzy".
-fn album_filter_expression(args: &Args) -> Result<String, Box<dyn std::error::Error>> {
-    // The two flags are opposites and cannot both be honoured.
-    if args.has("compilations") && args.has("no-compilations") {
-        return Err("--compilations and --no-compilations ask for opposite things".into());
-    }
+fn album_filter_expression(args: &Args) -> String {
     let mut terms: Vec<String> = Vec::new();
     if let Some(artist) = args.value("artist") {
         terms.push(format!("albumartist:{}", super::quoted_query_value(artist)));
@@ -387,20 +383,22 @@ fn album_filter_expression(args: &Args) -> Result<String, Box<dyn std::error::Er
             terms.push(format!("{field}:{}", super::quoted_query_value(value)));
         }
     }
-    if args.has("compilations") {
-        terms.push("compilation:true".into());
-    }
-    if args.has("no-compilations") {
-        terms.push("compilation:false".into());
-    }
-    Ok(terms.join(" "))
+    terms.join(" ")
 }
 
 pub fn list_albums(args: &Args) -> Res {
     let catalog = load(args)?;
     let window = args.window(50)?;
 
-    let filters = album_filter_expression(args)?;
+    let compilation = match (args.has("compilations"), args.has("no-compilations")) {
+        (true, true) => {
+            return Err("--compilations and --no-compilations ask for opposite things".into());
+        }
+        (true, false) => Some(true),
+        (false, true) => Some(false),
+        (false, false) => None,
+    };
+    let filters = album_filter_expression(args);
     let year = args
         .value("year")
         .map(|raw| {
@@ -429,8 +427,8 @@ pub fn list_albums(args: &Args) -> Res {
         super::ensure_query_values(filters, &context)?;
     }
 
-    // Track selections require a matching track. The named year applies to
-    // the edition itself, like the year summary, so it can also match empty editions.
+    // Track selections require a matching track. The named year and compilation
+    // flags apply to the edition itself, including editions without tracks.
     let matched: Option<BTreeSet<Id>> = if expression.is_some() || !filters.is_empty() {
         Some(
             aede_core::query::run(&parsed, &context)
@@ -450,11 +448,9 @@ pub fn list_albums(args: &Args) -> Res {
         .releases
         .iter()
         .filter(|r| year.is_none_or(|year| r.year == Some(year)))
+        .filter(|r| compilation.is_none_or(|value| r.is_compilation == value))
         .filter(|r| matched.as_ref().is_none_or(|ids| ids.contains(&r.id)))
         .collect();
-
-    let compilations_only = args.has("compilations");
-    let albums_only = args.has("no-compilations");
 
     const ALBUM_ORDERS: &[Order] = &[
         Order::Name,
@@ -507,12 +503,10 @@ pub fn list_albums(args: &Args) -> Res {
     }
 
     super::refuse_output_without_a_format(args)?;
-    let heading = if compilations_only {
-        "Compilations"
-    } else if albums_only {
-        "Albums, compilations left out"
-    } else {
-        "Albums"
+    let heading = match compilation {
+        Some(true) => "Compilations",
+        Some(false) => "Albums, compilations left out",
+        None => "Albums",
     };
     println!(
         "{}",

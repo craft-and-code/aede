@@ -13,6 +13,8 @@ curl --get 'http://127.0.0.1:8787/api/v1/search' \
 
 Returns HTTP 200 with a ranked page. Each item contains `kind,reference,name,context,found_in`. `kind` identifies the entity type; `context` provides a human-readable explanation. `found_in:"name"` is a name match. With `comments=true`, matching **stored file-tag comments** are appended with `found_in:"comment"`; these are not your personal Markdown notes. A track can appear twice if both its name and comment match. A nullable reference should be handled rather than treated as an array index.
 
+A comment result carries the first matching value from the selected track's stored comments, including tracks inside disc images.
+
 An empty/oversized `q`, an unsupported parameter, duplicate parameters or comments other than literal true/false returns `400 invalid_query`; no matches yields an empty page. `429 inspection_busy` means retry after other inspections finish.
 
 ### HEAD /api/v1/search

@@ -117,6 +117,152 @@ fn explicit_release_groups_constrain_tag_based_album_links() {
 }
 
 #[test]
+fn a_compilation_is_not_a_copy_of_an_ordinary_album_with_no_album_artist() {
+    let make = |folder: &str, compilation: bool| {
+        let mut file = track(
+            &format!("/music/{folder}/01.flac"),
+            &[("album", "Record"), ("title", "Song"), ("tracknumber", "1")],
+            60_000,
+        );
+        if compilation {
+            file.tags.insert("compilation", "1");
+        }
+        file
+    };
+    let catalog = build(
+        vec![make("A", false), make("B", true), make("C", true)],
+        vec!["/music".into()],
+        0,
+        &[],
+    );
+    assert_eq!(catalog.releases.len(), 3);
+    assert!(
+        catalog
+            .releases
+            .iter()
+            .all(|release| release.album_artist_id.is_none())
+    );
+
+    let mut legacy = catalog.clone();
+    for (source_id, target_id) in [(0, 1), (1, 0)] {
+        legacy.relations.push(Relation {
+            source_kind: EntityKind::Release,
+            source_id,
+            target_kind: EntityKind::Release,
+            target_id,
+            kind: DUPLICATE.into(),
+            weight: 1,
+            source: "tags".into(),
+        });
+    }
+    let mut raw = crate::store::to_json(&legacy);
+    raw.set("relation_rules", 9u32.into());
+    let reloaded = crate::store::from_json(&raw).unwrap();
+    for graph in [&catalog, &reloaded] {
+        assert!(graph.related_releases(0, DUPLICATE).is_empty());
+        assert!(graph.related_releases(0, OTHER_EDITION).is_empty());
+        assert_eq!(graph.related_releases(1, DUPLICATE), [2]);
+        assert_eq!(graph.related_releases(2, DUPLICATE), [1]);
+    }
+}
+
+#[test]
+fn duplicate_album_inference_respects_each_recording_identity() {
+    let first = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    let other = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    let upper = first.to_ascii_uppercase();
+    for (right_uuid, right_rate, expected) in [
+        (Some(other), 44_100, None),
+        (Some(other), 96_000, None),
+        (Some(upper.as_str()), 44_100, Some(DUPLICATE)),
+        (Some(upper.as_str()), 96_000, Some(OTHER_EDITION)),
+        (None, 44_100, Some(DUPLICATE)),
+        (Some("unknown"), 44_100, Some(DUPLICATE)),
+    ] {
+        let scanned = [("a", Some(first), 44_100), ("b", right_uuid, right_rate)]
+            .into_iter()
+            .map(|(folder, uuid, rate)| {
+                let mut file = track(
+                    &format!("/music/{folder}/01.flac"),
+                    &[
+                        ("album", "Record"),
+                        ("title", "Song"),
+                        ("artist", "Band"),
+                        ("tracknumber", "1"),
+                    ],
+                    60_000,
+                );
+                if let Some(uuid) = uuid {
+                    file.tags.insert("musicbrainz_recordingid", uuid);
+                }
+                file.tags.properties.sample_rate = Some(rate);
+                file
+            })
+            .collect();
+        let built = build(scanned, vec!["/music".into()], 0, &[]);
+        assert_eq!(built.releases.len(), 2);
+
+        let mut legacy = built.clone();
+        if expected.is_none() {
+            let old_kind = if right_rate == 44_100 {
+                DUPLICATE
+            } else {
+                OTHER_EDITION
+            };
+            legacy
+                .relations
+                .retain(|relation| relation.kind != old_kind);
+            for (source_id, target_id) in [(0, 1), (1, 0)] {
+                legacy.relations.push(Relation {
+                    source_kind: EntityKind::Release,
+                    source_id,
+                    target_kind: EntityKind::Release,
+                    target_id,
+                    kind: old_kind.into(),
+                    weight: 1,
+                    source: "tags".into(),
+                });
+            }
+        }
+        let mut document = crate::store::to_json(&legacy);
+        document.set("relation_rules", 10u32.into());
+        let reloaded = crate::store::from_json(&document).unwrap();
+        let directory = crate::store_lock::test_support::Directory::new("doctor_recording_uuids");
+        let path = directory.path().join(crate::store::sqlite::FILE);
+        crate::store::save_catalog_only(&legacy, &path).unwrap();
+        let connection = rusqlite::Connection::open(&path).unwrap();
+        let payload: String = connection
+            .query_row("SELECT payload FROM catalog_header", [], |row| row.get(0))
+            .unwrap();
+        let mut header = crate::json::parse(&payload).unwrap();
+        header.set("relation_rules", 10u32.into());
+        connection
+            .execute(
+                "UPDATE catalog_header SET payload=?",
+                [header.to_string_compact()],
+            )
+            .unwrap();
+        connection.close().unwrap();
+        let snapshot = std::fs::read(&path).unwrap();
+        let sqlite = crate::store::load_catalog_only(&path).unwrap().unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), snapshot);
+
+        for catalog in [&built, &reloaded, &sqlite] {
+            for (source, target) in [(0, 1), (1, 0)] {
+                for kind in [DUPLICATE, OTHER_EDITION] {
+                    let links = if expected == Some(kind) {
+                        vec![target]
+                    } else {
+                        Vec::new()
+                    };
+                    assert_eq!(catalog.related_releases(source, kind), links);
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn album_duplicate_suggestions_require_known_positive_durations() {
     for (left, right) in [
         (None, None),

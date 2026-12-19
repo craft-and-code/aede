@@ -6,6 +6,8 @@ Text fields include title, artist, album, genre, label, comment, lyrics and path
 
 `artist:` also matches the name printed in a track or edition credit. A name printed on one edition does not become an alias for the artist's other editions.
 
+`albumartist:` includes the primary album artist and co-credited album artists on ordinary local editions. A compilation with no primary artist uses `Various Artists`. `work:` and `movement:` search all stored values of their tags on the selected audio track, including tracks in a disc image.
+
 Bare rating/tag/note concern tracks. Use album.rating or artist.note for those levels. Bare loved inherits track, album or artist favorites; track.loved restricts it. Lyrics come from tags/.lrc sidecars. Trusted sourced graph links participate; pending/rejected claims remain evidence only.
 
 Save recurring questions with collection. --m3u exports local track paths; --csv/--json return the selected rows; pagination affects that output. Supported sorting: title, artist, album, year, duration, size, rating, played and catalog, with a trailing - to reverse. The linked grammar guide is the authoritative field/operator reference.

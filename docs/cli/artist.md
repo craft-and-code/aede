@@ -10,6 +10,8 @@ For a local artist, --role combines tag credits with trusted source credits reso
 
 Artist ID selectors, including --with, recognize valid UUID case variants and trusted canonical redirects without changing tags. Earlier credits using a verified alias still reach the local artist after its tags use the canonical ID. A unique matching local tag remains an exact local selection even when sourced identity destinations are ambiguous. Pending/rejected redirects and ambiguous destinations cannot bind a sourced credit to that artist; ambiguous local tag selectors are refused. Contributor grouping retains every credited recording when UUIDs differ only in case.
 
+Artist names such as `!!!` retain their literal spelling for catalogue identity and lookup. A normal scan rebuilds identities from retained tags.
+
 Choose one of --role, --with or --members; combinations are refused. On a local artist's ordinary card, --limit/--offset page each album table separately (50 rows by default) and the collaborators table (20 by default). With --role or --with, they page the track table; CSV/JSON/M3U also export that paged track selection. Ordinary track exports page the artist's performed tracks. --all removes these limits. Summary counts still describe the complete matching selection. --members is a complete dated page and refuses export and pagination options.
 
 A contributor existing only in trusted recording/work/edition evidence has a source-only artist card. Use its exact MBID when a local namesake exists. --members and --with require local artists and are refused on that source-only card. CSV/M3U outputs select the relevant tracks, not biography prose. Source provenance remains visible, and the Continue commands navigate to adjacent graph objects.

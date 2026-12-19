@@ -6,6 +6,8 @@ Use this after the first scan to check that the expected folders were read. Pagi
 
 In JSON, `top.artists`, `top.writers` and `top.genres` report performers, writers and producers, and genres. Each row gives the `name` and number of `tracks`. The writing and production ranking counts tracks credited for writing, composition, lyrics, arrangement or production. Engineering and mixing appear in the role breakdown.
 
+An edition-level writing or production credit counts for the tracks of that edition. A person is counted only once for a track even if both the track and edition credit them.
+
 Year completeness counts tracks whose own metadata supplies a usable year, including tracks outside an album.
 
 Decades appear in chronological order, with undated albums at the end. A blank codec appears under `unknown`, and a missing or zero bitrate leaves the quality of a lossy file `Unknown`. The sample-rate breakdown includes only positive frequencies.

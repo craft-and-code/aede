@@ -36,12 +36,13 @@ Une condition autonome entre guillemets vides (`""` ou `''`) désigne toutes les
 | `album` | Texte | Titre d’album | `album:"Kind of Blue"` |
 | `recording` | Texte | Titre de l’interprétation enregistrée | `recording:"So What"` |
 | `work` | Texte | Titre de l’œuvre interprétée | `work:"All Along the Watchtower"` |
+| `movement` | Texte | Nom ou numéro du mouvement | `movement:Allegro`, `movement:=2` |
 | `releasegroup` | Texte | Titre commun aux éditions d’un album | `releasegroup:"Kind of Blue"` |
 | `genre` | Texte | Genre musical | `genre:=Jazz`, `genre:metal` |
 | `label` | Texte | Label discographique | `label:"Blue Note"` |
 | `year` | Intervalle/nombre | Année de parution | `year:1994`, `year:1985..1995` |
 | `duration` | Durée | Durée de la piste | `duration:..4:00`, `duration:3:30..5:00` |
-| `size` | Octets | Taille du fichier en octets | `size:>50000000` |
+| `size` | Octets | Taille du fichier ou du membre d’image sélectionné | `size:>50000000` |
 | `codec` / `format` | Texte | Codec audio ou conteneur | `codec:flac`, `format:mp3` |
 | `bitrate` / `samplerate` | Nombre | Débit / fréquence d’échantillonnage | `bitrate:>=320`, `samplerate:96000` |
 | `lossless` | Booléen | Compression sans perte | `lossless:true`, `-lossless` |
@@ -59,6 +60,8 @@ Une condition autonome entre guillemets vides (`""` ou `''`) désigne toutes les
 | `note` | Texte | Texte de la note Markdown personnelle | `note:remaster`, `artist.note:concert` |
 
 Les comparaisons textuelles utilisent les titres ou les noms du champ choisi, y compris les alias d’artistes. `album:13` trouve les titres d’album contenant `13`, tandis que `album:=13` exige le titre exact `13`. Pour comparer un identifiant MusicBrainz, utilisez une comparaison exacte explicite comme `album.mbid:=<ID>` ou `performer.mbid:=<ID>`. Les règles existantes qui utilisaient des identifiants comme texte peuvent être adaptées à cette syntaxe.
+
+`albumartist:` retrouve l’artiste principal de l’album. Pour une édition locale ordinaire avec un artiste principal, le filtre retrouve aussi les coartistes crédités sur l’album. Une compilation sans artiste principal se retrouve sous `Various Artists`. `albumartist.mbid:` recherche les identifiants MusicBrainz connus des artistes pris en compte. `work:` inclut toutes les valeurs locales des tags `WORK` ou de regroupement ainsi que les titres d’œuvres connus. `movement:` inclut tous les noms et numéros de mouvement enregistrés. Pour une piste dans une image disque, ces tags proviennent du membre sélectionné.
 
 Les comparaisons exactes utilisent aussi les noms complets lors de la validation des genres, labels et personnes. Si le catalogue contient `Acid Jazz`, `genre:jazz` le trouve et `genre:="Acid Jazz"` le sélectionne exactement. `genre:=jazz` exige un genre nommé `Jazz`.
 

@@ -8,7 +8,7 @@ Comments, personal notes and lyrics are opt-in with --comments, --notes and --ly
 
 Personal notes remain searchable while their targets are absent from the catalog. In JSON, a note row carries its saved `reference` and has `id: null` if that reference cannot be resolved.
 
-For tracks inside a disc image, `--comments` uses the comment from the selected audio member.
+`--comments` searches every comment value and shows the first match per track. For tracks inside a disc image, it uses the selected audio member's comments.
 
 If the search text consists only of punctuation or symbols, comments, notes, lyrics and sourced parent-work titles must contain those exact characters. Ordinary text searches ignore case and accents.
 

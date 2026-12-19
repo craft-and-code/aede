@@ -359,7 +359,9 @@ fn test_catalog() -> Catalog {
                     ("genre", "Jazz"),
                     ("date", "2000"),
                     ("composer", "Writer"),
+                    ("comment", "First pressing"),
                     ("comment", "Echo vinyl rip"),
+                    ("comment", "Alternative Echo notes"),
                 ],
             ),
             scanned(
