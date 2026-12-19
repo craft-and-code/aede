@@ -132,6 +132,7 @@ pub(super) fn produce(
                 start_frame: sent,
                 duration_ms: Some(frames_to_milliseconds(info.samples, info.sample_rate)),
                 position_ms: settings.interactive.then_some(position_ms),
+                source_position: None,
             }),
         )?;
         let mut track_frames = 0u64;

@@ -1835,6 +1835,41 @@ fn native_source_channel_profile_duplicates_are_refused_before_queue_or_pcm() {
 }
 
 #[test]
+fn quota_settlement_failure_prevents_control_success_and_retains_acknowledged_frames() {
+    for control in [
+        interactive::Control::Stop,
+        interactive::Control::Seek(600),
+        interactive::Control::Edit {
+            revision: 1,
+            items: Vec::new(),
+        },
+    ] {
+        let mut end = DriveEnd {
+            acknowledged_frames: 80,
+            sample_rate: Some(8_000),
+            completed: false,
+            failure: None,
+            notify: false,
+            control: Some(control),
+        };
+        end.settle_quota(Ok(()));
+        assert!(end.control.is_some());
+        assert!(end.failure.is_none());
+
+        end.settle_quota(Err(StreamFailure::parental("parental_policy_unavailable")));
+        assert!(
+            end.control.is_none(),
+            "a failed epoch must not apply a control"
+        );
+        assert_eq!(end.failure.unwrap().code, "parental_policy_unavailable");
+        assert!(end.notify);
+        assert!(!end.completed);
+        assert_eq!(end.acknowledged_frames, 80);
+        assert_eq!(end.sample_rate, Some(8_000));
+    }
+}
+
+#[test]
 fn pcm_quota_activation_and_settlement_do_not_hold_shutdown_behind_the_blocking_pool() {
     let mut failures = Vec::new();
     for (closing, stop_server) in [(false, true), (true, true), (false, false)] {

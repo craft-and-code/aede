@@ -291,7 +291,7 @@ impl Start {
                 interactive: true,
                 profile: Some(profile),
                 resume: true,
-                pcm_window_ms: 1000,
+                pcm_window_ms: user::PlaybackSettings::DEFAULT_PCM_WINDOW_MS,
                 target_lufs: aede_audio::playback::TARGET_LUFS,
             });
         };
@@ -310,7 +310,7 @@ impl Start {
             }
             _ => return Err(StreamFailure::INVALID_START),
         };
-        if pcm_window_ms.is_some_and(|v| !(1000..=5000).contains(&v))
+        if pcm_window_ms.is_some_and(|v| !user::PlaybackSettings::PCM_WINDOW_MS_RANGE.contains(&v))
             || pcm_window_ms.is_some() && (!interactive || queue || dsd_output == DsdOutput::Dop)
         {
             return Err(StreamFailure::INVALID_START);
@@ -420,7 +420,7 @@ impl Start {
             integer_pcm,
             float64,
             target_lufs,
-            pcm_window_ms: pcm_window_ms.unwrap_or(1000),
+            pcm_window_ms: pcm_window_ms.unwrap_or(user::PlaybackSettings::DEFAULT_PCM_WINDOW_MS),
             dsd_pcm_rate: dsd_pcm_rate.unwrap_or(88200),
             assume_alac_layout,
             client_dsp,
@@ -943,6 +943,18 @@ struct FormatFrame {
     start_frame: Option<u64>,
 }
 
+#[derive(Clone, Copy)]
+struct SourcePosition {
+    frames: u64,
+    sample_rate: u32,
+}
+
+impl SourcePosition {
+    fn milliseconds(self) -> u64 {
+        frames_to_milliseconds(self.frames, self.sample_rate)
+    }
+}
+
 #[derive(Serialize)]
 struct TrackFrame {
     #[serde(rename = "type")]
@@ -953,6 +965,8 @@ struct TrackFrame {
     duration_ms: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     position_ms: Option<u64>,
+    #[serde(skip)]
+    source_position: Option<SourcePosition>,
 }
 
 #[derive(Serialize)]
@@ -1109,6 +1123,17 @@ impl DriveEnd {
             failure,
             notify,
             control: None,
+        }
+    }
+
+    fn settle_quota(&mut self, outcome: Result<(), StreamFailure>) {
+        if let Err(failure) = outcome {
+            self.failure.get_or_insert(failure);
+            self.notify = true;
+            self.completed = false;
+            // A control may already have contributed its ACK. Keep that
+            // cursor, but do not reset or report success for a failed epoch.
+            self.control = None;
         }
     }
 }
@@ -1435,11 +1460,7 @@ async fn drive(
         if let Some(rate) = end.sample_rate {
             session.observe(frames_to_milliseconds(end.acknowledged_frames, rate));
         }
-        if let Err(failure) = quota_update(session.close(&owned), shutdown).await {
-            end.failure = Some(failure);
-            end.notify = true;
-            end.completed = false;
-        }
+        end.settle_quota(quota_update(session.close(&owned), shutdown).await);
     }
     end
 }

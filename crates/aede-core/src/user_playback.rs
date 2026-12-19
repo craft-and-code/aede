@@ -127,10 +127,19 @@ pub struct PlaybackSettings {
     /// Requested PCM output rate (8–384 kHz) or the retained positive source
     /// clock, capped at 384 kHz. None selects the source clock.
     pub sample_rate: Option<u32>,
+    /// Maximum unacknowledged PCM duration, in milliseconds.
+    pub pcm_window_ms: u32,
     /// Broad bass shelf in decibels, -12 through +12.
     pub bass_db: f32,
     /// Broad treble shelf in decibels, -12 through +12.
     pub treble_db: f32,
+}
+
+impl PlaybackSettings {
+    /// Default PCM acknowledgement window, including for legacy checkpoints.
+    pub const DEFAULT_PCM_WINDOW_MS: u32 = 1_000;
+    /// Admitted PCM acknowledgement windows, in milliseconds.
+    pub const PCM_WINDOW_MS_RANGE: std::ops::RangeInclusive<u32> = 1_000..=5_000;
 }
 
 impl Default for PlaybackSettings {
@@ -141,6 +150,7 @@ impl Default for PlaybackSettings {
             assume_alac_layout: false,
             normalize: Mode::Track,
             sample_rate: None,
+            pcm_window_ms: Self::DEFAULT_PCM_WINDOW_MS,
             bass_db: 0.0,
             treble_db: 0.0,
         }
@@ -219,6 +229,7 @@ fn state_valid(state: &PlaybackState) -> bool {
             .settings
             .sample_rate
             .is_none_or(|rate| (1..=384_000).contains(&rate))
+        && PlaybackSettings::PCM_WINDOW_MS_RANGE.contains(&state.settings.pcm_window_ms)
         && state.settings.bass_db.is_finite()
         && (-12.0..=12.0).contains(&state.settings.bass_db)
         && state.settings.treble_db.is_finite()
@@ -339,6 +350,9 @@ fn to_json(state: &PlaybackState) -> Json {
     );
     if let Some(rate) = state.settings.sample_rate {
         settings.set("sample_rate", rate.into());
+    }
+    if state.settings.pcm_window_ms != PlaybackSettings::DEFAULT_PCM_WINDOW_MS {
+        settings.set("pcm_window_ms", state.settings.pcm_window_ms.into());
     }
     settings.set("bass_db", f64::from(state.settings.bass_db).into());
     settings.set("treble_db", f64::from(state.settings.treble_db).into());
@@ -491,6 +505,8 @@ pub(super) fn read_states(root: &Json) -> Result<Vec<PlaybackState>, StoreError>
                 },
                 normalize,
                 sample_rate: optional_u32(settings, "sample_rate")?,
+                pcm_window_ms: optional_u32(settings, "pcm_window_ms")?
+                    .unwrap_or(PlaybackSettings::DEFAULT_PCM_WINDOW_MS),
                 bass_db: tone("bass_db")?,
                 treble_db: tone("treble_db")?,
             },

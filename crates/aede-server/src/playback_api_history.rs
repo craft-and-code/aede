@@ -10,7 +10,7 @@ struct Occurrence {
     programme_end: Option<u64>,
     sample_rate: u32,
     started_at: u64,
-    position_ms: u64,
+    position: SourcePosition,
     original: Option<DsdFacts>,
     started_stamp: u64,
 }
@@ -63,7 +63,16 @@ impl ListeningTimeline {
             programme_end: None,
             sample_rate,
             started_at: clock::now_seconds(),
-            position_ms: frame.position_ms.unwrap_or(0),
+            position: original
+                .map(|source| SourcePosition {
+                    frames: source.position_samples,
+                    sample_rate: source.source_rate,
+                })
+                .or(frame.source_position)
+                .unwrap_or(SourcePosition {
+                    frames: frame.position_ms.unwrap_or(0),
+                    sample_rate: 1_000,
+                }),
             original,
             started_stamp: aede_core::clock::now_nanoseconds(),
         });
@@ -142,21 +151,20 @@ impl ListeningTimeline {
             )
             .saturating_sub(occurrence.start);
         let (played, rate) = Self::played(occurrence, frames);
-        let position = Self::position(occurrence, played, rate);
+        let position = Self::position_at(occurrence, played, rate, 1_000);
         Some((occurrence.index, position, at_end))
     }
 
-    fn position(occurrence: &Occurrence, played: u64, rate: u32) -> u64 {
-        occurrence.original.map_or_else(
-            || {
-                occurrence
-                    .position_ms
-                    .saturating_add(frames_to_milliseconds(played, rate))
-            },
-            |original| {
-                frames_to_milliseconds(original.position_samples.saturating_add(played), rate)
-            },
-        )
+    fn position_at(occurrence: &Occurrence, played: u64, rate: u32, units_per_second: u64) -> u64 {
+        let start = occurrence.position;
+        let source_rate = u128::from(start.sample_rate.max(1));
+        let rate = u128::from(rate.max(1));
+        // The seek is in source frames, while acknowledgements can be at a
+        // different output rate. Round only after combining the two clocks.
+        let position = (u128::from(start.frames) * rate + u128::from(played) * source_rate)
+            * u128::from(units_per_second)
+            / (source_rate * rate);
+        u64::try_from(position).unwrap_or(u64::MAX)
     }
 
     #[cfg(test)]
@@ -190,37 +198,20 @@ impl ListeningTimeline {
                 let ms_played = frames_to_milliseconds(played, rate);
                 let source = sources.get(occurrence.index)?;
                 (frames > 0).then(|| {
+                    let completed = occurrence.end == Some(consumed);
+                    let start_us = Self::position_at(occurrence, 0, rate, 1_000_000);
+                    let end_us = Self::position_at(occurrence, played, rate, 1_000_000);
                     (
                         Listened {
                             index: occurrence.index,
                             source: source.clone(),
                             started_at: occurrence.started_at,
                             ms_played,
-                            position_ms: Self::position(occurrence, played, rate),
-                            completed: occurrence.end.is_some_and(|end| consumed == end),
+                            position_ms: Self::position_at(occurrence, played, rate, 1_000),
+                            completed,
                             started_stamp: occurrence.started_stamp,
-                            heard: vec![[
-                                occurrence.original.map_or(
-                                    occurrence.position_ms.saturating_mul(1000),
-                                    |original| micros(original.position_samples, rate),
-                                ),
-                                occurrence
-                                    .original
-                                    .map_or(
-                                        occurrence.position_ms.saturating_mul(1000),
-                                        |original| micros(original.position_samples, rate),
-                                    )
-                                    .saturating_add(micros(played, rate)),
-                            ]],
-                            end_us: occurrence.end.filter(|end| consumed == *end).map(|_| {
-                                occurrence
-                                    .original
-                                    .map_or(
-                                        occurrence.position_ms.saturating_mul(1000),
-                                        |original| micros(original.position_samples, rate),
-                                    )
-                                    .saturating_add(micros(played, rate))
-                            }),
+                            heard: vec![[start_us, end_us]],
+                            end_us: completed.then_some(end_us),
                         },
                         played,
                         rate,
@@ -234,7 +225,3 @@ impl ListeningTimeline {
 #[cfg(test)]
 #[path = "playback_api_history_tests.rs"]
 mod tests;
-
-fn micros(frames: u64, rate: u32) -> u64 {
-    u64::try_from(u128::from(frames) * 1_000_000 / u128::from(rate.max(1))).unwrap_or(u64::MAX)
-}

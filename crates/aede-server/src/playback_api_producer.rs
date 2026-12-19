@@ -33,7 +33,7 @@ struct Output<'a> {
     started: Vec<bool>,
     sent: u64,
     interactive: bool,
-    first_position_ms: u64,
+    first_source_position: Option<SourcePosition>,
     client_dsp: bool,
     float64: bool,
     album_client: bool,
@@ -45,11 +45,14 @@ struct Output<'a> {
 }
 
 impl Output<'_> {
+    fn source_position(&self, index: usize) -> Option<SourcePosition> {
+        self.first_source_position.filter(|_| index == 0)
+    }
+
     fn position(&self, index: usize) -> Option<u64> {
-        self.interactive.then_some(if index == 0 {
-            self.first_position_ms
-        } else {
-            0
+        self.interactive.then(|| {
+            self.source_position(index)
+                .map_or(0, SourcePosition::milliseconds)
         })
     }
 
@@ -127,6 +130,7 @@ impl Output<'_> {
         }
         for span in block.spans {
             let position_ms = self.position(span.token);
+            let source_position = self.source_position(span.token);
             let source = self
                 .sources
                 .get(span.token)
@@ -146,6 +150,7 @@ impl Output<'_> {
                         start_frame: self.sent,
                         duration_ms: source.file.properties.duration_ms,
                         position_ms,
+                        source_position,
                     }),
                 )?;
                 self.start_frames[span.token] = self.sent;
@@ -356,7 +361,7 @@ pub(super) fn produce(
         started: vec![false; sources.len()],
         sent: 0,
         interactive: settings.interactive,
-        first_position_ms: 0,
+        first_source_position: None,
         client_dsp: settings.client_dsp,
         float64: settings.float64,
         album_client: settings.album_client,
@@ -427,8 +432,10 @@ pub(super) fn produce(
                 return Err(ProducerStop::Failed(StreamFailure::INVALID_SEEK));
             }
             validate_source(source).map_err(ProducerStop::Failed)?;
-            output.first_position_ms =
-                frames_to_milliseconds(seek.frames, track.source_format().sample_rate());
+            output.first_source_position = Some(SourcePosition {
+                frames: seek.frames,
+                sample_rate: track.source_format().sample_rate(),
+            });
         }
         let rate = *fixed_rate.get_or_insert(track.format().sample_rate().min(MAX_SAMPLE_RATE));
         if session

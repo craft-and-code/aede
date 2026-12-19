@@ -39,6 +39,11 @@ pub(super) fn produce(
     if position.frames != requested {
         return Err(ProducerStop::Failed(StreamFailure::INVALID_SEEK));
     }
+    let source_position = SourcePosition {
+        frames: position.frames,
+        sample_rate: format.sample_rate(),
+    };
+    let position_ms = settings.interactive.then(|| source_position.milliseconds());
     let context = Context::new(
         &source.reference.to_token(),
         settings.transport_epoch,
@@ -70,10 +75,7 @@ pub(super) fn produce(
             sample_rate: format.sample_rate(),
             channels: format.channels(),
             duration_ms: source.file.properties.duration_ms,
-            position_ms: settings.interactive.then_some(frames_to_milliseconds(
-                position.frames,
-                format.sample_rate(),
-            )),
+            position_ms,
             max_unacknowledged_frames: u64::from(format.sample_rate())
                 * u64::from(settings.pcm_window_ms)
                 / 1000,
@@ -90,10 +92,8 @@ pub(super) fn produce(
             track: source.reference.to_token(),
             start_frame: 0,
             duration_ms: source.file.properties.duration_ms,
-            position_ms: settings.interactive.then_some(frames_to_milliseconds(
-                position.frames,
-                format.sample_rate(),
-            )),
+            position_ms,
+            source_position: Some(source_position),
         }),
     )?;
     let mut buffer = vec![0; encoder.max_frames() * usize::from(format.channels())];

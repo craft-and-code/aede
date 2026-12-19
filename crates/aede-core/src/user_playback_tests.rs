@@ -38,6 +38,7 @@ fn state(owner: &str, profile: &str) -> PlaybackState {
             album_dsp: true,
             normalize: Mode::Album,
             sample_rate: Some(48_000),
+            pcm_window_ms: PlaybackSettings::DEFAULT_PCM_WINDOW_MS,
             bass_db: 1.5,
             treble_db: -2.5,
         },
@@ -479,6 +480,31 @@ fn checkpoints_preserve_supported_dsd_listening_clocks_and_refuse_corrupt_polici
                 assert!(crate::user::from_json(&crate::json::parse(&invalid).unwrap()).is_err());
             }
         }
+    }
+}
+
+#[test]
+fn saved_pcm_windows_round_trip_and_default_only_when_absent() {
+    let mut data = UserData::default();
+    let mut checkpoint = state("owner-one", "desktop");
+    data.set_playback_state(checkpoint.clone()).unwrap();
+    let legacy = crate::user::to_json(&data).to_string_pretty();
+    assert!(!legacy.contains("pcm_window_ms"));
+    let restored = crate::user::from_json(&crate::json::parse(&legacy).unwrap()).unwrap();
+    assert_eq!(restored.playback_states[0].settings.pcm_window_ms, 1_000);
+
+    checkpoint.settings.pcm_window_ms = 5_000;
+    data.set_playback_state(checkpoint).unwrap();
+    let encoded = crate::user::to_json(&data).to_string_pretty();
+    let restored = crate::user::from_json(&crate::json::parse(&encoded).unwrap()).unwrap();
+    assert_eq!(restored.playback_states[0].settings.pcm_window_ms, 5_000);
+    for bad in ["null", "999", "5001", "\"5000\""] {
+        let invalid = encoded.replace(
+            "\"pcm_window_ms\": 5000",
+            &format!("\"pcm_window_ms\": {bad}"),
+        );
+        assert_ne!(invalid, encoded);
+        assert!(crate::user::from_json(&crate::json::parse(&invalid).unwrap()).is_err());
     }
 }
 

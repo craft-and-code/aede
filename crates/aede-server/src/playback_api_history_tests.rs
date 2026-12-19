@@ -26,6 +26,7 @@ fn begin(timeline: &mut ListeningTimeline, sources: &[TrackSource], index: usize
                 start_frame: frames,
                 duration_ms: None,
                 position_ms: None,
+                source_position: None,
             },
             frames,
             8_000,
@@ -132,6 +133,7 @@ fn malformed_track_boundaries_cannot_change_the_attribution() {
         start_frame: 79,
         duration_ms: None,
         position_ms: None,
+        source_position: None,
     };
     assert!(
         timeline
@@ -182,6 +184,7 @@ fn a_resumed_visit_records_its_consumed_position_separately_from_time_heard() {
                 start_frame: 0,
                 duration_ms: Some(200000),
                 position_ms: Some(90000),
+                source_position: None,
             },
             0,
             8000,

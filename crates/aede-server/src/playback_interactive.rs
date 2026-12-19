@@ -238,6 +238,28 @@ fn sources_match(entries: &[PlaybackEntry], sources: &[TrackSource]) -> bool {
         })
 }
 
+async fn validate_sources(
+    state: &ApiState,
+    sources: Vec<TrackSource>,
+) -> Result<Vec<TrackSource>, StreamFailure> {
+    if sources.is_empty() {
+        return Ok(sources);
+    }
+    let mut shutdown = state.shutdown.subscribe();
+    let mut worker = tokio::task::spawn_blocking(move || {
+        sources.iter().try_for_each(validate_source)?;
+        Ok::<_, StreamFailure>(sources)
+    });
+    tokio::select! {
+        biased;
+        _ = shutdown.recv() => {
+            worker.abort();
+            Err(StreamFailure::SERVER_SHUTDOWN)
+        }
+        checked = &mut worker => checked.map_err(|_| StreamFailure::STATE_FAILED)?,
+    }
+}
+
 async fn initial_state(
     state: &ApiState,
     captured: &auth::Principal,
@@ -272,12 +294,7 @@ async fn initial_state(
         start.references.clone()
     };
     let (sources, _) = current_sources(state, &references).await?;
-    let sources = tokio::task::spawn_blocking(move || {
-        sources.iter().try_for_each(validate_source)?;
-        Ok::<_, StreamFailure>(sources)
-    })
-    .await
-    .map_err(|_| StreamFailure::STATE_FAILED)??;
+    let sources = validate_sources(state, sources).await?;
     let mut snapshot = if start.resume {
         let previous = previous.clone().ok_or(StreamFailure::STATE_FAILED)?;
         if !sources_match(&previous.entries, &sources) {
@@ -303,6 +320,7 @@ async fn initial_state(
                 assume_alac_layout: start.assume_alac_layout,
                 normalize: start.normalize,
                 sample_rate: start.output_rate,
+                pcm_window_ms: start.pcm_window_ms,
                 bass_db: start.tone.bass_db() as f32,
                 treble_db: start.tone.treble_db() as f32,
             },
@@ -443,7 +461,7 @@ async fn edit(
         })
         .collect::<Result<Vec<_>, _>>()?;
     let (new_sources, _) = current_sources(state, &references).await?;
-    let mut new_sources = new_sources.into_iter();
+    let mut additions = new_sources.iter();
     let mut seen = BTreeSet::new();
     let mut future = Vec::new();
     let mut next = *next_id;
@@ -457,16 +475,17 @@ async fn edit(
                 future.push(entry.clone());
             }
             (None, Some(_)) => {
-                let source = new_sources.next().ok_or(StreamFailure::TRACK_NOT_FOUND)?;
+                let source = additions.next().ok_or(StreamFailure::TRACK_NOT_FOUND)?;
                 next = next
                     .checked_add(1)
                     .filter(|id| *id <= MAX_EXACT_INTEGER)
                     .ok_or(StreamFailure::INVALID_CONTROL)?;
-                future.push(entry(&source, next));
+                future.push(entry(source, next));
             }
             _ => return Err(StreamFailure::INVALID_CONTROL),
         }
     }
+    validate_sources(state, new_sources).await?;
     if snapshot.current_occurrence.is_none() {
         snapshot.current_occurrence = future.first().map(|entry| entry.occurrence);
         snapshot.position_ms = 0;
@@ -625,6 +644,7 @@ pub(super) async fn run(
         start.assume_alac_layout = snapshot.settings.assume_alac_layout;
         start.dsd_pcm_rate = snapshot.settings.dsd_pcm_rate;
         start.normalize = snapshot.settings.normalize;
+        start.pcm_window_ms = snapshot.settings.pcm_window_ms;
         start.output_rate = if start.dsd_output == DsdOutput::Dop || start.integer_pcm {
             None
         } else {
@@ -714,7 +734,11 @@ pub(super) async fn run(
                 )
             })
         } else {
-            seek_backup = None;
+            // A format can be published before the client consumes any PCM.
+            // Keep the durable cursor until consumption or an acknowledged EOF.
+            if writer.is_none() || end.acknowledged_frames > 0 || end.completed {
+                seek_backup = None;
+            }
             (
                 epoch.snapshot(&timeline, end.acknowledged_frames, seek_index),
                 acknowledged_samples,
@@ -766,7 +790,7 @@ pub(super) async fn run(
                         visit.moved = true;
                         visit.listen.completed = false
                     }
-                    seek_backup = Some((snapshot.clone(), position_samples));
+                    seek_backup.get_or_insert_with(|| (snapshot.clone(), position_samples));
                     if matches!(control, Control::SeekSamples { .. }) {
                         // Exact DSD cursor stays process-local; persistent
                         // PCM checkpoint schemas are never repurposed.
@@ -796,6 +820,11 @@ pub(super) async fn run(
                     {
                         failure = Some(error);
                         break;
+                    }
+                    if let Some((confirmed, _)) = &mut seek_backup {
+                        // The tail edit is independent of the pending seek.
+                        confirmed.entries.clone_from(&snapshot.entries);
+                        confirmed.updated_at = snapshot.updated_at;
                     }
                 }
             }

@@ -109,6 +109,67 @@ fn remote_seek_discards_only_the_first_source_prefix_and_reports_its_actual_posi
 }
 
 #[test]
+fn remote_seek_keeps_fractional_source_time_until_the_consumed_cursor_is_rounded() {
+    test_runtime().block_on(async {
+        let fixture = Fixture::new();
+        let mut wav = crate::playback_test_support::wav_bytes(441);
+        wav[24..28].copy_from_slice(&44_100_u32.to_le_bytes());
+        wav[28..32].copy_from_slice(&88_200_u32.to_le_bytes());
+        let input = fixture.0.data_dir.join("fractional-seek.wav");
+        std::fs::write(&input, &wav).unwrap();
+        let (source, references) = crate::playback_test_support::install_native_fixture(
+            &fixture,
+            input,
+            "fractional-seek.wav",
+        )
+        .await;
+        let token = references[0].as_str();
+        let reference = EntityRef::parse_token(token).unwrap();
+        let (sources, _) = current_sources(&fixture.0, &[reference]).await.unwrap();
+        let mut timeline = ListeningTimeline::default();
+        let mut output_rate = 0;
+        let mut sent = 0;
+        for event in producer_events(&fixture, &[token], 1, true).await {
+            match event {
+                ProducerEvent::Format(format) => {
+                    assert_eq!(
+                        format.position_ms,
+                        Some(0),
+                        "44 source frames start before 1 ms"
+                    );
+                    output_rate = format.sample_rate;
+                }
+                ProducerEvent::Track(track) => {
+                    assert_eq!(track.position_ms, Some(0));
+                    assert!(
+                        serde_json::to_value(&track)
+                            .unwrap()
+                            .get("source_position")
+                            .is_none()
+                    );
+                    timeline
+                        .begin(&track, sent, output_rate, None, &sources)
+                        .unwrap();
+                }
+                ProducerEvent::Audio { frames, .. } => sent += frames,
+                ProducerEvent::TrackEnd(track) => timeline.end(&track, sent).unwrap(),
+                ProducerEvent::Eof { frames, .. } => assert_eq!(frames, sent),
+                ProducerEvent::Preparing => panic!("unexpected preparation"),
+                ProducerEvent::Error(error) => panic!("unexpected failure: {}", error.code),
+            }
+        }
+        assert_eq!(output_rate, 8_000);
+        assert!(sent > 9);
+        assert_eq!(timeline.cursor(9), Some((0, 2, false)));
+        let listen = timeline.listens(9, &sources).remove(0);
+        assert_eq!(listen.ms_played, 1);
+        assert_eq!(listen.position_ms, 2);
+        assert_eq!(listen.heard, [[997, 2122]]);
+        assert_eq!(std::fs::read(source).unwrap(), wav);
+    });
+}
+
+#[test]
 fn remote_seek_accepts_exact_eof_but_refuses_a_position_beyond_decoded_audio() {
     test_runtime().block_on(async {
         let fixture = Fixture::new();
