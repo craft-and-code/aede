@@ -5,6 +5,8 @@ use std::io;
 #[cfg(not(windows))]
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::Duration;
+#[cfg(any(unix, test))]
+use std::time::Instant;
 
 #[cfg(unix)]
 use super::super::terminal_mode::TerminalMode;
@@ -36,46 +38,46 @@ pub(super) enum WaitResult {
 }
 
 #[cfg(any(unix, test))]
+const ESCAPE_BYTE_TIMEOUT: Duration = Duration::from_millis(250);
+
+#[cfg(any(unix, test))]
+#[derive(Clone, Copy)]
+enum Escape {
+    Prefix,
+    Control,
+}
+
+#[cfg(any(unix, test))]
 #[derive(Default)]
 struct KeyParser {
-    escape: u8,
+    escape: Option<(Escape, Instant)>,
 }
 
 #[cfg(any(unix, test))]
 impl KeyParser {
-    fn feed(&mut self, byte: u8) -> Option<Action> {
-        match (self.escape, byte) {
-            (_, 0x03) => {
-                self.escape = 0;
-                Some(Action::Stop)
-            }
+    fn feed(&mut self, byte: u8, now: Instant) -> Option<Action> {
+        // A terminal also sends ESC on its own. It must not swallow a later
+        // playback key while waiting for a suffix that will never arrive.
+        let escape = self
+            .escape
+            .take()
+            .filter(|&(_, last)| now.saturating_duration_since(last) < ESCAPE_BYTE_TIMEOUT)
+            .map(|(escape, _)| escape);
+        match (escape, byte) {
+            (_, 0x03) => Some(Action::Stop),
             (_, 0x1b) => {
-                self.escape = 1;
+                self.escape = Some((Escape::Prefix, now));
                 None
             }
-            (1, b'[' | b'O') => {
-                self.escape = 2;
+            (Some(Escape::Prefix), b'[' | b'O') | (Some(Escape::Control), 0x20..=0x3f) => {
+                self.escape = Some((Escape::Control, now));
                 None
             }
-            (2, b'C') => {
-                self.escape = 0;
-                Some(Action::Next)
-            }
-            (2, b'D') => {
-                self.escape = 0;
-                Some(Action::Previous)
-            }
-            (2, 0x20..=0x3f) => None,
-            (1 | 2, _) => {
-                // Consume unknown escape sequences rather than interpreting
-                // their final letter as a standalone transport command.
-                self.escape = 0;
-                None
-            }
-            (_, byte) => {
-                self.escape = 0;
-                character_action(byte)
-            }
+            (Some(Escape::Control), b'C') => Some(Action::Next),
+            (Some(Escape::Control), b'D') => Some(Action::Previous),
+            // Unknown escape sequences consume their final byte.
+            (Some(_), _) => None,
+            (None, byte) => character_action(byte),
         }
     }
 }
@@ -127,7 +129,7 @@ impl Controls {
                 match input.read(&mut byte) {
                     Ok(0) => break,
                     Ok(_) => {
-                        if let Some(action) = parser.feed(byte[0]) {
+                        if let Some(action) = parser.feed(byte[0], Instant::now()) {
                             sender.send(action).map_err(|_| {
                                 io::Error::other("playback keyboard controls stopped")
                             })?;
@@ -146,7 +148,7 @@ impl Controls {
                 match input.read(&mut byte) {
                     Ok(0) => break,
                     Ok(_) => {
-                        if let Some(action) = parser.feed(byte[0])
+                        if let Some(action) = parser.feed(byte[0], Instant::now())
                             && sender.send(action).is_err()
                         {
                             break;

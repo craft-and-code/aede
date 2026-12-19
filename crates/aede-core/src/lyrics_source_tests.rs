@@ -294,25 +294,37 @@ fn local_uncatalogued_lyrics_use_existing_audio_parsers_and_report_malformed_aud
 #[test]
 fn local_lyrics_find_the_same_stem_with_an_uppercase_extension() {
     let fixture = Fixture::new();
+    let read_both = || {
+        [
+            read_local(&fixture.audio).unwrap(),
+            read_current_with_adjacent(fixture.source(None, false)).unwrap(),
+        ]
+    };
     fs::write(fixture.dir.join("02.LRC"), "another track").unwrap();
-    assert_eq!(read_local(&fixture.audio).unwrap(), None);
+    assert_eq!(read_both(), [None, None]);
 
     let upper = fixture.audio.with_extension("LRC");
     fs::write(&upper, "[00:02]Uppercase adjacent lyrics").unwrap();
-    let words = read_local(&fixture.audio).unwrap().unwrap();
-    assert_eq!(words.source, Source::Sidecar);
-    assert_eq!(words.lines[0].text, "Uppercase adjacent lyrics");
-    assert_eq!(words.lines[0].at_ms, Some(2_000));
+    for words in read_both() {
+        let words = words.unwrap();
+        assert_eq!(words.source, Source::Sidecar);
+        assert_eq!(words.lines[0].text, "Uppercase adjacent lyrics");
+        assert_eq!(words.lines[0].at_ms, Some(2_000));
+    }
+    // The confined, catalogue-only reader still needs an explicit sidecar path.
+    assert_eq!(read_current(fixture.source(None, false)).unwrap(), None);
 
     // On volumes that distinguish extension casing, the ordinary lowercase
     // name takes priority over both uppercase and mixed-case spellings.
     if !fixture.sidecar.exists() {
         fs::write(fixture.audio.with_extension("Lrc"), "mixed case").unwrap();
-        let words = read_local(&fixture.audio).unwrap().unwrap();
-        assert_eq!(words.lines[0].text, "Uppercase adjacent lyrics");
+        for words in read_both() {
+            assert_eq!(words.unwrap().lines[0].text, "Uppercase adjacent lyrics");
+        }
         fs::write(&fixture.sidecar, "preferred lyrics").unwrap();
-        let words = read_local(&fixture.audio).unwrap().unwrap();
-        assert_eq!(words.lines[0].text, "preferred lyrics");
+        for words in read_both() {
+            assert_eq!(words.unwrap().lines[0].text, "preferred lyrics");
+        }
     }
 }
 

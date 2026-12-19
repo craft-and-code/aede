@@ -143,7 +143,7 @@ pub fn render(catalog: &Catalog, tracks: &[Id], base: Option<&Path>, style: Styl
     })
 }
 
-/// Renders a complete selection, refusing paths M3U cannot represent.
+/// Renders a complete selection, refusing missing tracks and paths M3U cannot represent.
 ///
 /// Literal tabs are supported. Other controls could create another entry or
 /// prevent the playlist from being reopened.
@@ -154,20 +154,18 @@ pub fn try_render(
     style: Style,
 ) -> Result<String, String> {
     for &id in tracks {
-        if catalog
+        let track = catalog
             .track(id)
-            .is_some_and(|t| t.sacd.is_some() || t.image_member.is_some())
-        {
+            .ok_or_else(|| format!("missing M3U track {id}"))?;
+        if track.sacd.is_some() || track.image_member.is_some() {
             return Err(
                 "M3U cannot represent a selected image track; use a catalogue collection".into(),
             );
         }
-        if let Some(file) = catalog
-            .track(id)
-            .filter(|track| track.sacd.is_none() && track.image_member.is_none())
-            .and_then(|track| catalog.file(track.file_id))
-            && relative_to(&file.path, base).contains(unsupported_control)
-        {
+        let file = catalog
+            .file(track.file_id)
+            .ok_or_else(|| format!("missing M3U source for track {id}"))?;
+        if relative_to(&file.path, base).contains(unsupported_control) {
             return Err(format!(
                 "{:?}: M3U cannot represent a path containing an unsupported control character",
                 file.path

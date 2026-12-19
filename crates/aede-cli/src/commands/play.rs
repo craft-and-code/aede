@@ -548,7 +548,7 @@ impl PlaybackClock {
 
 fn control_action(
     controls: Option<&Controls>,
-    output: &impl PlaybackOutput,
+    output: &mut impl PlaybackOutput,
     clock: &mut PlaybackClock,
 ) -> Result<Option<PlaybackEnd>, Box<dyn Error>> {
     clock.render_display(output)?;
@@ -577,7 +577,7 @@ fn control_action(
 }
 
 fn wait_for_pause_action(
-    output: &impl PlaybackOutput,
+    output: &mut impl PlaybackOutput,
     mut wait: impl FnMut() -> io::Result<WaitResult>,
 ) -> Result<Option<Action>, Box<dyn Error>> {
     loop {
@@ -596,7 +596,7 @@ trait PlaybackOutput: Write {
     fn consumed_frames(&self) -> Option<u64> {
         None
     }
-    fn check_device(&self) -> Res {
+    fn check_device(&mut self) -> Res {
         Ok(())
     }
     /// Accept PCM from its original samples or encoded transport bytes. The
@@ -642,7 +642,7 @@ impl PlaybackOutput for LocalOutput {
     fn consumed_frames(&self) -> Option<u64> {
         self.consumed_frames()
     }
-    fn check_device(&self) -> Res {
+    fn check_device(&mut self) -> Res {
         self.check_device()
     }
     fn write_pcm(

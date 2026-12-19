@@ -109,9 +109,9 @@ pub(super) fn play_selection(
         order.sync(&clock, catalog, paths)?;
         let path = &paths[index];
         let started = clock::now_seconds();
-        let mut player = match prepare(
+        let (mut player, start_sample) = match prepare(
             &mut clock,
-            &mut seek_ms,
+            seek_ms,
             &mut paused,
             |position, held| {
                 if let Some(selection) = selections[index] {
@@ -138,7 +138,10 @@ pub(super) fn play_selection(
             || controls.map_or(Ok(None), Controls::poll),
             || std::thread::sleep(Duration::from_millis(10)),
         )? {
-            Prepared::Ready(player) => player,
+            Prepared::Ready {
+                player,
+                start_sample,
+            } => (player, start_sample),
             Prepared::Control(end) => {
                 if !advance_selection(order, &clock, catalog, paths, end, 0)? {
                     break;
@@ -160,7 +163,7 @@ pub(super) fn play_selection(
         let (visit, result) = drive(
             &mut player,
             &mut clock,
-            seek_ms,
+            start_sample,
             || controls.map_or(Ok(None), Controls::poll),
             || std::thread::sleep(Duration::from_millis(10)),
         );
@@ -186,13 +189,13 @@ pub(super) fn play_selection(
 }
 
 enum Prepared<T> {
-    Ready(T),
+    Ready { player: T, start_sample: u64 },
     Control(PlaybackEnd),
 }
 
 fn prepare<T: Transport>(
     clock: &mut PlaybackClock,
-    seek_ms: &mut u64,
+    seek_ms: u64,
     paused: &mut bool,
     open: impl FnOnce(u64, bool) -> Result<T, String>,
     poll: impl FnMut() -> std::io::Result<Option<Action>>,
@@ -200,15 +203,22 @@ fn prepare<T: Transport>(
 ) -> Result<Prepared<T>, String> {
     // Native preparation can block while controls keep arriving. Admit only
     // framed silence until those controls have been applied to the held route.
-    let mut player = open(*seek_ms, true)?;
-    let end = match admit_held(&mut player, clock, seek_ms, paused, poll, wait) {
-        Ok(None) => return Ok(Prepared::Ready(player)),
+    let mut player = open(seek_ms, true)?;
+    let mut start_sample = player.snapshot().position;
+    let end = match admit_held(&mut player, clock, &mut start_sample, paused, poll, wait) {
+        Ok(None) => {
+            return Ok(Prepared::Ready {
+                player,
+                start_sample,
+            });
+        }
         Ok(Some(end)) => Ok(end),
         Err(error) => Err(error),
     };
     match (end, player.close()) {
         (Ok(end), Ok(())) => Ok(Prepared::Control(end)),
         (Err(error), Ok(())) | (Ok(_), Err(error)) => Err(error),
+        (Err(error), Err(cleanup)) if error == cleanup => Err(error),
         (Err(error), Err(cleanup)) => Err(format!("{error}; {cleanup}")),
     }
 }
@@ -218,7 +228,7 @@ fn prepare<T: Transport>(
 fn admit_held(
     player: &mut impl Transport,
     clock: &mut PlaybackClock,
-    seek_ms: &mut u64,
+    start_sample: &mut u64,
     paused: &mut bool,
     mut poll: impl FnMut() -> std::io::Result<Option<Action>>,
     mut wait: impl FnMut(),
@@ -236,10 +246,8 @@ fn admit_held(
             Some(Action::CycleRepeat) => clock.cycle_repeat(),
             Some(Action::CycleShuffle) => clock.cycle_shuffle(),
             Some(Action::SeekRelative(delta)) => {
-                let position = milliseconds(u128::from(progress.position), progress.rate);
-                let target = position.saturating_add_signed(delta);
-                player.seek(frame_at_ms(target, &progress))?;
-                *seek_ms = target;
+                player.seek(relative_seek_frame(&progress, delta))?;
+                *start_sample = player.snapshot().position;
             }
             None if !*paused => {
                 player.resume();
@@ -298,9 +306,14 @@ struct Visit {
 fn milliseconds(samples: u128, rate: u32) -> u64 {
     (samples.saturating_mul(1000) / u128::from(rate)).min(u128::from(u64::MAX)) as u64
 }
-fn frame_at_ms(ms: u64, source: &Progress) -> u64 {
-    (u128::from(ms) * u128::from(source.rate) / 16_000).min(u128::from(source.length.div_ceil(16)))
-        as u64
+fn relative_seek_frame(source: &Progress, delta_ms: i64) -> u64 {
+    // Keep the original cursor exact until rounding to one 16-bit DoP word.
+    let target =
+        i128::from(source.position) * 1000 + i128::from(delta_ms) * i128::from(source.rate);
+    if target >= i128::from(source.length) * 1000 {
+        return source.length.div_ceil(16);
+    }
+    (target.max(0) / 16_000) as u64
 }
 
 /// Account only callback-consumed original bits. A seek's old native route is
@@ -308,21 +321,18 @@ fn frame_at_ms(ms: u64, source: &Progress) -> u64 {
 fn drive(
     player: &mut impl Transport,
     clock: &mut PlaybackClock,
-    initial_ms: u64,
+    start_sample: u64,
     mut poll: impl FnMut() -> std::io::Result<Option<Action>>,
     mut wait: impl FnMut(),
 ) -> (Visit, Result<PlaybackEnd, Box<dyn Error>>) {
     let initial = player.snapshot();
     let mut paused = initial.paused;
-    let mut had_seek = initial_ms != 0;
-    let offset = frame_at_ms(initial_ms, &initial)
-        .saturating_mul(16)
-        .min(initial.length);
+    let mut had_seek = start_sample != 0;
     let mut counter = Counter {
-        previous: offset,
+        previous: start_sample,
         played: 0,
     };
-    let result = (|| {
+    let result: Result<PlaybackEnd, Box<dyn Error>> = (|| {
         loop {
             let progress = player.snapshot();
             counter.observe(&progress);
@@ -344,28 +354,22 @@ fn drive(
                 Some(Action::CycleRepeat) => clock.cycle_repeat(),
                 Some(Action::CycleShuffle) => clock.cycle_shuffle(),
                 Some(Action::SeekRelative(delta)) => {
-                    let position_ms = milliseconds(u128::from(progress.position), progress.rate);
-                    let mut target_ms = position_ms.saturating_add_signed(delta);
-                    let frame = frame_at_ms(target_ms, &progress);
+                    let frame = relative_seek_frame(&progress, delta);
                     player.pause();
                     let old = player.seek(frame)?;
                     counter.observe(&old);
                     // End this segment before moving the baseline to the new
                     // source position. No part of the skipped interval is played.
-                    counter.previous = frame.saturating_mul(16).min(progress.length);
+                    counter.previous = player.snapshot().position;
                     had_seek = true;
-                    let admission = admit_held(
+                    if let Some(end) = admit_held(
                         player,
                         clock,
-                        &mut target_ms,
+                        &mut counter.previous,
                         &mut paused,
                         &mut poll,
                         &mut wait,
-                    );
-                    counter.previous = frame_at_ms(target_ms, &progress)
-                        .saturating_mul(16)
-                        .min(progress.length);
-                    if let Some(end) = admission? {
+                    )? {
                         return Ok(end);
                     }
                     continue;
@@ -385,6 +389,7 @@ fn drive(
         (Ok(end), Ok(())) => Ok(end),
         (Err(error), Ok(())) => Err(error),
         (Ok(_), Err(error)) => Err(error.into()),
+        (Err(error), Err(cleanup)) if error.to_string() == cleanup => Err(error),
         (Err(error), Err(cleanup)) => Err(format!("{error}; {cleanup}").into()),
     };
     let visit = Visit {

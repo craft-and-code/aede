@@ -19,8 +19,16 @@ struct Source {
 }
 
 impl KeySource for Source {
-    fn poll_key(&mut self) -> io::Result<Option<KeyEvent>> {
-        self.events.pop_front().transpose()
+    fn poll_key(
+        &mut self,
+        mut accepts: impl FnMut(KeyEvent) -> bool,
+    ) -> io::Result<Option<KeyEvent>> {
+        while let Some(key) = self.events.pop_front().transpose()? {
+            if accepts(key) {
+                return Ok(Some(key));
+            }
+        }
+        Ok(None)
     }
 
     fn read_key(&mut self) -> io::Result<KeyEvent> {
@@ -139,6 +147,15 @@ fn windows_wait_ignores_key_releases_and_resumes_on_the_next_command() {
     released.key_down = 0;
     let mut input = keyboard([key(0x10, 0), released, key(0, u16::from(b'r'))]);
     assert_eq!(input.wait().unwrap(), Some(Action::CycleRepeat));
+    assert_eq!(input.poll().unwrap(), None);
+}
+
+#[test]
+fn windows_poll_reaches_stop_behind_key_releases_and_unmapped_keys() {
+    let mut released = key(0x20, u16::from(b' '));
+    released.key_down = 0;
+    let mut input = keyboard([released, key(0x10, 0), key(0x43, 3)]);
+    assert_eq!(input.poll().unwrap(), Some(Action::Stop));
     assert_eq!(input.poll().unwrap(), None);
 }
 

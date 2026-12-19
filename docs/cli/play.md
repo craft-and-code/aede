@@ -87,7 +87,7 @@ The source must be uncompressed DSF/DFF, DSD64/128, mono/stereo. Mono is copied 
 
 Linux GNU enables ALSA DoP by default. The static musl build requires opting into `dop-alsa` with target libasound support. Windows/Linux native execution and all DAC trials remain pending; local cross checks establish source compilation only.
 
-Pause, seek, order and history are supported; the PCM spectrum and `--lyrics` are unavailable. Track changes/seeks recreate the route and do not promise gaplessness. History counts original bits handed to native output, without physical DAC acknowledgement. A visit shorter than one millisecond adds no listening event or counter and does not rewrite personal data. Existing Apps and Phémios PCM transport remain unchanged. DAC recognition, restoration and physical bit identity still need hardware qualification. See the [DoP engineering contract](../design/dop-output.md).
+Pause, seek, order and history are supported; the PCM spectrum and `--lyrics` are unavailable. Track changes/seeks recreate the route and do not promise gaplessness. Relative seeks use the exact cursor and align to a DoP word. A seek to the end stops at EOF, including for a partial final word. History counts original bits handed to native output, without physical DAC acknowledgement. A visit shorter than one millisecond adds no listening event or counter and does not rewrite personal data. Existing Apps and Phémios PCM transport remain unchanged. DAC recognition, restoration and physical bit identity still need hardware qualification. See the [DoP engineering contract](../design/dop-output.md).
 
 ## Examples
 
@@ -127,7 +127,7 @@ Repeat and shuffle can be changed while paused. Changing shuffle retains the cur
 
 After a track change or seek while ffplay is paused, Resume lets playback start with the replacement process. On native output, Next, Previous and seek continue to target the last heard track until the output consumes the first frame of the next one.
 
-While paused, Aède checks for reported native device failures between keyboard waits. An observed ffplay exit with PCM input still open is reported as an output failure, including when Aède is about to drain the track.
+While paused, Aède checks both native output and ffplay between keyboard waits. An observed ffplay exit with PCM input still open is reported as an output failure, including when Aède is about to drain the track.
 
 ## Moving within a track
 
@@ -135,9 +135,11 @@ While paused, Aède checks for reported native device failures between keyboard 
 
 The decoder reopens the source and progressively discards the prefix, with bounded working memory. It does not send skipped audio through the DSP, output or listening history. This is sample-based positioning, rounded down to a source frame; the displayed position uses milliseconds. It is not an indexed instant seek: work grows with the target position and slow file/decoder reads can delay a control between cancellation checks. Moving resets queued audio and DSP state.
 
-Multiple moves during one visit create one incomplete listening record, excluding pauses and skipped prefixes. Submillisecond segments accumulate before the final millisecond rounding. A partial-track visit never publishes a full-track loudness measurement. Ordinary and strict native history count the frames consumed by the output for each track. Source EOF and output consumption are both required for native completion. With ffplay, interrupted listening duration is estimated from submitted frames and active time up to the interruption, before process cleanup. The remote native transport separately counts client-acknowledged frames. These are software counters and estimates. Physical DAC playback requires a separate measurement.
+Multiple moves during one visit create one incomplete listening record, excluding pauses and skipped prefixes. Submillisecond segments accumulate before the final millisecond rounding. A partial-track visit never publishes a full-track loudness measurement. Ordinary and strict native history count the frames consumed by the output for each track. Source EOF and output consumption are both required for native completion. With ffplay, interrupted listening duration is estimated from submitted frames and active time between the first complete frame submitted and the interruption. The remote native transport separately counts client-acknowledged frames. These are software counters and estimates. Physical DAC playback requires a separate measurement.
 
 If the output refuses to resume, ordinary local history retains the pause boundary. The paused interval never becomes listening time.
+
+Aède checks the output while waiting for space to prepare more occurrences. If native consumption stalls for five seconds of active playback, Aède reports an output error and keeps the history supported by consumed frames.
 
 If playback and history recording both fail, the CLI reports both errors.
 
@@ -187,19 +189,21 @@ The graph is bounded and candidate work does not build an all-track pairwise dis
 
 ## Playback position
 
-Terminal playback shows the current track, elapsed position and total duration, with a progress bar and percentage. The position includes the initial or runtime seek offset, freezes during pause and restarts for each new track or repeat that delivers audio. A track with no output frames leaves the last heard position visible. It remains visible with `--lyrics`; redirected output has no live progress display.
+Terminal playback shows the current track, elapsed position and total duration, with a progress bar and percentage. The position freezes during pause and includes the initial or runtime seek offset before rounding the combined position to milliseconds. The last heard position stays visible until a complete output frame for the next track or repeat is available. The display is also available with `--lyrics` in a terminal.
 
-Native output follows its consumed-frame counters, attributed to the current occurrence rather than the track being decoded ahead. With ffplay, `~` marks an estimate based on active playback time; buffering and output stalls can reduce its accuracy. Neither clock measures physical device latency. The total initially comes from file metadata and is corrected from the decoded source frame count at EOF, without predecoding the track. An unavailable duration is shown as `--:--`, without a percentage. An inaccurate short total clamps the bar, not the observed elapsed position.
+Native output follows its consumed-frame counters, attributed to the current occurrence rather than the track being decoded ahead. With ffplay, `~` marks an estimate based on active playback time; buffering and output stalls can reduce its accuracy. Neither clock measures physical device latency. The total initially comes from file metadata. At EOF, Aède adds the source frames skipped during a seek to the frames decoded afterwards, then rounds down to whole milliseconds. An unavailable duration is shown as `--:--`, without a percentage. An inaccurate short total clamps the bar, not the observed elapsed position.
+
+When the ffplay estimate reaches the end of the submitted audio, it resumes from that frame when more PCM arrives. The position, lyrics and spectrum all use that estimate.
 
 ## Terminal spectrum
 
-Terminal playback shows a Retro spectrum with twelve broad, segmented bands, ordered from low to high frequencies. It groups the existing 24 analysis bands for display; it does not change the analysis or the audio. Each column fills from the bottom, with green lower segments, yellow upper segments and red top segments. A separate peak marker falls more slowly after the current level drops.
+Terminal playback shows a Retro spectrum with twelve broad, segmented bands, ordered from low to high frequencies. It groups the existing 24 analysis bands for display; it does not change the analysis or the audio. Each column fills from the bottom in the Phémios accent color. New FFT windows update the held peak markers, and elapsed output frames control their fall. A marker shares the first bar segment's minimum visible level.
 
 The FFT runs outside the audio callback. Its snapshots wait for the same consumed-frame clock as the position display, so buffered samples do not animate ahead of native output. Compatible track joins retain partial analysis windows and held peaks; seeks, skips and output resets discard them. Native device/mixer latency remains unmeasured; ffplay uses the position display’s marked time estimate. At 48 kHz, a 2048-frame window spans about 43 ms, with at most another 256 frames (about 5 ms) of timestamp quantization and a terminal redraw every 50 ms. These software intervals are not a measured end-to-end latency guarantee. Pending visualization is bounded to 256 snapshots; exceptional excess drops old snapshots without delaying audio. Terminal resize checks run once per second. Drawing stays on the producer thread: a stalled terminal or slow SSH connection can still delay audio after the output buffer empties.
 
 Band widths follow the terminal width. Narrow terminals combine bands rather than wrapping the display. `--no-color` or `NO_COLOR` keeps the same blocks and peak markers in monochrome. Redirected output has no animated spectrum; `--lyrics` replaces it with lyric cues.
 
-The colors describe display height, not clipping or a calibrated level threshold. Use the separate output-meter and guard reports to inspect overloads. The visualizer adds no equalization or other audio processing.
+Use the separate output-meter and guard reports to inspect overloads. The visualizer adds no equalization or other audio processing.
 
 ## Lyrics during playback
 
@@ -207,7 +211,7 @@ The colors describe display height, not clipping or a calibrated level threshold
 
 A nonempty lyrics tag takes precedence over an adjacent `.lrc`. For a selected data-image or CUE track, lyrics come from that member’s complete catalogue tags; an absent member tag does not select the physical source’s lyrics or sidecar. Missing precise evidence in an older catalogue and individual SACD selections also forbid that physical-source fallback: the display reports unavailable lyrics and starts an empty visit instead of retaining the preceding words. Reads are bounded to 256 KiB of source text and 1 MiB after timestamp expansion. Existing catalog evidence must still match the audio; files played directly are read afresh. No request to LRCLIB or other service occurs. Use [fetch --lyrics](fetch.md) separately to retrieve missing words, or [track --lyrics](track.md) for a complete static listing. Redirected output refuses `play --lyrics`; playback without this option remains available.
 
-For a catalogued whole file with neither usable tag lyrics nor a recorded sidecar path, playback checks the adjacent `.lrc` path on disk. A sidecar added there since the last scan is available during playback.
+For a catalogued whole file with neither usable tag lyrics nor a recorded sidecar path, playback checks adjacent LRC files with the same basename. The lowercase `.lrc` extension has priority, and variants such as `.LRC` are also recognized without rescanning.
 
 With native output, cues follow the consumed-frame counters, including the current seek offset. They stay frozen during pause and reset when restarting, seeking or skipping. Compatible joins and natural repeats retain the output clock while starting a new lyric occurrence. This avoids showing the next track simply because its decoder has started preparing it. Lyric lookahead holds at most 64 occurrences; if very short tracks reach that bound before the resampler emits them, Aède flushes the processing group and waits for output consumption. The output stream stays open, but filter tails and rate-conversion rounding restart at that exceptional boundary. Device/host latency is not measured, so this does not promise alignment with the physical sound at the DAC. With ffplay, elapsed active playback supplies an explicitly announced estimate; buffering and output stalls can reduce its accuracy.
 

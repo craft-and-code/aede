@@ -265,7 +265,7 @@ pub fn read_current(source: CurrentTrack<'_>) -> Result<Option<Lyrics>, ReadErro
     read_catalogued(source, false)
 }
 
-/// Read verified catalogue lyrics for a whole file, also checking its `.lrc` path.
+/// Read verified catalogue lyrics for a whole file, also checking adjacent LRC spellings.
 ///
 /// When the catalogue has neither usable tag lyrics nor a sidecar path, this
 /// can discover a new adjacent LRC without rescanning or reading audio tags.
@@ -282,14 +282,10 @@ fn read_catalogued(
     let lyrics = tag_lyrics(source.path, source.tag)?;
     let lyrics = match (lyrics, source.sidecar) {
         (None, Some(path)) => read_sidecar(source.path, path)?,
-        (None, None) if discover_adjacent => {
-            let sidecar = super::sidecar_of(source.path);
-            if sidecar.is_file() {
-                read_sidecar(source.path, &sidecar)?
-            } else {
-                None
-            }
-        }
+        (None, None) if discover_adjacent => match find_local_sidecar(source.path)? {
+            Some(sidecar) => read_sidecar(source.path, &sidecar)?,
+            None => None,
+        },
         (lyrics, _) => lyrics,
     };
     if !audio_matches(
@@ -305,34 +301,29 @@ fn read_catalogued(
 }
 
 fn find_local_sidecar(audio: &Path) -> Result<Option<PathBuf>, ReadError> {
-    let exact = super::sidecar_of(audio);
-    match fs::symlink_metadata(&exact) {
-        Ok(_) => return Ok(Some(exact)),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-        Err(_) => return Err(ReadError::SidecarUnavailable),
-    }
-
-    let folder = audio.parent().ok_or(ReadError::SidecarChanged)?;
-    let entries = fs::read_dir(folder).map_err(|_| ReadError::SidecarUnavailable)?;
-    let mut best = None;
-    for entry in entries {
-        let entry = entry.map_err(|_| ReadError::SidecarUnavailable)?;
-        let path = entry.path();
-        if path.file_stem() == audio.file_stem()
-            && path
-                .extension()
-                .is_some_and(|ext| ext.eq_ignore_ascii_case(super::EXTENSION))
-            && best.as_ref().is_none_or(|current| &path < current)
-            && entry
-                .file_type()
-                .map_err(|_| ReadError::SidecarUnavailable)?
-                .is_file()
-        {
-            // Use the scanner's path ordering when several extension spellings exist.
-            best = Some(path);
+    // Probe only names an LRC could have, even in a very large album directory.
+    // Keep lowercase priority and use the scanner's path order for other cases.
+    for extension in [
+        super::EXTENSION,
+        "LRC",
+        "LRc",
+        "LrC",
+        "Lrc",
+        "lRC",
+        "lRc",
+        "lrC",
+    ] {
+        let path = audio.with_extension(extension);
+        match fs::symlink_metadata(&path) {
+            Ok(metadata) if extension == super::EXTENSION || regular(&metadata) => {
+                return Ok(Some(path));
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(_) => return Err(ReadError::SidecarUnavailable),
         }
     }
-    Ok(best)
+    Ok(None)
 }
 
 /// Read complete lyrics for a local audio path without catalog evidence.

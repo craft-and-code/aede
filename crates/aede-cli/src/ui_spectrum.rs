@@ -37,10 +37,10 @@ pub(crate) fn rows(
                 .copied()
                 .fold(0.0_f64, f64::max);
             let full = (level.clamp(0.0, 1.0) * HEIGHT as f64).round() as usize;
-            let marker = (peak.clamp(0.0, 1.0) * HEIGHT as f64) as usize;
+            let marker = peak.clamp(0.0, 1.0) * HEIGHT as f64;
             let (symbol, code) = if from_bottom < full {
                 ('▆', ACCENT_SGR)
-            } else if peak > 0.0 && from_bottom == marker.min(HEIGHT - 1) {
+            } else if marker >= 0.5 && from_bottom == (marker as usize).min(HEIGHT - 1) {
                 ('▔', "0")
             } else {
                 (' ', "0")

@@ -2,7 +2,7 @@ use super::*;
 
 use aede_dsp::PcmFormat;
 
-use super::super::timeline::{MAX_PENDING, PlaybackTimeline};
+use super::super::timeline::{MAX_PENDING, PlaybackTimeline, SourceOffset};
 
 impl PlaybackLyrics {
     pub(in crate::commands::play) fn rows_at_start_for_test(
@@ -39,7 +39,13 @@ impl Display {
         format: PcmFormat,
         offset_ms: u64,
     ) -> io::Result<()> {
-        self.clock.begin(token, format, offset_ms, None, label)?;
+        self.clock.begin(
+            token,
+            format,
+            SourceOffset::from_milliseconds(offset_ms),
+            None,
+            label,
+        )?;
         self.lyrics.enqueue(token, words);
         Ok(())
     }
@@ -199,6 +205,10 @@ fn ffplay_estimate_starts_at_first_submission_and_cannot_outrun_submitted_audio(
     let rows = display.updates(None, 10_000, 100);
     assert!(contains(&rows, "buffered"));
     assert!(!contains(&rows, "not yet"));
+    display.submitted(1, 48_000 * 16 * 2, 10_000).unwrap();
+    assert!(display.updates(None, 10_000, 100).is_empty());
+    assert!(display.updates(None, 10_999, 100).is_empty());
+    assert!(contains(&display.updates(None, 11_000, 100), "not yet"));
 }
 
 #[test]
@@ -320,6 +330,8 @@ fn bounded_lookahead_keeps_empty_occurrences_from_starving_playback() {
         .enqueue(MAX_PENDING + 1, None, "no words", format(), 0)
         .unwrap();
     display.submitted(MAX_PENDING + 1, 8, 0).unwrap();
+    assert!(display.updates(Some(0), 0, 80).is_empty());
+    display.submitted(MAX_PENDING + 1, 8, 0).unwrap();
     assert!(contains(
         &display.updates(Some(0), 0, 80),
         "No local lyrics"
@@ -393,7 +405,7 @@ fn flushing_delayed_src_releases_full_lyric_lookahead_without_losing_occurrences
             .timeline
             .as_mut()
             .unwrap()
-            .begin(token, output_format, 0, None, "short")
+            .begin(token, output_format, SourceOffset::ZERO, None, "short")
             .unwrap();
         clock.lyrics.as_mut().unwrap().enqueue(token, None);
         session.begin_track(token, 0.0).unwrap();
@@ -436,7 +448,13 @@ fn flushing_delayed_src_releases_full_lyric_lookahead_without_losing_occurrences
         .timeline
         .as_mut()
         .unwrap()
-        .begin(token, output_format, 0, None, "after flush")
+        .begin(
+            token,
+            output_format,
+            SourceOffset::ZERO,
+            None,
+            "after flush",
+        )
         .unwrap();
     clock.lyrics.as_mut().unwrap().enqueue(token, None);
     let mut session = PcmSession::new(input, 48_000, ToneControls::FLAT).unwrap();
@@ -458,7 +476,13 @@ fn flushing_delayed_src_releases_full_lyric_lookahead_without_losing_occurrences
         .timeline
         .as_mut()
         .unwrap()
-        .begin(empty_token, output_format, 0, None, "empty after flush")
+        .begin(
+            empty_token,
+            output_format,
+            SourceOffset::ZERO,
+            None,
+            "empty after flush",
+        )
         .unwrap();
     clock
         .lyrics

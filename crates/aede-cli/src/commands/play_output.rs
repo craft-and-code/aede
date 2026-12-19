@@ -1456,8 +1456,12 @@ impl LocalOutput {
         Ok(false)
     }
 
-    pub(super) fn check_device(&self) -> Result<(), Box<dyn Error>> {
+    pub(super) fn check_device(&mut self) -> Result<(), Box<dyn Error>> {
         match self {
+            Self::Ffplay(output) => {
+                output.poll_finished()?;
+                Ok(())
+            }
             #[cfg(any(
                 target_os = "macos",
                 target_os = "windows",
@@ -1466,7 +1470,7 @@ impl LocalOutput {
             Self::Native { output, .. } => Ok(output.check()?),
             #[cfg(all(target_os = "linux", target_env = "gnu"))]
             Self::Alsa { output, .. } => Ok(output.check()?),
-            _ => Ok(()),
+            Self::Unopened { .. } => Ok(()),
         }
     }
 

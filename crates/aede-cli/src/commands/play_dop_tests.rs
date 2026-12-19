@@ -280,7 +280,7 @@ fn controls_arriving_during_native_open_retire_before_any_programme_or_visit() {
         let during_open = keys.clone();
         let result = prepare(
             &mut PlaybackClock::new(),
-            &mut 0,
+            0,
             &mut false,
             |_, held| {
                 if held {
@@ -309,7 +309,7 @@ fn pause_arriving_during_open_holds_programme_until_the_next_toggle() {
     let mut paused = false;
     let prepared = prepare(
         &mut PlaybackClock::new(),
-        &mut 0,
+        0,
         &mut paused,
         |_, held| {
             assert!(held);
@@ -323,7 +323,7 @@ fn pause_arriving_during_open_holds_programme_until_the_next_toggle() {
         },
     )
     .unwrap();
-    let Prepared::Ready(mut player) = prepared else {
+    let Prepared::Ready { mut player, .. } = prepared else {
         panic!("unexpected retirement")
     };
     assert_eq!(waits, 1);
@@ -342,10 +342,9 @@ fn held_preparation_rechecks_controls_after_seek_and_clamps_each_relative_target
         Some(Action::SeekRelative(-1000)),
         None,
     ]);
-    let mut seek_ms = 0;
     let prepared = prepare(
         &mut PlaybackClock::new(),
-        &mut seek_ms,
+        0,
         &mut false,
         |_, held| {
             assert!(held);
@@ -356,17 +355,25 @@ fn held_preparation_rechecks_controls_after_seek_and_clamps_each_relative_target
         || panic!("ready route should not wait"),
     )
     .unwrap();
-    let Prepared::Ready(mut player) = prepared else {
+    let Prepared::Ready {
+        mut player,
+        start_sample,
+    } = prepared
+    else {
         panic!("unexpected retirement")
     };
-    assert_eq!(seek_ms, 9000, "backward seek starts from the clamped end");
-    assert_eq!(state.borrow().position, 9 * u64::from(RATE));
+    assert_eq!(
+        start_sample,
+        9 * u64::from(RATE),
+        "backward seek starts from the clamped end"
+    );
+    assert_eq!(state.borrow().position, start_sample);
     assert_eq!(state.borrow().delivered, 0);
     // The held seek prefix is not counted as listening when drive starts.
     let (visit, end) = drive(
         &mut player,
         &mut PlaybackClock::new(),
-        seek_ms,
+        start_sample,
         || Ok(Some(Action::Stop)),
         || panic!("stopped"),
     );
@@ -382,7 +389,7 @@ fn paused_preparation_observes_route_faults_and_keeps_cleanup_failures() {
     let mut first = true;
     let result = prepare(
         &mut PlaybackClock::new(),
-        &mut 0,
+        0,
         &mut false,
         |_, _| {
             player.pause();
@@ -414,7 +421,7 @@ fn input_failure_during_open_retires_the_held_route_and_reports_restoration() {
     state.borrow_mut().cleanup_error = true;
     let result = prepare(
         &mut PlaybackClock::new(),
-        &mut 0,
+        0,
         &mut false,
         |_, _| {
             player.pause();
@@ -554,6 +561,50 @@ fn another_seek_received_during_preparation_does_not_enter_listening_history() {
 }
 
 #[test]
+fn relative_dop_seeks_preserve_the_fractional_source_cursor_across_admission() {
+    let player = mock(0, 10);
+    player.0.borrow_mut().advance(32);
+    let state = player.0.clone();
+    let keys = Rc::new(RefCell::new(VecDeque::from([Action::SeekRelative(1000)])));
+    let mut player = DuringSeek {
+        player,
+        keys: keys.clone(),
+        action: Some(Action::SeekRelative(2000)),
+    };
+    let (visit, result) = drive(
+        &mut player,
+        &mut PlaybackClock::new(),
+        0,
+        || Ok(keys.borrow_mut().pop_front()),
+        || {
+            assert_eq!(state.borrow().position, 3 * u64::from(RATE) + 32);
+            state.borrow_mut().advance(2752);
+            keys.borrow_mut().push_back(Action::Stop);
+        },
+    );
+    assert_eq!(result.unwrap(), PlaybackEnd::Stop);
+    assert_eq!(state.borrow().delivered, 2800);
+    assert_eq!(visit.played_ms, 0);
+    assert!(!visit.completed);
+}
+
+#[test]
+fn relative_dop_seek_to_partial_end_stops_before_replaying_the_final_word() {
+    // At 2.8224 MHz, a one-millisecond move covers 2,822.4 source bits.
+    let source = Progress {
+        position: 0,
+        rate: RATE,
+        length: 2822,
+        paused: true,
+        completed: false,
+        error: None,
+    };
+    assert_eq!(relative_seek_frame(&source, 1), 177);
+    assert_eq!(relative_seek_frame(&source, i64::MAX), 177);
+    assert_eq!(relative_seek_frame(&source, i64::MIN), 0);
+}
+
+#[test]
 fn natural_dop_history_uses_consumed_original_bits_and_confirmed_close() {
     let mut player = mock(0, 1);
     let state = player.0.clone();
@@ -589,7 +640,7 @@ fn initial_and_runtime_seeks_exclude_skipped_bits_and_retain_pause() {
     let (visit, end) = drive(
         &mut player,
         &mut PlaybackClock::new(),
-        2000,
+        2 * u64::from(RATE),
         || Ok(actions.pop_front().flatten()),
         || state.borrow_mut().advance(u64::from(RATE) / 10),
     );

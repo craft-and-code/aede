@@ -37,14 +37,14 @@ fn key_action(key: KeyEvent) -> Option<Action> {
 }
 
 pub(super) trait KeySource {
-    fn poll_key(&mut self) -> io::Result<Option<KeyEvent>>;
+    fn poll_key(&mut self, accepts: impl FnMut(KeyEvent) -> bool) -> io::Result<Option<KeyEvent>>;
     fn read_key(&mut self) -> io::Result<KeyEvent>;
 }
 
 #[cfg(windows)]
 impl KeySource for Console {
-    fn poll_key(&mut self) -> io::Result<Option<KeyEvent>> {
-        self.poll_key()
+    fn poll_key(&mut self, accepts: impl FnMut(KeyEvent) -> bool) -> io::Result<Option<KeyEvent>> {
+        self.poll_key(accepts)
     }
 
     fn read_key(&mut self) -> io::Result<KeyEvent> {
@@ -83,7 +83,10 @@ impl<S: KeySource> Keyboard<S> {
         if let Some(action) = self.pending() {
             return Ok(Some(action));
         }
-        Ok(self.source.poll_key()?.and_then(|key| self.accept(key)))
+        Ok(self
+            .source
+            .poll_key(|key| key_action(key).is_some())?
+            .and_then(|key| self.accept(key)))
     }
 
     pub(super) fn wait(&mut self) -> io::Result<Option<Action>> {

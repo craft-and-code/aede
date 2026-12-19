@@ -34,12 +34,13 @@ fn failed_resume_preserves_the_pause_boundary_in_partial_history() {
     clock.started = anchor;
     clock.paused_since = Some(anchor);
     records
-        .begin(1, 0, Path::new("paused.flac"), format, &clock)
+        .begin(1, 0, Path::new("paused.flac"), format)
         .unwrap();
     records
         .submitted(Submitted::Bytes {
             token: 1,
             count: 19_200 * 2 * 8,
+            active_ms: 0,
         })
         .unwrap();
     // 400 ms is queued, but only 100 ms preceded a five-second pause.
@@ -79,12 +80,13 @@ fn ffplay_history_excludes_time_spent_retiring_the_output() {
         clock.started = anchor;
         clock.paused_since = Some(anchor);
         records
-            .begin(1, 0, Path::new("buffered.flac"), format, &clock)
+            .begin(1, 0, Path::new("buffered.flac"), format)
             .unwrap();
         records
             .submitted(Submitted::Bytes {
                 token: 1,
                 count: 19_200 * 2 * 8,
+                active_ms: 0,
             })
             .unwrap();
         // 400 ms were submitted. The interruption arrived after 100 ms,
@@ -124,7 +126,7 @@ fn a_paused_device_failure_surfaces_without_another_key_press() {
     }
 
     impl PlaybackOutput for FaultingDevice {
-        fn check_device(&self) -> Res {
+        fn check_device(&mut self) -> Res {
             Err("audio device disconnected".into())
         }
 
@@ -138,7 +140,7 @@ fn a_paused_device_failure_surfaces_without_another_key_press() {
     }
 
     let mut waits = 0;
-    let error = wait_for_pause_action(&FaultingDevice, || {
+    let error = wait_for_pause_action(&mut FaultingDevice, || {
         waits += 1;
         assert_eq!(waits, 1);
         Ok(controls::WaitResult::TimedOut)
@@ -151,7 +153,7 @@ fn a_paused_device_failure_surfaces_without_another_key_press() {
         controls::WaitResult::Ready(Some(Action::Stop)),
     ]
     .into_iter();
-    let action = wait_for_pause_action(&Vec::<u8>::new(), || Ok(keys.next().unwrap())).unwrap();
+    let action = wait_for_pause_action(&mut Vec::<u8>::new(), || Ok(keys.next().unwrap())).unwrap();
     assert_eq!(action, Some(Action::Stop));
 }
 
@@ -226,9 +228,8 @@ fn interrupted_partial_submission_keeps_accepted_frames_in_incomplete_history() 
     let mut records = PlaybackRecords::new(&sender);
     let mut clock = PlaybackClock::new();
     records
-        .begin(token, 0, Path::new("partial.wav"), format, &clock)
+        .begin(token, 0, Path::new("partial.wav"), format)
         .expect("track record");
-    clock.started = Instant::now() - Duration::from_secs(1);
     let mut output = PartialThenBroken {
         accepted_bytes: 0,
         first_write_bytes: 64 * 2 * 8,
@@ -245,8 +246,9 @@ fn interrupted_partial_submission_keeps_accepted_frames_in_incomplete_history() 
     let record = records.pending.get(&token).expect("pending listen");
     assert_eq!(record.frames, 64);
     assert_eq!(record.meter.snapshot().expect("meter").frames, 0);
+    let interrupted_at = record.first_frame_ms.unwrap() + 1_000;
     records
-        .finish(false, clock.active_ms())
+        .finish(false, interrupted_at)
         .expect("incomplete history");
     let PlaybackRecord::History(history) = receive.try_recv().expect("history event") else {
         panic!("expected a listening history event");
@@ -275,7 +277,7 @@ fn an_interrupted_write_is_retried_before_accounting_the_submitted_span() {
         &mut PlaybackClock::new(),
         |event| {
             match event {
-                Submitted::Bytes { token, count } => {
+                Submitted::Bytes { token, count, .. } => {
                     assert_eq!(token, 8);
                     submitted_bytes += count;
                 }
@@ -306,7 +308,7 @@ fn delayed_src_frames_keep_the_previous_tracks_listening_identity() {
     let mut output = Vec::new();
     session.begin_track(10, 0.0).expect("first track");
     records
-        .begin(10, 0, Path::new("first.wav"), format, &clock)
+        .begin(10, 0, Path::new("first.wav"), format)
         .expect("track record");
     submit_block(
         session.push_source(&[0.25; 120 * 2]).expect("first source"),
@@ -332,7 +334,7 @@ fn delayed_src_frames_keep_the_previous_tracks_listening_identity() {
 
     session.begin_track(11, 0.0).expect("second track");
     records
-        .begin(11, 1, Path::new("second.wav"), format, &clock)
+        .begin(11, 1, Path::new("second.wav"), format)
         .expect("track record");
     submit_block(
         session
@@ -463,10 +465,10 @@ fn direct_pcm_submission_preserves_original_samples_and_each_tracks_progress() {
     let mut records = PlaybackRecords::new(&sender);
     let mut clock = PlaybackClock::new();
     records
-        .begin(21, 0, Path::new("first-direct.wav"), format, &clock)
+        .begin(21, 0, Path::new("first-direct.wav"), format)
         .expect("track record");
     records
-        .begin(22, 1, Path::new("second-direct.wav"), format, &clock)
+        .begin(22, 1, Path::new("second-direct.wav"), format)
         .expect("track record");
     let mut output = DirectPcmOutput {
         maximum_bytes: 32,
@@ -486,7 +488,7 @@ fn direct_pcm_submission_preserves_original_samples_and_each_tracks_progress() {
         &mut clock,
         |event| {
             match &event {
-                Submitted::Bytes { token, count } => {
+                Submitted::Bytes { token, count, .. } => {
                     *progress.entry(*token).or_default() += count;
                 }
                 Submitted::Padding { .. } => panic!("Legacy sessions must not invent padding"),
@@ -600,7 +602,7 @@ fn byte_fallback_preserves_pcm_after_writes_ending_inside_samples() {
         &mut PlaybackClock::new(),
         |event| {
             match event {
-                Submitted::Bytes { token, count } => {
+                Submitted::Bytes { token, count, .. } => {
                     assert_eq!(token, 30);
                     submitted_bytes += count;
                 }
@@ -643,9 +645,8 @@ fn byte_fallback_failure_keeps_only_complete_frames_of_the_exact_accepted_prefix
     let mut records = PlaybackRecords::new(&sender);
     let mut clock = PlaybackClock::new();
     records
-        .begin(31, 0, Path::new("odd-prefix.wav"), format, &clock)
+        .begin(31, 0, Path::new("odd-prefix.wav"), format)
         .expect("track record");
-    clock.started = Instant::now() - Duration::from_secs(1);
     let mut output = BytePrefixOutput {
         prefixes: [3, 1023, 5].into(),
         fail_after_prefixes: true,
@@ -665,8 +666,9 @@ fn byte_fallback_failure_keeps_only_complete_frames_of_the_exact_accepted_prefix
     assert_eq!(record.submitted_bytes, 1031);
     assert_eq!(record.frames, 64);
     assert_eq!(record.meter.sample_peak_snapshot().frames, 0);
+    let interrupted_at = record.first_frame_ms.unwrap() + 1_000;
     records
-        .finish(false, clock.active_ms())
+        .finish(false, interrupted_at)
         .expect("incomplete history");
     let PlaybackRecord::History(history) = receive.try_recv().expect("history") else {
         panic!("expected listening history");
@@ -682,16 +684,18 @@ fn repeated_tiny_seek_segments_are_rounded_once_when_the_listen_is_saved() {
     let (sender, receive) = mpsc::sync_channel(64);
     let mut records = PlaybackRecords::new(&sender);
     let format = PcmFormat::new(8_000, 1).unwrap();
-    let mut clock = PlaybackClock::new();
     for token in 1..=8 {
         records
-            .begin(token, 0, Path::new("tiny.wav"), format, &clock)
+            .begin(token, 0, Path::new("tiny.wav"), format)
             .unwrap();
-        clock.started -= Duration::from_millis(1);
         records
-            .submitted(Submitted::Bytes { token, count: 8 })
+            .submitted(Submitted::Bytes {
+                token,
+                count: 8,
+                active_ms: 0,
+            })
             .unwrap();
-        records.carry_seek(None, 0, clock.active_ms()).unwrap();
+        records.carry_seek(None, 0, 1).unwrap();
     }
     records.finish_resume().unwrap();
     let PlaybackRecord::History(listen) = receive
@@ -703,6 +707,103 @@ fn repeated_tiny_seek_segments_are_rounded_once_when_the_listen_is_saved() {
     assert_eq!(listen.played_ms, 1);
     assert!(!listen.completed);
     assert!(receive.try_recv().is_err());
+}
+
+#[test]
+fn local_history_cursor_combines_the_source_seek_and_consumed_frames() {
+    let (sender, received) = mpsc::sync_channel(4);
+    let mut records = PlaybackRecords::new(&sender);
+    let output_format = PcmFormat::new(48_000, 1).unwrap();
+    let source_format = PcmFormat::new(44_100, 1).unwrap();
+    records.next_offset = timeline::SourceOffset::from_frames(44, source_format);
+    records
+        .begin(1, 0, Path::new("fractional.wav"), output_format)
+        .unwrap();
+    records
+        .submitted(Submitted::Bytes {
+            token: 1,
+            count: 8,
+            active_ms: 0,
+        })
+        .unwrap();
+    let output = CommandPositionOutput {
+        submitted_bytes: 8,
+        consumed: Some(1),
+    };
+    records.observe_consumption(&output).unwrap();
+    assert_eq!(records.estimated_position_ms(0, 0), 1);
+    records.finish(false, 0).unwrap();
+    assert_eq!(records.last_position, Some((0, 1)));
+    assert!(
+        received.try_recv().is_err(),
+        "the seek offset is not listened time"
+    );
+}
+
+#[test]
+fn ffplay_history_and_seek_clock_start_at_the_first_complete_submitted_frame() {
+    let (sender, receiver) = mpsc::sync_channel(1);
+    let mut records = PlaybackRecords::new(&sender);
+    let format = PcmFormat::new(8_000, 2).unwrap();
+    records
+        .begin(1, 0, Path::new("delayed.wav"), format)
+        .unwrap();
+    records
+        .submitted(Submitted::Bytes {
+            token: 1,
+            count: 15,
+            active_ms: 100,
+        })
+        .unwrap();
+    assert_eq!(records.estimated_position_ms(0, 399), 0);
+    records
+        .submitted(Submitted::Bytes {
+            token: 1,
+            count: 1_600 * 16 - 15,
+            active_ms: 400,
+        })
+        .unwrap();
+    assert_eq!(records.estimated_position_ms(0, 400), 0);
+    assert_eq!(records.estimated_position_ms(0, 425), 25);
+    records.finish(false, 425).unwrap();
+    assert!(matches!(
+        receiver.try_recv().unwrap(),
+        PlaybackRecord::History(item) if item.played_ms == 25 && !item.completed
+    ));
+}
+
+#[test]
+fn a_partial_ffplay_frame_does_not_replace_the_last_history_position() {
+    let (sender, received) = mpsc::sync_channel(4);
+    let mut records = PlaybackRecords::new(&sender);
+    let format = PcmFormat::new(8_000, 2).unwrap();
+    let clock = PlaybackClock::new();
+    records.begin(1, 0, Path::new("first.wav"), format).unwrap();
+    records
+        .submitted(Submitted::Bytes {
+            token: 1,
+            count: 8 * 16,
+            active_ms: 0,
+        })
+        .unwrap();
+    records.finish(false, clock.active_ms() + 1_000).unwrap();
+    assert!(
+        matches!(received.try_recv().unwrap(), PlaybackRecord::History(item) if item.played_ms == 1)
+    );
+    records.reset_output();
+    records
+        .begin(2, 1, Path::new("second.wav"), format)
+        .unwrap();
+    records
+        .submitted(Submitted::Bytes {
+            token: 2,
+            count: 15,
+            active_ms: 0,
+        })
+        .unwrap();
+    records.finish(false, clock.active_ms() + 1_000).unwrap();
+    assert_eq!(records.last_position, Some((0, 1)));
+    assert!(received.try_recv().is_err());
 }
 
 struct UnconsumedPresentationOutput {
@@ -783,7 +884,13 @@ fn m3_audit_profile_tail_keeps_physical_clock_without_advancing_source_position(
         .timeline
         .as_mut()
         .unwrap()
-        .begin(1, output_format, 0, Some(100), "first source")
+        .begin(
+            1,
+            output_format,
+            timeline::SourceOffset::ZERO,
+            Some(100),
+            "first source",
+        )
         .unwrap();
     let mut output = UnconsumedPresentationOutput { accepted_bytes: 0 };
     first.begin_track(1, gain).unwrap();
@@ -825,7 +932,13 @@ fn m3_audit_profile_tail_keeps_physical_clock_without_advancing_source_position(
         .timeline
         .as_mut()
         .unwrap()
-        .begin(2, output_format, 0, Some(213), "second source")
+        .begin(
+            2,
+            output_format,
+            timeline::SourceOffset::ZERO,
+            Some(213),
+            "second source",
+        )
         .unwrap();
     second.begin_track(2, gain).unwrap();
     let (source, padding) = submit(
@@ -936,7 +1049,7 @@ fn native_seek_previous_and_history_follow_consumed_frames() {
             .timeline
             .as_mut()
             .unwrap()
-            .begin(1, format, 0, None, "previous")
+            .begin(1, format, timeline::SourceOffset::ZERO, None, "previous")
             .unwrap();
         clock
             .timeline
@@ -950,7 +1063,7 @@ fn native_seek_previous_and_history_follow_consumed_frames() {
         };
         assert!(!output.requires_exact());
         records.observe_consumption(&output).unwrap();
-        records.begin(1, 0, &paths[0], format, &clock).unwrap();
+        records.begin(1, 0, &paths[0], format).unwrap();
         session.begin_track(1, 0.).unwrap();
         submit_block(
             session.push_source(&vec![0.125; 44_100 * 2]).unwrap(),
@@ -976,7 +1089,13 @@ fn native_seek_previous_and_history_follow_consumed_frames() {
             .timeline
             .as_mut()
             .unwrap()
-            .begin(2, format, offset_ms, None, "current")
+            .begin(
+                2,
+                format,
+                timeline::SourceOffset::from_milliseconds(offset_ms),
+                None,
+                "current",
+            )
             .unwrap();
         clock
             .timeline
@@ -984,8 +1103,8 @@ fn native_seek_previous_and_history_follow_consumed_frames() {
             .unwrap()
             .bind_playback(2, 1, order.checkpoint())
             .unwrap();
-        records.next_offset_ms = offset_ms;
-        records.begin(2, 1, &paths[1], format, &clock).unwrap();
+        records.next_offset = timeline::SourceOffset::from_milliseconds(offset_ms);
+        records.begin(2, 1, &paths[1], format).unwrap();
         session.begin_track(2, 0.).unwrap();
         submit_block(
             session.push_source(&vec![0.25; 149_940 * 2]).unwrap(),
@@ -1108,7 +1227,7 @@ fn m3_audit_repeated_index_seek_carries_only_the_heard_token_and_discards_unstar
                 .timeline
                 .as_mut()
                 .unwrap()
-                .begin(token, format, 0, None, "repeat")
+                .begin(token, format, timeline::SourceOffset::ZERO, None, "repeat")
                 .unwrap();
             clock
                 .timeline
@@ -1116,7 +1235,7 @@ fn m3_audit_repeated_index_seek_carries_only_the_heard_token_and_discards_unstar
                 .unwrap()
                 .bind_playback(token, 0, order.checkpoint())
                 .unwrap();
-            records.begin(token, 0, &paths[0], format, &clock).unwrap();
+            records.begin(token, 0, &paths[0], format).unwrap();
             session.begin_track(token, 0.).unwrap();
             submit_block(
                 session.push_source(&vec![0.25; 8_000]).unwrap(),
@@ -1156,12 +1275,14 @@ fn m3_audit_repeated_index_seek_carries_only_the_heard_token_and_discards_unstar
         output.consumed = Some(0);
         records.observe_consumption(&output).unwrap();
         clock.started = anchor;
-        records.next_offset_ms = target.position_ms + 10_000;
-        records.begin(3, 0, &paths[0], format, &clock).unwrap();
+        records.next_offset =
+            timeline::SourceOffset::from_milliseconds(target.position_ms + 10_000);
+        records.begin(3, 0, &paths[0], format).unwrap();
         records
             .submitted(Submitted::Bytes {
                 token: 3,
                 count: 8 * 8,
+                active_ms: 0,
             })
             .unwrap();
         output.consumed = Some(8);
@@ -1197,12 +1318,13 @@ fn m3_audit_native_history_keeps_its_last_counter_when_output_fails_before_clean
     records.observe_consumption(&output).unwrap();
     for (token, name) in [(1, "heard.wav"), (2, "prefetched.wav")] {
         records
-            .begin(token, token - 1, Path::new(name), format, &clock)
+            .begin(token, token - 1, Path::new(name), format)
             .unwrap();
         records
             .submitted(Submitted::Bytes {
                 token,
                 count: 8_000 * 8,
+                active_ms: 0,
             })
             .unwrap();
     }
@@ -1239,13 +1361,12 @@ fn m3_audit_seek_continuations_keep_heard_history_before_the_next_segment_starts
                 consumed: Some(0),
             };
             records.observe_consumption(&output).unwrap();
-            records
-                .begin(1, 0, Path::new("heard.wav"), format, &clock)
-                .unwrap();
+            records.begin(1, 0, Path::new("heard.wav"), format).unwrap();
             records
                 .submitted(Submitted::Bytes {
                     token: 1,
                     count: 8_000 * 8,
+                    active_ms: 0,
                 })
                 .unwrap();
             output.consumed = Some(1600);
@@ -1257,14 +1378,13 @@ fn m3_audit_seek_continuations_keep_heard_history_before_the_next_segment_starts
             records.reset_output();
             output.consumed = Some(0);
             records.observe_consumption(&output).unwrap();
-            records.next_offset_ms = 10_200;
-            records
-                .begin(2, 0, Path::new("heard.wav"), format, &clock)
-                .unwrap();
+            records.next_offset = timeline::SourceOffset::from_milliseconds(10_200);
+            records.begin(2, 0, Path::new("heard.wav"), format).unwrap();
             records
                 .submitted(Submitted::Bytes {
                     token: 2,
                     count: 8_000 * 8,
+                    active_ms: 0,
                 })
                 .unwrap();
             clock.started = anchor - Duration::from_millis(700);
@@ -1273,14 +1393,13 @@ fn m3_audit_seek_continuations_keep_heard_history_before_the_next_segment_starts
                 assert!(received.try_recv().is_err());
                 records.reset_output();
                 records.observe_consumption(&output).unwrap();
-                records.next_offset_ms = 20_200;
-                records
-                    .begin(3, 0, Path::new("heard.wav"), format, &clock)
-                    .unwrap();
+                records.next_offset = timeline::SourceOffset::from_milliseconds(20_200);
+                records.begin(3, 0, Path::new("heard.wav"), format).unwrap();
                 records
                     .submitted(Submitted::Bytes {
                         token: 3,
                         count: 8_000 * 8,
+                        active_ms: 0,
                     })
                     .unwrap();
                 clock.started = anchor - Duration::from_millis(1200);
@@ -1313,12 +1432,13 @@ fn m3_audit_seek_after_a_completed_visit_tail_does_not_capture_a_prefetched_repe
     records.observe_consumption(&output).unwrap();
     for token in [1, 2] {
         records
-            .begin(token, 0, Path::new("repeat.wav"), format, &clock)
+            .begin(token, 0, Path::new("repeat.wav"), format)
             .unwrap();
         records
             .submitted(Submitted::Bytes {
                 token,
                 count: 8_000 * 8,
+                active_ms: 0,
             })
             .unwrap();
         records.pending.get_mut(&token).unwrap().complete = true;

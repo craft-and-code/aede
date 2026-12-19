@@ -548,6 +548,34 @@ fn m3_audit_ffplay_early_success_is_not_reopened_as_a_natural_transition() {
                 refused && count == 1,
                 "successful exit while PCM input remains open must refuse instead of relaunching: refused={refused}, children={count}"
             );
+        } else if scenario == "paused" {
+            use super::super::{Action, WaitResult, wait_for_pause_action};
+
+            wait_for(|| std::fs::read(&starts).is_ok_and(|bytes| bytes.len() == 1));
+            let LocalOutput::Ffplay(raw) = &output else {
+                panic!("expected the owned ffplay subprocess");
+            };
+            let pid = raw.process_id().unwrap().to_string();
+            for signal in ["-STOP", "-KILL"] {
+                assert!(
+                    std::process::Command::new("/bin/kill")
+                        .args([signal, &pid])
+                        .status()
+                        .unwrap()
+                        .success()
+                );
+            }
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let failure = wait_for_pause_action(&mut output, || {
+                if Instant::now() >= deadline {
+                    return Ok(WaitResult::Ready(Some(Action::Stop)));
+                }
+                std::thread::sleep(Duration::from_millis(5));
+                Ok(WaitResult::TimedOut)
+            })
+            .expect_err("the failure must surface without a key press");
+            assert!(failure.to_string().contains("ffplay stopped with"));
+            assert!(matches!(output, LocalOutput::Ffplay(raw) if raw.process_id().is_none()));
         } else {
             assert_eq!(scenario, "drained");
             for run in 1..=2 {
@@ -573,7 +601,7 @@ fn m3_audit_ffplay_early_success_is_not_reopened_as_a_natural_transition() {
     let root =
         std::env::temp_dir().join(format!("aede_ffplay_exit_{}_{nonce}", std::process::id()));
     let mut failures = Vec::new();
-    for scenario in ["early", "drained"] {
+    for scenario in ["early", "drained", "paused"] {
         let bin: PathBuf = root.join(scenario).join(TEST_BIN);
         std::fs::create_dir_all(&bin).unwrap();
         let program = bin.join("ffplay");

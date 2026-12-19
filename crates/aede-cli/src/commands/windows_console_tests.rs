@@ -204,24 +204,42 @@ fn keyboard_record(key_down: bool) -> InputRecord {
 
 #[test]
 fn console_poll_bounds_background_events_and_keeps_the_next_key() {
-    let mut events: VecDeque<_> = (0..MAX_POLL_RECORDS).map(|_| other_record()).collect();
+    let mut events: VecDeque<_> = (0..MAX_POLL_RECORDS)
+        .map(|index| {
+            if index % 2 == 0 {
+                other_record()
+            } else {
+                keyboard_record(false)
+            }
+        })
+        .collect();
     events.push_back(keyboard_record(true));
+    let pressed = |key: KeyEvent| key.key_down != 0;
     let mut consumed = 0;
     assert!(
-        poll_key_with(|| {
-            consumed += 1;
-            Ok(events.pop_front())
-        })
+        poll_key_with(
+            || {
+                consumed += 1;
+                Ok(events.pop_front())
+            },
+            pressed,
+        )
         .unwrap()
         .is_none()
     );
     assert_eq!(consumed, MAX_POLL_RECORDS);
     assert_eq!(events.len(), 1);
-    let key = poll_key_with(|| Ok(events.pop_front())).unwrap().unwrap();
+    let key = poll_key_with(|| Ok(events.pop_front()), pressed)
+        .unwrap()
+        .unwrap();
     assert_eq!(key.virtual_key, 0x27);
     assert_eq!(key.repeat_count, 3);
     assert_eq!(key.control_key_state, 0x10);
-    assert!(poll_key_with(|| Ok(events.pop_front())).unwrap().is_none());
+    assert!(
+        poll_key_with(|| Ok(events.pop_front()), pressed)
+            .unwrap()
+            .is_none()
+    );
 }
 
 #[test]
@@ -245,7 +263,7 @@ fn console_key_reader_preserves_key_releases_and_reports_read_failures() {
 
 #[test]
 fn console_poll_reports_pending_input_failures() {
-    let error = match poll_key_with(|| Err(io::ErrorKind::PermissionDenied.into())) {
+    let error = match poll_key_with(|| Err(io::ErrorKind::PermissionDenied.into()), |_| true) {
         Ok(_) => panic!("pending input failure must be reported"),
         Err(error) => error,
     };

@@ -49,6 +49,8 @@ pub(super) struct EligibleSink {
     refuse_bits: Option<u32>,
     pub(super) consume_writes: bool,
     fail_abort: bool,
+    fail_lookahead: bool,
+    stalled_lookahead_polls: Cell<Option<usize>>,
     stop_after_frames: Option<(u64, mpsc::SyncSender<Action>)>,
 }
 
@@ -75,7 +77,17 @@ impl PlaybackOutput for EligibleSink {
         true
     }
     fn consumed_frames(&self) -> Option<u64> {
+        if let Some(polls) = self.stalled_lookahead_polls.get() {
+            assert!(polls < 16, "waiting for lookahead must check the device");
+            self.stalled_lookahead_polls.set(Some(polls + 1));
+        }
         (!(self.aborted && self.fail_abort)).then(|| self.consumed.get())
+    }
+    fn check_device(&mut self) -> Res {
+        if self.stalled_lookahead_polls.get().is_some() {
+            return Err("simulated native device failure during lookahead".into());
+        }
+        Ok(())
     }
     fn write_exact(&mut self, values: &[i32], bytes: &[u8], offset: usize) -> io::Result<usize> {
         let format = self.source.unwrap();
@@ -156,7 +168,11 @@ impl SessionOutput for EligibleSink {
         )?)
     }
     fn ensure_started(&mut self) -> Res {
-        self.consumed.set(self.stream_frames);
+        if self.fail_lookahead {
+            self.stalled_lookahead_polls.set(Some(0));
+        } else {
+            self.consumed.set(self.stream_frames);
+        }
         Ok(())
     }
     fn begin_drain(&mut self) -> Res {
@@ -313,6 +329,26 @@ fn strict_seek_keeps_the_exact_suffix_and_never_claims_a_complete_listen() {
     assert_eq!(records.len(), 1);
     assert_eq!(records[0].played_ms, 150);
     assert!(!records[0].completed);
+}
+
+#[test]
+fn decoded_duration_after_a_seek_rounds_total_source_frames_once() {
+    let path = fixture("track.wav");
+    for strict in [false, true] {
+        let mut track = SourceTrack::open(&path, strict).unwrap();
+        let rate = track.source_format().sample_rate();
+        assert_eq!(rate, 44_100);
+        let seek = track
+            .seek_from_start(Duration::from_millis(1), || false)
+            .unwrap();
+        assert_eq!(seek.frames, 44);
+        let mut decoded_frames = 0;
+        while let Some(block) = track.read_block_observed(|_, _| {}).unwrap() {
+            decoded_frames += block.frames() as u64;
+        }
+        assert_eq!(decoded_frames, 10_981);
+        assert_eq!(source_duration_ms(seek.frames, decoded_frames, rate), 250);
+    }
 }
 
 #[test]
@@ -479,6 +515,25 @@ fn strict_lookahead_starts_buffered_output_without_restarting_compatible_tracks(
     assert_eq!(sink.finished, 1);
     assert_eq!(records.len(), 65);
     assert!(records.iter().all(|record| record.completed));
+}
+
+#[test]
+fn a_device_failure_during_full_lookahead_stops_the_driver() {
+    let path = fixture("track.flac");
+    let paths = vec![path.clone(); timeline::MAX_PENDING + 1];
+    let mut sink = EligibleSink {
+        fail_lookahead: true,
+        ..Default::default()
+    };
+    let (result, records) = drive(&paths, &mut sink, Default::default());
+    assert_eq!(
+        result.unwrap_err().to_string(),
+        "simulated native device failure during lookahead"
+    );
+    assert!(sink.aborted);
+    assert_eq!(sink.finished, 0);
+    assert_eq!(sink.samples, reference(&path).repeat(timeline::MAX_PENDING));
+    assert!(records.is_empty());
 }
 
 #[derive(Default)]

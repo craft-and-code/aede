@@ -227,7 +227,7 @@ writing anything. It requires terminal output; use `aede track <selection>
 lyrics do not stop audio. Plain lyrics have no invented clock and appear as a
 four-line preview; the static track view remains available for the full text.
 
-For a catalogued whole file with neither usable tag lyrics nor a recorded sidecar path, terminal playback also checks the adjacent `.lrc` path. A newly added sidecar becomes usable without rescanning. Selected image members keep their own catalogue tags.
+For a catalogued whole file with neither usable tag lyrics nor a recorded sidecar path, terminal playback checks adjacent LRC files with the same basename. A newly added sidecar becomes usable without rescanning, including alternate extension casing. Selected image members keep their own catalogue tags.
 
 The shared [`lyrics::Timeline`](../../crates/aede-core/src/lyrics_timeline.rs)
 indexes every timed line chronologically without rewriting its source. Lines

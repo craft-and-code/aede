@@ -76,14 +76,15 @@ fn read_key_with(mut next: impl FnMut() -> io::Result<InputRecord>) -> io::Resul
 
 fn poll_key_with(
     mut next: impl FnMut() -> io::Result<Option<InputRecord>>,
+    mut accepts: impl FnMut(KeyEvent) -> bool,
 ) -> io::Result<Option<KeyEvent>> {
-    // Mouse, focus and resize traffic must not keep the playback producer
-    // away from feeding audio indefinitely. Resume discarding on its next poll.
+    // Both unrelated records and ignored keys use the same budget so a busy
+    // console cannot keep the playback producer away from feeding audio.
     for _ in 0..MAX_POLL_RECORDS {
         let Some(record) = next()? else {
             return Ok(None);
         };
-        if let Some(key) = key_event(&record) {
+        if let Some(key) = key_event(&record).filter(|key| accepts(*key)) {
             return Ok(Some(key));
         }
     }
@@ -172,13 +173,19 @@ impl Console {
         read_key_with(|| self.mode.backend.read_record())
     }
 
-    pub(super) fn poll_key(&mut self) -> io::Result<Option<KeyEvent>> {
-        poll_key_with(|| {
-            if self.mode.backend.pending_records()? == 0 {
-                return Ok(None);
-            }
-            self.mode.backend.read_record().map(Some)
-        })
+    pub(super) fn poll_key(
+        &mut self,
+        accepts: impl FnMut(KeyEvent) -> bool,
+    ) -> io::Result<Option<KeyEvent>> {
+        poll_key_with(
+            || {
+                if self.mode.backend.pending_records()? == 0 {
+                    return Ok(None);
+                }
+                self.mode.backend.read_record().map(Some)
+            },
+            accepts,
+        )
     }
 
     pub(super) fn restore(&mut self) -> io::Result<()> {

@@ -211,6 +211,19 @@ fn silence_has_neither_segments_nor_a_false_peak_marker() {
 }
 
 #[test]
+fn residual_peaks_below_the_first_segment_leave_no_marker() {
+    let levels = [0.0; SPECTRUM_BANDS];
+    let mut peaks = [f64::MIN_POSITIVE; SPECTRUM_BANDS];
+    let rows = bar_rows(&levels, &peaks, 79, true);
+    assert!(rows.iter().all(|row| row == &" ".repeat(79)));
+
+    peaks[0] = 0.5 / HEIGHT as f64;
+    let rows = bar_rows(&levels, &peaks, 79, false);
+    assert!(rows[HEIGHT - 1].starts_with('▔'));
+    assert!(rows[..HEIGHT - 1].iter().all(|row| row.trim().is_empty()));
+}
+
+#[test]
 fn peaks_hold_then_fall_with_active_time() {
     let mut peaks = Peaks::default();
     peaks.update(&[1.0; SPECTRUM_BANDS], Duration::from_secs(1));
@@ -225,6 +238,26 @@ fn peaks_hold_then_fall_with_active_time() {
     );
     peaks.update(&[0.0; SPECTRUM_BANDS], Duration::from_secs(4));
     assert_eq!(peaks.levels, [0.0; SPECTRUM_BANDS]);
+}
+
+#[test]
+fn refreshes_between_consumed_spectrum_windows_do_not_extend_peak_hold() {
+    let mut display = visualizer();
+    display.pending.push_back((4_800, [1.0; SPECTRUM_BANDS]));
+    display.pending.push_back((43_200, [0.0; SPECTRUM_BANDS]));
+    display.advance(4_800);
+    for frames in [14_400, 24_000, 28_800, 43_200] {
+        display.advance(frames);
+    }
+    let peaks = display.peaks.levels;
+    assert!(peaks.iter().all(|peak| (peak - 0.7975).abs() < 0.000_01));
+    assert_eq!(display.levels, [0.0; SPECTRUM_BANDS]);
+
+    display.advance(43_200);
+    assert_eq!(
+        display.peaks.levels, peaks,
+        "a frozen cursor must freeze peaks"
+    );
 }
 
 #[test]

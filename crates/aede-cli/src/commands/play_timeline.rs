@@ -11,15 +11,66 @@ use crate::ui;
 
 pub(super) const MAX_PENDING: usize = 64;
 
+#[derive(Clone, Copy)]
+pub(super) struct SourceOffset {
+    frames: u64,
+    rate: u32,
+}
+
+impl SourceOffset {
+    pub(super) const ZERO: Self = Self {
+        frames: 0,
+        rate: 1_000,
+    };
+
+    pub(super) fn from_frames(frames: u64, format: PcmFormat) -> Self {
+        Self {
+            frames,
+            rate: format.sample_rate(),
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn from_milliseconds(milliseconds: u64) -> Self {
+        Self {
+            frames: milliseconds,
+            rate: 1_000,
+        }
+    }
+
+    pub(super) fn is_zero(self) -> bool {
+        self.frames == 0
+    }
+
+    pub(super) fn position_ms(self, played_frames: u64, output_rate: u32) -> u64 {
+        // A seek uses the source clock and playback uses the output clock.
+        // Their fractional milliseconds can add up to a whole millisecond.
+        let source_rate = u128::from(self.rate);
+        let output_rate = u128::from(output_rate);
+        let position = (u128::from(self.frames) * output_rate
+            + u128::from(played_frames) * source_rate)
+            * 1_000
+            / (source_rate * output_rate);
+        u64::try_from(position).unwrap_or(u64::MAX)
+    }
+}
+
 struct Visit {
     token: usize,
     label: String,
-    offset_ms: u64,
+    offset: SourceOffset,
     duration_ms: Option<u64>,
     start_byte: Option<u64>,
     end_byte: u64,
     complete: bool,
     playback: Option<(usize, Arc<PlaybackCheckpoint>)>,
+}
+
+impl Visit {
+    fn first_frame(&self, frame_bytes: u64) -> Option<u64> {
+        let frame = self.start_byte?.div_ceil(frame_bytes);
+        (frame < self.end_byte / frame_bytes).then_some(frame)
+    }
 }
 
 pub(super) struct CommandTarget {
@@ -45,7 +96,7 @@ pub(super) struct PlaybackTimeline {
     last_completed: Option<Visit>,
     submitted_bytes: u64,
     format: Option<PcmFormat>,
-    active_started_ms: Option<u64>,
+    estimated_anchor: Option<(u64, u64)>,
 }
 
 impl PlaybackTimeline {
@@ -55,7 +106,7 @@ impl PlaybackTimeline {
             last_completed: None,
             submitted_bytes: 0,
             format: None,
-            active_started_ms: None,
+            estimated_anchor: None,
         }
     }
 
@@ -68,14 +119,14 @@ impl PlaybackTimeline {
         self.last_completed = None;
         self.submitted_bytes = 0;
         self.format = None;
-        self.active_started_ms = None;
+        self.estimated_anchor = None;
     }
 
     pub(super) fn begin(
         &mut self,
         token: usize,
         format: PcmFormat,
-        offset_ms: u64,
+        offset: SourceOffset,
         duration_ms: Option<u64>,
         label: &str,
     ) -> io::Result<()> {
@@ -91,7 +142,7 @@ impl PlaybackTimeline {
         self.visits.push_back(Visit {
             token,
             label: ui::truncate(&ui::literal(label).replace(['\n', '\t'], " "), 80),
-            offset_ms,
+            offset,
             duration_ms,
             start_byte: None,
             end_byte: self.submitted_bytes,
@@ -122,34 +173,56 @@ impl PlaybackTimeline {
         count: usize,
         active_ms: u64,
     ) -> io::Result<()> {
-        let visit = self
+        let index = self
             .visits
-            .iter_mut()
-            .find(|visit| visit.token == token)
+            .iter()
+            .position(|visit| visit.token == token)
             .ok_or_else(|| io::Error::other("playback output refers to an unknown occurrence"))?;
         if count > 0 {
-            let next = self
-                .submitted_bytes
-                .checked_add(count as u64)
-                .ok_or_else(|| io::Error::other("playback output counter exhausted"))?;
-            visit.start_byte.get_or_insert(self.submitted_bytes);
-            self.active_started_ms.get_or_insert(active_ms);
-            self.submitted_bytes = next;
-            visit.end_byte = next;
+            let start = self.submitted_bytes;
+            self.append_pcm(count, active_ms)?;
+            let visit = &mut self.visits[index];
+            visit.start_byte.get_or_insert(start);
+            visit.end_byte = self.submitted_bytes;
         }
         Ok(())
     }
 
     pub(super) fn padding(&mut self, count: usize, active_ms: u64) -> io::Result<()> {
         // The device consumes filter tails without adding source time to a visit.
-        if count > 0 {
-            self.submitted_bytes = self
-                .submitted_bytes
-                .checked_add(count as u64)
-                .ok_or_else(|| io::Error::other("playback output counter exhausted"))?;
-            self.active_started_ms.get_or_insert(active_ms);
+        self.append_pcm(count, active_ms)
+    }
+
+    fn append_pcm(&mut self, count: usize, active_ms: u64) -> io::Result<()> {
+        let next = self
+            .submitted_bytes
+            .checked_add(count as u64)
+            .ok_or_else(|| io::Error::other("playback output counter exhausted"))?;
+        if let Some(format) = self.format {
+            let frame_bytes = u64::from(format.channels()) * 8;
+            let previous_frames = self.submitted_bytes / frame_bytes;
+            if next / frame_bytes > previous_frames
+                && (self.estimated_anchor.is_none()
+                    || self.estimated_frames(active_ms, format.sample_rate()) > previous_frames)
+            {
+                // Time after the estimate reached the end of submitted PCM
+                // cannot count toward frames that only arrive now.
+                self.estimated_anchor = Some((active_ms, previous_frames));
+            }
         }
+        self.submitted_bytes = next;
         Ok(())
+    }
+
+    fn estimated_frames(&self, active_ms: u64, sample_rate: u32) -> u64 {
+        self.estimated_anchor.map_or(0, |(anchor_ms, frames)| {
+            frames.saturating_add(
+                active_ms
+                    .saturating_sub(anchor_ms)
+                    .saturating_mul(u64::from(sample_rate))
+                    / 1000,
+            )
+        })
     }
 
     pub(super) fn submitted_frames(&self) -> u64 {
@@ -160,13 +233,16 @@ impl PlaybackTimeline {
 
     /// Marks a visit complete and reports whether it submitted audio.
     pub(super) fn completed(&mut self, token: usize) -> io::Result<bool> {
+        let frame_bytes = self.format.map(|format| u64::from(format.channels()) * 8);
         let visit = self
             .visits
             .iter_mut()
             .find(|visit| visit.token == token)
             .ok_or_else(|| io::Error::other("playback end refers to an unknown occurrence"))?;
         visit.complete = true;
-        Ok(visit.start_byte.is_some())
+        Ok(frame_bytes
+            .and_then(|bytes| visit.first_frame(bytes))
+            .is_some())
     }
 
     pub(super) fn set_duration(&mut self, token: usize, duration_ms: u64) -> io::Result<()> {
@@ -197,12 +273,7 @@ impl PlaybackTimeline {
         let frame_bytes = u64::from(format.channels()) * 8;
         let submitted_frames = self.submitted_bytes / frame_bytes;
         let played_frames = consumed_frames
-            .unwrap_or_else(|| {
-                active_ms
-                    .saturating_sub(self.active_started_ms.unwrap_or(active_ms))
-                    .saturating_mul(u64::from(format.sample_rate()))
-                    / 1000
-            })
+            .unwrap_or_else(|| self.estimated_frames(active_ms, format.sample_rate()))
             .min(submitted_frames);
         while self
             .visits
@@ -210,7 +281,7 @@ impl PlaybackTimeline {
             .is_some_and(|visit| visit.complete && played_frames >= visit.end_byte / frame_bytes)
         {
             if let Some(visit) = self.visits.pop_front()
-                && visit.start_byte.is_some()
+                && visit.first_frame(frame_bytes).is_some()
             {
                 self.last_completed = Some(visit);
             }
@@ -220,8 +291,7 @@ impl PlaybackTimeline {
         let hold_previous = hold_at_boundary && self.last_completed.is_some();
         let (visit, completed) = match self.visits.front() {
             Some(visit)
-                if visit.start_byte.is_some_and(|start| {
-                    let first_frame = start / frame_bytes;
+                if visit.first_frame(frame_bytes).is_some_and(|first_frame| {
                     played_frames > first_frame || (played_frames == first_frame && !hold_previous)
                 }) =>
             {
@@ -229,17 +299,12 @@ impl PlaybackTimeline {
             }
             _ => (self.last_completed.as_ref()?, true),
         };
-        let start_frame = visit.start_byte? / frame_bytes;
+        let start_frame = visit.first_frame(frame_bytes)?;
         if played_frames < start_frame {
             return None;
         }
-        let position_ms = visit.offset_ms.saturating_add(
-            played_frames
-                .min(visit.end_byte / frame_bytes)
-                .saturating_sub(start_frame)
-                .saturating_mul(1000)
-                / u64::from(format.sample_rate()),
-        );
+        let heard_frames = played_frames.min(visit.end_byte / frame_bytes) - start_frame;
+        let position_ms = visit.offset.position_ms(heard_frames, format.sample_rate());
         Some(Position {
             token: visit.token,
             output_frames: played_frames,
@@ -262,7 +327,7 @@ impl PlaybackTimeline {
         let (token, position_ms) = position.or_else(|| {
             self.visits
                 .front()
-                .map(|visit| (visit.token, visit.offset_ms))
+                .map(|visit| (visit.token, visit.offset.position_ms(0, 1_000)))
         })?;
         let visit = self
             .visits

@@ -27,22 +27,28 @@ struct Peaks {
 }
 
 impl Peaks {
-    fn update(&mut self, levels: &[f64; SPECTRUM_BANDS], active_time: Duration) {
-        for ((peak, held_until), level) in
-            self.levels.iter_mut().zip(&mut self.held_until).zip(levels)
-        {
+    fn advance(&mut self, active_time: Duration) {
+        for (peak, held_until) in self.levels.iter_mut().zip(&self.held_until) {
             let fall = active_time
                 .saturating_sub(self.updated_at.max(*held_until))
                 .as_secs_f64()
                 * PEAK_FALL_PER_SECOND;
             *peak = (*peak - fall).max(0.0);
+        }
+        self.updated_at = active_time;
+    }
+
+    fn update(&mut self, levels: &[f64; SPECTRUM_BANDS], active_time: Duration) {
+        self.advance(active_time);
+        for ((peak, held_until), level) in
+            self.levels.iter_mut().zip(&mut self.held_until).zip(levels)
+        {
             let level = level.clamp(0.0, 1.0);
             if level >= *peak {
                 *peak = level;
                 *held_until = active_time.saturating_add(PEAK_HOLD);
             }
         }
-        self.updated_at = active_time;
     }
 }
 
@@ -119,11 +125,10 @@ impl TerminalVisualizer {
                 self.levels = levels;
             }
         }
-        // Consumption freezes during pause, so both bars and held peaks freeze.
-        self.peaks.update(
-            &self.levels,
-            Duration::from_secs_f64(consumed_frames as f64 / rate),
-        );
+        // A redraw can decay an existing peak, but only a new FFT window can
+        // renew its hold. The consumed-frame clock still freezes during pause.
+        self.peaks
+            .advance(Duration::from_secs_f64(consumed_frames as f64 / rate));
     }
 
     pub(super) fn render(

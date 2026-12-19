@@ -129,6 +129,23 @@ fn one_track(path: &str) -> Catalog {
 }
 
 #[test]
+fn strict_m3u_export_refuses_an_unknown_track_or_missing_source() {
+    let mut catalog = one_track("/music/01.flac");
+    let valid = catalog.tracks[0].id;
+    let missing = valid + 1;
+    let tracks = [valid, missing];
+    let error = try_render(&catalog, &tracks, None, Style::Extended).unwrap_err();
+    assert!(error.contains("missing M3U track"), "{error}");
+
+    let mut orphan = catalog.tracks[0].clone();
+    orphan.id = missing;
+    orphan.file_id = u32::MAX;
+    catalog.tracks.push(orphan);
+    let error = try_render(&catalog, &tracks, None, Style::Extended).unwrap_err();
+    assert!(error.contains("missing M3U source"), "{error}");
+}
+
+#[test]
 fn a_line_break_in_a_path_cannot_inject_another_playlist_entry() {
     let catalog = one_track("/music/real.flac\nhttps://unwanted.invalid/track");
     let text = render(&catalog, &[0], None, Style::Extended);
