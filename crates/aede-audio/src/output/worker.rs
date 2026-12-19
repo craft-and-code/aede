@@ -15,6 +15,14 @@ pub(super) struct Converter {
     programme: u64,
 }
 impl Converter {
+    pub fn dsp_channels(&self) -> usize {
+        self.session
+            .as_ref()
+            .map_or(self.output_channels, |session| {
+                usize::from(session.output_format().channels())
+            })
+    }
+
     pub fn new(
         decoder: &PcmStreamDecoder,
         rate: u32,
@@ -69,16 +77,20 @@ impl Converter {
         if !(1..=8).contains(&channels) {
             return Err("Unsupported native output channel count.".into());
         }
-        let input = if decoder.channels > 2 {
-            PcmFormat::with_layout(
+        let input = match decoder.channel_mask {
+            Some(mask) => PcmFormat::with_layout(
                 decoder.sample_rate,
-                ChannelLayout::from_mask(decoder.channel_mask.ok_or("Missing speaker positions.")?)
-                    .map_err(|e| e.to_string())?,
-            )
-        } else {
-            PcmFormat::new(decoder.sample_rate, decoder.channels as u16)
+                ChannelLayout::from_mask(mask).map_err(|e| e.to_string())?,
+            ),
+            None if decoder.channels <= 2 => {
+                PcmFormat::new(decoder.sample_rate, decoder.channels as u16)
+            }
+            None => return Err("Missing speaker positions.".into()),
         }
         .map_err(|e| e.to_string())?;
+        if usize::from(input.channels()) != decoder.channels {
+            return Err("Source speaker positions disagree with the decoder.".into());
+        }
         // A stereo source remains a stereo DSP programme even on a wide-only interface.
         // Padding to the physical channel count happens after its final filters/protector.
         let output_layout = if channels > 2 && input.channels() > 2 {
@@ -239,7 +251,7 @@ pub(super) fn produce_with_gain(
     mut decoder: PcmStreamDecoder,
     mut converter: Converter,
     mut producer: PcmProducer,
-    mut discard_frames: u64,
+    seek: PlaybackSeek,
     signals: &Signals,
     gain: &Gain,
 ) -> Result<(), String> {
@@ -250,7 +262,8 @@ pub(super) fn produce_with_gain(
             Ok(())
         }
     };
-    let may_drain_empty = discard_frames != 0;
+    let may_drain_empty = seek.target_frames != 0;
+    let mut discard_frames = seek.discard_frames;
     let mut frames = 0_u64;
     while !signals.cancel.load(Ordering::Acquire) {
         let next = decoder
@@ -271,7 +284,7 @@ pub(super) fn produce_with_gain(
         if input.is_empty() {
             continue;
         }
-        converter.emit(&mut producer, input, false, gain.value(), signals)?;
+        converter.emit(&mut producer, input, false, gain.volume(), signals)?;
     }
     if signals.cancel.load(Ordering::Acquire) {
         return Ok(());
@@ -280,7 +293,20 @@ pub(super) fn produce_with_gain(
     if frames == 0 && !may_drain_empty {
         return Err("No audio data decoded.".into());
     }
-    converter.emit(&mut producer, &[], true, gain.value(), signals)?;
+    let source_offset = seek.target_frames - discard_frames;
+    let source_end = source_offset
+        .checked_add(frames)
+        .ok_or("Audio source frame count overflow.")?;
+    if discard_frames > 0 {
+        signals
+            .source_offset_frames
+            .store(source_offset, Ordering::Release);
+    }
+    // Publish the exact source end before allowing the rounded converter tail to drain.
+    signals
+        .source_end_frames
+        .store(source_end, Ordering::Release);
+    converter.emit(&mut producer, &[], true, gain.volume(), signals)?;
     producer.close_input();
     Ok(())
 }
@@ -293,12 +319,15 @@ pub(super) fn produce(
     offset: f64,
     signals: &Signals,
 ) -> Result<(), String> {
-    let discard_frames = (offset * f64::from(decoder.sample_rate)) as u64;
+    let target_frames = (offset * f64::from(decoder.sample_rate)) as u64;
     produce_with_gain(
         decoder,
         converter,
         producer,
-        discard_frames,
+        PlaybackSeek {
+            target_frames,
+            discard_frames: target_frames,
+        },
         signals,
         &Gain::default(),
     )

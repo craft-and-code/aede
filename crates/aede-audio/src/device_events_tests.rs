@@ -84,6 +84,41 @@ fn native_speaker_negotiation_preserves_exact_channels_without_inventing_an_upmi
     assert!(source_configuration(configs(), 8, 192000, cpal::SampleFormat::F32).is_none());
 }
 #[test]
+fn pcm_negotiation_ignores_dsd_even_when_the_device_prefers_it() {
+    let make_dsd = |channels| {
+        cpal::SupportedStreamConfigRange::new(
+            channels,
+            48000,
+            48000,
+            cpal::SupportedBufferSize::Unknown,
+            cpal::SampleFormat::DsdU8,
+        )
+    };
+    for channels in [2, 6, 8] {
+        let dsd = make_dsd(channels);
+        let chosen = source_configuration(
+            [config(channels, 48000), dsd],
+            channels,
+            48000,
+            cpal::SampleFormat::DsdU8,
+        )
+        .unwrap();
+        assert_eq!(chosen.sample_format(), cpal::SampleFormat::F32);
+        assert!(source_configuration([dsd], channels, 48000, cpal::SampleFormat::DsdU8).is_none());
+    }
+    let default = make_dsd(4).with_sample_rate(48000);
+    let padded =
+        padded_stereo_configuration(default, [make_dsd(4), config(6, 48000)], None, true).unwrap();
+    assert_eq!(padded.channels(), 6);
+    assert_eq!(padded.sample_format(), cpal::SampleFormat::F32);
+    assert!(padded_stereo_configuration(default, [make_dsd(4)], None, false).is_none());
+
+    let default = make_dsd(2).with_sample_rate(48000);
+    assert!(choose_pcm_clock(default, None, false).is_err());
+    assert!(choose_pcm_clock(default, Some(default), true).is_err());
+}
+
+#[test]
 fn native_precision_selection_uses_an_available_24_bit_path_at_the_original_clock() {
     for channels in [2, 6] {
         let ranges = || {

@@ -28,12 +28,19 @@ pub(crate) fn packet_origin(
 }
 
 #[cfg(feature = "output")]
+#[derive(Default)]
+pub(crate) struct PlaybackSeek {
+    pub(crate) target_frames: u64,
+    pub(crate) discard_frames: u64,
+}
+
+#[cfg(feature = "output")]
 impl super::PcmStreamDecoder {
     pub(crate) fn open_at_playback_offset(
         path: &std::path::Path,
         seconds: f64,
         current: &impl Fn() -> Result<(), String>,
-    ) -> Result<(Self, u64), String> {
+    ) -> Result<(Self, PlaybackSeek), String> {
         let open = || {
             current()?;
             let decoder = Self::open_for_playback(path).map_err(|error| error.to_string());
@@ -44,12 +51,24 @@ impl super::PcmStreamDecoder {
         let target = |decoder: &Self| (seconds * f64::from(decoder.sample_rate)) as u64;
         let requested = target(&decoder);
         match decoder.seek_playback_prefix(requested, || current().map_err(DecodeError)) {
-            Ok(remaining) => Ok((decoder, remaining)),
+            Ok(discard_frames) => Ok((
+                decoder,
+                PlaybackSeek {
+                    target_frames: requested,
+                    discard_frames,
+                },
+            )),
             // Some FLACs cannot be positioned reliably by the demuxer. Start a
             // fresh reader and retain the progressively validated path.
             Err(_) => open().map(|decoder| {
                 let frames = target(&decoder);
-                (decoder, frames)
+                (
+                    decoder,
+                    PlaybackSeek {
+                        target_frames: frames,
+                        discard_frames: frames,
+                    },
+                )
             }),
         }
     }

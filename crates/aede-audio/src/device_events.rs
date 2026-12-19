@@ -147,12 +147,17 @@ pub fn pcm_configuration(
     }
     let default = device.default_output_config().map_err(|e| e.to_string())?;
     let rate = requested.unwrap_or(default.sample_rate());
-    let preferred = if default.sample_rate() == rate && (1..=2).contains(&default.channels()) {
+    let preferred = if default.sample_rate() == rate
+        && (1..=2).contains(&default.channels())
+        && pcm_precision_bits(default.sample_format()) > 0
+    {
         Some(default)
     } else {
         match device.supported_output_configs() {
             Ok(configs) => configs
-                .filter(|c| (1..=2).contains(&c.channels()))
+                .filter(|c| {
+                    (1..=2).contains(&c.channels()) && pcm_precision_bits(c.sample_format()) > 0
+                })
                 .filter_map(|c| c.try_with_sample_rate(rate))
                 .max_by_key(|c| {
                     (
@@ -236,7 +241,7 @@ fn padded_stereo_configuration(
     }
     let config = configs
         .into_iter()
-        .filter(|c| (3..=8).contains(&c.channels()))
+        .filter(|c| (3..=8).contains(&c.channels()) && pcm_precision_bits(c.sample_format()) > 0)
         .filter_map(|c| c.try_with_sample_rate(rate))
         .max_by_key(|c| {
             (
@@ -248,6 +253,7 @@ fn padded_stereo_configuration(
     config.or_else(|| {
         (!required
             && (3..=8).contains(&default.channels())
+            && pcm_precision_bits(default.sample_format()) > 0
             && (8000..=384000).contains(&default.sample_rate()))
         .then_some(default)
     })
@@ -260,7 +266,7 @@ fn source_configuration(
 ) -> Option<cpal::SupportedStreamConfig> {
     configs
         .into_iter()
-        .filter(|c| c.channels() == channels)
+        .filter(|c| c.channels() == channels && pcm_precision_bits(c.sample_format()) > 0)
         .filter_map(|c| c.try_with_sample_rate(rate))
         .max_by_key(|c| {
             (
@@ -280,7 +286,10 @@ pub fn choose_pcm_clock(
         None if !required => default,
         None => return Err("The device does not support the requested PCM clock.".into()),
     };
-    if !(1..=2).contains(&config.channels()) || !(8000..=384000).contains(&config.sample_rate()) {
+    if !(1..=2).contains(&config.channels())
+        || !(8000..=384000).contains(&config.sample_rate())
+        || pcm_precision_bits(config.sample_format()) == 0
+    {
         return Err("Unsupported output format.".into());
     }
     Ok(config)

@@ -10,20 +10,24 @@ fn native_flac_preview_seek_starts_on_the_requested_sample_inside_a_packet() {
             .unwrap()
             .sample_rate;
         let offset = (start as f64 + 0.25) / f64::from(rate);
-        let (decoder, discard_frames) =
+        let (decoder, seek) =
             PcmStreamDecoder::open_at_playback_offset(&path, offset, &|| Ok(())).unwrap();
         let converter = Converter::new(&decoder, rate, 2, 1.).unwrap();
         let (producer, mut consumer) = pcm_queue(2, 8192, false).unwrap();
-        let signals = Signals::default();
+        let signals = Signals::at_source_frame(seek.target_frames);
         produce_with_gain(
             decoder,
             converter,
             producer,
-            discard_frames,
+            seek,
             &signals,
             &Gain::default(),
         )
         .unwrap();
+        assert_eq!(
+            signals.position_secs(rate, rate),
+            start as f64 / f64::from(rate)
+        );
         let mut output = vec![0.; consumer.available_frames() * 2];
         consumer.render_mapped(&mut output, 0., |value| value);
         output
@@ -32,6 +36,98 @@ fn native_flac_preview_seek_starts_on_the_requested_sample_inside_a_packet() {
     assert_eq!(whole.len(), 4233 * 2);
     assert_eq!(render(4200), whole[4200 * 2..]);
 }
+
+#[test]
+fn preview_seek_uses_source_frame_boundaries_and_stops_its_cursor_at_eof() {
+    let wave = Wave::new_f64(&[0.25; 10], 2);
+    let rate = 48_000;
+    for (target, position, suffix) in [(2.25, 2, 3), (5.25, 5, 0), (12.25, 5, 0)] {
+        let (decoder, seek) = PcmStreamDecoder::open_at_playback_offset(
+            &wave.0,
+            target / f64::from(rate),
+            &|| Ok(()),
+        )
+        .unwrap();
+        let converter = Converter::new(&decoder, rate, 2, 1.).unwrap();
+        let (producer, consumer) = pcm_queue(2, 16, false).unwrap();
+        let signals = Signals::at_source_frame(seek.target_frames);
+        produce_with_gain(
+            decoder,
+            converter,
+            producer,
+            seek,
+            &signals,
+            &Gain::default(),
+        )
+        .unwrap();
+
+        assert!(consumer.input_closed());
+        assert_eq!(consumer.available_frames(), suffix);
+        assert_eq!(
+            signals.position_secs(rate, rate),
+            f64::from(position) / f64::from(rate)
+        );
+    }
+}
+
+#[test]
+fn preview_seek_does_not_count_rounded_resampler_output_past_the_source_end() {
+    use crate::playback::{PlaybackProfile, SourceGain};
+    let wave = Wave::new_f64(&[0.125; 8], 1);
+    let source_rate = 48_000;
+    let output_rate = 44_100;
+    for profiled in [false, true] {
+        let decoder = PcmStreamDecoder::open(&wave.0).unwrap();
+        let converter = if profiled {
+            Converter::profiled(
+                &decoder,
+                output_rate,
+                1,
+                PlaybackProfile::neutral(),
+                SourceGain::Unprocessed {
+                    gain_db: 0.,
+                    peak: None,
+                },
+                1.,
+            )
+        } else {
+            Converter::new(&decoder, output_rate, 1, 1.)
+        }
+        .unwrap();
+        let (producer, mut consumer) = pcm_queue(1, 16, false).unwrap();
+        let seek = PlaybackSeek {
+            target_frames: 3,
+            discard_frames: 3,
+        };
+        let signals = Signals::at_source_frame(seek.target_frames);
+        produce_with_gain(
+            decoder,
+            converter,
+            producer,
+            seek,
+            &signals,
+            &Gain::default(),
+        )
+        .unwrap();
+
+        assert!(consumer.input_closed());
+        assert_eq!(consumer.available_frames(), 5);
+        assert_eq!(
+            signals.position_secs(source_rate, output_rate),
+            3. / f64::from(source_rate)
+        );
+        consumer.render_mapped(&mut [0.; 5], 0., |sample| sample);
+        assert_eq!(consumer.consumed_frames(), 5);
+        signals
+            .consumed
+            .store(consumer.consumed_frames(), Ordering::Release);
+        assert_eq!(
+            signals.position_secs(source_rate, output_rate),
+            8. / f64::from(source_rate)
+        );
+    }
+}
+
 #[test]
 fn stereo_effects_on_wide_devices_match_a_stereo_device() {
     let input: Vec<_> = (0..64)
@@ -66,6 +162,7 @@ fn stereo_effects_on_wide_devices_match_a_stereo_device() {
             1.,
         )
         .unwrap();
+        assert_eq!(converter.dsp_channels(), 2);
         let (producer, mut consumer) = pcm_queue(usize::from(channels), 2048, false).unwrap();
         let signals = Signals::default();
         produce(decoder, converter, producer, 0., &signals).unwrap();
@@ -105,6 +202,48 @@ fn stereo_effects_on_wide_devices_match_a_stereo_device() {
         }
     }
 }
+
+#[test]
+fn profiled_mono_preview_applies_the_correction_for_the_declared_source_speaker() {
+    use crate::{
+        dsp::{ChannelLayout, multichannel},
+        playback::{PlaybackProfile, SourceGain},
+    };
+
+    let input = [0.125, -0.25, 0.0625];
+    for mask in [0x1, 0x4] {
+        let wave = Wave::with_layout_f64(&input, mask);
+        let decoder = PcmStreamDecoder::open_for_playback(&wave.0).unwrap();
+        assert_eq!(decoder.channel_mask, Some(mask));
+        let mut correction = multichannel::Profile::identity(ChannelLayout::Mask(mask)).unwrap();
+        correction.enabled = true;
+        correction.channels[0].inverted = true;
+        let mut profile = PlaybackProfile::neutral();
+        profile.pre_downmix = Some(Arc::new(correction));
+        let converter = Converter::profiled(
+            &decoder,
+            48_000,
+            2,
+            profile,
+            SourceGain::Unprocessed {
+                gain_db: 0.,
+                peak: None,
+            },
+            1.,
+        )
+        .unwrap();
+        let (producer, mut consumer) = pcm_queue(2, 32, false).unwrap();
+        produce(decoder, converter, producer, 0., &Signals::default()).unwrap();
+        assert!(consumer.input_closed());
+        assert_eq!(consumer.available_frames(), input.len());
+        let mut output = [0.; 6];
+        consumer.render_mapped(&mut output, 0., |sample| sample);
+        for (frame, sample) in output.as_chunks::<2>().0.iter().zip(input) {
+            assert_eq!(frame, &[-sample, -sample]);
+        }
+    }
+}
+
 #[test]
 fn unprofiled_wide_preview_starts_at_the_requested_volume() {
     for (mask, output_channels) in [(0x3_u32, 4), (0x3, 8), (0x63f, 8)] {
@@ -114,10 +253,19 @@ fn unprofiled_wide_preview_starts_at_the_requested_volume() {
             let decoder = PcmStreamDecoder::open(&wave.0).unwrap();
             let gain = Gain::default();
             gain.set_volume(volume);
-            let converter = Converter::new(&decoder, 48000, output_channels, gain.value()).unwrap();
+            let converter =
+                Converter::new(&decoder, 48000, output_channels, gain.volume()).unwrap();
             let (producer, mut consumer) =
                 pcm_queue(usize::from(output_channels), 256, false).unwrap();
-            produce_with_gain(decoder, converter, producer, 0, &Signals::default(), &gain).unwrap();
+            produce_with_gain(
+                decoder,
+                converter,
+                producer,
+                PlaybackSeek::default(),
+                &Signals::default(),
+                &gain,
+            )
+            .unwrap();
             let mut output = vec![0.; usize::from(output_channels)];
             consumer.render_mapped(&mut output, 0., |v| v);
             let mut expected = vec![0.; usize::from(output_channels)];
@@ -156,6 +304,7 @@ fn native_eight_channel_preview_preserves_original_frames_and_excludes_filter_ta
             1.,
         )
         .unwrap();
+        assert_eq!(converter.dsp_channels(), 8);
         let (producer, consumer) = pcm_queue(8, 4096, false).unwrap();
         let signals = Signals::default();
         produce(decoder, converter, producer, 0., &signals).unwrap();
@@ -368,7 +517,7 @@ fn a_filter_update_queued_before_source_eof_drains_its_tail_without_extending_pr
     effects.impulse = Some(std::sync::Arc::new(
         crate::dsp::effects::Impulse::new(48000, 1, &[0., 0., 1.]).unwrap(),
     ));
-    assert!(signals.effects.lock().unwrap().submit(effects));
+    assert!(signals.effects.lock().unwrap().submit(effects).unwrap());
     converter
         .emit(&mut producer, &[], true, 1., &signals)
         .unwrap();

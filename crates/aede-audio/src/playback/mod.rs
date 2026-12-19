@@ -4,6 +4,8 @@ mod album;
 #[cfg(feature = "profiles-json")]
 pub use album::{AlbumProfile, MAX_ALBUM_PROFILE_BYTES};
 mod channel_post;
+#[cfg(feature = "output")]
+pub(crate) use channel_post::validate_output_filters;
 mod correction;
 mod media;
 mod native_media;

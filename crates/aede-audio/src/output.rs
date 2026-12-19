@@ -1,6 +1,6 @@
 //! Single-file native preview with optional shared DSP profiles and bounded PCM buffering.
 //! Hosts supply source-gain evidence; catalogue selections and listening history stay outside.
-use crate::decode::PcmStreamDecoder;
+use crate::decode::{PcmStreamDecoder, flac_seek::PlaybackSeek};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use std::{
     path::{Path, PathBuf},
@@ -39,12 +39,8 @@ impl Gain {
     pub fn set_muted(&self, muted: bool) {
         self.muted.store(muted, Ordering::Relaxed);
     }
-    pub(super) fn value(&self) -> f64 {
-        if self.muted.load(Ordering::Relaxed) {
-            0.
-        } else {
-            f64::from_bits(self.volume.load(Ordering::Relaxed))
-        }
+    pub(super) fn volume(&self) -> f64 {
+        f64::from_bits(self.volume.load(Ordering::Relaxed))
     }
 }
 struct Signals {
@@ -54,6 +50,8 @@ struct Signals {
     failed: AtomicBool,
     consumed: AtomicU64,
     processed: AtomicBool,
+    source_offset_frames: AtomicU64,
+    source_end_frames: AtomicU64,
     programme_frames: AtomicU64,
     level: AtomicU64,
     error: Mutex<Option<String>>,
@@ -74,6 +72,8 @@ impl Default for Signals {
             failed: AtomicBool::new(false),
             consumed: AtomicU64::new(0),
             processed: AtomicBool::new(false),
+            source_offset_frames: AtomicU64::new(0),
+            source_end_frames: AtomicU64::new(u64::MAX),
             programme_frames: AtomicU64::new(u64::MAX),
             level: AtomicU64::new(0),
             error: Mutex::new(None),
@@ -88,13 +88,36 @@ impl Default for Signals {
     }
 }
 impl Signals {
+    fn at_source_frame(source_frame: u64) -> Self {
+        Self {
+            source_offset_frames: AtomicU64::new(source_frame),
+            ..Self::default()
+        }
+    }
+
+    fn position_secs(&self, source_rate: u32, output_rate: u32) -> f64 {
+        let consumed = self
+            .consumed
+            .load(Ordering::Acquire)
+            .min(self.programme_frames.load(Ordering::Acquire));
+        let offset = self.source_offset_frames.load(Ordering::Acquire);
+        let position =
+            offset as f64 / f64::from(source_rate) + consumed as f64 / f64::from(output_rate);
+        let end = self.source_end_frames.load(Ordering::Acquire);
+        if end == u64::MAX {
+            position
+        } else {
+            position.min(end as f64 / f64::from(source_rate))
+        }
+    }
+
     fn playback_finished(&self, now: std::time::Duration) -> bool {
         self.finished.load(Ordering::Acquire) && self.tail.ready(now)
     }
 }
 /// Device-clocked observation, polled outside the audio callback.
 pub struct Snapshot {
-    /// Seconds actually consumed, plus the requested seek offset.
+    /// Source-relative seek position plus consumed programme time.
     pub position_secs: f64,
     /// Rough post-volume RMS display level, not an analysis measurement.
     pub level: f64,
@@ -121,7 +144,7 @@ pub struct MinimalPlayer {
     gain: Arc<Gain>,
     path: PathBuf,
     rate: u32,
-    offset: f64,
+    source_rate: u32,
     profile: Option<(
         crate::playback::PlaybackProfile,
         crate::playback::SourceGain,
@@ -167,8 +190,8 @@ impl MinimalPlayer {
         let profile_identity = profile
             .as_ref()
             .and_then(|_| identity::Identity::capture(path));
-        let (decoder, discard_frames) =
-            PcmStreamDecoder::open_at_playback_offset(path, offset, current)?;
+        let (decoder, seek) = PcmStreamDecoder::open_at_playback_offset(path, offset, current)?;
+        let source_rate = decoder.sample_rate;
         if let Some(identity) = &profile_identity {
             identity.check(path)?;
         }
@@ -195,10 +218,10 @@ impl MinimalPlayer {
                 channels,
                 profile.clone(),
                 *source_gain,
-                gain.value(),
+                gain.volume(),
             )?
         } else {
-            worker::Converter::new(&decoder, rate, channels, gain.value())?
+            worker::Converter::new(&decoder, rate, channels, gain.volume())?
         };
         // The existing half-second Phémios budget, expressed in complete frames.
         let (producer, consumer) =
@@ -209,7 +232,10 @@ impl MinimalPlayer {
             .with_reserve_frames(render.prefill_frames(rate)?)
             .map_err(str::to_owned)?;
         current()?;
-        let signals = Arc::new(Signals::default());
+        let signals = Arc::new(Signals {
+            effects: Mutex::new(filter_updates::FilterUpdates::new(converter.dsp_channels())),
+            ..Signals::at_source_frame(seek.target_frames)
+        });
         signals
             .processed
             .store(profile.is_some() || channels > 2, Ordering::Release);
@@ -224,7 +250,7 @@ impl MinimalPlayer {
                     decoder,
                     converter,
                     producer,
-                    discard_frames,
+                    seek,
                     &owned,
                     &worker_gain,
                 ) && !owned.cancel.load(Ordering::Acquire)
@@ -245,7 +271,7 @@ impl MinimalPlayer {
             gain,
             path: path.to_owned(),
             rate,
-            offset,
+            source_rate,
             profile,
         };
         current()?;
@@ -281,7 +307,7 @@ impl MinimalPlayer {
             .effects
             .lock()
             .map_err(|_| "DSP update unavailable.")?
-            .submit(effects)
+            .submit(effects)?
         {
             return Ok(false);
         }
@@ -403,17 +429,12 @@ impl MinimalPlayer {
     /// No UI/framework work is performed by the callback; poll on the application's control thread.
     pub fn snapshot(&self) -> Snapshot {
         let failed = self.signals.failed.load(Ordering::Acquire);
+        // A drained queue publishes the worker's final source offset before completion.
+        let finished = !failed && self.signals.playback_finished(self.signals.tail.elapsed());
         Snapshot {
-            position_secs: self.offset
-                + self
-                    .signals
-                    .consumed
-                    .load(Ordering::Acquire)
-                    .min(self.signals.programme_frames.load(Ordering::Acquire))
-                    as f64
-                    / self.rate as f64,
+            position_secs: self.signals.position_secs(self.source_rate, self.rate),
             level: f64::from_bits(self.signals.level.load(Ordering::Relaxed)),
-            finished: !failed && self.signals.playback_finished(self.signals.tail.elapsed()),
+            finished,
             error: if failed {
                 self.signals
                     .error

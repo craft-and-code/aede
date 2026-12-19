@@ -3,6 +3,20 @@ use super::{PostProcessor, PreparedControls};
 use crate::dsp::effects::{DspDiagnostics, LimiterStats, LinkedLimiter, Profile};
 use std::collections::VecDeque;
 
+pub(crate) fn validate_output_filters(channels: usize, profile: &Profile) -> Result<(), String> {
+    if channels > 2
+        && (profile.crossfeed != 0.
+            || (profile.equalizer.active() && !profile.equalizer.channels_linked)
+            || profile
+                .impulse
+                .as_ref()
+                .is_some_and(|ir| ir.channels() != 1))
+    {
+        return Err("Multichannel output requires linked output EQ, mono output IR and disabled headphone crossfeed. Use source-channel controls for individual speakers.".into());
+    }
+    Ok(())
+}
+
 pub(super) struct ChannelPost {
     channels: usize,
     pairs: Vec<PostProcessor>,
@@ -36,7 +50,7 @@ impl ChannelPost {
         if !(2..=8).contains(&channels) {
             return Err("Unsupported DSP output channel count.".into());
         }
-        Self::validate(channels, &profile)?;
+        validate_output_filters(channels, &profile)?;
         let pairs = (0..channels.div_ceil(2))
             .map(|_| {
                 if channels == 2 {
@@ -64,21 +78,8 @@ impl ChannelPost {
             output_meter: crate::dsp::effects::StereoMeter::new(rate),
         })
     }
-    fn validate(channels: usize, profile: &Profile) -> Result<(), String> {
-        if channels > 2
-            && (profile.crossfeed != 0.
-                || (profile.equalizer.active() && !profile.equalizer.channels_linked)
-                || profile
-                    .impulse
-                    .as_ref()
-                    .is_some_and(|ir| ir.channels() != 1))
-        {
-            return Err("Multichannel output requires linked output EQ, mono output IR and disabled headphone crossfeed. Use source-channel controls for individual speakers.".into());
-        }
-        Ok(())
-    }
     pub fn transition_to(&mut self, profile: Profile) -> Result<(), String> {
-        Self::validate(self.channels, &profile)?;
+        validate_output_filters(self.channels, &profile)?;
         for pair in &mut self.pairs {
             pair.transition_to(profile.clone())?;
         }

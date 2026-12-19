@@ -16,18 +16,16 @@ fn render<T: DeviceSample>(
     if signals.paused.load(Ordering::Acquire) || signals.failed.load(Ordering::Acquire) {
         data.fill(T::EQUILIBRIUM);
         signals.level.store(0_f64.to_bits(), Ordering::Relaxed);
+        mark_drained(ring, signals);
         return;
     }
     let processed = signals.processed.load(Ordering::Acquire);
+    let muted = gain.muted.load(Ordering::Relaxed);
     let volume = if processed {
-        // Post-mix volume has already been applied before protection; mute remains immediate.
-        if gain.muted.load(Ordering::Relaxed) {
-            0.
-        } else {
-            1.
-        }
+        // Post-mix volume has already been applied before protection.
+        1.
     } else {
-        gain.value()
+        gain.volume()
     };
     quantizer.set_mode(if processed {
         QuantizationMode::Tpdf
@@ -36,6 +34,10 @@ fn render<T: DeviceSample>(
     });
     let mut energy = 0_f64;
     ring.render_mapped(data, T::EQUILIBRIUM, |sample| {
+        // The queue and DSP retain programme audio so unmuting is immediate.
+        if muted {
+            return T::EQUILIBRIUM;
+        }
         let value = sample * volume;
         energy += value.powi(2);
         T::from_pcm(value, quantizer)
@@ -51,7 +53,17 @@ fn render<T: DeviceSample>(
     signals
         .consumed
         .store(ring.consumed_frames(), Ordering::Release);
-    if ring.input_closed() && ring.available_frames() == 0 {
+    mark_drained(ring, signals);
+}
+fn mark_drained(ring: &PcmConsumer, signals: &Signals) {
+    // The producer may seal an already empty queue after the last audio callback.
+    // A paused callback can observe that boundary without consuming a frame.
+    if ring.input_closed()
+        && ring.available_frames() == 0
+        && !ring.has_failed()
+        && !signals.failed.load(Ordering::Acquire)
+        && !signals.cancel.load(Ordering::Acquire)
+    {
         signals.finished.store(true, Ordering::Release);
     }
 }

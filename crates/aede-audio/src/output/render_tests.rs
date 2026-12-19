@@ -146,8 +146,53 @@ fn pause_consumes_no_pcm_and_gain_does_not_mutate_queued_source() {
     assert_eq!(out, [0., 0.]);
     assert!(signals.finished.load(Ordering::Acquire));
     gain.set_muted(false);
-    assert_eq!(gain.value(), 0.5);
+    assert_eq!(gain.volume(), 0.5);
 }
+#[test]
+fn processed_preview_unmutes_audio_already_queued_at_the_selected_volume() {
+    let wave = crate::test_support::Wave::new_f64(&[0.5, -0.5].repeat(16), 2);
+    let decoder = PcmStreamDecoder::open_for_playback(&wave.0).unwrap();
+    let gain = Gain::default();
+    gain.set_volume(0.5);
+    gain.set_muted(true);
+    let converter = worker::Converter::profiled(
+        &decoder,
+        decoder.sample_rate,
+        2,
+        crate::playback::PlaybackProfile::neutral(),
+        crate::playback::SourceGain::Unprocessed {
+            gain_db: 0.,
+            peak: None,
+        },
+        gain.volume(),
+    )
+    .unwrap();
+    let signals = Signals::default();
+    signals.processed.store(true, Ordering::Release);
+    signals.paused.store(false, Ordering::Release);
+    let (producer, mut consumer) = pcm_queue(2, 64, false).unwrap();
+    worker::produce_with_gain(
+        decoder,
+        converter,
+        producer,
+        PlaybackSeek::default(),
+        &signals,
+        &gain,
+    )
+    .unwrap();
+
+    let mut quantizer = OutputQuantizer::default();
+    let mut muted = [i16::MAX; 4];
+    render(&mut muted, &mut consumer, &signals, &gain, &mut quantizer);
+    assert_eq!(muted, [0; 4]);
+    assert_eq!(signals.consumed.load(Ordering::Acquire), 2);
+    gain.set_muted(false);
+    let mut audible = [0_f64; 4];
+    render(&mut audible, &mut consumer, &signals, &gain, &mut quantizer);
+    assert_eq!(audible, [0.25, -0.25, 0.25, -0.25]);
+    assert_eq!(signals.consumed.load(Ordering::Acquire), 4);
+}
+
 #[test]
 fn device_failure_cannot_look_like_completion_or_consume_source() {
     let (mut tx, mut rx) = pcm_queue::<f64>(2, 4, false).unwrap();
@@ -174,7 +219,7 @@ fn starvation_does_not_advance_source_clock_and_invalid_volume_is_ignored() {
     signals.paused.store(false, Ordering::Release);
     let gain = Gain::default();
     gain.set_volume(f64::NAN);
-    assert_eq!(gain.value(), 1.);
+    assert_eq!(gain.volume(), 1.);
     let mut out = [9_f64; 6];
     render(
         &mut out,
@@ -594,49 +639,52 @@ fn natural_completion_waits_for_the_last_submitted_host_buffer() {
 }
 
 #[test]
-fn closing_after_the_last_pcm_callback_keeps_its_previous_playback_deadline() {
+fn closing_after_the_last_pcm_callback_keeps_its_deadline_even_while_paused() {
     use std::time::Duration;
     let ms = Duration::from_millis;
-    let (mut tx, mut rx) = pcm_queue::<f64>(2, 1, false).unwrap();
-    tx.write_samples(&[0.125, -0.125]).unwrap();
-    let signals = Signals::default();
-    signals.paused.store(false, Ordering::Release);
-    signals.processed.store(true, Ordering::Release);
-    let mut q = OutputQuantizer::default();
-    let mut data = [0_i16; 2];
-    render_callback(
-        &mut data,
-        &mut rx,
-        &signals,
-        &Gain::default(),
-        &mut q,
-        CallbackTiming {
-            at: ms(10),
-            delay: ms(20),
-            buffer: ms(5),
-        },
-    );
-    assert!(!signals.playback_finished(ms(100)));
-    let stats = q.stats();
-    tx.close_input();
-    render_callback(
-        &mut data,
-        &mut rx,
-        &signals,
-        &Gain::default(),
-        &mut q,
-        CallbackTiming {
-            at: ms(15),
-            delay: ms(200),
-            buffer: ms(5),
-        },
-    );
-    assert_eq!(data, [0; 2]);
-    assert_eq!(q.stats(), stats);
-    assert!(!signals.playback_finished(ms(34)));
-    assert!(
-        signals.playback_finished(ms(35)),
-        "silence must not keep moving the terminal deadline"
-    );
-    assert_eq!(signals.consumed.load(Ordering::Acquire), 1);
+    for paused in [false, true] {
+        let (mut tx, mut rx) = pcm_queue::<f64>(2, 1, false).unwrap();
+        tx.write_samples(&[0.125, -0.125]).unwrap();
+        let signals = Signals::default();
+        signals.paused.store(false, Ordering::Release);
+        signals.processed.store(true, Ordering::Release);
+        let mut q = OutputQuantizer::default();
+        let mut data = [0_i16; 2];
+        render_callback(
+            &mut data,
+            &mut rx,
+            &signals,
+            &Gain::default(),
+            &mut q,
+            CallbackTiming {
+                at: ms(10),
+                delay: ms(20),
+                buffer: ms(5),
+            },
+        );
+        assert!(!signals.playback_finished(ms(100)));
+        let stats = q.stats();
+        signals.paused.store(paused, Ordering::Release);
+        tx.close_input();
+        render_callback(
+            &mut data,
+            &mut rx,
+            &signals,
+            &Gain::default(),
+            &mut q,
+            CallbackTiming {
+                at: ms(15),
+                delay: ms(200),
+                buffer: ms(5),
+            },
+        );
+        assert_eq!(data, [0; 2]);
+        assert_eq!(q.stats(), stats);
+        assert!(!signals.playback_finished(ms(34)));
+        assert!(
+            signals.playback_finished(ms(35)),
+            "terminal deadline with paused={paused}"
+        );
+        assert_eq!(signals.consumed.load(Ordering::Acquire), 1);
+    }
 }
