@@ -372,6 +372,80 @@ fn interactive_submillisecond_consumption_keeps_coverage_without_recorded_events
 }
 
 #[test]
+fn pcm_seek_at_a_join_targets_the_last_heard_occurrence_and_preserves_resume() {
+    test_runtime().block_on(async {
+        let fixture = Fixture::new();
+        let installed = install_wav(&fixture, 800).await;
+        let (address, server) = start_server(fixture.0.clone()).await;
+        let token = login(address, "alice");
+        let alice = owner(&fixture, "alice");
+        for (profile, successor_frames, target, saved_position, replace_tail) in [
+            ("at-join", 0, 1, 0, false),
+            ("past-join", 16, 2, 2, false),
+            ("at-join-with-edit", 0, 1, 0, true),
+        ] {
+            let mut socket = upgraded_socket(address, &token);
+            start(
+                &mut socket,
+                &[&installed.reference, &installed.reference],
+                Some(profile),
+            );
+            next_text(&mut socket, "queue");
+            assert_eq!(next_text(&mut socket, "format")["sample_rate"], 8_000);
+            let boundary = loop {
+                match socket.next() {
+                    ServerFrame::Text(frame) if frame["type"] == "track_end" => {
+                        assert_eq!(frame["occurrence"], 1);
+                        break frame["end_frame"].as_u64().unwrap();
+                    }
+                    ServerFrame::Text(frame) => assert_eq!(frame["type"], "track"),
+                    ServerFrame::Binary(_) => {}
+                    ServerFrame::Close => panic!("closed before the first track ended"),
+                }
+            };
+            assert_eq!(boundary, 800);
+            assert_eq!(next_text(&mut socket, "track")["occurrence"], 2);
+            assert!(first_audio(&mut socket, 0) >= 16);
+            send(
+                &mut socket,
+                serde_json::json!({
+                    "type":"seek", "epoch":0, "frames":boundary + successor_frames, "position_ms":40,
+                }),
+            );
+            let reset = await_reset(&mut socket, 1);
+            assert_eq!(reset["current_occurrence"], target);
+            assert_eq!(reset["position_ms"], 40);
+            send(&mut socket, serde_json::json!({"type":"reset_ack","epoch":1}));
+            let format = next_text(&mut socket, "format");
+            assert_eq!(format["occurrence"], target);
+            assert_eq!(format["position_ms"], 40);
+            if replace_tail {
+                send(
+                    &mut socket,
+                    serde_json::json!({
+                        "type":"edit_queue", "epoch":1, "frames":0, "revision":reset["revision"],
+                        "items":[{"track":installed.reference}],
+                    }),
+                );
+                let reset = await_reset(&mut socket, 2);
+                assert_eq!(reset["current_occurrence"], 1);
+                assert_eq!(reset["items"][1]["occurrence"], 3);
+                send(&mut socket, serde_json::json!({"type":"reset_ack","epoch":2}));
+                stopped(&mut socket, 2, 0);
+            } else {
+                stopped(&mut socket, 1, 0);
+            }
+
+            let data = private_data(&fixture);
+            let saved = data.playback_state(&alice, profile).unwrap();
+            assert_eq!(saved.current_occurrence, Some(if replace_tail { 3 } else { 2 }));
+            assert_eq!(saved.position_ms, saved_position);
+        }
+        server.abort();
+    });
+}
+
+#[test]
 fn seek_resets_buffers_only_after_client_confirmation_and_counts_only_consumed_audio() {
     test_runtime().block_on(async {
         let fixture = Fixture::new();
@@ -534,6 +608,56 @@ fn future_queue_edit_discards_buffered_removed_tracks_and_preserves_stable_occur
             data.counts[0].count, 4,
             "removed buffered occurrence never became a listen"
         );
+        server.abort();
+    });
+}
+
+#[test]
+fn native_clock_speaker_stream_refuses_future_queue_additions_and_keeps_consumed_audio() {
+    test_runtime().block_on(async {
+        let fixture = Fixture::new();
+        let installed = install_wav(&fixture, 24_000).await;
+        let (address, server) = start_server(fixture.0.clone()).await;
+        let token = login(address, "alice");
+        let mut socket = upgraded_socket(address, &token);
+        send(
+            &mut socket,
+            serde_json::json!({"type":"start", "track":installed.reference,
+                "interactive":true, "normalize":"off", "native_channels":true}),
+        );
+        let queue = next_text(&mut socket, "queue");
+        assert_eq!(queue["items"].as_array().unwrap().len(), 1);
+        assert_eq!(next_text(&mut socket, "format")["sample_rate"], 8000);
+        receive_audio(&mut socket, 0, 80);
+        send(
+            &mut socket,
+            serde_json::json!({"type":"edit_queue", "epoch":0, "frames":80,
+                "revision":queue["revision"], "items":[{"track":installed.reference}]}),
+        );
+
+        let mut recorded = Vec::new();
+        loop {
+            match socket.next() {
+                ServerFrame::Text(frame) => match frame["type"].as_str().unwrap() {
+                    "error" => {
+                        assert_eq!(frame["code"], "invalid_control", "{frame}");
+                        break;
+                    }
+                    "recorded" => recorded.push(frame),
+                    "reset" | "saved" => panic!("the native-clock edit was accepted: {frame}"),
+                    _ => {}
+                },
+                ServerFrame::Binary(_) => {}
+                ServerFrame::Close => panic!("the rejected edit must be reported"),
+            }
+        }
+        assert_eq!(recorded.len(), 1);
+        assert_eq!(recorded[0]["occurrence"], 1);
+        assert_eq!(recorded[0]["ms_played"], 10);
+        assert_eq!(recorded[0]["completed"], false);
+        let data = private_data(&fixture);
+        assert_eq!(data.plays.len(), 1);
+        assert!(data.playback_states.is_empty());
         server.abort();
     });
 }

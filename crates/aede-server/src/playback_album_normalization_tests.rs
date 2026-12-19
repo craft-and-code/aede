@@ -48,6 +48,66 @@ fn frozen_album_gain_rejects_same_size_and_mtime_source_replacement() {
 }
 
 #[test]
+fn album_preparation_checks_future_cue_boundaries_before_the_first_pcm_format() {
+    test_runtime().block_on(async {
+        let fixture = Fixture::new();
+        let music = fixture.0.data_dir.join("cue-album");
+        fs::create_dir(&music).unwrap();
+        let audio = music.join("disc.ape");
+        let sheet = music.join("disc.cue");
+        let original_audio = include_bytes!("../../aede-audio/tests/fixtures/native-extra/ramp.ape");
+        fs::write(&audio, original_audio).unwrap();
+        let original_sheet = "TITLE Edition\nPERFORMER Artist\nFILE disc.ape WAVE\nTRACK 01 AUDIO\nTITLE First\nINDEX 01 00:00:00\nTRACK 02 AUDIO\nTITLE Second\nINDEX 01 00:00:25\nTRACK 03 AUDIO\nTITLE Third\nINDEX 01 00:00:50\n";
+        fs::write(&sheet, original_sheet).unwrap();
+        let (catalog, report) = aede_core::scan::scan(&[music], None, &Default::default(), |_| {}).unwrap();
+        assert!(report.failures.is_empty(), "{report:?}");
+        assert_eq!(catalog.tracks.len(), 3);
+        let first = catalog.tracks.iter().find(|track| track.track_no == Some(1)).unwrap();
+        let reference = EntityRef::of(&catalog, EntityKind::Track, first.id).unwrap();
+        *fixture.0.catalog.write().await = Some(catalog);
+
+        let (sources, _) = current_sources_with_album(&fixture.0, std::slice::from_ref(&reference), true, None).await.unwrap();
+        assert_eq!(sources.len(), 3);
+        let files = sources.iter().map(|source| aede_core::playback::loudness::identity(&source.path).unwrap()).collect();
+        let frozen = Prepared { sources, files, gain: None, peak_scope: "listening_stereo" };
+        let retitled = original_sheet.replace("TITLE Third", "TITLE Retitled");
+        fs::write(&sheet, &retitled).unwrap();
+        assert!(matches!(frozen.gain(), Ok(None)));
+
+        let retimed = retitled.replace("INDEX 01 00:00:50", "INDEX 01 00:00:51");
+        fs::write(&sheet, &retimed).unwrap();
+        validate_playback_source(&frozen.sources[0]).expect("the requested track still has the same bounds");
+        assert!(matches!(frozen.gain(), Err(error) if error.code == "source_changed"));
+
+        let accounts = fixture.accounts();
+        let (principal, _) = auth::start_session(&fixture.0, &accounts, accounts.find("alice").unwrap()).unwrap();
+        for measure_missing in [false, true] {
+            let request = serde_json::json!({"type":"start", "track":reference.to_token(),
+                "client_dsp":true, "normalize":"album", "prepare_album_normalization":true,
+                "measure_album_normalization":measure_missing});
+            let start = Start::parse(&request.to_string()).unwrap();
+            let (sources, catalog) = current_sources(&fixture.0, &start.references).await.unwrap();
+            let (mut output, worker) = spawn(&fixture.0, &principal, sources,
+                settings(catalog, fixture.0.data_dir.clone(), &start),
+                Arc::new(AtomicBool::new(false)), true, measure_missing);
+            let mut failed = false;
+            while let Some(event) = output.recv().await {
+                match event {
+                    ProducerEvent::Preparing => {}
+                    ProducerEvent::Error(error) => { assert_eq!(error.code, "source_changed"); failed = true; }
+                    _ => panic!("a retimed album member must be refused before declaring a PCM format"),
+                }
+            }
+            worker.await.unwrap();
+            assert!(failed);
+        }
+        assert_eq!(fs::read(&audio).unwrap(), original_audio);
+        assert_eq!(fs::read_to_string(&sheet).unwrap(), retimed);
+        assert!(!aede_core::conclusions::conclusions_path(&fixture.0.data_dir).exists());
+    });
+}
+
+#[test]
 fn cancelled_album_preparation_releases_queued_catalogue_snapshot_before_worker_availability() {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .max_blocking_threads(1)

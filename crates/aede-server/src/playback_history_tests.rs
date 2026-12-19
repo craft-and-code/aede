@@ -21,6 +21,71 @@ fn listen(source: TrackSource, index: usize) -> history::Listened {
 }
 
 #[test]
+fn history_refuses_retimed_cue_coverage_before_the_catalogue_is_rescanned() {
+    let fixture = Fixture::new();
+    let music = fixture.0.data_dir.join("cue-history");
+    std::fs::create_dir(&music).unwrap();
+    let audio = music.join("programme.ape");
+    let cue = music.join("programme.cue");
+    let original = include_bytes!("../../aede-audio/tests/fixtures/native-extra/ramp.ape");
+    std::fs::write(&audio, original).unwrap();
+    let sheet = concat!(
+        "TITLE \"Example Edition\"\nPERFORMER \"Example Artist\"\nFILE \"programme.ape\" WAVE\n",
+        "TRACK 01 AUDIO\nTITLE \"First\"\nINDEX 01 00:00:00\n",
+        "TRACK 02 AUDIO\nTITLE \"Second\"\nINDEX 01 00:01:00\n",
+    );
+    std::fs::write(&cue, sheet).unwrap();
+    let (catalog, report) =
+        aede_core::scan::scan(&[music], None, &Default::default(), |_| {}).unwrap();
+    assert!(report.failures.is_empty(), "{report:?}");
+    let selected = catalog
+        .tracks
+        .iter()
+        .find(|track| track.image_member.as_deref() == Some("cue-track-01"))
+        .unwrap();
+    let reference = EntityRef::of(&catalog, EntityKind::Track, selected.id).unwrap();
+    let source = source_from_catalog(&catalog, &reference).unwrap();
+    assert_eq!(source.file.properties.duration_ms, Some(1_000));
+    store::save_catalog_only(&catalog, &store::catalog_path(&fixture.0.data_dir)).unwrap();
+
+    let accounts = fixture.accounts();
+    let account = accounts.find("alice").unwrap();
+    let (principal, _) = auth::start_session(&fixture.0, &accounts, account).unwrap();
+    let mut visit = listen(source, 0);
+    visit.position_ms = 1_000;
+    visit.ms_played = 1_000;
+    visit.heard = vec![[0, 1_000_000]];
+    visit.end_us = Some(1_000_000);
+    let record = ListenRecord {
+        state: fixture.0.clone(),
+        captured: principal,
+        listens: vec![visit],
+    };
+    let path = user::user_path(&fixture.0.data_dir);
+    let mut data = UserData::default();
+    listen_later::set(&catalog, &mut data, &account.id, &reference, true, 1).unwrap();
+    user::save(&data, &path).unwrap();
+    let pending = std::fs::read(&path).unwrap();
+
+    std::fs::write(&cue, sheet.replace("00:01:00", "00:01:01")).unwrap();
+    validate_source(&record.listens[0].source).unwrap();
+    let outcome = record.persist().unwrap();
+    assert!(outcome.failed);
+    assert!(outcome.saved.is_empty());
+    assert_eq!(std::fs::read(&path).unwrap(), pending);
+
+    std::fs::write(&cue, sheet.replace("TITLE \"First\"", "TITLE \"Retitled\"")).unwrap();
+    let outcome = record.persist().unwrap();
+    assert!(!outcome.failed);
+    assert_eq!(outcome.saved, [0]);
+    let data = user::load(&path).unwrap().unwrap();
+    assert!(data.listen_later.entries.is_empty());
+    assert_eq!(data.listen_later.completed.len(), 1);
+    assert_eq!(data.plays.len(), 1);
+    assert_eq!(std::fs::read(&audio).unwrap(), original);
+}
+
+#[test]
 fn sqlite_history_uses_current_disk_rows_and_preserves_unrelated_personal_evidence() {
     let (fixture, installed) = test_runtime().block_on(async {
         let fixture = Fixture::new();

@@ -36,7 +36,7 @@ impl Prepared {
             return Err(StreamFailure::SOURCE_CHANGED);
         }
         for (source, file) in self.sources.iter().zip(&self.files) {
-            validate_source(source)?;
+            validate_playback_source(source)?;
             let current = aede_core::playback::loudness::identity_with_rate(
                 &source.path,
                 file.selection,
@@ -208,7 +208,7 @@ pub(super) fn spawn(
                 current().map_err(|_| reason.get().unwrap_or(FAILED))?;
                 let files = programme.iter().map(|source| {
                     current().map_err(|_| reason.get().unwrap_or(FAILED))?;
-                    validate_source(source)?;
+                    validate_playback_source(source)?;
                     let file = aede_core::playback::loudness::identity_with_rate(&source.path, source.sacd, options, rate)
                         .map_err(|_| StreamFailure::SOURCE_CHANGED)?;
                     advance();

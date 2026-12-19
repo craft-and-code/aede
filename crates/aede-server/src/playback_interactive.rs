@@ -254,17 +254,7 @@ async fn validate_sources(
     }
     let mut shutdown = state.shutdown.subscribe();
     let mut worker = tokio::task::spawn_blocking(move || {
-        for source in &sources {
-            validate_source(source)?;
-            if let Some(member) = &source.image_member {
-                member
-                    .validate_cue_source(&source.path)
-                    .map_err(|message| {
-                        eprintln!("playback CUE validation failed: {message}");
-                        StreamFailure::SOURCE_CHANGED
-                    })?;
-            }
-        }
+        sources.iter().try_for_each(validate_playback_source)?;
         Ok::<_, StreamFailure>(sources)
     });
     tokio::select! {
@@ -745,6 +735,14 @@ pub(super) async fn run(
             Some(Control::SeekSamples { source_index, .. }) => *source_index,
             _ => None,
         };
+        let pcm_seek_occurrence = if matches!(end.control.as_ref(), Some(Control::Seek(_))) {
+            timeline
+                .pcm_seek_source_index(end.acknowledged_frames)
+                .and_then(|index| epoch.entries.get(index))
+                .map(|entry| entry.occurrence)
+        } else {
+            None
+        };
         let acknowledged_samples = timeline
             .original_cursor(end.acknowledged_frames, seek_index)
             .or(epoch.position_samples);
@@ -803,7 +801,7 @@ pub(super) async fn run(
             match control {
                 Control::Stop => break,
                 Control::Seek(position) | Control::SeekSamples { position, .. } => {
-                    let Some(id) = snapshot.current_occurrence else {
+                    let Some(id) = pcm_seek_occurrence.or(snapshot.current_occurrence) else {
                         failure = Some(StreamFailure::INVALID_SEEK);
                         break;
                     };
@@ -813,6 +811,7 @@ pub(super) async fn run(
                         visit.listen.completed = false
                     }
                     seek_backup.get_or_insert_with(|| (snapshot.clone(), position_samples));
+                    snapshot.current_occurrence = Some(id);
                     if matches!(control, Control::SeekSamples { .. }) {
                         // Exact DSD cursor stays process-local; persistent
                         // PCM checkpoint schemas are never repurposed.
@@ -833,6 +832,7 @@ pub(super) async fn run(
                     if start.client_dsp
                         || start.album_dsp == AlbumDelivery::Client
                         || start.integer_pcm
+                        || start.native_channels
                     {
                         failure = Some(StreamFailure::INVALID_CONTROL);
                         break;
@@ -845,6 +845,17 @@ pub(super) async fn run(
                     }
                     if let Some((confirmed, _)) = &mut seek_backup {
                         // The tail edit is independent of the pending seek.
+                        if let Some(index) = selected_index(&snapshot)
+                            && selected_index(confirmed).unwrap_or(confirmed.entries.len()) > index
+                        {
+                            // A seek at the join can target the preceding track
+                            // while the confirmed cursor already marks the future tail.
+                            confirmed.current_occurrence = snapshot
+                                .entries
+                                .get(index + 1)
+                                .map(|entry| entry.occurrence);
+                            confirmed.position_ms = 0;
+                        }
                         confirmed.entries.clone_from(&snapshot.entries);
                         confirmed.updated_at = snapshot.updated_at;
                     }

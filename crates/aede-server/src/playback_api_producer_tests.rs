@@ -109,7 +109,7 @@ fn remote_seek_discards_only_the_first_source_prefix_and_reports_its_actual_posi
 }
 
 #[test]
-fn remote_seek_keeps_fractional_source_time_until_the_consumed_cursor_is_rounded() {
+fn remote_seek_keeps_fractional_source_time_and_uses_decoded_eof_after_conversion() {
     test_runtime().block_on(async {
         let fixture = Fixture::new();
         let mut wav = crate::playback_test_support::wav_bytes(441);
@@ -152,7 +152,15 @@ fn remote_seek_keeps_fractional_source_time_until_the_consumed_cursor_is_rounded
                         .unwrap();
                 }
                 ProducerEvent::Audio { frames, .. } => sent += frames,
-                ProducerEvent::TrackEnd(track) => timeline.end(&track, sent).unwrap(),
+                ProducerEvent::TrackEnd(track) => {
+                    assert!(
+                        serde_json::to_value(&track)
+                            .unwrap()
+                            .get("source_end")
+                            .is_none()
+                    );
+                    timeline.end(&track, sent).unwrap();
+                }
                 ProducerEvent::Eof { frames, .. } => assert_eq!(frames, sent),
                 ProducerEvent::Preparing => panic!("unexpected preparation"),
                 ProducerEvent::Error(error) => panic!("unexpected failure: {}", error.code),
@@ -165,6 +173,9 @@ fn remote_seek_keeps_fractional_source_time_until_the_consumed_cursor_is_rounded
         assert_eq!(listen.ms_played, 1);
         assert_eq!(listen.position_ms, 2);
         assert_eq!(listen.heard, [[997, 2122]]);
+        let complete = timeline.coverage(sent, &sources).remove(0);
+        assert_eq!(complete.heard, [[997, 10_000]]);
+        assert_eq!(complete.end_us, Some(10_000));
         assert_eq!(std::fs::read(source).unwrap(), wav);
     });
 }
@@ -587,6 +598,119 @@ fn native_speaker_transport_keeps_all_eight_channels_and_refuses_ambiguous_reque
         worker.await.unwrap();
         assert!(format_seen && ended);
         assert_eq!(samples, data.iter().map(|v| f32::from(*v) / 32768.).collect::<Vec<_>>());
+    });
+}
+
+#[test]
+fn explicit_native_clock_pcm_keeps_the_decoded_rate_above_the_legacy_output_ceiling() {
+    test_runtime().block_on(async {
+        let fixture = Fixture::new();
+        let rate = 768_000;
+        let frames = 32;
+        let installed =
+            crate::playback_test_support::install_wav_at_rate(&fixture, frames, 1, rate).await;
+        for (field, value) in [
+            ("native_channels", serde_json::json!(true)),
+            ("client_dsp", serde_json::json!(true)),
+            ("album_dsp", serde_json::json!("client")),
+        ] {
+            let mut request = serde_json::json!({"type":"start", "track":installed.reference,
+                "interactive":true, "normalize":"off", "pcm_encoding":"f64le"});
+            request[field] = value;
+            let start = Start::parse(&request.to_string()).unwrap();
+            let (sources, catalog) = current_sources(&fixture.0, &start.references)
+                .await
+                .unwrap();
+            let (mut receiver, worker) = spawn_producer(
+                sources,
+                settings(catalog, fixture.0.data_dir.clone(), &start),
+                Arc::new(AtomicBool::new(false)),
+            );
+            let Some(ProducerEvent::Format(format)) = receiver.recv().await else {
+                panic!("{field} must open PCM at its decoded clock");
+            };
+            assert_eq!(format.sample_rate, rate, "{field}");
+            assert_eq!(format.channels, 1, "{field}");
+            let mut samples = Vec::new();
+            let mut ended = false;
+            while let Some(event) = receiver.recv().await {
+                match event {
+                    ProducerEvent::Audio { bytes, .. } => samples.extend(
+                        bytes
+                            .as_chunks::<8>()
+                            .0
+                            .iter()
+                            .map(|bytes| f64::from_le_bytes(*bytes)),
+                    ),
+                    ProducerEvent::Eof { frames: sent, .. } => {
+                        assert_eq!(sent, u64::from(frames), "{field}");
+                        ended = true;
+                    }
+                    ProducerEvent::Error(error) => panic!("{field}: {}", error.message),
+                    _ => {}
+                }
+            }
+            worker.await.unwrap();
+            assert!(ended, "{field}");
+            let expected: Vec<_> = (0..frames)
+                .map(|index| f64::from(if index % 2 == 0 { 8_000 } else { -8_000 }) / 32_768.)
+                .collect();
+            assert_eq!(samples, expected, "{field}");
+        }
+    });
+}
+
+#[test]
+fn native_pcm_announces_an_explicit_mono_centre_without_relabelling_canonical_mono() {
+    test_runtime().block_on(async {
+        let original = crate::playback_test_support::wav_bytes(32);
+        for (mask, expected) in [(0x1_u32, None), (0x4, Some(0x4))] {
+            let fixture = Fixture::new();
+            let mut wav = original[..36].to_vec();
+            wav[4..8].copy_from_slice(&(original.len() as u32 + 16).to_le_bytes());
+            wav[16..20].copy_from_slice(&40_u32.to_le_bytes());
+            wav[20..22].copy_from_slice(&0xfffe_u16.to_le_bytes());
+            wav.extend(22_u16.to_le_bytes());
+            wav.extend(16_u16.to_le_bytes());
+            wav.extend(mask.to_le_bytes());
+            wav.extend([1, 0, 0, 0, 0, 0, 16, 0, 128, 0, 0, 170, 0, 56, 155, 113]);
+            wav.extend_from_slice(&original[36..]);
+            let path = fixture.0.data_dir.join("mono-source.wav");
+            std::fs::write(&path, wav).unwrap();
+            let (_, references) =
+                crate::playback_test_support::install_native_fixture(&fixture, path, "mono.wav")
+                    .await;
+            let request = serde_json::json!({"type":"start", "track":references[0],
+                "interactive":true, "normalize":"off", "native_channels":true,
+                "pcm_encoding":"f64le"});
+            let start = Start::parse(&request.to_string()).unwrap();
+            let (sources, catalog) = current_sources(&fixture.0, &start.references)
+                .await
+                .unwrap();
+            let (mut receiver, worker) = spawn_producer(
+                sources,
+                settings(catalog, fixture.0.data_dir.clone(), &start),
+                std::sync::Arc::new(AtomicBool::new(false)),
+            );
+            let Some(ProducerEvent::Format(format)) = receiver.recv().await else {
+                panic!("expected one native PCM channel for mask {mask:#x}");
+            };
+            assert_eq!(format.channels, 1);
+            assert_eq!(format.channel_mask, expected);
+            let mut ended = false;
+            while let Some(event) = receiver.recv().await {
+                match event {
+                    ProducerEvent::Eof { frames, .. } => {
+                        assert_eq!(frames, 32);
+                        ended = true;
+                    }
+                    ProducerEvent::Error(error) => panic!("native PCM failed: {}", error.message),
+                    _ => {}
+                }
+            }
+            worker.await.unwrap();
+            assert!(ended);
+        }
     });
 }
 

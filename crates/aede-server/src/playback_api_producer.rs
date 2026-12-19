@@ -42,6 +42,7 @@ struct Output<'a> {
     pcm_peak: Option<f64>,
     normalization_reference_lufs: Option<f64>,
     source_reports: Vec<Option<aede_audio::integrity::SourceReport>>,
+    source_ends: Vec<Option<SourcePosition>>,
 }
 
 impl Output<'_> {
@@ -72,9 +73,10 @@ impl Output<'_> {
                 album_dsp: (self.album_client && self.client_dsp)
                     .then(|| source.album_dsp.as_ref().map(|p| p.document()))
                     .flatten(),
-                channel_mask: (format.channels() > 2)
-                    .then(|| format.layout().mask())
-                    .flatten(),
+                channel_mask: format
+                    .layout()
+                    .mask()
+                    .filter(|&mask| format.channels() > 2 || mask == 0x4),
                 integer_pcm: None,
                 pcm_integrity: (!queue).then_some("sha256"),
                 normalization_reference_lufs: self.normalization_reference_lufs,
@@ -193,11 +195,12 @@ impl Output<'_> {
             if span.complete {
                 // Sealed sources can remain buffered in the converter while a
                 // following file decodes. Recheck before announcing completion.
-                validate_source(source).map_err(ProducerStop::Failed)?;
+                validate_playback_source(source).map_err(ProducerStop::Failed)?;
                 emit(
                     self.sender,
                     self.cancelled,
                     ProducerEvent::TrackEnd(TrackEndFrame {
+                        source_end: self.source_ends[span.token],
                         programme_end_frame: self.programme_frames[span.token]
                             .map(|frames| self.start_frames[span.token].saturating_add(frames)),
                         kind: "track_end",
@@ -401,6 +404,7 @@ pub(super) fn produce(
             != aede_core::playback::normalization::Mode::Off)
             .then_some(settings.target_lufs),
         source_reports: vec![None; sources.len()],
+        source_ends: vec![None; sources.len()],
     };
     let peak_cache = if settings.client_dsp {
         aede_core::conclusions::load(&aede_core::conclusions::conclusions_path(
@@ -413,6 +417,7 @@ pub(super) fn produce(
     };
     let mut session: Option<PcmSession> = None;
     let mut fixed_rate = settings.output_rate;
+    let native_clock = settings.native_channels || settings.client_dsp || settings.album_client;
     let mut output_format = None;
     for (index, source) in sources.iter().enumerate() {
         if cancelled.load(AtomicOrdering::Acquire) {
@@ -470,7 +475,12 @@ pub(super) fn produce(
                 sample_rate: track.source_format().sample_rate(),
             });
         }
-        let rate = *fixed_rate.get_or_insert(track.format().sample_rate().min(MAX_SAMPLE_RATE));
+        let decoded_rate = track.format().sample_rate();
+        let rate = if native_clock {
+            decoded_rate
+        } else {
+            *fixed_rate.get_or_insert(decoded_rate.min(MAX_SAMPLE_RATE))
+        };
         if session
             .as_ref()
             .is_some_and(|session| !session.compatible(track.format(), rate, settings.tone))
@@ -551,12 +561,22 @@ pub(super) fn produce(
                 .read_block(|_| Ok::<(), Infallible>(()))
                 .map_err(|_| ProducerStop::Failed(StreamFailure::DECODE_FAILED))?;
             let Some(raw) = raw else {
+                let source_frames = track.original_frames();
+                let source_rate = track.source_format().sample_rate();
+                let skipped = output
+                    .source_position(index)
+                    .map_or(0, |start| start.frames);
+                output.source_ends[index] = Some(SourcePosition {
+                    frames: skipped
+                        .checked_add(source_frames)
+                        .ok_or(ProducerStop::Failed(StreamFailure::PROCESSING_FAILED))?,
+                    sample_rate: source_rate,
+                });
                 if settings.pre_downmix.as_ref().is_some_and(|p| p.enabled) {
                     output.programme_frames[index] = Some(
                         u64::try_from(
-                            (u128::from(track.original_frames())
-                                * u128::from(format.sample_rate()))
-                            .div_ceil(u128::from(track.source_format().sample_rate())),
+                            (u128::from(source_frames) * u128::from(format.sample_rate()))
+                                .div_ceil(u128::from(source_rate)),
                         )
                         .map_err(|_| ProducerStop::Failed(StreamFailure::PROCESSING_FAILED))?,
                     );

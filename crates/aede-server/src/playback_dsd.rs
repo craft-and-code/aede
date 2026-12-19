@@ -185,6 +185,7 @@ pub(super) fn produce(
             sender,
             cancelled,
             ProducerEvent::TrackEnd(TrackEndFrame {
+                source_end: None,
                 programme_end_frame: None,
                 source_integrity: None,
                 kind: "track_end",

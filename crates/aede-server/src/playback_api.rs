@@ -714,6 +714,19 @@ pub(super) fn validate_source(source: &TrackSource) -> Result<(), StreamFailure>
     Ok(())
 }
 
+fn validate_playback_source(source: &TrackSource) -> Result<(), StreamFailure> {
+    validate_source(source)?;
+    if let Some(member) = &source.image_member {
+        member
+            .validate_cue_source(&source.path)
+            .map_err(|message| {
+                eprintln!("playback CUE validation failed: {message}");
+                StreamFailure::SOURCE_CHANGED
+            })?;
+    }
+    Ok(())
+}
+
 struct ProducerSettings {
     prepared_album: Option<album_normalization::Prepared>,
     pre_downmix: Option<std::sync::Arc<aede_dsp::multichannel::Profile>>,
@@ -971,6 +984,8 @@ struct TrackFrame {
 
 #[derive(Serialize)]
 struct TrackEndFrame {
+    #[serde(skip)]
+    source_end: Option<SourcePosition>,
     #[serde(skip_serializing_if = "Option::is_none")]
     programme_end_frame: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -2290,13 +2305,16 @@ impl ListenRecord {
                 outcome.failed = true;
                 continue;
             };
+            if validate_playback_source(original).is_err() {
+                outcome.failed = true;
+                continue;
+            }
             verified.push((listen, current.file.id));
         }
         if let Some(reader) = &reader {
             let played: Vec<_> = verified
                 .iter()
                 .filter(|(listen, _)| listen.ms_played > 0)
-                .filter(|(listen, _)| validate_source(&listen.source).is_ok())
                 .filter_map(|(_, id)| catalog.file(*id))
                 .collect();
             if reader

@@ -8,6 +8,7 @@ struct Occurrence {
     start: u64,
     end: Option<u64>,
     programme_end: Option<u64>,
+    source_end: Option<SourcePosition>,
     sample_rate: u32,
     started_at: u64,
     position: SourcePosition,
@@ -61,6 +62,7 @@ impl ListeningTimeline {
             start: sent,
             end: None,
             programme_end: None,
+            source_end: None,
             sample_rate,
             started_at: clock::now_seconds(),
             position: original
@@ -97,6 +99,7 @@ impl ListeningTimeline {
         }
         occurrence.end = Some(sent);
         occurrence.programme_end = frame.programme_end_frame;
+        occurrence.source_end = frame.source_end;
         Ok(())
     }
 
@@ -150,20 +153,47 @@ impl ListeningTimeline {
                     .unwrap_or(consumed),
             )
             .saturating_sub(occurrence.start);
-        let (played, rate) = Self::played(occurrence, frames);
-        let position = Self::position_at(occurrence, played, rate, 1_000);
+        let position = Self::position_at(occurrence, frames, 1_000);
         Some((occurrence.index, position, at_end))
     }
 
-    fn position_at(occurrence: &Occurrence, played: u64, rate: u32, units_per_second: u64) -> u64 {
+    pub(super) fn pcm_seek_source_index(&self, consumed: u64) -> Option<usize> {
+        // A successor's marker may already be buffered at this boundary. A
+        // seek still targets the source of the last acknowledged programme frame.
+        self.occurrences
+            .iter()
+            .rev()
+            .find(|entry| {
+                entry.start < consumed && entry.programme_end.or(entry.end) != Some(entry.start)
+            })
+            .map(|entry| entry.index)
+    }
+
+    fn position_at(occurrence: &Occurrence, frames: u64, units_per_second: u64) -> u64 {
         let start = occurrence.position;
+        let (played, rate) = Self::played(occurrence, frames);
         let source_rate = u128::from(start.sample_rate.max(1));
         let rate = u128::from(rate.max(1));
+        let units = u128::from(units_per_second);
         // The seek is in source frames, while acknowledgements can be at a
         // different output rate. Round only after combining the two clocks.
-        let position = (u128::from(start.frames) * rate + u128::from(played) * source_rate)
-            * u128::from(units_per_second)
+        let estimated = (u128::from(start.frames) * rate + u128::from(played) * source_rate)
+            * units
             / (source_rate * rate);
+        let position = occurrence.source_end.map_or(estimated, |end| {
+            let actual = u128::from(end.frames) * units / u128::from(end.sample_rate.max(1));
+            // Conversion rounds the output length to a whole output frame.
+            // Once the programme is consumed, the decoder supplies its exact end.
+            if occurrence
+                .programme_end
+                .or(occurrence.end)
+                .is_some_and(|end| frames >= end - occurrence.start)
+            {
+                actual
+            } else {
+                estimated.min(actual)
+            }
+        });
         u64::try_from(position).unwrap_or(u64::MAX)
     }
 
@@ -199,15 +229,15 @@ impl ListeningTimeline {
                 let source = sources.get(occurrence.index)?;
                 (frames > 0).then(|| {
                     let completed = occurrence.end == Some(consumed);
-                    let start_us = Self::position_at(occurrence, 0, rate, 1_000_000);
-                    let end_us = Self::position_at(occurrence, played, rate, 1_000_000);
+                    let start_us = Self::position_at(occurrence, 0, 1_000_000);
+                    let end_us = Self::position_at(occurrence, frames, 1_000_000);
                     (
                         Listened {
                             index: occurrence.index,
                             source: source.clone(),
                             started_at: occurrence.started_at,
                             ms_played,
-                            position_ms: Self::position_at(occurrence, played, rate, 1_000),
+                            position_ms: Self::position_at(occurrence, frames, 1_000),
                             completed,
                             started_stamp: occurrence.started_stamp,
                             heard: vec![[start_us, end_us]],

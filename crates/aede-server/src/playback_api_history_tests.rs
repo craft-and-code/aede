@@ -40,6 +40,7 @@ fn end(timeline: &mut ListeningTimeline, sources: &[TrackSource], index: usize, 
     timeline
         .end(
             &TrackEndFrame {
+                source_end: None,
                 programme_end_frame: None,
                 source_integrity: None,
                 kind: "track_end",
@@ -103,6 +104,7 @@ fn malformed_track_boundaries_cannot_change_the_attribution() {
     let mut timeline = ListeningTimeline::default();
     begin(&mut timeline, &sources, 0, 0);
     let incorrect = TrackEndFrame {
+        source_end: None,
         programme_end_frame: None,
         source_integrity: None,
         kind: "track_end",
@@ -152,6 +154,7 @@ fn causal_channel_tail_drains_without_increasing_listening_time() {
     timeline
         .end(
             &TrackEndFrame {
+                source_end: None,
                 programme_end_frame: Some(80),
                 source_integrity: None,
                 kind: "track_end",

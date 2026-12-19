@@ -72,6 +72,40 @@ fn integer_seek_distinguishes_decoding_failure_from_a_verified_past_end_position
 }
 
 #[test]
+fn integer_seek_refuses_a_source_changed_during_the_discarded_prefix() {
+    use std::io::Write;
+
+    test_runtime().block_on(async {
+        let fixture = Fixture::new();
+        let installed = install_wav(&fixture, 8_000).await;
+        let start =
+            Start::parse(&start_request(&installed.reference, true, 1_000).unwrap()).unwrap();
+        let (sources, _) = current_sources(&fixture.0, &start.references)
+            .await
+            .unwrap();
+        let source = &sources[0];
+        let mut reader = IntegerFileDecoder::open(&installed.path).unwrap();
+        let mut changed_file = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&installed.path)
+            .unwrap();
+        let mut checks = 0;
+        let result = seek_source(source, &mut reader, 10, || {
+            checks += 1;
+            if checks == 2 {
+                // The buffered prefix is valid. Change the file after the first read.
+                changed_file.write_all(&[0]).unwrap();
+            }
+            false
+        });
+        assert!(checks >= 2);
+        assert!(
+            matches!(result, Err(ProducerStop::Failed(failure)) if failure.code == "source_changed")
+        );
+    });
+}
+
+#[test]
 fn authenticated_integer_stream_respects_partial_ack_windows_and_complete_history() {
     test_runtime().block_on(async {
         let fixture = Fixture::new();
@@ -92,6 +126,9 @@ fn authenticated_integer_stream_respects_partial_ack_windows_and_complete_histor
             _ => panic!("format"),
         };
         assert_eq!(format["encoding"], ENCODING);
+        for field in ["index", "start_frame", "occurrence"] {
+            assert!(format.get(field).is_none());
+        }
         let mut receiver =
             Receiver::new(Context::from_format(&format, &installed.reference, 0).unwrap()).unwrap();
         let mut actual = Vec::new();
@@ -231,6 +268,11 @@ fn integer_seek_restarts_a_new_bound_epoch_without_certifying_the_discarded_pref
         let token = login(address, "alice");
         let mut socket = upgraded_socket(address, &token);
         socket.send_text(&start_request(&installed.reference, true, 1000).unwrap());
+        let ServerFrame::Text(queue) = socket.next() else {
+            panic!("expected the interactive queue");
+        };
+        assert_eq!(queue["type"], "queue");
+        let occurrence = queue["current_occurrence"].as_u64().unwrap();
         let first = loop {
             if let ServerFrame::Text(v) = socket.next()
                 && v["type"] == "format"
@@ -238,6 +280,9 @@ fn integer_seek_restarts_a_new_bound_epoch_without_certifying_the_discarded_pref
                 break v;
             }
         };
+        assert_eq!(first["occurrence"], occurrence);
+        assert_eq!(first["index"], 0);
+        assert_eq!(first["start_frame"], 0);
         let mut old =
             Receiver::new(Context::from_format(&first, &installed.reference, 0).unwrap()).unwrap();
         loop {
@@ -254,6 +299,7 @@ fn integer_seek_restarts_a_new_bound_epoch_without_certifying_the_discarded_pref
                 assert_ne!(v["type"], "error", "{v}");
                 if v["type"] == "reset" {
                     assert_eq!(v["epoch"], 1);
+                    assert_eq!(v["current_occurrence"], occurrence);
                     break;
                 }
             }
@@ -268,6 +314,10 @@ fn integer_seek_restarts_a_new_bound_epoch_without_certifying_the_discarded_pref
                 }
             }
         };
+        assert_eq!(format["occurrence"], occurrence);
+        assert_eq!(format["index"], 0);
+        assert_eq!(format["start_frame"], 0);
+        assert_eq!(format["position_ms"], 1250);
         let ctx = Context::from_format(&format, &installed.reference, 1).unwrap();
         assert_eq!(ctx.first_source_frame(), 10000);
         let mut receiver = Receiver::new(ctx).unwrap();
