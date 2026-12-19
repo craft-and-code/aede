@@ -31,7 +31,7 @@ At 192 kHz and above, true peak is unknown because the current meter no longer o
 
 Consumed-frame counters, bounded queue occupancy, queue shortages and host xruns distinguish late decoded data from driver scheduling/output problems. An **underrun** means the output needs samples before they arrive; exact silence may be emitted. Not every recoverable route/scheduling notification is a fatal error, but it remains visible as a warning.
 
-Strict output treats programme underruns, route changes and unknown output errors as terminal preservation failures, with no automatic recovery. Its history counts native-consumed source frames and requires successful source EOF before completion. The ordinary submitted/active-time history and remote client acknowledgements remain separate evidence; none is a physical DAC acknowledgement.
+Strict output treats programme underruns, route changes and unknown output errors as terminal preservation failures, with no automatic recovery. Ordinary and strict native history count output consumption and require successful source EOF before completion. Interrupted ffplay history estimates listening from submitted frames and active time. Remote history follows client acknowledgements. Physical DAC playback requires a separate measurement.
 
 Final drain and output-format changes keep transport controls usable. Native drain treats five seconds without consumed-frame progress as an error. Ordinary CPAL adds an approximately 100 ms host allowance in active time, not while paused; direct ALSA uses reported hardware delay and successful nonblocking drain instead. Neither is physical proof that a sample emerged from the DAC. These limits do not certify latency, seamless joins or NAS performance.
 

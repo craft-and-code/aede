@@ -2,6 +2,8 @@
 
 play accepts an existing file, recursively ordered folder, M3U/M3U8, saved collection or catalogued name. Use collection:NAME to select a collection explicitly. Relative playlist entries resolve beside the playlist, not the terminal’s working directory. M3U/M3U8 input is limited to 16 MiB and must be a regular local file. A detected change during the read stops playback setup so it can be retried. Source paths must be valid UTF-8 so history and loudness keys cannot alias different filenames. File/folder playback can start without scanning; catalog names and collections need the catalog.
 
+A selection such as `AC/DC` can name a catalogue entry. A relative path with multiple parts first checks the filesystem, then requires an exact name match. Prefix a relative file or folder with `./` to select it explicitly.
+
 In macOS/Linux terminals and the native Windows console, playback accepts the keys below without Enter. With redirected standard input, interactive controls are disabled and the selection advances automatically using the requested repeat and shuffle modes. Listening history is recorded in personal data. Windows console input is implemented; acceptance on an actual Windows console and audio device remains pending.
 
 Playback without effects is the default: normalization is off and bass/treble are flat. Aède prefers the source rate but can make necessary output adaptations; this convenience mode is not a bit-perfect guarantee. Choose `--playback=dsp` for automatic album normalization on a catalogued album, or track normalization on other selections, toward -18 LUFS. Explicit non-neutral normalization or tone settings also select DSP when no policy is supplied. Current FlacCompagnon LUFS/true-peak results, tags or cached measurements can supply gain; missing loudness is measured without changing the current track's level midway. Bass/treble boosts reserve headroom. In DSP mode, catalogued sources also use the local owner’s per-album EQ/preamp correction when present, composed with any selected listening profile. Without-effects, original integer and DoP routes bypass it. See [album corrections](../design/annotations.md#personal-album-dsp-corrections).
@@ -123,15 +125,21 @@ Windows accepts AltGr brackets on French keyboards. Classic-console mouse select
 
 Repeat and shuffle can be changed while paused. Changing shuffle retains the current occurrence and the already-played prefix; it reorders only the remaining occurrences. Turning shuffle off restores their original relative order. A mode change does not cut the current audio. Previous follows the actual playing order, including the preceding repeat-all cycle while it is retained.
 
+After a track change or seek while ffplay is paused, Resume lets playback start with the replacement process. On native output, Next, Previous and seek continue to target the last heard track until the output consumes the first frame of the next one.
+
+While paused, Aède checks for reported native device failures between keyboard waits. An observed ffplay exit with PCM input still open is reported as an output failure, including when Aède is about to drain the track.
+
 ## Moving within a track
 
 `--seek` applies to the first occurrence actually played, including the first shuffled one. Later tracks and repeats start at zero. Backward movement clamps to zero; movement past EOF ends the current occurrence and follows the active repeat mode. Pause is retained across a move.
 
 The decoder reopens the source and progressively discards the prefix, with bounded working memory. It does not send skipped audio through the DSP, output or listening history. This is sample-based positioning, rounded down to a source frame; the displayed position uses milliseconds. It is not an indexed instant seek: work grows with the target position and slow file/decoder reads can delay a control between cancellation checks. Moving resets queued audio and DSP state.
 
-Multiple moves during one visit create one incomplete listening record, excluding pauses and skipped prefixes. Submillisecond segments accumulate before the final millisecond rounding. A partial-track visit never publishes a full-track loudness measurement. Ordinary local history estimates submitted-and-active audio duration and can precede native consumption by the pending output buffer (up to 500 ms). Strict history instead counts native-consumed source frames; source EOF and output consumption are both required for completion. Neither establishes physical DAC playback. The remote native transport separately counts client-acknowledged frames.
+Multiple moves during one visit create one incomplete listening record, excluding pauses and skipped prefixes. Submillisecond segments accumulate before the final millisecond rounding. A partial-track visit never publishes a full-track loudness measurement. Ordinary and strict native history count the frames consumed by the output for each track. Source EOF and output consumption are both required for native completion. With ffplay, interrupted listening duration is estimated from submitted frames and active time up to the interruption, before process cleanup. The remote native transport separately counts client-acknowledged frames. These are software counters and estimates. Physical DAC playback requires a separate measurement.
 
 If the output refuses to resume, ordinary local history retains the pause boundary. The paused interval never becomes listening time.
+
+If playback and history recording both fail, the CLI reports both errors.
 
 ## Repetition
 
@@ -179,7 +187,7 @@ The graph is bounded and candidate work does not build an all-track pairwise dis
 
 ## Playback position
 
-Terminal playback shows the current track, elapsed position and total duration, with a progress bar and percentage. The position includes the initial or runtime seek offset, freezes during pause and restarts for each new track or repeat. It remains visible with `--lyrics`; redirected output has no live progress display.
+Terminal playback shows the current track, elapsed position and total duration, with a progress bar and percentage. The position includes the initial or runtime seek offset, freezes during pause and restarts for each new track or repeat that delivers audio. A track with no output frames leaves the last heard position visible. It remains visible with `--lyrics`; redirected output has no live progress display.
 
 Native output follows its consumed-frame counters, attributed to the current occurrence rather than the track being decoded ahead. With ffplay, `~` marks an estimate based on active playback time; buffering and output stalls can reduce its accuracy. Neither clock measures physical device latency. The total initially comes from file metadata and is corrected from the decoded source frame count at EOF, without predecoding the track. An unavailable duration is shown as `--:--`, without a percentage. An inaccurate short total clamps the bar, not the observed elapsed position.
 
@@ -199,6 +207,8 @@ The colors describe display height, not clipping or a calibrated level threshold
 
 A nonempty lyrics tag takes precedence over an adjacent `.lrc`. For a selected data-image or CUE track, lyrics come from that member’s complete catalogue tags; an absent member tag does not select the physical source’s lyrics or sidecar. Missing precise evidence in an older catalogue and individual SACD selections also forbid that physical-source fallback: the display reports unavailable lyrics and starts an empty visit instead of retaining the preceding words. Reads are bounded to 256 KiB of source text and 1 MiB after timestamp expansion. Existing catalog evidence must still match the audio; files played directly are read afresh. No request to LRCLIB or other service occurs. Use [fetch --lyrics](fetch.md) separately to retrieve missing words, or [track --lyrics](track.md) for a complete static listing. Redirected output refuses `play --lyrics`; playback without this option remains available.
 
+For a catalogued whole file with neither usable tag lyrics nor a recorded sidecar path, playback checks the adjacent `.lrc` path on disk. A sidecar added there since the last scan is available during playback.
+
 With native output, cues follow the consumed-frame counters, including the current seek offset. They stay frozen during pause and reset when restarting, seeking or skipping. Compatible joins and natural repeats retain the output clock while starting a new lyric occurrence. This avoids showing the next track simply because its decoder has started preparing it. Lyric lookahead holds at most 64 occurrences; if very short tracks reach that bound before the resampler emits them, Aède flushes the processing group and waits for output consumption. The output stream stays open, but filter tails and rate-conversion rounding restart at that exceptional boundary. Device/host latency is not measured, so this does not promise alignment with the physical sound at the DAC. With ffplay, elapsed active playback supplies an explicitly announced estimate; buffering and output stalls can reduce its accuracy.
 
 The [native lyrics API](../server/playback.md#lyrics-and-the-client-clock) gives Phémios or another authorized client a separate timed text resource. The client follows its own audio presentation position, pauses and seeks. Lyrics are not embedded in the PCM packets; this API does not enable the separate Subsonic lyrics methods.
@@ -208,6 +218,8 @@ The [native lyrics API](../server/playback.md#lyrics-and-the-client-clock) gives
 For FLAC sources, Aède compares the decoded audio with the MD5 stored in STREAMINFO during the same progressive decode pass. The comparison uses original integer samples before float conversion, normalization, downmix, resampling or tone controls. It does not change the file or its sound, predecode the whole track, or run FlacCompagnon's full analysis again. A previous analysis result does not skip the check of the currently opened source.
 
 Verification is conclusive only when the complete source reaches EOF. Stopping or skipping to another track before EOF leaves it pending. Seeking progressively decodes the discarded prefix, so reaching EOF after a seek can still verify the whole source; skipped audio remains absent from listening history and loudness capture. An all-zero stored MD5 means that no signature is available: playback is allowed without a verified verdict. A mismatch returns a decode diagnostic, stops the queue and prevents natural completion or saving a newly captured full-track loudness result. Earlier completed listens remain valid, and acknowledged/submitted listening to the failing track is incomplete. No integrity verdict is written to the catalog.
+
+When playback uses FFmpeg for compatibility decoding, a reported decode error stops playback even after part of the track has already played.
 
 This checks decoded-audio consistency, not mastering quality or authenticity. Original FLAC file transfers to Subsonic clients do not decode audio on the server. Shared WAV and optional MP3/AAC renditions use the complete validated decoder, as do local playback and native remote PCM. See [integrity](../integrity.md#flac-audio-md5-during-playback) for the exact scope and codec limits.
 
@@ -223,7 +235,7 @@ Detailed existing guide: [design/playback.md](../design/playback.md).
 
 ## Local output and network devices
 
-Ordinary playback prefers CPAL on macOS, Windows and glibc Linux when a compatible device can open. ffplay is the explicit/automatic fallback and the static-musl output path. `AEDE_AUDIO_BACKEND=native aede play /path/to/song.flac` requires native output and reports why it cannot open instead of falling back. Strict mode uses the dedicated macOS USB CoreAudio or direct Linux ALSA route described above. Native counters follow software output consumption; strict history uses them while ordinary history estimates submitted audio. None of these counters establishes physical DAC audibility.
+Ordinary playback prefers CPAL on macOS, Windows and glibc Linux when a compatible device can open. ffplay is the explicit/automatic fallback and the static-musl output path. `AEDE_AUDIO_BACKEND=native aede play /path/to/song.flac` requires native output and reports why it cannot open instead of falling back. Strict mode uses the dedicated macOS USB CoreAudio or direct Linux ALSA route described above. Native listening history follows the output's software consumption counter. Physical DAC playback requires a separate measurement.
 
 For SlimProto, UPnP AV or OpenHome equipment, use [device casting](../server/devices.md). These first profiles send original encoded files for device-side decoding; local CPAL output and server DSP are separate from that transport.
 

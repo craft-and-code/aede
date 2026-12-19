@@ -41,7 +41,7 @@ version comparison and duration admission use the same shifted timeline. If
 several offset headers appear, the last valid value applies. An explicit zero
 resets the offset, and an invalid value leaves the preceding valid value in place.
 
-The static lyrics reader reads at most 256 KiB from a sidecar. Repeated timestamps share a text budget across the whole song: 1 MiB for sidecars, and the greater of 1 MiB or four times the input's UTF-8 byte length for tag lyrics. If expanding a line would exceed the remaining budget, that line is kept once as literal, unsynchronized text, including every original timestamp and word. Space is reserved for later lines so an oversized chorus cannot hide the rest of the song. Ordinary twice-timed choruses still produce both timed lines. Invalid timestamps that cannot fit in milliseconds, or whose fraction is empty or contains non-digits, remain readable as literal text. Playback and the native lyrics API use a complete, bounded read and refuse excessive expansion instead of degrading its timing.
+The static lyrics reader reads at most 256 KiB from a sidecar. Repeated timestamps share a text budget across the whole song: 1 MiB for sidecars, and the greater of 1 MiB or four times the input's UTF-8 byte length for tag lyrics. If expanding a line would exceed the remaining budget, that line is kept once as literal, unsynchronized text, including every original timestamp and word. Space is reserved for later lines so an oversized chorus cannot hide the rest of the song. Ordinary twice-timed choruses still produce both timed lines. Malformed timestamps remain readable as literal text. This includes signed minutes or seconds, seconds outside 0–59, invalid fractions and values that cannot fit in milliseconds. A signed `[offset:]` still shifts valid cues. Playback and the native lyrics API use a complete, bounded read and refuse excessive expansion instead of degrading its timing.
 
 The static reader checks for an ordinary file before opening it and checks the opened descriptor again. A catalogued sidecar replaced by a FIFO is refused instead of waiting for a writer; symbolic links to ordinary files remain readable. These checks do not guarantee protection against a concurrent replacement between the metadata check and opening the path.
 
@@ -226,6 +226,8 @@ writing anything. It requires terminal output; use `aede track <selection>
 --lyrics` for a static listing or redirected output. Missing or unavailable
 lyrics do not stop audio. Plain lyrics have no invented clock and appear as a
 four-line preview; the static track view remains available for the full text.
+
+For a catalogued whole file with neither usable tag lyrics nor a recorded sidecar path, terminal playback also checks the adjacent `.lrc` path. A newly added sidecar becomes usable without rescanning. Selected image members keep their own catalogue tags.
 
 The shared [`lyrics::Timeline`](../../crates/aede-core/src/lyrics_timeline.rs)
 indexes every timed line chronologically without rewriting its source. Lines
