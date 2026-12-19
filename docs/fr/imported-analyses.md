@@ -36,6 +36,8 @@ Pour un même fichier et une même source, des rapports qui se recouvrent donnen
 
 Lorsqu’un rapport en attente auparavant ambigu trouve un seul fichier actuel correspondant, il peut remplacer la preuve applicable au chemin exact uniquement si les deux dates de mesure sont connues et s’il est strictement plus récent. Une date plus ancienne, égale ou inconnue conserve la priorité du chemin courant et la preuve en attente. En présence de lignes courantes dupliquées, la plus grande date connue et le veto de toute date inconnue sont pris en compte avant le rapprochement ; les lignes périmées et les autres sources ne réservent pas cette correspondance.
 
+Aède lit le rapport et sa date de modification depuis le même fichier ouvert. Un changement détecté pendant la lecture entraîne un refus, même si une réécriture sur place a conservé la taille et la date de modification sous Unix. Pour chaque entrée, le champ `error` peut être absent, nul ou textuel. Une autre valeur rend le rapport illisible.
+
 Supprimer un rapport JSON **après son import ou son analyse** n’efface pas ses mesures, même après un scan complet. Elles restent dans `conclusions.json` jusqu’à un oubli explicite avec `aede import --forget` ou au remplacement par un résultat plus récent. Modifier taille ou date de l’audio peut les rendre obsolètes ; supprimer le rapport ne le fait pas. Un rapport qu’Aède n’a jamais lu ne peut pas être récupéré après sa suppression.
 
 Un rapport produit par l’application FlacCompagnon ou sa commande autonome s’importe aussi :
@@ -72,6 +74,8 @@ Les dossiers suivis sont enregistrés sous leur chemin canonique. Un rapport dé
 ## Quand un scan ne suffit pas au rattachement
 
 Une mesure se rattache par son chemin ou par un fichier catalogué unique de même taille et même MD5 complet. Pour les anciens rapports sans `file_md5`, un nom et une taille uniques peuvent correspondre si la date de modification concorde.
+
+Si un autre fichier occupe désormais le chemin d’origine, le rapport peut encore retrouver l’audio déplacé lorsque son MD5 complet désigne un seul fichier actuel du catalogue. Plusieurs copies identiques restent ambiguës.
 
 Elle reste en attente si aucun candidat ne correspond ou si plusieurs copies identiques rendent le choix ambigu. Scanner un dossier déplacé peut résoudre le problème. Sans MD5 complet, un rapport ne retrouve pas nécessairement une piste renommée dont l’ancien nom a disparu.
 

@@ -10,6 +10,8 @@ Sous macOS et Linux, une entrée contenant un chemin absolu Windows est refusée
 
 Sous Windows, une entrée comme `C:track.flac` est refusée car elle dépend du dossier courant de ce lecteur. Utilisez un chemin relatif à la playlist ou un chemin complet comme `C:\Music\track.flac`.
 
+Dans le catalogue Windows, un chemin absolu ordinaire peut correspondre à un chemin canonique `\\?\` sur un lecteur ou un partage réseau. Les composants doivent garder la même graphie et désigner une seule piste.
+
 Par défaut, les lignes #EXTINF portent titre et durée. --simple garde seulement les chemins. --artists écrit aussi une discographie chronologique si les albums partagent un véritable dossier d’artiste. Les racines suivies et les dossiers d’albums catalogués sont écartés, y compris les dossiers d’albums d’autres artistes. --dry-run liste les destinations disponibles sans écrire et signale les dossiers absents et les destinations non ordinaires comme des échecs.
 
 La commande crée/actualise des playlists annexes, pas des copies audio. Les droits des dossiers comptent. Pour exporter une sélection ailleurs, utiliser query --m3u --output ou collection --m3u. Pour lire le résultat, fournir son chemin M3U/M3U8 à play.

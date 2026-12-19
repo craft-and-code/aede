@@ -292,6 +292,31 @@ fn local_uncatalogued_lyrics_use_existing_audio_parsers_and_report_malformed_aud
 }
 
 #[test]
+fn local_lyrics_find_the_same_stem_with_an_uppercase_extension() {
+    let fixture = Fixture::new();
+    fs::write(fixture.dir.join("02.LRC"), "another track").unwrap();
+    assert_eq!(read_local(&fixture.audio).unwrap(), None);
+
+    let upper = fixture.audio.with_extension("LRC");
+    fs::write(&upper, "[00:02]Uppercase adjacent lyrics").unwrap();
+    let words = read_local(&fixture.audio).unwrap().unwrap();
+    assert_eq!(words.source, Source::Sidecar);
+    assert_eq!(words.lines[0].text, "Uppercase adjacent lyrics");
+    assert_eq!(words.lines[0].at_ms, Some(2_000));
+
+    // On volumes that distinguish extension casing, the ordinary lowercase
+    // name takes priority over both uppercase and mixed-case spellings.
+    if !fixture.sidecar.exists() {
+        fs::write(fixture.audio.with_extension("Lrc"), "mixed case").unwrap();
+        let words = read_local(&fixture.audio).unwrap().unwrap();
+        assert_eq!(words.lines[0].text, "Uppercase adjacent lyrics");
+        fs::write(&fixture.sidecar, "preferred lyrics").unwrap();
+        let words = read_local(&fixture.audio).unwrap().unwrap();
+        assert_eq!(words.lines[0].text, "preferred lyrics");
+    }
+}
+
+#[test]
 fn source_hint_uses_cached_words_or_confined_sidecar_metadata_only() {
     let fixture = Fixture::new();
     assert!(!has_source(&fixture.audio, None, None));

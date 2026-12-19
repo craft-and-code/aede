@@ -99,7 +99,7 @@ fn rewrite(component: &str) -> String {
 
 /// Whether an existing Windows component keeps its spelling outside the verbatim namespace.
 /// The byte limit for newly planned portable names does not apply to a source alias.
-pub(super) fn windows_component_keeps_spelling(component: &str) -> bool {
+pub(crate) fn windows_component_keeps_spelling(component: &str) -> bool {
     !component.is_empty() && rewrite_spelling(component) == component
 }
 

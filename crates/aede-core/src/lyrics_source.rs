@@ -3,7 +3,7 @@
 use std::fmt;
 use std::fs::{self, File, Metadata};
 use std::io::{self, Read};
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
 
 use super::{Lyrics, Source, parse_complete};
 
@@ -280,13 +280,45 @@ pub fn read_current(source: CurrentTrack<'_>) -> Result<Option<Lyrics>, ReadErro
     Ok(lyrics)
 }
 
+fn find_local_sidecar(audio: &Path) -> Result<Option<PathBuf>, ReadError> {
+    let exact = super::sidecar_of(audio);
+    match fs::symlink_metadata(&exact) {
+        Ok(_) => return Ok(Some(exact)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(_) => return Err(ReadError::SidecarUnavailable),
+    }
+
+    let folder = audio.parent().ok_or(ReadError::SidecarChanged)?;
+    let entries = fs::read_dir(folder).map_err(|_| ReadError::SidecarUnavailable)?;
+    let mut best = None;
+    for entry in entries {
+        let entry = entry.map_err(|_| ReadError::SidecarUnavailable)?;
+        let path = entry.path();
+        if path.file_stem() == audio.file_stem()
+            && path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case(super::EXTENSION))
+            && best.as_ref().is_none_or(|current| &path < current)
+            && entry
+                .file_type()
+                .map_err(|_| ReadError::SidecarUnavailable)?
+                .is_file()
+        {
+            // Use the scanner's path ordering when several extension spellings exist.
+            best = Some(path);
+        }
+    }
+    Ok(best)
+}
+
 /// Read complete lyrics for a local audio path without catalog evidence.
 ///
 /// Existing tag parsers read the audio once; its descriptor and precise identity
 /// are checked before and after that read. A nonempty lyrics tag wins over the
-/// standard lowercase `.lrc` sidecar. This operation never scans, fetches or
-/// writes. For a catalogued track, prefer [`read_current`] so stale stored tags
-/// cannot be published against an audio file that changed since its scan.
+/// adjacent `.lrc` sidecar. The lowercase suffix takes precedence over other
+/// extension spellings. This operation never scans, fetches or writes. For a
+/// catalogued track, prefer [`read_current`] so stale stored tags cannot be
+/// published against an audio file that changed since its scan.
 pub fn read_local(path: &Path) -> Result<Option<Lyrics>, ReadError> {
     let before = fs::symlink_metadata(path).map_err(|_| ReadError::SourceUnavailable)?;
     if !regular(&before) {
@@ -318,14 +350,10 @@ pub fn read_local(path: &Path) -> Result<Option<Lyrics>, ReadError> {
     }
     let lyrics = match tag_lyrics(&absolute, tags.first("lyrics"))? {
         Some(lyrics) => Some(lyrics),
-        None => {
-            let sidecar = super::sidecar_of(&absolute);
-            match fs::symlink_metadata(&sidecar) {
-                Ok(_) => read_sidecar(&absolute, &sidecar)?,
-                Err(failure) if failure.kind() == io::ErrorKind::NotFound => None,
-                Err(_) => return Err(ReadError::SidecarUnavailable),
-            }
-        }
+        None => match find_local_sidecar(&absolute)? {
+            Some(sidecar) => read_sidecar(&absolute, &sidecar)?,
+            None => None,
+        },
     };
     if !unchanged(
         &opened,

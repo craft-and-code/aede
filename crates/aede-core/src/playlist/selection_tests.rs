@@ -100,6 +100,39 @@ fn windows_absolute_entries_do_not_select_lookalike_relative_paths() {
 }
 
 #[test]
+#[cfg(windows)]
+fn ordinary_windows_entries_resolve_verbatim_drive_and_share_paths_unambiguously() {
+    for (ordinary, verbatim) in [
+        (r"C:\Music\Album\one.flac", r"\\?\C:\Music\Album\one.flac"),
+        (
+            r"\\nas\music\Album\one.flac",
+            r"\\?\UNC\nas\music\Album\one.flac",
+        ),
+    ] {
+        let mut c = catalog();
+        c.files[0].path = verbatim.into();
+        let parent = Path::new(verbatim).parent().unwrap();
+        let content = format!("{ordinary}\n{verbatim}\none.flac\n");
+        assert_eq!(resolve(&c, &content, parent), Ok(vec![0, 0, 0]));
+
+        let mut duplicate = c.tracks[0].clone();
+        duplicate.id = 1;
+        c.tracks.push(duplicate);
+        assert!(resolve(&c, ordinary, parent).is_err());
+    }
+
+    let mut c = catalog();
+    c.files[0].path = r"\\?\C:\Music\Album\one.flac".into();
+    assert!(resolve(&c, r"\\?\C:\Music/Album\one.flac", Path::new(r"C:\Music")).is_err());
+
+    let verbatim_only_name = r"\\?\C:\Music\Album\one.flac. ";
+    c.files[0].path = verbatim_only_name.into();
+    let parent = Path::new(verbatim_only_name).parent().unwrap();
+    assert_eq!(resolve(&c, verbatim_only_name, parent), Ok(vec![0]));
+    assert!(resolve(&c, r"C:\Music\Album\one.flac. ", parent).is_err());
+}
+
+#[test]
 fn raw_relative_entries_preserve_initial_whitespace_instead_of_selecting_another_track() {
     let base = catalog();
     let parent = Path::new(&base.files[0].path).parent().unwrap();

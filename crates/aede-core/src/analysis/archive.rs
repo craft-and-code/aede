@@ -27,22 +27,22 @@ pub fn plan(catalog: &Catalog, report: &Report, selected: Id) -> Result<Plan, St
     if resolved.is_empty() || outcome.waiting != 0 || outcome.stale != 0 {
         return Err("Every archived report file must match a current catalogue file.".into());
     }
-    let paths: BTreeSet<_> = resolved.iter().map(|entry| entry.path.as_str()).collect();
-    let mut releases = BTreeSet::new();
-    for &path in &paths {
-        let matches: BTreeSet<_> = catalog
-            .tracks
-            .iter()
-            .filter_map(|track| {
-                let file = catalog.file(track.file_id)?;
-                (file.path == path).then_some(track.release_id).flatten()
-            })
-            .collect();
-        if matches.len() != 1 {
-            return Err("Report file has no unambiguous album destination.".into());
+    let mut releases_by_path: BTreeMap<_, BTreeSet<Id>> = resolved
+        .iter()
+        .map(|entry| (entry.path.as_str(), BTreeSet::new()))
+        .collect();
+    for track in &catalog.tracks {
+        if let Some(release) = track.release_id
+            && let Some(file) = catalog.file(track.file_id)
+            && let Some(matches) = releases_by_path.get_mut(file.path.as_str())
+        {
+            matches.insert(release);
         }
-        releases.extend(matches);
     }
+    if releases_by_path.values().any(|matches| matches.len() != 1) {
+        return Err("Report file has no unambiguous album destination.".into());
+    }
+    let releases: BTreeSet<_> = releases_by_path.values().flatten().copied().collect();
     if !releases.contains(&selected) {
         return Err("The report does not describe the selected album.".into());
     }
@@ -72,7 +72,7 @@ pub fn plan(catalog: &Catalog, report: &Report, selected: Id) -> Result<Plan, St
     let expected = catalog
         .files
         .iter()
-        .filter(|file| paths.contains(file.path.as_str()))
+        .filter(|file| releases_by_path.contains_key(file.path.as_str()))
         .map(|file| (file.path.clone(), (file.size, file.mtime)))
         .collect();
     Ok(Plan {
@@ -113,14 +113,17 @@ fn report_folders(
         folders.insert(group.clone());
         // Recognize album and disc sidecars in this artist's catalogue without
         // recursively traversing unrelated, hidden or unavailable directories.
-        for release in &catalog.releases {
-            if selection.album_artist_id.is_some()
+        for release in catalog.releases.iter().filter(|release| {
+            release.id != selection.id
+                && selection.album_artist_id.is_some()
                 && release.album_artist_id == selection.album_artist_id
-                && Path::new(&release.folder)
-                    .parent()
-                    .is_some_and(|parent| parent.canonicalize().is_ok_and(|parent| parent == group))
+        }) {
+            let path = Path::new(&release.folder);
+            if path
+                .parent()
+                .is_some_and(|parent| parent.canonicalize().is_ok_and(|parent| parent == group))
+                && let Some(folder) = available_folder(catalog, path, false)?
             {
-                let folder = checked_folder(catalog, Path::new(&release.folder), false)?;
                 folders.insert(folder);
                 add_disc_folders(catalog, release, &mut folders)?;
             }
@@ -134,30 +137,67 @@ fn add_disc_folders(
     release: &crate::model::Release,
     folders: &mut BTreeSet<PathBuf>,
 ) -> Result<(), String> {
-    for id in &release.track_ids {
-        if let Some(parent) = catalog
-            .track(*id)
-            .and_then(|track| catalog.file(track.file_id))
-            .and_then(|file| Path::new(&file.path).parent())
+    let parents: BTreeSet<_> = release
+        .track_ids
+        .iter()
+        .filter_map(|&id| {
+            let track = catalog.track(id)?;
+            Path::new(&catalog.file(track.file_id)?.path).parent()
+        })
+        .collect();
+    for parent in parents {
+        if !folders.contains(parent)
+            && let Some(folder) = available_folder(catalog, parent, false)?
         {
-            folders.insert(checked_folder(catalog, parent, false)?);
+            folders.insert(folder);
         }
     }
     Ok(())
 }
 
 fn checked_folder(catalog: &Catalog, folder: &Path, below_root: bool) -> Result<PathBuf, String> {
-    let canonical = folder.canonicalize().map_err(|error| error.to_string())?;
-    if !canonical.is_dir()
+    available_folder(catalog, folder, below_root)?.ok_or_else(|| {
+        "Archive folder must be available inside a watched music folder and outside exclusions."
+            .into()
+    })
+}
+
+fn available_folder(
+    catalog: &Catalog,
+    folder: &Path,
+    below_root: bool,
+) -> Result<Option<PathBuf>, String> {
+    let canonical = match folder.canonicalize() {
+        Ok(path) => path,
+        Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+            return Ok(None);
+        }
+        Err(error) => return Err(error.to_string()),
+    };
+    let excluded = catalog.excluded.iter().any(|path| {
+        let path = Path::new(path);
+        folder.starts_with(path)
+            || canonical.starts_with(path)
+            || path
+                .canonicalize()
+                .is_ok_and(|path| canonical.starts_with(path))
+    });
+    if excluded
         || !catalog.roots.iter().any(|root| {
             Path::new(root).canonicalize().is_ok_and(|root| {
                 canonical.starts_with(&root) && (!below_root || canonical != root)
             })
         })
     {
-        return Err("Archive folder must remain inside a watched music folder.".into());
+        return Ok(None);
     }
-    Ok(canonical)
+    match canonical.metadata() {
+        Ok(metadata) => Ok(metadata.is_dir().then_some(canonical)),
+        Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+            Ok(None)
+        }
+        Err(error) => Err(error.to_string()),
+    }
 }
 
 fn existing_report(

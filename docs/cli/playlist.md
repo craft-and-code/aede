@@ -10,6 +10,8 @@ On macOS and Linux, a Windows absolute entry is refused. The generated playlist 
 
 On Windows, an entry such as `C:track.flac` is refused because it depends on that drive's working directory. Use a path relative to the playlist or a full path such as `C:\Music\track.flac`.
 
+Windows catalogue lookups can also match an ordinary absolute entry to a verbatim drive or network-share path. The path components must keep their spelling and identify a unique track.
+
 By default #EXTINF lines carry titles and duration. --simple leaves paths only. --artists also writes a chronological discography playlist when albums share a real artist folder. A watched root or any catalogued album folder is reserved from discography publication, including albums by a different artist. --dry-run lists the available targets without writing and reports any missing folders or non-regular destinations as failures.
 
 This command creates/updates playlist sidecars, not audio copies. Folder permissions matter. To export a temporary selection somewhere else, use query --m3u --output or collection --m3u instead. To play the result, pass its M3U/M3U8 path to play.

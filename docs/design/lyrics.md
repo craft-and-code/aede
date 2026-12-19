@@ -37,7 +37,9 @@ it exists precisely to shift a timing made against another encoding. That offset
 applies to the entire track, including lines before the header when it appears
 in the middle or at the end of the file, as described in the
 [Lyrics Jukebox LRC guide](https://lyricsjukebox.net/know-how.html). Reading,
-version comparison and duration admission use the same shifted timeline.
+version comparison and duration admission use the same shifted timeline. If
+several offset headers appear, the last valid value applies. An explicit zero
+resets the offset, and an invalid value leaves the preceding valid value in place.
 
 The static lyrics reader reads at most 256 KiB from a sidecar. Repeated timestamps share a text budget across the whole song: 1 MiB for sidecars, and the greater of 1 MiB or four times the input's UTF-8 byte length for tag lyrics. If expanding a line would exceed the remaining budget, that line is kept once as literal, unsynchronized text, including every original timestamp and word. Space is reserved for later lines so an oversized chorus cannot hide the rest of the song. Ordinary twice-timed choruses still produce both timed lines. Invalid timestamps that cannot fit in milliseconds, or whose fraction is empty or contains non-digits, remain readable as literal text. Playback and the native lyrics API use a complete, bounded read and refuse excessive expansion instead of degrading its timing.
 
@@ -54,6 +56,9 @@ The `.lrc` is read from the **walk**, not carried over from the previous scan.
 A lyrics file dropped beside a track nobody touched has to attach on the next
 scan, and the track's own bytes have not changed to announce it — the same
 reasoning that makes cover art a property of the folder rather than of the file.
+A direct local read can also find a sidecar with an uppercase or mixed-case
+extension. With several spellings for the audio basename, the lowercase `.lrc`
+comes first, followed by the same path ordering as a scan.
 
 They are shown behind `--lyrics` rather than on the track page by default: a
 song is longer than everything else that page says put together, and the page is

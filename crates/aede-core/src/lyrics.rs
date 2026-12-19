@@ -218,8 +218,8 @@ fn parse_bounded(text: &str, budget: usize, complete: bool) -> (Vec<Line>, bool)
     let mut remaining_raw = 0usize;
     for raw in text.lines() {
         remaining_raw = remaining_raw.saturating_add(raw.len());
-        if let Some(value) = header(raw, "offset") {
-            offset_ms = value.trim().parse().unwrap_or(0);
+        if let Some(offset) = header(raw, "offset").and_then(|value| value.trim().parse().ok()) {
+            offset_ms = offset;
         }
     }
     for raw in text.lines() {

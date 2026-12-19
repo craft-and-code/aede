@@ -119,6 +119,50 @@ fn existing_group_album_and_disc_reports_prevent_duplicate_copies_without_replac
         assert_eq!(std::fs::read_to_string(existing).unwrap(), document);
     }
 }
+
+#[test]
+fn a_missing_sibling_album_does_not_block_status_or_archival_for_the_selected_album() {
+    let f = Fixture::new();
+    let sibling = f.root.join("Artist/Album1");
+    std::fs::rename(&sibling, f.root.join("Moved album")).unwrap();
+
+    assert!(!has_report(&f.catalog, 0).unwrap());
+    let document = f.document(1);
+    let saved = plan(&f.catalog, &parse_report(&document).unwrap(), 0)
+        .unwrap()
+        .save(&document)
+        .unwrap()
+        .unwrap();
+    assert_eq!(std::fs::read_to_string(saved).unwrap(), document);
+    assert!(has_report(&f.catalog, 0).unwrap());
+    assert!(!sibling.exists());
+    assert!(plan(&f.catalog, &parse_report(&f.document(2)).unwrap(), 0).is_err());
+}
+
+#[test]
+fn excluded_folders_cannot_supply_covering_reports_or_receive_archives() {
+    let mut f = Fixture::new();
+    let document = f.document(1);
+    let report = parse_report(&document).unwrap();
+    let excluded = f.root.join("Artist/Album1");
+    let existing = excluded.join("existing.json");
+    std::fs::write(&existing, &document).unwrap();
+    f.catalog.excluded.push(excluded.to_str().unwrap().into());
+
+    assert!(!has_report(&f.catalog, 0).unwrap());
+    let saved = plan(&f.catalog, &report, 0)
+        .unwrap()
+        .save(&document)
+        .unwrap()
+        .unwrap();
+    assert_eq!(std::fs::read_to_string(saved).unwrap(), document);
+    assert_eq!(std::fs::read_to_string(existing).unwrap(), document);
+
+    let selected = f.root.join("Artist/Album0");
+    f.catalog.excluded.push(selected.to_str().unwrap().into());
+    assert!(has_report(&f.catalog, 0).is_err());
+    assert!(plan(&f.catalog, &report, 0).is_err());
+}
 #[test]
 fn unrelated_json_is_preserved_and_colliding_targets_are_never_overwritten() {
     let f = Fixture::new();
@@ -152,6 +196,28 @@ fn unknown_stale_foreign_and_unrelated_artist_selections_cannot_choose_archive_p
     f.catalog.releases[1].album_artist_id = Some(1);
     assert!(plan(&f.catalog, &parse_report(&f.document(2)).unwrap(), 0).is_err());
     assert!(!f.root.join("untrusted").exists());
+}
+
+#[test]
+fn one_physical_file_can_cover_several_tracks_of_one_album_only() {
+    let mut f = Fixture::new();
+    f.catalog.tracks.push(Track {
+        id: 2,
+        file_id: 0,
+        release_id: Some(0),
+        ..Default::default()
+    });
+    f.catalog.releases[0].track_ids.push(2);
+    let report = parse_report(&f.document(1)).unwrap();
+    assert!(plan(&f.catalog, &report, 0).is_ok());
+
+    f.catalog.tracks[2].release_id = Some(1);
+    f.catalog.releases[0].track_ids.retain(|&id| id != 2);
+    f.catalog.releases[1].track_ids.push(2);
+    assert_eq!(
+        plan(&f.catalog, &report, 0).err().as_deref(),
+        Some("Report file has no unambiguous album destination.")
+    );
 }
 
 #[test]

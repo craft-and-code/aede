@@ -397,8 +397,8 @@ pub fn positions(kinds: &[Kind]) -> Vec<(usize, usize)> {
 ///
 /// Never overwrites. There is no flag to make it.
 ///
-/// **And never adds a second cover to a folder that has one**, whatever it is
-/// called. Checking only the name about to be written is not enough: an
+/// **And never adds a second visible cover to a folder that has one**, whatever
+/// it is called. Checking only the name about to be written is not enough: an
 /// extracted `cover.png` and a downloaded `cover.jpg` are two different names
 /// and both rank as the album's cover, so a folder can end up holding two, with
 /// no way to say which a player will show — and the one that wins may be the

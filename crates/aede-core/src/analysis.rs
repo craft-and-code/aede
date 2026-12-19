@@ -173,6 +173,12 @@ impl FileAnalysis {
         self.size_bytes == size && self.modified_unix == mtime
     }
 
+    fn current_at_path(&self, stamps: &BTreeMap<&str, (u64, u64)>) -> bool {
+        stamps
+            .get(self.path.as_str())
+            .is_some_and(|&(size, mtime)| self.still_applies(size, mtime))
+    }
+
     /// `true` when the decoded audio did not match the file's own MD5.
     pub fn md5_failed(&self) -> bool {
         self.md5_state.as_deref() == Some("Mismatch")
@@ -298,18 +304,10 @@ fn note_folder(folders: &mut BTreeMap<String, usize>, path: &str) {
 
 /// Stores records in the catalog, attaching each to the file it describes.
 ///
-/// Three outcomes make the order of analysis and scanning irrelevant:
-///
-/// - the path is one the catalog holds — the usual case;
-/// - the path is unknown, but one file has the same size and whole-file MD5;
-///   older reports without a digest can use a unique name and size instead;
-///   the record is refiled under its current location;
-/// - nothing matches, and the record is kept as it is. The folder it names has
-///   most likely not been scanned yet.
-///
-/// Exact-path and legacy name-and-size matches also require the old size and
-/// modification date. A digest match proves the bytes agree, so a changed
-/// timestamp alone is harmless. Duplicate digests remain unresolved.
+/// A matching path, size and date take priority. A unique whole-file MD5 and
+/// size can recover a moved file even after its old path is reused. Older
+/// reports without a digest can match a unique name, size and date when their
+/// old path is absent. Reports naming an unknown file can wait for a scan.
 pub fn merge_into(catalog: &mut Catalog, records: Vec<FileAnalysis>, now: u64) -> Attachment {
     let (resolved, mut out) = resolve_records(catalog, records, now);
     for record in resolved {
@@ -337,54 +335,37 @@ fn resolve_records(
             .map(|f| (f.path.as_str(), (f.size, f.mtime)))
             .collect();
         let by_name_size = name_size_index(catalog);
-        let wanted_sizes = records
-            .iter()
-            .filter(|record| !known.contains_key(record.path.as_str()))
-            .filter(|record| record.file_md5.is_some())
-            .map(|record| record.size_bytes)
-            .collect();
-        let by_digest = file_md5_index(catalog, &wanted_sizes);
+        let by_digest = file_md5_index(catalog, &records, &known);
 
         for mut record in records {
-            match known.get(record.path.as_str()) {
-                Some(&(size, mtime)) => {
-                    if !record.still_applies(size, mtime) {
-                        out.stale += 1;
-                        note_folder(&mut out.stale_folders, &record.path);
-                        continue;
-                    }
+            if record.current_at_path(&known) {
+                out.matched += 1;
+            } else if let Some((path, mtime)) = digest_match(&by_digest, &record) {
+                if path == record.path.as_str() {
                     out.matched += 1;
+                } else {
+                    out.moved += 1;
                 }
-                None => {
-                    if let Some(digest) = &record.file_md5 {
-                        if let Some(&(path, mtime)) =
-                            by_digest.get(&(record.size_bytes, digest.to_ascii_lowercase()))
-                        {
-                            record.path = path.to_string();
-                            record.modified_unix = mtime;
-                            out.moved += 1;
-                        } else {
-                            out.waiting += 1;
-                            note_folder(&mut out.waiting_folders, &record.path);
-                        }
-                    } else {
-                        match by_name_size.get(&(record.file_name(), record.size_bytes)) {
-                            Some(&(path, mtime)) => {
-                                if !record.still_applies(record.size_bytes, mtime) {
-                                    out.stale += 1;
-                                    note_folder(&mut out.stale_folders, path);
-                                    continue;
-                                }
-                                record.path = path.to_string();
-                                out.moved += 1;
-                            }
-                            None => {
-                                out.waiting += 1;
-                                note_folder(&mut out.waiting_folders, &record.path);
-                            }
-                        }
-                    }
+                record.path = path.to_string();
+                record.modified_unix = mtime;
+            } else if known.contains_key(record.path.as_str()) {
+                out.stale += 1;
+                note_folder(&mut out.stale_folders, &record.path);
+                continue;
+            } else if record.file_md5.is_none()
+                && let Some(&(path, mtime)) =
+                    by_name_size.get(&(record.file_name(), record.size_bytes))
+            {
+                if !record.still_applies(record.size_bytes, mtime) {
+                    out.stale += 1;
+                    note_folder(&mut out.stale_folders, path);
+                    continue;
                 }
+                record.path = path.to_string();
+                out.moved += 1;
+            } else {
+                out.waiting += 1;
+                note_folder(&mut out.waiting_folders, &record.path);
             }
             record.imported_at = now;
             resolved.push(record);
@@ -404,6 +385,7 @@ fn resolve_records(
 /// by another route. A whole-file MD5 resolves the path when available; older
 /// reports still use a unique name, size and modification date.
 ///
+/// A digest can also recover a stale record whose old path is now occupied.
 /// Returns how many were attached.
 pub fn reconcile(catalog: &mut Catalog) -> usize {
     let mut moves: Vec<(usize, String, u64)> = Vec::new();
@@ -414,20 +396,13 @@ pub fn reconcile(catalog: &mut Catalog) -> usize {
         .collect();
     {
         let by_name_size = name_size_index(catalog);
-        let wanted_sizes = catalog
+        let by_digest = file_md5_index(catalog, &catalog.analyses, &known);
+        let mut taken: BTreeMap<(&str, &str), u64> = BTreeMap::new();
+        for record in catalog
             .analyses
             .iter()
-            .filter(|record| !known.contains_key(record.path.as_str()))
-            .filter(|record| record.file_md5.is_some())
-            .map(|record| record.size_bytes)
-            .collect();
-        let by_digest = file_md5_index(catalog, &wanted_sizes);
-        let mut taken: BTreeMap<(&str, &str), u64> = BTreeMap::new();
-        for record in catalog.analyses.iter().filter(|record| {
-            known
-                .get(record.path.as_str())
-                .is_some_and(|&(size, mtime)| record.still_applies(size, mtime))
-        }) {
+            .filter(|record| record.current_at_path(&known))
+        {
             let date = taken
                 .entry((record.path.as_str(), record.source.as_str()))
                 .or_insert(record.result_at_ns);
@@ -439,18 +414,18 @@ pub fn reconcile(catalog: &mut Catalog) -> usize {
         }
 
         for (index, record) in catalog.analyses.iter().enumerate() {
-            if known.contains_key(record.path.as_str()) {
+            if record.current_at_path(&known) {
                 continue;
             }
-            let candidate = if let Some(digest) = &record.file_md5 {
-                by_digest
-                    .get(&(record.size_bytes, digest.to_ascii_lowercase()))
-                    .copied()
-            } else {
+            let candidate = if record.file_md5.is_some() {
+                digest_match(&by_digest, record)
+            } else if !known.contains_key(record.path.as_str()) {
                 by_name_size
                     .get(&(record.file_name(), record.size_bytes))
                     .filter(|(_, mtime)| record.still_applies(record.size_bytes, *mtime))
                     .copied()
+            } else {
+                None
             };
             let Some((path, mtime)) = candidate else {
                 continue;
@@ -529,13 +504,19 @@ fn name_size_index(catalog: &Catalog) -> BTreeMap<(&str, u64), (&str, u64)> {
     index
 }
 
-/// Find byte-identical files for reports whose old paths no longer exist.
+/// Find byte-identical files for reports whose old paths no longer match their stamps.
 /// Duplicate hashes stay unresolved: identical copies still have distinct
 /// album placements, and the report cannot say which one it described.
 fn file_md5_index<'a>(
     catalog: &'a Catalog,
-    wanted_sizes: &BTreeSet<u64>,
+    records: &[FileAnalysis],
+    known: &BTreeMap<&str, (u64, u64)>,
 ) -> BTreeMap<(u64, String), (&'a str, u64)> {
+    let wanted_sizes: BTreeSet<_> = records
+        .iter()
+        .filter(|record| record.file_md5.is_some() && !record.current_at_path(known))
+        .map(|record| record.size_bytes)
+        .collect();
     let mut index = BTreeMap::new();
     let mut ambiguous = BTreeSet::new();
     for file in &catalog.files {
@@ -575,6 +556,16 @@ fn file_md5_index<'a>(
         .into_iter()
         .filter_map(|(key, value)| value.map(|file| (key, file)))
         .collect()
+}
+
+fn digest_match<'a>(
+    by_digest: &BTreeMap<(u64, String), (&'a str, u64)>,
+    record: &FileAnalysis,
+) -> Option<(&'a str, u64)> {
+    let digest = record.file_md5.as_ref()?;
+    by_digest
+        .get(&(record.size_bytes, digest.to_ascii_lowercase()))
+        .copied()
 }
 
 fn hash_file(file: &mut std::fs::File) -> std::io::Result<String> {
@@ -733,6 +724,17 @@ fn read_report_with_open(
 /// Growth, truncation or modification during reading is refused. Keeping the
 /// text unparsed lets upstream readers retain unknown fields and exact numbers.
 pub fn read_report_snapshot(file: &mut std::fs::File) -> Result<(String, u64), ImportError> {
+    read_report_snapshot_with(file, |file, limit| {
+        let mut text = String::new();
+        file.take(limit).read_to_string(&mut text)?;
+        Ok(text)
+    })
+}
+
+fn read_report_snapshot_with(
+    file: &mut std::fs::File,
+    read: impl FnOnce(&mut std::fs::File, u64) -> std::io::Result<String>,
+) -> Result<(String, u64), ImportError> {
     let before = file.metadata()?;
     if !before.is_file() {
         return Err(std::io::Error::new(
@@ -748,15 +750,9 @@ pub fn read_report_snapshot(file: &mut std::fs::File) -> Result<(String, u64), I
         )
         .into());
     }
-    let mut text = String::new();
-    (&mut *file)
-        .take(before.len() + 1)
-        .read_to_string(&mut text)?;
+    let text = read(file, before.len() + 1)?;
     let after = file.metadata()?;
-    if text.len() as u64 != before.len()
-        || before.len() != after.len()
-        || before.modified().ok() != after.modified().ok()
-    {
+    if text.len() as u64 != before.len() || !crate::scan::same_file_snapshot(&before, &after) {
         return Err(std::io::Error::other("analysis report changed while reading; retry").into());
     }
     let result_at_ns = crate::clock::mtime_nanoseconds(&before);
@@ -930,6 +926,11 @@ fn from_json(
                 "aede_result_at_ns must be a decimal u64 string",
             ))?,
     };
+    let error = match &item["error"] {
+        Value::Null => None,
+        Value::String(error) => Some(error.clone()),
+        _ => return Err(ImportError::Malformed("error must be a string or null")),
+    };
 
     Ok(FileAnalysis {
         path: path.to_owned(),
@@ -971,7 +972,7 @@ fn from_json(
         clip_events: report_count(&clipping["clip_events"]),
         clipped: clipping["clipped"].as_bool(),
 
-        error: text(item, "error"),
+        error,
         source_data: Some(crate::physical::value_json(item.clone())),
     })
 }

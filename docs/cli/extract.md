@@ -4,6 +4,8 @@ extract writes artwork already embedded in supported audio tags beside the music
 
 By default it extracts the selected front cover. --images also keeps other embedded images such as back/booklet/disc in artwork/. --dry-run lists what would be extracted without writing or creating the writer lock. Existing local images are not overwritten. Extraction groups the catalog by folder once and reads the first file carrying artwork in each folder; it preserves catalog order and does not reread every track to find that source.
 
+An image whose name starts with a dot does not count as an existing folder cover during extraction, matching the default scan. Extraction leaves any such file in place.
+
 The command needs write access to the album/sidecar directory but only reads audio. New image publication requires filesystem support for hard links; an unsupported filesystem refuses publication rather than risking replacement. JPEG and static PNG pixels are decoded before publication using the same validation as [fetch](fetch.md): complete container endings, 32 MiB input, 8192 pixels per axis and 16 million pixels. Undecodable images and animated PNG are refused before creating output. No external image helper is required. Files with no embedded artwork simply provide no image; this does not mean the album cannot receive downloaded art later. Rescan if you need the catalog’s artwork choice refreshed after extraction. artwork is an exact command alias.
 
 Alias: `aede artwork`. Options and behavior are identical.

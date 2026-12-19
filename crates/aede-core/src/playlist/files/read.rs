@@ -4,6 +4,7 @@ use super::*;
 use std::io::Read;
 
 const MAX_BYTES: u64 = 8 * 1024 * 1024;
+const MAX_BATCH_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_TRACKS: usize = 4096;
 
 #[derive(PartialEq, Eq)]
@@ -130,34 +131,24 @@ fn read_after_discovery(
             .and_modify(|entry| *entry = None)
             .or_insert(Some(file));
     }
-    let mut bytes = 0usize;
+    let mut remaining = MAX_BATCH_BYTES;
     let mut documents = Vec::with_capacity(ids.len());
     for id in ids {
         if started.elapsed() >= LIMITS.elapsed {
             return Err(Error::Timeout);
         }
         let result = match files.get(id.as_str()) {
-            Some(Some(file)) => {
-                // Charge even invalid text against the aggregate read budget.
-                let size = fs::symlink_metadata(&file.path)
-                    .map(|m| m.len())
-                    .unwrap_or(0);
-                if size > 16 * 1024 * 1024 - bytes as u64 {
-                    return Err(Error::TooLarge);
+            Some(Some(file)) => match safe_path(Path::new(&file.path)) {
+                Ok(before) => {
+                    // Charge the snapshot that will be opened, including invalid text.
+                    remaining = remaining.checked_sub(before.len()).ok_or(Error::TooLarge)?;
+                    read_inspected_file((*file).clone(), &before, |path| fs::File::open(path))
                 }
-                let result = read_file((*file).clone(), |path| fs::File::open(path));
-                bytes += result
-                    .as_ref()
-                    .map(|d| d.content.len())
-                    .unwrap_or(size as usize);
-                result
-            }
+                Err(error) => Err(error),
+            },
             Some(None) => Err(Error::Changed),
             None => Err(Error::NotFound),
         };
-        if bytes > 16 * 1024 * 1024 {
-            return Err(Error::TooLarge);
-        }
         documents.push(result);
     }
     if found.scope != scope() {
@@ -177,50 +168,45 @@ fn safe_path(path: &Path) -> Result<fs::Metadata, Error> {
     {
         return Err(Error::Changed);
     }
-    if metadata.len() > MAX_BYTES {
-        return Err(Error::TooLarge);
-    }
     Ok(metadata)
 }
 
 fn same_file(left: &fs::Metadata, right: &fs::Metadata) -> bool {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        if left.dev() != right.dev() || left.ino() != right.ino() {
-            return false;
-        }
-    }
     left.is_file()
         && right.is_file()
-        && left.len() == right.len()
-        && left
-            .modified()
-            .ok()
-            .zip(right.modified().ok())
-            .is_some_and(|(left, right)| left == right)
+        && left.modified().is_ok()
+        && crate::scan::same_file_snapshot(left, right)
 }
 
 fn read_file(
     file: File,
     open: impl FnOnce(&Path) -> std::io::Result<fs::File>,
 ) -> Result<Document, Error> {
+    let before = safe_path(Path::new(&file.path))?;
+    read_inspected_file(file, &before, open)
+}
+
+fn read_inspected_file(
+    file: File,
+    before: &fs::Metadata,
+    open: impl FnOnce(&Path) -> std::io::Result<fs::File>,
+) -> Result<Document, Error> {
+    if before.len() > MAX_BYTES {
+        return Err(Error::TooLarge);
+    }
     let path = Path::new(&file.path);
-    let before = safe_path(path)?;
     let handle = open(path).map_err(|_| Error::Unavailable)?;
     let opened = handle.metadata().map_err(|_| Error::Unavailable)?;
-    if !same_file(&before, &opened) || !same_file(&opened, &safe_path(path)?) {
+    if !same_file(before, &opened) || !same_file(&opened, &safe_path(path)?) {
         return Err(Error::Changed);
     }
     let mut bytes = Vec::new();
     (&handle)
-        .take(MAX_BYTES + 1)
+        .take(opened.len())
         .read_to_end(&mut bytes)
         .map_err(|_| Error::Unavailable)?;
-    if bytes.len() as u64 > MAX_BYTES {
-        return Err(Error::TooLarge);
-    }
-    if !same_file(&opened, &handle.metadata().map_err(|_| Error::Unavailable)?)
+    if bytes.len() as u64 != opened.len()
+        || !same_file(&opened, &handle.metadata().map_err(|_| Error::Unavailable)?)
         || !same_file(&opened, &safe_path(path)?)
     {
         return Err(Error::Changed);

@@ -162,6 +162,22 @@ fn the_metadata_headers_are_dropped_and_the_offset_applied() {
 }
 
 #[test]
+fn malformed_offset_headers_do_not_replace_the_last_valid_offset() {
+    let contents = "[00:01]first\n[offset:+250]\n[offset:no value]\n[00:03]second";
+    for (input, expected) in [
+        (contents.to_owned(), [1_250, 3_250]),
+        (format!("{contents}\n[offset:0]"), [1_000, 3_000]),
+    ] {
+        for lines in [parse(&input), parse_complete(&input, 1024).unwrap()] {
+            let times: Vec<_> = lines.iter().map(|line| line.at_ms).collect();
+            assert_eq!(times, expected.map(Some));
+            assert_eq!(lines[0].text, "first");
+            assert_eq!(lines[1].text, "second");
+        }
+    }
+}
+
+#[test]
 fn m1_audit_lrc_offsets_apply_to_the_whole_track_from_any_metadata_position() {
     let body = ["[00:01][00:03]Chorus", "[00:02]Verse", "[00:04]"];
     for (metadata, times) in [

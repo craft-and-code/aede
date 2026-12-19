@@ -74,6 +74,29 @@ fn malformed_report_file_identity_cannot_fall_back_to_weaker_matching() {
 }
 
 #[test]
+fn malformed_failure_values_cannot_be_imported_as_successful_results() {
+    let report = |error| example("").replace("\"error\": null", &format!("\"error\": {error}"));
+    for error in ["false", "42", "{}", "[]"] {
+        assert!(matches!(
+            parse_report(&report(error)),
+            Err(ImportError::Malformed("error must be a string or null"))
+        ));
+    }
+
+    for (error, expected) in [
+        ("null", None),
+        ("\"decoder failed\"", Some("decoder failed")),
+    ] {
+        assert_eq!(
+            parse_report(&report(error)).unwrap().files[0]
+                .error
+                .as_deref(),
+            expected
+        );
+    }
+}
+
+#[test]
 fn report_file_identity_keeps_integer_precision_before_legacy_decimal_admission() {
     let report = |size| {
         parse_report(&format!(
@@ -266,6 +289,50 @@ fn a_replaced_regular_report_keeps_the_opened_contents_and_date_together() {
     let current = read_report(&path).unwrap();
     assert_eq!(current.files[0].summary.as_deref(), Some("Replacement"));
     assert_eq!(current.files[0].result_at_ns, replacement_date);
+}
+
+#[cfg(unix)]
+#[test]
+fn snapshot_refuses_in_place_report_rewrites_that_keep_size_and_mtime() {
+    let dir = crate::store_lock::test_support::Directory::new("edited_analysis_report");
+    let path = dir.path().join("report.json");
+    let original = example("");
+    let edited = original.replace("\"Clean\"", "\"Stale\"");
+    assert_eq!(edited.len(), original.len());
+    std::fs::write(&path, &original).unwrap();
+    let mut file = std::fs::File::open(&path).unwrap();
+    let before = file.metadata().unwrap();
+    let timestamp = before.modified().unwrap();
+
+    let result = read_report_snapshot_with(&mut file, |file, limit| {
+        let mut text = String::new();
+        (&mut *file).take(limit).read_to_string(&mut text)?;
+        assert_eq!(text, original);
+        for _ in 0..=100 {
+            std::fs::write(&path, &edited)?;
+            std::fs::File::options()
+                .write(true)
+                .open(&path)?
+                .set_modified(timestamp)?;
+            if !crate::scan::same_file_snapshot(&before, &file.metadata()?) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let after = file.metadata()?;
+        assert_eq!(after.len(), before.len());
+        assert_eq!(after.modified()?, timestamp);
+        assert!(!crate::scan::same_file_snapshot(&before, &after));
+        Ok(text)
+    });
+    assert!(matches!(
+        result,
+        Err(ImportError::Io(error)) if error.to_string().contains("changed while reading")
+    ));
+    assert_eq!(
+        read_report(&path).unwrap().files[0].summary.as_deref(),
+        Some("Stale")
+    );
 }
 
 #[test]
@@ -891,6 +958,62 @@ fn a_renamed_file_is_found_by_its_bytes_even_when_its_date_changes() {
         Some(digest.to_ascii_uppercase())
     );
     assert_eq!(catalog.pending_analyses(), 0);
+}
+
+#[test]
+fn a_digest_can_recover_moved_audio_after_its_former_path_is_reused() {
+    use std::time::{Duration, UNIX_EPOCH};
+
+    let dir = TestDirectory::new("digest_with_reused_path");
+    let old = dir.file("old.flac", b"first");
+    let modified = |path: &str| crate::clock::mtime_seconds(&std::fs::metadata(path).unwrap());
+    let set_time = |path: &str, seconds| {
+        std::fs::File::options()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(UNIX_EPOCH + Duration::from_secs(seconds))
+            .unwrap();
+    };
+    set_time(&old, 1_750_000_010);
+    let mut record = record_for(&old, 5, modified(&old));
+    record.file_md5 = Some(file_md5(Path::new(&old)).unwrap());
+    let moved = dir.path.join("moved.flac");
+    std::fs::rename(&old, &moved).unwrap();
+    set_time(moved.to_str().unwrap(), 1_750_000_020);
+    std::fs::write(&old, b"other").unwrap();
+    set_time(&old, 1_750_000_030);
+    let moved = moved.to_str().unwrap();
+    let mut catalog = catalog_holding(&old, 5, modified(&old));
+    catalog.files.push(AudioFile {
+        id: 1,
+        path: moved.to_owned(),
+        size: 5,
+        mtime: modified(moved),
+        ..Default::default()
+    });
+
+    let mut imported = catalog.clone();
+    let outcome = merge_into(&mut imported, vec![record.clone()], 99);
+    assert_eq!((outcome.moved, outcome.stale), (1, 0));
+    assert_eq!(imported.analyses[0].path, moved);
+    assert_eq!(imported.analyses[0].modified_unix, modified(moved));
+
+    catalog.analyses.push(record.clone());
+    let mut ambiguous = catalog.clone();
+    let duplicate = dir.file("duplicate.flac", b"first");
+    ambiguous.files.push(AudioFile {
+        id: 2,
+        size: 5,
+        mtime: modified(&duplicate),
+        path: duplicate,
+        ..Default::default()
+    });
+    assert_eq!(reconcile(&mut ambiguous), 0);
+    assert_eq!(ambiguous.analyses, [record]);
+    assert_eq!(reconcile(&mut catalog), 1);
+    assert_eq!(catalog.analyses[0].path, moved);
+    assert_eq!(catalog.analyses[0].modified_unix, modified(moved));
 }
 
 #[test]

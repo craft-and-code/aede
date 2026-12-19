@@ -117,6 +117,79 @@ fn replacement_between_inspection_and_open_is_refused_without_reading_the_replac
     );
 }
 
+#[test]
+#[cfg(unix)]
+fn in_place_playlist_edits_with_a_restored_mtime_are_refused() {
+    let fixture = Fixture::new();
+    let path = fixture.0.join("changed-in-place.m3u");
+    let original = "first.flac\n";
+    let replacement = "other.flac\n";
+    assert_eq!(original.len(), replacement.len());
+    fs::write(&path, original).unwrap();
+    let before = fs::metadata(&path).unwrap();
+    let time = fs::FileTimes::new().set_modified(before.modified().unwrap());
+    let result = read_file(metadata(&path).unwrap(), |path| {
+        for _ in 0..=100 {
+            fs::write(path, replacement)?;
+            fs::OpenOptions::new()
+                .write(true)
+                .open(path)?
+                .set_times(time)?;
+            if !crate::scan::same_file_snapshot(&before, &fs::metadata(path)?) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let opened = fs::File::open(path)?;
+        let changed = opened.metadata()?;
+        assert_eq!(before.modified()?, changed.modified()?);
+        assert!(!crate::scan::same_file_snapshot(&before, &changed));
+        Ok(opened)
+    });
+    assert!(matches!(result, Err(Error::Changed)));
+    assert_eq!(fs::read_to_string(path).unwrap(), replacement);
+}
+
+#[test]
+fn a_playlist_that_grew_after_budget_admission_requires_a_fresh_read() {
+    let fixture = Fixture::new();
+    let path = fixture.0.join("longer.m3u");
+    fs::write(&path, "01.flac\n").unwrap();
+    let before = safe_path(&path).unwrap();
+    let file = metadata(&path).unwrap();
+
+    let updated = "01.flac\n02.flac\n";
+    fs::write(&path, updated).unwrap();
+    assert!(matches!(
+        read_inspected_file(file.clone(), &before, |path| fs::File::open(path)),
+        Err(Error::Changed)
+    ));
+    let admitted = read_file(file, |path| fs::File::open(path)).unwrap();
+    assert_eq!(admitted.content, updated);
+    assert_eq!(admitted.track_count, 2);
+}
+
+#[test]
+fn a_short_read_does_not_publish_a_valid_utf8_excerpt_as_the_whole_playlist() {
+    use std::io::{Seek, SeekFrom};
+
+    let fixture = Fixture::new();
+    let path = fixture.0.join("partial.m3u");
+    let first = "01.flac\n";
+    let content = format!("{first}02.flac\n");
+    fs::write(&path, &content).unwrap();
+    let file = metadata(&path).unwrap();
+    let result = read_file(file, |path| {
+        let mut handle = fs::File::open(path)?;
+        handle.seek(SeekFrom::Start(first.len() as u64))?;
+        Ok(handle)
+    });
+    assert!(matches!(result, Err(Error::Changed)));
+    let document = read(&fixture.roots(), &[], &metadata(&path).unwrap().id).unwrap();
+    assert_eq!(document.content, content);
+    assert_eq!(document.track_count, 2);
+}
+
 #[cfg(unix)]
 #[test]
 fn a_root_alias_changed_during_read_cannot_publish_content_from_the_previous_root() {
