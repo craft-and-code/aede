@@ -79,6 +79,51 @@ fn export_preserves_sqlite_migration_backups_and_future_catalogue_paths() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn structural_export_reserves_a_missing_store_target_without_blocking_other_reports() {
+    let fixture = OutputDirectory(
+        std::env::temp_dir().join(format!("aede-dangling-store-output-{}", std::process::id())),
+    );
+    let data = fixture.0.join("data");
+    let catalogue = store::catalog_path(&data);
+    let contents = model::Catalog::default();
+    store::save_catalog_only(&contents, &catalogue).unwrap();
+    let before = std::fs::read(&catalogue).unwrap();
+
+    let link = aede_core::conclusions::conclusions_path(&data);
+    let relative_target = std::path::Path::new("../offline/conclusions.json");
+    let target = fixture.0.join("offline/conclusions.json");
+    std::os::unix::fs::symlink(relative_target, &link).unwrap();
+    let run = |destination: &std::path::Path| {
+        Command::new(env!("CARGO_BIN_EXE_aede"))
+            .args(["export", "--json", "--output"])
+            .arg(destination)
+            .arg("--data")
+            .arg(&data)
+            .env("NO_COLOR", "1")
+            .output()
+            .unwrap()
+    };
+
+    let report = fixture.0.join("reports/catalog.json");
+    let exported = run(&report);
+    assert!(exported.status.success(), "{exported:?}");
+    assert_eq!(
+        std::fs::read_to_string(report).unwrap(),
+        store::to_json(&contents).to_string_pretty()
+    );
+
+    for destination in [&target, &target.join("report.json")] {
+        let refused = run(destination);
+        assert!(!refused.status.success(), "{refused:?}");
+        assert!(String::from_utf8_lossy(&refused.stderr).contains("active Aède store"));
+    }
+    assert!(!target.parent().unwrap().exists());
+    assert_eq!(std::fs::read_link(link).unwrap(), relative_target);
+    assert_eq!(std::fs::read(catalogue).unwrap(), before);
+}
+
 #[test]
 fn m0_audit_csv_separator_refusals_preserve_existing_reports_and_literal_text() {
     let directory = OutputDirectory(std::env::temp_dir().join(format!(

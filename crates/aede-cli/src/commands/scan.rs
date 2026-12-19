@@ -129,12 +129,6 @@ fn scan_from(
         }
     })?;
     root_identity::validate_result(previous, &catalog, &unavailable_roots, &options.excluded)?;
-    // Persist the watched-folder policy used for this traversal.
-    catalog.excluded = options
-        .excluded
-        .iter()
-        .map(|path| path.to_string_lossy().into_owned())
-        .collect();
     if report.read > 0 && !machine {
         println!();
     }
@@ -333,7 +327,7 @@ fn dedupe_roots(mut roots: Vec<PathBuf>, unavailable: &[(PathBuf, PathBuf)]) -> 
 /// policy when the user explicitly defers the scan.
 fn take_effect(args: &Args, catalog: &Catalog, message: &str, pending: &str) -> Res {
     if args.has("no-scan") {
-        store::save(catalog, &store::catalog_path(&data_dir(args)))?;
+        store::save_catalog_preserving_conclusions(catalog, &store::catalog_path(&data_dir(args)))?;
         println!("{message}");
         println!("{}", ui::dim(&format!("  {pending}")));
         println!("{}", ui::dim("  run `aede scan` when you want it applied"));
@@ -347,21 +341,39 @@ fn take_effect(args: &Args, catalog: &Catalog, message: &str, pending: &str) -> 
 }
 
 pub fn roots(args: &Args) -> Res {
+    let exclusion = args.value("exclude");
+    let remove = args.has("remove");
+    let deferred = args.has("no-scan");
+    if deferred && exclusion.is_none() && !remove {
+        return Err("--no-scan requires --remove or --exclude".into());
+    }
+    let removal = if remove && exclusion.is_none() {
+        let [target] = args.positionals.as_slice() else {
+            return Err("--remove requires exactly one folder: aede roots --remove ~/Music".into());
+        };
+        Some(target.as_str())
+    } else {
+        None
+    };
     let dir = data_dir(args);
     let catalog_file = store::catalog_path(&dir);
-    let mut catalog = load(args)?;
+    let mut catalog = if deferred || (exclusion.is_none() && !remove) {
+        super::load_catalog(args, store::load_catalog_only)?
+    } else {
+        load(args)?
+    };
 
     // Exclusions live here rather than in a command of their own: what is
     // watched and what is deliberately not watched are one question, and a
     // user asking "what does Aède look at" should get one screen.
-    if let Some(folder) = args.value("exclude") {
-        let removable = if args.has("remove") {
+    if let Some(folder) = exclusion {
+        let removable = if remove {
             catalog.excluded.as_slice()
         } else {
             &[]
         };
         let wanted = super::path_key(&root_identity::resolve_change(folder, removable)?)?;
-        if args.has("remove") {
+        if remove {
             let before = catalog.excluded.len();
             catalog.excluded.retain(|f| f != &wanted);
             if catalog.excluded.len() == before {
@@ -398,11 +410,7 @@ pub fn roots(args: &Args) -> Res {
     // `--remove` is a flag, and the folder is the argument. It used to take
     // its value, which made one option mean two things — a flag on `love`, a
     // value here — and an option with two meanings is one nobody can predict.
-    if args.has("remove") {
-        let target = &args.positionals.join(" ");
-        if target.trim().is_empty() {
-            return Err("which folder? aede roots --remove ~/Music".into());
-        }
+    if let Some(target) = removal {
         let wanted = super::path_key(&root_identity::resolve_change(target, &catalog.roots)?)?;
         let before = catalog.roots.len();
         catalog.roots.retain(|r| r != &wanted);
@@ -419,7 +427,7 @@ pub fn roots(args: &Args) -> Res {
             ),
             "its files stay in the catalog until the next scan",
         )?;
-        if catalog.roots.is_empty() && !args.has("no-scan") {
+        if catalog.roots.is_empty() && !deferred {
             println!(
                 "{}",
                 ui::yellow("  no folder is watched any more: the catalog is empty")

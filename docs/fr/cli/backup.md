@@ -16,6 +16,8 @@ Le dossier parent de la destination doit déjà exister. Aède refuse ses magasi
 
 Aède demande au système de synchroniser l’archive temporaire avant de remplacer la destination. Si cette opération signale une erreur d’écriture, la sauvegarde précédente reste en place.
 
+Si le dossier de destination disparaît avant la création du fichier temporaire, l’écriture échoue sans recréer ce dossier.
+
 Les réservations des stores et verrous couvrent aussi les variantes de casse ASCII ambiguës avant la création de ces fichiers/dossiers d’état. Voir les [règles de destination](options.md) ; la confirmation ne les contourne pas.
 
 Le fichier ne contient ni audio ou vidéo original, ni visuels partagés de la bibliothèque, paroles annexes ou autres fichiers dérivés. Les sauvegarder séparément. Les photos gérées de la collection physique sont incluses depuis la version 6. Garder ce fichier privé : il peut inclure historique personnel et chemins absolus. Employer restore pour récupérer les données ; l’export simple du catalogue ne contient pas toutes les informations personnelles irremplaçables.

@@ -22,6 +22,8 @@ The scanner uses the same bounded resolver when applying saved exclusions. A pat
 
 Folder membership checks require a component boundary: `C:\Music-backup` is not inside `C:\Music`. Drive roots retain their separator (`C:\`, not the drive-relative `C:`). These are lexical helpers, not filesystem identity checks: they do not resolve symlinks, fold case, remove `..`, or equate ordinary and verbatim prefixes. CLI scopes and watched roots are canonicalized before comparison, as is the copy destination guard.
 
+Catalogue-only M3U resolution on Windows first uses the exact indexed path. When it cannot find that spelling, it can match ordinary drive or UNC paths to their verbatim equivalents with the same case and unchanged components. The fallback requires a unique track, rejects aliases for names that would change outside the verbatim namespace, and never opens an entry.
+
 `text::relative_under` produces `/`-separated **relative output only**, for exported playlists and copy plans. The source path stays native. Filesystem paths and copy destinations are compared as `Path` values in tests, not by their rendered separator choice.
 
 This fixes folder filtering, album edition separation, disc-folder folding, sidecar lookup, relative playlists and copy-tree planning without rewriting track references, exclusions or imported analysis paths.

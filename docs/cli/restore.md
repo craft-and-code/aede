@@ -6,7 +6,7 @@ A personal part must fit its 64 MiB input and normalized persistent budgets befo
 
 A supported catalogue in the backup can replace a corrupt selected SQLite file without switching the destination back to JSON. A pending rollback journal from interrupted index work is recovered before replacing the main database; a failed recovery refuses replacement rather than applying the old journal to the restored file. Other unreadable targets without that pending recovery retain the explicit replacement policy.
 
-If the archive includes a catalogue and SQLite recovery files remain while the main database is missing or its header is unreadable, restoration reports the conflict before asking for confirmation. Archives without a catalogue can still restore other stores. When both the catalogue and integrity references are included, the catalogue is replaced first. A failed replacement, including an active SQLite WAL reader, leaves the current integrity references intact.
+If the archive includes a catalogue and SQLite recovery files remain while the main database is missing or its header lacks the Aède application identifier, restoration reports the conflict before asking for confirmation. Archives without a catalogue can still restore other stores. When both the catalogue and integrity references are included, the catalogue is replaced first. A failed replacement, including an active SQLite WAL reader, leaves the current integrity references intact.
 
 An archive that changes while Aède opens or reads it is refused. On Unix this includes detectable in-place edits that preserve the archive length and modification time.
 
@@ -21,6 +21,8 @@ The catalog is the snapshot taken on the backup date. Run scan afterward to reco
 Version 5 includes original file integrity references (MD5/SHA-256), last observations and resumable checkpoints. Older archives preserve an absent integrity store. Unreadable references refuse an incomplete backup; restoration refuses an active global check. An initial observation does not certify the original CD rip.
 
 A supported integrity part can be restored on its own. The preview names the actual destination of each included store, including integrity references. Managed physical photographs are described separately because they span several files; they do not shift the store destinations or hide the final part.
+
+An integrity part that would exceed the 64 MiB persistent limit is reported as unreadable during preview. The current references stay in place, and the catalogue and other supported parts can still be restored.
 
 ## Syntax and arguments
 

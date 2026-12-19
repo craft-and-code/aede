@@ -18,7 +18,7 @@ pub(super) fn upgrade(path: &Path) -> Result<bool, StoreError> {
         Err(StoreError::Sqlite(rusqlite::Error::SqliteFailure(code, _)))
             if code.extended_code == rusqlite::ffi::SQLITE_READONLY_ROLLBACK =>
         {
-            drop(connection(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?);
+            recover_rollback(path)?;
             read_connection(path)?
         }
         result => result?,
@@ -157,12 +157,7 @@ fn backup(path: &Path) -> Result<(), StoreError> {
     let parent = path
         .parent()
         .ok_or(StoreError::Invalid("missing catalogue directory"))?;
-    let destination = (0..MIGRATION_BACKUP_LIMIT)
-        .map(|number| parent.join(migration_backup_name(number)))
-        .find(|candidate| !candidate.exists())
-        .ok_or(StoreError::Invalid(
-            "catalogue migration backup limit reached",
-        ))?;
+    let destination = free_backup_path(parent)?;
     let output = crate::copy::TemporaryOutput::new(&destination).map_err(io::Error::other)?;
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
@@ -179,6 +174,21 @@ fn backup(path: &Path) -> Result<(), StoreError> {
     )?;
     output.publish_new().map_err(io::Error::other)?;
     Ok(())
+}
+
+fn free_backup_path(parent: &Path) -> Result<std::path::PathBuf, StoreError> {
+    for number in 0..MIGRATION_BACKUP_LIMIT {
+        let candidate = parent.join(migration_backup_name(number));
+        // A dangling link occupies the name even when its target is offline.
+        match candidate.symlink_metadata() {
+            Ok(_) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(candidate),
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Err(StoreError::Invalid(
+        "catalogue migration backup limit reached",
+    ))
 }
 
 pub(super) fn table(kind: &str) -> Result<&'static str, StoreError> {

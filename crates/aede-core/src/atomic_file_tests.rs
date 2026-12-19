@@ -6,7 +6,7 @@ fn a_failed_flush_leaves_the_previous_store_intact() {
     let path = directory.path().join("user.json");
     std::fs::write(&path, b"original bytes").unwrap();
 
-    let error = stage_with_sync(&path, b"replacement bytes", |_| {
+    let error = stage_with_sync(&path, b"replacement bytes", TemporaryOutput::new, |_| {
         assert_eq!(std::fs::read(&path).unwrap(), b"original bytes");
         Err(io::Error::other("deferred write failed"))
     })
@@ -18,6 +18,20 @@ fn a_failed_flush_leaves_the_previous_store_intact() {
 
     write(&path, b"replacement bytes").unwrap();
     assert_eq!(std::fs::read(&path).unwrap(), b"replacement bytes");
+}
+
+#[test]
+fn writing_in_an_existing_parent_cannot_recreate_a_removed_directory() {
+    let directory = crate::store_lock::test_support::Directory::new("atomic_missing_parent");
+    let parent = directory.path().join("backup-volume");
+    let path = parent.join("catalogue.aede");
+    std::fs::create_dir(&parent).unwrap();
+    write_in_existing_parent(&path, b"complete backup").unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), b"complete backup");
+
+    std::fs::remove_dir_all(&parent).unwrap();
+    assert!(write_in_existing_parent(&path, b"new backup").is_err());
+    assert!(!parent.exists());
 }
 
 #[cfg(unix)]

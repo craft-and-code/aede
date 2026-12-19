@@ -1174,6 +1174,34 @@ fn competing_sidecar_writers_publish_exactly_one_complete_file() {
 }
 
 #[test]
+fn a_policy_save_keeps_legacy_inline_conclusions_without_replacing_an_independent_store() {
+    let sandbox = StoreSandbox::new();
+    let path = catalog_path(&sandbox.0);
+    std::fs::write(&path, legacy_catalog_with_conclusions().to_string_compact()).unwrap();
+    let _writer = crate::store_lock::StoreLock::acquire(&sandbox.0).unwrap();
+    let mut catalog = load_catalog_only(&path).unwrap().unwrap();
+    let old_verdict = catalog.files[0].integrity.clone();
+    assert!(old_verdict.is_some());
+    catalog.roots.clear();
+    save_catalog_preserving_conclusions(&catalog, &path).unwrap();
+
+    let independent = conclusions::conclusions_path(&sandbox.0);
+    let retained = conclusions::load(&independent).unwrap().unwrap();
+    assert_eq!(
+        retained.files[&catalog.files[0].path].integrity,
+        old_verdict
+    );
+    let saved = load_catalog_only(&path).unwrap().unwrap();
+    assert!(saved.roots.is_empty());
+    assert!(saved.files[0].integrity.is_none());
+
+    let before = std::fs::read(&independent).unwrap();
+    catalog.excluded.push("/other/music".into());
+    save_catalog_preserving_conclusions(&catalog, &path).unwrap();
+    assert_eq!(std::fs::read(independent).unwrap(), before);
+}
+
+#[test]
 fn first_save_preserves_legacy_conclusions_for_files_absent_from_the_new_scan() {
     let sandbox = StoreSandbox::new();
     let path = catalog_path(&sandbox.0);

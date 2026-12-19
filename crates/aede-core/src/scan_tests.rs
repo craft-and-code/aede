@@ -942,6 +942,42 @@ fn explicit_exclusions_still_remove_entries_below_an_inaccessible_root() {
 }
 
 #[test]
+fn the_rebuilt_catalog_holds_the_exclusions_the_scan_actually_applied() {
+    let sandbox = Sandbox::new();
+    let wanted = sandbox.track("library/wanted.flac");
+    let earlier = sandbox.track("library/earlier/track.flac");
+    let later = sandbox.track("library/later/track.flac");
+    let roots = [wanted.parent().unwrap().to_path_buf()];
+    let mut previous = None;
+    for (excluded, paths) in [
+        (
+            vec![earlier.parent().unwrap().to_path_buf()],
+            vec![&later, &wanted],
+        ),
+        (
+            vec![later.parent().unwrap().to_path_buf()],
+            vec![&earlier, &wanted],
+        ),
+        (Vec::new(), vec![&earlier, &later, &wanted]),
+    ] {
+        let options = ScanOptions {
+            excluded: excluded.clone(),
+            ..Default::default()
+        };
+        let (current, _) = scan(&roots, previous.as_ref(), &options, |_| {}).unwrap();
+        let stored: Vec<_> = current.excluded.iter().map(PathBuf::from).collect();
+        assert_eq!(stored, excluded);
+        let actual: Vec<_> = current
+            .files
+            .iter()
+            .map(|file| PathBuf::from(&file.path))
+            .collect();
+        assert_eq!(actual.iter().collect::<Vec<_>>(), paths);
+        previous = Some(current);
+    }
+}
+
+#[test]
 fn cover_choice_is_deterministic_when_preference_ranks_tie() {
     let sandbox = Sandbox::new();
     sandbox.track("01.flac");
@@ -958,6 +994,31 @@ fn cover_choice_is_deterministic_when_preference_ranks_tie() {
     .unwrap();
     let actual = catalog.releases[0].cover_path.as_deref().map(Path::new);
     assert_eq!(actual, Some(expected.as_path()));
+}
+
+#[test]
+fn hidden_artwork_does_not_block_a_visible_cover_for_an_ordinary_scan() {
+    let sandbox = Sandbox::new();
+    sandbox.track("01.flac");
+    let hidden = sandbox.0.join("._cover.jpg");
+    let companion = b"hidden filesystem companion";
+    std::fs::write(&hidden, companion).unwrap();
+    let roots = std::slice::from_ref(&sandbox.0);
+    let (catalog, _) = scan(roots, None, &ScanOptions::default(), |_| {}).unwrap();
+    assert!(catalog.releases[0].cover_path.is_none());
+    assert_eq!(cover_in(&sandbox.0), None);
+
+    let image = include_bytes!("../tests/fixtures/images/baseline.jpg");
+    let written = crate::coverart::write_beside(&sandbox.0, image).unwrap();
+    assert_eq!(std::fs::read(&written).unwrap(), image.as_slice());
+    assert_eq!(std::fs::read(hidden).unwrap(), companion.as_slice());
+
+    let (catalog, report) = scan(roots, Some(&catalog), &ScanOptions::default(), |_| {}).unwrap();
+    assert_eq!(report.reused, 1);
+    assert_eq!(
+        catalog.releases[0].cover_path.as_deref().map(Path::new),
+        Some(written.as_path())
+    );
 }
 
 #[test]
@@ -1476,6 +1537,46 @@ fn incremental_scan_refreshes_an_old_aac_guess_without_rewriting_the_file() {
     assert_eq!(report.changed_paths, [path.to_str().unwrap()]);
     assert!(current.files[0].properties.codec.is_empty());
     assert_eq!(current.files[0].properties.known_losslessness(), None);
+
+    let (_, cached) = scan(roots, Some(&current), &options, |_| {}).unwrap();
+    assert_eq!((cached.read, cached.reused), (0, 1));
+    assert_eq!(std::fs::read(path).unwrap(), bytes);
+}
+
+#[test]
+fn incremental_scan_removes_binary_matroska_values_from_text_tags() {
+    let sandbox = Sandbox::new();
+    let path = sandbox.0.join("track.mka");
+    let mut bytes =
+        include_bytes!("../../aede-audio/tests/fixtures/format-parity/stereo-flac.mka").to_vec();
+    let artist = b"ARTIST\x44\x87\x8cAede fixture";
+    let at = bytes
+        .windows(artist.len())
+        .position(|w| w == artist)
+        .unwrap();
+    // Replace TagString with the same-size TagBinary and void the old checksum.
+    bytes[at + b"ARTIST\x44".len()] = 0x85;
+    let tags = b"\x12\x54\xc3\x67\x40\x99\xbf\x84";
+    let at = bytes.windows(tags.len()).position(|w| w == tags).unwrap();
+    bytes[at + 6] = 0xec;
+    std::fs::write(&path, &bytes).unwrap();
+
+    let roots = std::slice::from_ref(&sandbox.0);
+    let options = ScanOptions::default();
+    let (mut old, _) = scan(roots, None, &options, |_| {}).unwrap();
+    let file = &mut old.files[0];
+    file.tags.insert(
+        "artist".into(),
+        vec![r"\0x41\0x65\0x64\0x65\0x20\0x66\0x69\0x78\0x74\0x75\0x72\0x65".into()],
+    );
+    old.file_metadata_revisions.insert(file.path.clone(), 7);
+
+    let (current, report) = scan(roots, Some(&old), &options, |_| {}).unwrap();
+    assert!(report.failures.is_empty());
+    assert_eq!((report.read, report.reused), (1, 0));
+    assert!(!current.files[0].tags.contains_key("artist"));
+    assert_eq!(current.files[0].tags["title"], ["Format reference"]);
+    assert_eq!(current.files[0].properties, old.files[0].properties);
 
     let (_, cached) = scan(roots, Some(&current), &options, |_| {}).unwrap();
     assert_eq!((cached.read, cached.reused), (0, 1));

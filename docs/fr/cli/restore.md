@@ -6,7 +6,7 @@ Une partie personnelle doit respecter les limites de 64 Mio de son entrée et de
 
 Un catalogue compatible présent dans la sauvegarde peut remplacer un fichier SQLite actif corrompu sans rebasculer la destination vers JSON. Un journal de récupération laissé par une indexation interrompue est traité avant de remplacer le fichier principal ; si cette récupération échoue, le remplacement est refusé pour éviter de rejouer l’ancien journal sur le fichier restauré. Les autres cibles illisibles sans cette récupération en attente conservent leur politique de remplacement explicite.
 
-Si l’archive contient un catalogue et que des fichiers de récupération SQLite subsistent alors que la base principale est absente ou que son en-tête est illisible, la restauration signale le conflit avant de demander confirmation. Une archive sans catalogue peut toujours restaurer les autres magasins. Si l’archive contient le catalogue et les références d’intégrité, le catalogue est remplacé en premier. Si ce remplacement échoue, par exemple parce qu’un lecteur SQLite utilise encore le journal WAL, les références d’intégrité actuelles sont conservées.
+Si l’archive contient un catalogue et que des fichiers de récupération SQLite subsistent alors que la base principale est absente ou que son en-tête ne porte pas l’identifiant d’application d’Aède, la restauration signale le conflit avant de demander confirmation. Une archive sans catalogue peut toujours restaurer les autres magasins. Si l’archive contient le catalogue et les références d’intégrité, le catalogue est remplacé en premier. Si ce remplacement échoue, par exemple parce qu’un lecteur SQLite utilise encore le journal WAL, les références d’intégrité actuelles sont conservées.
 
 Aède refuse une archive qui change pendant son ouverture ou sa lecture. Sous Unix, ce contrôle couvre aussi les réécritures détectables qui conservent la taille et la date de modification de l’archive.
 
@@ -21,6 +21,8 @@ Le catalogue est une photographie de la date de sauvegarde. Exécuter scan ensui
 La version 5 ajoute les références d’intégrité originales (MD5/SHA-256), les dernières observations et les points de reprise. Les anciennes sauvegardes préservent ce magasin lorsqu’il est absent. Une référence illisible empêche une sauvegarde incomplète ; une restauration est refusée pendant un contrôle global en cours. Les observations initiales ne certifient pas le rip du CD.
 
 Une partie d’intégrité compatible peut être restaurée seule. L’aperçu indique la destination réelle de chaque magasin inclus, y compris les références d’intégrité. Les photographies physiques gérées sont décrites séparément, car elles occupent plusieurs fichiers ; elles ne décalent pas les destinations des magasins et ne masquent pas la dernière partie.
+
+Une partie d’intégrité dont l’enregistrement dépasserait la limite de 64 Mio est signalée comme illisible dans l’aperçu. Les références actuelles sont conservées et le catalogue ainsi que les autres parties compatibles peuvent être restaurés.
 
 ## Syntaxe et arguments
 

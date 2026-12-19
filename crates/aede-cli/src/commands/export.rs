@@ -196,7 +196,14 @@ impl ReservedOutputPaths {
             ".integrity-work/.aede.lock",
         ] {
             let path = directory.join(name);
-            let resolved = resolved_path(&path)?;
+            // A missing symlink target still belongs to the store. Reserve it
+            // without treating the unrelated report destination as invalid.
+            let resolved = match resolved_path(&path) {
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    aede_core::scan::resolve_path_identity(&path)
+                }
+                result => result,
+            }?;
             // A malformed store pointing at a directory cannot reserve that
             // other directory's entire tree for ordinary reports.
             if resolved != path && !resolved.is_dir() {

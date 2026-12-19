@@ -13,27 +13,42 @@ use std::io;
 use std::io::Write;
 use std::path::Path;
 
+use crate::copy::TemporaryOutput;
+
 /// Writes complete bytes before replacing an ordinary file and preserves its permissions.
 pub fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
     stage(path, bytes)?.publish().map_err(io::Error::other)
 }
 
+/// Write a replacement without recreating a directory that has disappeared.
+pub(crate) fn write_in_existing_parent(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    stage_with_sync(
+        path,
+        bytes,
+        TemporaryOutput::new_in_existing_parent,
+        std::fs::File::sync_all,
+    )?
+    .publish()
+    .map_err(io::Error::other)
+}
+
 /// Prepare complete replacement bytes while leaving the destination untouched.
-pub(crate) fn stage(path: &Path, bytes: &[u8]) -> io::Result<crate::copy::TemporaryOutput> {
-    stage_with_sync(path, bytes, std::fs::File::sync_all)
+pub(crate) fn stage(path: &Path, bytes: &[u8]) -> io::Result<TemporaryOutput> {
+    stage_with_sync(path, bytes, TemporaryOutput::new, std::fs::File::sync_all)
 }
 
 fn stage_with_sync(
     path: &Path,
     bytes: &[u8],
+    reserve: impl FnOnce(&Path) -> Result<TemporaryOutput, String>,
     sync: impl FnOnce(&std::fs::File) -> io::Result<()>,
-) -> io::Result<crate::copy::TemporaryOutput> {
+) -> io::Result<TemporaryOutput> {
     let permissions = match std::fs::symlink_metadata(path) {
         Ok(metadata) => Some(metadata.permissions()),
         Err(error) if error.kind() == io::ErrorKind::NotFound => None,
         Err(error) => return Err(error),
     };
-    let output = crate::copy::TemporaryOutput::new(path).map_err(io::Error::other)?;
+    let output = reserve(path).map_err(io::Error::other)?;
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]

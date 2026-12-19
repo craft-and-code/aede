@@ -991,6 +991,48 @@ fn portable_backups_round_trip_between_json_and_sqlite_without_changing_storage_
 }
 
 #[test]
+fn restore_skips_integrity_evidence_that_would_exceed_the_store_budget() {
+    use crate::{integrity_store, store};
+
+    let mut digest = Json::obj();
+    digest.set("md5", "a".repeat(32).into());
+    digest.set("sha256", "b".repeat(64).into());
+    digest.set("crc32", "c".repeat(8).into());
+    // Escaping these valid coordinates alone takes 64 MiB in the stored JSON.
+    let coordinate = "\\".repeat(16_384);
+    let tracks = Json::Obj(
+        (0..2048)
+            .map(|index| (format!("{index:04}{coordinate}"), digest.clone()))
+            .collect(),
+    );
+    let mut references = Json::obj();
+    references.set("release:long-paths", tracks);
+    let mut integrity = integrity_store::to_json(&Default::default()).unwrap();
+    integrity.set("rip_references", references);
+    let mut envelope = Json::obj();
+    envelope.set("format_version", BACKUP_FORMAT_VERSION.into());
+    envelope.set("catalog", store::to_json(&catalog()));
+    envelope.set("integrity", integrity);
+
+    let target = crate::store_lock::test_support::Directory::new("restore_integrity_budget");
+    integrity_store::save(&Default::default(), target.path()).unwrap();
+    let current_integrity = integrity_store::path(target.path());
+    let original = std::fs::read(&current_integrity).unwrap();
+
+    let restored = from_json(&envelope).unwrap();
+    assert!(matches!(&restored.integrity, Part::Unreadable(reason) if reason.contains("64 MiB")));
+    assert_eq!(restore_to(&restored, target.path()).unwrap(), 1);
+    assert_eq!(std::fs::read(&current_integrity).unwrap(), original);
+    assert_eq!(
+        store::load_catalog_only(&store::catalog_path(target.path()))
+            .unwrap()
+            .unwrap()
+            .roots,
+        ["/music"]
+    );
+}
+
+#[test]
 fn m0_audit_legacy_personal_budget_checks_normalized_output_before_restoring_other_parts() {
     use crate::{json::Json, model::EntityKind, user::EntityRef};
 

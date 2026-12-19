@@ -8,17 +8,19 @@ If the automatic scan stops before publishing the catalogue, for example because
 
 The ordinary no-option listing does not add folders. To add a watched folder, use scan FOLDER. Trying to remove a folder that is not watched or undo an exclusion that does not exist returns an error.
 
+The listing reads watched and excluded paths independently of the conclusions file. A deferred change preserves an existing conclusions document byte for byte. When conclusions still live inside a legacy catalogue, the change moves that evidence into its independent file before publishing the new rules.
+
 Root removal and exclusion changes still identify a temporarily unavailable folder through a surviving symbolic link. They do not recreate the missing target. A link loop, an unknown parent after a missing component or a file used as a directory is refused before saving changes. An exact saved path takes priority when removing a root or exclusion. If that path has become a link to a separately saved folder, only the named rule is removed.
 
-During a scan, an excluded directory entry stays excluded if it has been replaced by a symbolic link. This also applies with `--follow-symlinks`.
+During a scan, an excluded entry stays excluded if it has been replaced by a symbolic link. This also applies with `--follow-symlinks` when a parent directory is reached through an alias.
 
 ## Syntax and arguments
 
 ```text
-aede roots [folder…]
+aede roots [--no-scan] [--remove FOLDER | --exclude FOLDER [--remove]]
 ```
 
-No argument for the list. With --remove alone, name the watched folder. --exclude takes its own folder value.
+Use no argument to list the folders. With --remove alone, pass exactly one path and quote it if it contains spaces. --exclude takes its own folder value. --no-scan requires one of these changes.
 
 ## Options for this command
 

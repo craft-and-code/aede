@@ -16,6 +16,8 @@ The destination's parent folder must already exist. Aède refuses active stores,
 
 Aède flushes the temporary archive before replacing the destination. If flushing reports a write failure, the previous backup stays in place.
 
+If the destination folder disappears before staging, the write fails without recreating that folder.
+
 Store and lock reservations also cover ambiguous ASCII case variants before those state files/folders exist. See the [destination rules](options.md); confirmation cannot bypass them.
 
 The bundle contains no original audio/video, shared library artwork, lyrics sidecars or other derivative assets. Back those up separately. Managed physical-collection photographs are included since version 6. Treat the bundle as private because it can include personal history and absolute file paths. Use restore to recover stores, not export: an ordinary catalog export does not include all irreplaceable personal information.

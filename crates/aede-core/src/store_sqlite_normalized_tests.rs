@@ -207,6 +207,32 @@ fn failed_schema_upgrade_rolls_back_and_can_be_retried_without_replacing_backups
 }
 
 #[test]
+#[cfg(unix)]
+fn legacy_upgrade_skips_snapshot_names_occupied_by_dangling_links() {
+    let dir = Directory::new("migration_retained_backup_link");
+    let path = dir.path().join(FILE);
+    let catalog = tests::sample();
+    legacy(&path, &catalog);
+    let reserved = dir.path().join(migration_backup_name(0));
+    let missing = Path::new("offline-snapshot.sqlite3");
+    std::os::unix::fs::symlink(missing, &reserved).unwrap();
+
+    assert!(migrate(dir.path()).unwrap());
+    let snapshot = dir.path().join(migration_backup_name(1));
+    let expected = super::super::to_json(&catalog);
+    assert_eq!(
+        super::super::to_json(&load(&snapshot).unwrap().unwrap()),
+        expected
+    );
+    assert_eq!(
+        super::super::to_json(&load(&path).unwrap().unwrap()),
+        expected
+    );
+    assert_eq!(std::fs::read_link(reserved).unwrap(), missing);
+    assert!(!dir.path().join(missing).exists());
+}
+
+#[test]
 fn wal_backup_includes_committed_rows_and_existing_readers_keep_their_snapshot() {
     let dir = Directory::new("normalized_wal");
     let path = dir.path().join(FILE);
@@ -671,6 +697,56 @@ fn preparation_rebuilds_an_incomplete_navigation_index_family() {
 }
 
 #[test]
+fn preparation_restores_missing_artist_and_catalogue_indexes() {
+    for (kind, name) in [
+        ("TABLE", "browse_artist_release"),
+        ("TABLE", "browse_composer_release"),
+        ("INDEX", "browse_artist_release_reverse"),
+        ("INDEX", "browse_release_folder"),
+        ("INDEX", "browse_credit_target"),
+    ] {
+        let dir = Directory::new(name);
+        let path = dir.path().join(FILE);
+        let catalogue = connected_catalog();
+        save(&path, Some(&catalogue), false).unwrap();
+        let artist = &catalogue.artists[0];
+        let reader = browse::Reader::open(&path).unwrap().unwrap();
+        let revision = reader.revision;
+        let (_, before) = reader
+            .artist_discography_evidence(&artist.key)
+            .unwrap()
+            .unwrap();
+        let expected = super::super::to_json(&before);
+        assert!(!before.releases.is_empty());
+        drop(reader);
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch(&format!("DROP {kind} {name}"))
+            .unwrap();
+
+        browse::prepare(&path).unwrap();
+        let prepared = std::fs::read(&path).unwrap();
+        browse::prepare(&path).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), prepared);
+        let reader = browse::Reader::open(&path).unwrap().unwrap();
+        let (_, actual) = reader
+            .artist_discography_evidence(&artist.key)
+            .unwrap()
+            .unwrap();
+        assert_eq!(super::super::to_json(&actual), expected);
+        assert_eq!(reader.album_genres().unwrap(), ["Rock"]);
+        assert_eq!(reader.revision, revision);
+        let sql = read_connection(&path).unwrap();
+        assert!(
+            sql.prepare("SELECT 1 FROM sqlite_schema WHERE name=?")
+                .unwrap()
+                .exists([name])
+                .unwrap()
+        );
+    }
+}
+
+#[test]
 fn a_refused_commit_keeps_the_legacy_catalogue_and_independent_json_for_retry() {
     use crate::{
         analysis::FileAnalysis,
@@ -762,6 +838,29 @@ fn unreadable_catalogue_repair_retains_pending_recovery_files() {
             b"retained recovery evidence"
         );
     }
+}
+
+#[test]
+fn restore_preflight_refuses_pending_recovery_for_an_unrelated_sqlite_file() {
+    let dir = Directory::new("foreign_sqlite_recovery");
+    let path = dir.path().join(FILE);
+    let sql = Connection::open(&path).unwrap();
+    sql.execute_batch("CREATE TABLE retained (value TEXT); PRAGMA journal_mode=WAL;")
+        .unwrap();
+    sql.execute("INSERT INTO retained VALUES ('Keep this row')", [])
+        .unwrap();
+    let wal = dir.path().join(format!("{FILE}-wal"));
+    let original = std::fs::read(&path).unwrap();
+    let pending = std::fs::read(&wal).unwrap();
+
+    assert!(preflight_repair(&path).is_err());
+    assert!(restore(&path, &tests::sample()).is_err());
+    assert_eq!(std::fs::read(&path).unwrap(), original);
+    assert_eq!(std::fs::read(wal).unwrap(), pending);
+    let value: String = sql
+        .query_row("SELECT value FROM retained", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(value, "Keep this row");
 }
 
 #[test]

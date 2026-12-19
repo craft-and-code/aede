@@ -75,20 +75,33 @@ pub(super) fn require_no_journal(path: &Path) -> Result<(), StoreError> {
 }
 
 pub(crate) fn preflight_repair(path: &Path) -> Result<(), StoreError> {
-    use std::io::Read;
-    if !exists(path)? {
+    // Only the main file can identify the database before its pending pages
+    // are opened. Preserve an unrecognised database and its recovery files.
+    if !exists(path)? || !has_catalogue_header(path) {
         return require_no_journal(path);
     }
-    let mut header = [0; 16];
-    let sqlite = std::fs::File::open(path)
+    Ok(())
+}
+
+fn has_catalogue_header(path: &Path) -> bool {
+    use std::io::Read;
+
+    // SQLite stores the big-endian application ID at byte offset 68.
+    let mut header = [0; 72];
+    std::fs::File::open(path)
         .and_then(|mut file| file.read_exact(&mut header))
         .is_ok()
-        && &header == b"SQLite format 3\0";
-    // SQLite recovery may discard an invalid journal while discovering that
-    // the main file is not a database. Preserve it for explicit recovery.
-    if !sqlite {
-        require_no_journal(path)?;
+        && header.starts_with(b"SQLite format 3\0")
+        && header[68..] == APPLICATION_ID.to_be_bytes()
+}
+
+fn recover_rollback(path: &Path) -> Result<(), StoreError> {
+    if !has_catalogue_header(path) {
+        return Err(StoreError::Invalid(
+            "cannot recover a SQLite journal without an Aède catalog header",
+        ));
     }
+    drop(connection(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?);
     Ok(())
 }
 
@@ -193,7 +206,7 @@ fn previous_revision(path: &Path, allow_unreadable: bool) -> Result<i64, StoreEr
         {
             // Recover against the retained main before replacing it. An old
             // journal must never be replayed over a newly published catalogue.
-            drop(connection(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?);
+            recover_rollback(path)?;
             read()
         }
         Err(_) if allow_unreadable => Ok(0),

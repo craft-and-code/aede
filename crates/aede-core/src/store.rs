@@ -282,6 +282,15 @@ pub fn save_catalog_only(catalog: &Catalog, path: &Path) -> Result<(), StoreErro
     save_catalog_before_publish(catalog, path, || Ok(()))
 }
 
+/// Publish a catalogue policy edit, extracting legacy inline evidence only if necessary.
+/// The caller supplies the structural catalogue before attaching independent conclusions.
+pub fn save_catalog_preserving_conclusions(
+    catalog: &Catalog,
+    path: &Path,
+) -> Result<(), StoreError> {
+    save_catalog_before_publish(catalog, path, || migrate_conclusions(catalog, path))
+}
+
 fn save_catalog_before_publish(
     catalog: &Catalog,
     path: &Path,

@@ -30,7 +30,7 @@ pub(super) const INDEXES: &str = "
     CREATE INDEX IF NOT EXISTS browse_credit_target ON credit(entity_kind,entity_id);
     CREATE INDEX IF NOT EXISTS browse_genre_target ON genre_link(entity_kind,entity_id);
     CREATE INDEX IF NOT EXISTS browse_relation_artist ON relation(source_kind,source_id);
-    CREATE TABLE browse_label_release (
+    CREATE TABLE IF NOT EXISTS browse_label_release (
       label INTEGER NOT NULL, release INTEGER NOT NULL, PRIMARY KEY(label,release)
     ) WITHOUT ROWID;
     INSERT OR IGNORE INTO browse_label_release SELECT value,owner FROM release_label_ids;
@@ -83,7 +83,7 @@ pub fn prepare(path: &Path) -> Result<(), StoreError> {
         {
             // An interrupted index transaction needs SQLite's own rollback.
             // Only this writer-locked migration may open a recovery writer.
-            drop(connection(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?);
+            recover_rollback(path)?;
             Reader::open(path)?
         }
         result => result?,
@@ -98,10 +98,16 @@ pub fn prepare(path: &Path) -> Result<(), StoreError> {
         bool,
         bool,
     ) = read.query_row(
-        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='browse_label_release'),
-                EXISTS(SELECT 1 FROM sqlite_schema WHERE name='browse_artist_key')
-                  AND EXISTS(SELECT 1 FROM sqlite_schema WHERE name='browse_label_key'),
-                EXISTS(SELECT 1 FROM sqlite_schema WHERE name='browse_composer_release'),
+        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='browse_label_release')
+                  AND (SELECT count(*) FROM sqlite_schema WHERE type='index' AND name IN
+                       ('browse_release_artist','browse_credit_artist','browse_credit_target',
+                        'browse_genre_target','browse_relation_artist'))=5,
+                (SELECT count(*) FROM sqlite_schema WHERE type='index' AND name IN
+                       ('browse_release_folder','browse_artist_key','browse_label_key'))=3,
+                (SELECT count(*) FROM sqlite_schema
+                 WHERE (type='table' AND name IN ('browse_artist_release','browse_composer_release'))
+                    OR (type='index' AND name IN
+                        ('browse_artist_release_reverse','browse_composer_release_reverse')))=4,
                 EXISTS(SELECT 1 FROM sqlite_schema WHERE name='browse_principal_artist'),
                 EXISTS(SELECT 1 FROM sqlite_schema WHERE name='browse_artist_genre'),
                 (SELECT count(*) FROM sqlite_schema
@@ -132,12 +138,17 @@ pub fn prepare(path: &Path) -> Result<(), StoreError> {
     }
     transaction.execute_batch(REFERENCE_INDEXES)?;
     if !facets {
+        transaction.execute_batch(
+            "DROP TABLE IF EXISTS browse_artist_release;
+             DROP TABLE IF EXISTS browse_composer_release;",
+        )?;
         transaction.execute_batch(facets::FACET_INDEXES)?;
     }
     if !principal {
         transaction.execute_batch(facets::PRINCIPAL_INDEX)?;
     }
-    if !genres {
+    if !genres || !facets {
+        transaction.execute_batch("DROP TABLE IF EXISTS browse_artist_genre;")?;
         transaction.execute_batch(facets::ARTIST_GENRE_INDEX)?;
     }
     if !navigation {

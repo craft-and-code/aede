@@ -8,17 +8,19 @@ Si le scan automatique s’arrête avant l’enregistrement du catalogue, par ex
 
 La liste sans option n’ajoute aucun dossier. Pour en ajouter un, employer scan DOSSIER. Retirer un dossier non suivi ou annuler une exclusion inexistante produit une erreur.
 
+La liste lit les chemins suivis et exclus indépendamment du fichier des conclusions. Une modification différée conserve à l’octet près le fichier des conclusions existant. Si les conclusions sont encore intégrées dans un ancien catalogue, Aède les transfère dans leur fichier séparé avant d’enregistrer les nouvelles règles.
+
 Le retrait d’une racine et les changements d’exclusion identifient encore un dossier temporairement indisponible via un lien symbolique toujours présent, sans recréer sa cible. Une boucle de liens, un parent inconnu après un composant absent ou un fichier employé comme dossier est refusé avant enregistrement. Lors d’un retrait, le chemin enregistré exact est prioritaire. Si ce chemin est devenu un lien vers un dossier suivi ou exclu séparément, seule la règle nommée est retirée.
 
-Pendant un scan, une entrée exclue reste ignorée si elle a été remplacée par un lien symbolique, y compris avec `--follow-symlinks`.
+Pendant un scan, une entrée exclue reste ignorée si elle a été remplacée par un lien symbolique, y compris lorsque `--follow-symlinks` atteint son dossier parent par un alias.
 
 ## Syntaxe et arguments
 
 ```text
-aede roots [folder…]
+aede roots [--no-scan] [--remove DOSSIER | --exclude DOSSIER [--remove]]
 ```
 
-Aucun argument pour la liste. Avec --remove seul, nommer le dossier suivi. --exclude prend son dossier en valeur.
+Aucun argument pour la liste. Avec --remove seul, passer un seul chemin et le mettre entre guillemets s’il contient des espaces. --exclude prend son dossier en valeur. --no-scan exige l’une de ces modifications.
 
 ## Options de cette commande
 

@@ -9,6 +9,43 @@ mod support;
 use support::{FileAliasFixture, assert_removed, file};
 
 #[test]
+fn a_file_exclusion_applies_through_a_directory_alias_even_after_retargeting_the_file() {
+    let sandbox = canonical_sandbox();
+    let kept = sandbox.track("physical/kept.flac");
+    let excluded = sandbox.track("physical/skip.flac");
+    let source = sandbox.track("elsewhere/target.flac");
+    let library = sandbox.0.join("library");
+    std::fs::create_dir(&library).unwrap();
+    let alias = library.join("alias");
+    std::os::unix::fs::symlink(kept.parent().unwrap(), &alias).unwrap();
+    let args = ScanOptions {
+        follow_symlinks: true,
+        ..Default::default()
+    };
+    let roots = std::slice::from_ref(&library);
+    let (previous, _) = scan(roots, None, &args, |_| {}).unwrap();
+    let excluded_alias = alias.join("skip.flac");
+    let kept_alias = alias.join("kept.flac");
+    assert_paths(&previous, &[kept_alias.clone(), excluded_alias.clone()]);
+
+    let args = ScanOptions {
+        excluded: vec![excluded.clone()],
+        ..args
+    };
+    for retargeted in [false, true] {
+        if retargeted {
+            std::fs::remove_file(&excluded).unwrap();
+            std::os::unix::fs::symlink(&source, &excluded).unwrap();
+        }
+        let (catalog, report) = scan(roots, Some(&previous), &args, |_| {}).unwrap();
+        assert_paths(&catalog, std::slice::from_ref(&kept_alias));
+        assert_removed(&report, std::slice::from_ref(&excluded_alias));
+        assert!(report.failures.is_empty());
+    }
+    assert_eq!(std::fs::read_link(excluded).unwrap(), source);
+}
+
+#[test]
 fn readable_lyrics_can_change_while_the_audio_alias_is_unavailable() {
     let sandbox = canonical_sandbox();
     let target = sandbox.track("offline/source.flac");

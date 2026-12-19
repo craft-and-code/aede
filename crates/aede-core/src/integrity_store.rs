@@ -263,10 +263,14 @@ pub fn load(data: &Path) -> Result<Option<Store>, StoreError> {
         std::str::from_utf8(&bytes).map_err(|_| StoreError::Invalid("invalid integrity UTF-8"))?,
     )
     .map_err(StoreError::Parse)?;
-    from_json(&value).map(Some)
+    decode(&value).map(Some)
 }
 /// Serialize references unchanged into an independently versioned document.
 pub fn to_json(held: &Store) -> Result<Json, StoreError> {
+    crate::json::parse(&encode(held)?).map_err(StoreError::Parse)
+}
+
+fn encode(held: &Store) -> Result<String, StoreError> {
     held.validate()
         .map_err(|_| StoreError::Invalid("invalid integrity evidence"))?;
     let mut value = serde_json::to_value(held)
@@ -276,10 +280,16 @@ pub fn to_json(held: &Store) -> Result<Json, StoreError> {
     if bytes.len() > MAX_BYTES {
         return Err(StoreError::Invalid("integrity evidence exceeds 64 MiB"));
     }
-    crate::json::parse(&bytes).map_err(StoreError::Parse)
+    Ok(bytes)
 }
-/// Parse a portable reference document, refusing unknown versions and malformed hashes.
+/// Parse a portable reference document and require that it fit the persistent store.
 pub fn from_json(value: &Json) -> Result<Store, StoreError> {
+    let held = decode(value)?;
+    encode(&held)?;
+    Ok(held)
+}
+
+fn decode(value: &Json) -> Result<Store, StoreError> {
     if value.field_u32("format_version") != Some(1) {
         return Err(StoreError::Invalid(
             "unsupported integrity evidence version",
@@ -298,7 +308,7 @@ pub fn from_json(value: &Json) -> Result<Store, StoreError> {
 }
 /// Publish only under the caller's short data writer lock.
 pub fn save(held: &Store, data: &Path) -> Result<(), StoreError> {
-    crate::atomic_file::write(&path(data), to_json(held)?.to_string_compact().as_bytes())?;
+    crate::atomic_file::write(&path(data), encode(held)?.as_bytes())?;
     Ok(())
 }
 

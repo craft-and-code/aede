@@ -46,9 +46,8 @@ pub struct ScanOptions {
     /// keep them out of the catalog is to reorganise the disk to suit the
     /// program, which is the wrong way round.
     ///
-    /// They live in the **catalog**, not in this run's options, because a
-    /// plain `aede scan` re-reads every watched root: an exclusion that had to
-    /// be retyped would be forgotten exactly when it mattered.
+    /// The caller supplies the effective rules, normally from the previous
+    /// catalog. The scan records the same rules in the rebuilt catalog.
     pub excluded: Vec<PathBuf>,
     /// Subtrees explicitly known to be unmounted, even when an empty mountpoint remains.
     /// Only their intersection with the selected traversal is retained, including followed links.
@@ -160,17 +159,8 @@ pub fn scan(
     let mut report = ScanReport::default();
     // The persistent path contract is UTF-8. Refuse an unrepresentable root
     // before a lossy spelling could become watched or collide with another.
-    let mut roots_str: Vec<String> = roots
-        .iter()
-        .map(|path| {
-            path.to_str().map(str::to_owned).ok_or_else(|| {
-                std::io::Error::new(
-                    std::io::ErrorKind::InvalidInput,
-                    format!("{path:?}: path is not valid UTF-8"),
-                )
-            })
-        })
-        .collect::<std::io::Result<_>>()?;
+    let mut roots_str = persistent_paths(roots)?;
+    let excluded = persistent_paths(&options.excluded)?;
     roots_str.sort();
     roots_str.dedup();
     let mut traversal_roots: Vec<&PathBuf> = roots.iter().collect();
@@ -212,8 +202,8 @@ pub fn scan(
     let mut to_read: Vec<PathBuf> = Vec::new();
     let mut reused: Vec<ScannedFile> = Vec::new();
     // Per-file markers retain old metadata for unavailable sources until read.
-    // Revision 7 refreshes MP4 metadata that could have guessed AAC.
-    const METADATA_REVISION: u32 = 7;
+    // Revision 8 refreshes Matroska metadata that could contain binary values.
+    const METADATA_REVISION: u32 = 8;
     let mut metadata_revisions = previous
         .map(|c| c.file_metadata_revisions.clone())
         .unwrap_or_default();
@@ -466,6 +456,7 @@ pub fn scan(
 
     // --- 4. Building the graph ---------------------------------------------
     let mut catalog = model::build(scanned, roots_str, now_seconds(), &options.same_artist);
+    catalog.excluded = excluded;
     if let Some(previous) = previous {
         catalog.legacy_symbolic_releases =
             Some(crate::user::retained_symbolic_release_refs(previous));
@@ -509,16 +500,8 @@ pub fn scan(
     // Analyses are keyed by path, so they simply travel: nothing to remap, and
     // nothing to lose. They are the one thing in a catalog that reading the
     // files again cannot recompute.
-    //
-    // Exclusions travel for the same reason and it is the same rule — **a scan
-    // may not destroy what it cannot recompute**. They are typed by the user
-    // and derived from nothing, so a rebuild that dropped them would forget
-    // them on the very run they were meant to shape. That is not theory: the
-    // first version of this feature lost them exactly here, and the symptom
-    // was an exclusion that worked once and then vanished.
     if let Some(previous) = previous {
         catalog.analyses = previous.analyses.clone();
-        catalog.excluded = previous.excluded.clone();
     }
     // Reports lying in the library are taken in, so that analysing a folder and
     // then scanning it works as well as the other way round.
@@ -533,6 +516,20 @@ pub fn scan(
 
     report.elapsed_ms = started.elapsed().as_millis();
     Ok((catalog, report))
+}
+
+fn persistent_paths(paths: &[PathBuf]) -> std::io::Result<Vec<String>> {
+    paths
+        .iter()
+        .map(|path| {
+            path.to_str().map(str::to_owned).ok_or_else(|| {
+                std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    format!("{path:?}: path is not valid UTF-8"),
+                )
+            })
+        })
+        .collect()
 }
 
 // Reader-specific thresholds avoid invalidating unrelated current metadata.
@@ -552,6 +549,7 @@ fn required_metadata_revision(file: &model::AudioFile) -> u32 {
                 {
                     4
                 }
+                ("matroska", _) => 8,
                 ("mp4", "aac") => 7,
                 ("mp4", _) => 5,
                 ("mp3", _) => 6,
@@ -967,6 +965,9 @@ impl<'a> Walker<'a> {
         if check_alias && canonical != dir && !self.visited.contains(&canonical) {
             self.mark_unavailable_below_alias(dir, &canonical);
         }
+        // Check the physical directory entry before following any final link.
+        let canonical_parent =
+            (!self.options.excluded.is_empty() && canonical != dir).then(|| canonical.clone());
         if !self.visited.insert(canonical) {
             return Ok(()); // already seen: symlink loop
         }
@@ -1018,7 +1019,13 @@ impl<'a> Walker<'a> {
                 );
                 continue;
             }
-            if self.is_excluded(&path) || self.is_reported_offline(&path) {
+            if self.is_excluded(&path)
+                || canonical_parent.as_ref().is_some_and(|parent| {
+                    path.file_name()
+                        .is_some_and(|name| self.is_excluded(&parent.join(name)))
+                })
+                || self.is_reported_offline(&path)
+            {
                 continue;
             }
             let file_type = match file_type {
@@ -1115,21 +1122,19 @@ impl<'a> Walker<'a> {
 
 /// The image already serving as cover art in a folder, if there is one.
 ///
-/// Reads the folder rather than the catalog, and shares its list of cover names with
-/// the scanner so that "does this album have a cover" has one answer in this
-/// program rather than two that drift. Used before anything writes an image
-/// beside music: the catalog is a snapshot and the disk is not.
+/// Reads the folder using the default scan's cover names and hidden-file policy.
+/// Used before anything writes an image beside music: the catalog is a snapshot
+/// and the disk is not.
 pub fn cover_in(folder: &std::path::Path) -> Option<std::path::PathBuf> {
     let mut best: Option<(usize, std::path::PathBuf)> = None;
     for entry in std::fs::read_dir(folder).ok()?.flatten() {
         let path = entry.path();
-        if !path.is_file() {
-            continue;
-        }
         let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
             continue;
         };
-        if let Some(rank) = cover_rank(name)
+        if !name.starts_with('.')
+            && let Some(rank) = cover_rank(name)
+            && path.is_file()
             && best
                 .as_ref()
                 .is_none_or(|(seen_rank, seen_path)| (rank, &path) < (*seen_rank, seen_path))

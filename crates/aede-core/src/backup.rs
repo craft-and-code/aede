@@ -330,7 +330,10 @@ pub fn write(backup: &Backup, path: &Path) -> Result<(), StoreError> {
     // Pretty rather than compact, and deliberately: this file exists to be
     // opened by a worried person, and half of what it is for is that they can
     // see their notes are in there.
-    crate::atomic_file::write(path, to_json(backup).to_string_pretty().as_bytes())?;
+    crate::atomic_file::write_in_existing_parent(
+        path,
+        to_json(backup).to_string_pretty().as_bytes(),
+    )?;
     Ok(())
 }
 
