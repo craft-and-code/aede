@@ -1,6 +1,6 @@
 # Aède — Current state
 
-M3 verification (2026-12-19). `tools/check.sh` passes on Apple Silicon macOS with Rust 1.100.1, the locked offline workspace and FFmpeg coverage required. The workspace passes 5,186 tests and four doctests, with nine ignored cases. The patched Vorbis suite passes six tests separately. Clippy, the site renderer, bilingual documentation and Rustdoc checks, pseudo-terminal tests, the MCP smoke test and the optimized CLI build pass. See [retained M3 playback contracts](m3-review.md#retained-regression-contracts).
+M3 verification (2026-12-19). `tools/check.sh` passes on Apple Silicon macOS with Rust 1.100.1, the locked offline workspace and FFmpeg coverage required. The workspace passes 5,215 tests and four doctests, with nine ignored cases. The patched Vorbis suite passes six tests separately. Clippy, the site renderer, bilingual documentation and Rustdoc checks, pseudo-terminal tests, the MCP smoke test and the optimized CLI build pass. See [retained M3 playback contracts](m3-review.md#retained-regression-contracts).
 
 M0 verification (2026-12-19). `tools/check.sh` passes on Apple Silicon macOS with the locked offline workspace and FFmpeg coverage required. The workspace passes 5,165 tests and four doctests, with nine ignored cases. The patched Vorbis suite passes six tests separately. The site render tests, bilingual documentation and Rustdoc checks, pseudo-terminal tests, MCP protocol smoke test and optimized build also pass. The run permitted loopback fixtures and child-process checks. See [the M0 catalogue, diagnosis and storage review](m0-review.md).
 
@@ -611,6 +611,28 @@ M3 local output failure review. Terminal playback checks reported native device 
 M3 local interruption review. ffplay freezes the active-time estimate before process cleanup for transport commands and error retirement. The CLI reports both playback and history failures when they occur together.
 
 M3 interactive queue review. Adding a missing or changed source no longer replaces the future tail of a named checkpoint. A supervised quota settlement failure rejects the pending control while retaining acknowledged frames for checkpoint and history validation.
+
+M3 seek review. The CLI derives the final track duration from combined skipped and remaining source frames. Interactive original-integer PCM distinguishes decoder failure during a seek from a verified position beyond EOF.
+
+M3 output lifecycle review. The shared strict integer output retains observable completion after close, allowing the macOS CLI to admit the next source format. The CLI also detects a failed ffplay process during a pause, using the existing keyboard-wait polling.
+
+M3 album normalization review. The live and offline planners share one album-tag gain and peak bound across the complete programme. Conflicting album tags fall back to programme-level evidence. FlacCompagnon album decisions retain their prepared source identities and refuse subsequent source changes.
+
+M3 terminal clock and lyrics review. The ffplay estimate restarts at the last submitted frame when PCM arrives after a gap. Catalogue playback discovers adjacent LRC extension variants with the same bounded lookup as direct file playback.
+
+M3 local DoP review. Relative seeks use the exact original-bit cursor, and absolute and relative seeks to the end of a partial word stay at EOF. Listening coverage starts from the actual admitted position. The local DoP player retains its cleanup failure after close.
+
+M3 remote playback review. Interactive Stop can cancel an unopened output format. An interrupted original-DSD socket retains acknowledged source coverage without confirming source EOF for Listen later.
+
+M3 waveform and resume review. Cache hits for APE/CUE recheck the selected interval against the current sheet. Named playback resumes an acknowledged source cursor beyond the manual seek limit.
+
+M3 album DSP delivery review. Source layout and album correction are checked before format publication. A refused successor keeps the preceding track's converter tail. Client PCM peak hints require comparable evidence for the selected programme and output.
+
+M3 terminal spectrum review. Peak hold is renewed by consumed FFT measurements. Redraws advance only decay, and markers below the first segment's threshold are hidden.
+
+M3 local playback cursor review. The terminal and local history combine the exact seek offset with elapsed output before rounding the cursor. A partial first PCM frame does not replace the previous display or history position.
+
+M3 PCM refill review. Startup and underrun recovery in the shared queue wait for the full callback up to queue capacity. Ordinary underrun accounting recognizes audio already consumed while the producer's publication counter is still pending.
 
 M3 lyrics/profile-input review (2026-12-04). Behavioral regressions reproduce malformed LRC fractions becoming synchronized cues and contradictory nested source-profile fields being replaced before validation. Lyrics now keep empty or nonnumeric fractions as readable literal text without changing numeric timing compatibility. Native PCM controls reject repeated keys at every source-profile object level before invoking the unchanged SDK codec, including escaped equivalent names. Real WebSocket witnesses retain valid arrays, integer/float values, zero, false and null, and preserve source/private-store bytes on refusal. See [retained M3 contracts](m3-review.md#retained-regression-contracts).
 
