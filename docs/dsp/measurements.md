@@ -14,6 +14,8 @@ aede play /path/to/song.flac --normalize track
 
 In track playback, a valid tag for the requested scope is preferred. If absent, Aède checks current FlacCompagnon track analysis, then a fresh derived cache. The other metadata scope can provide fallback where the requested scope is unavailable and no suitable measurement is ready. Invalid selected tags are reported rather than hidden. Album data must describe the whole ordered programme: individual track reports do not become an album measurement by averaging.
 
+Album tags apply when every member specifies the same adjustment at the playback reference. Aède uses one peak bound for the programme. It takes the highest reported peak and also accounts for full scale when a member’s peak is unknown. A prepared FlacCompagnon album gain stays fixed for the session. A later source change requires restarting playback with current programme evidence.
+
 When both an imported true peak and sample peak are present and finite, playback headroom never uses a peak lower than that sample peak. This conservative derived bound leaves the attributed report unchanged; an absent true peak remains unknown. The [DSP comparison](../coding/dsp-comparison.md) explains the finite-tail case motivating it.
 
 ## Learn during listening

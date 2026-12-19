@@ -1313,6 +1313,12 @@ fn image_album_gain_requires_complete_album_tags_without_whole_file_evidence_or_
             None,
         ),
         (
+            "conflicting-album",
+            [Some("-3 dB"), Some("-9 dB")],
+            [Some("-6 dB"), Some("-3 dB")],
+            None,
+        ),
+        (
             "complete-album",
             [Some("-3 dB"), Some("-9 dB")],
             [Some("-6 dB"), Some("-6 dB")],

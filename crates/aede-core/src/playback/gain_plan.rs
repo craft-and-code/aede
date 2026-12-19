@@ -94,6 +94,40 @@ fn is_requested_scope(source: Source, mode: NormalizationMode) -> bool {
     )
 }
 
+fn album_metadata_plan(
+    tags: impl IntoIterator<Item = Option<normalization::Selection>>,
+) -> Option<GainPlan> {
+    let mut tags = tags.into_iter();
+    let first = tags.next()??;
+    if !is_requested_scope(first.source, NormalizationMode::Album) {
+        return None;
+    }
+    let mut plan = metadata_plan(first);
+    let mut maximum_peak = first.source_peak.unwrap_or(1.0);
+    let mut all_peaks_known = first.source_peak.is_some();
+    for tag in tags {
+        let tag = tag?;
+        if !is_requested_scope(tag.source, NormalizationMode::Album) || tag.gain_db != plan.gain_db
+        {
+            return None;
+        }
+        maximum_peak = maximum_peak.max(tag.source_peak.unwrap_or(1.0));
+        all_peaks_known &= tag.source_peak.is_some();
+        if tag.source != first.source {
+            plan.label = "album tags";
+        }
+    }
+    // Unknown peaks assume full scale. A known overshoot still constrains the
+    // programme when another member has no peak evidence.
+    plan.source_peak = (all_peaks_known || maximum_peak > 1.0).then_some(maximum_peak);
+    plan.peak_label = if plan.source_peak.is_some() {
+        "ReplayGain peak"
+    } else {
+        "assumed full-scale peak"
+    };
+    Some(plan)
+}
+
 fn album_groups(
     paths: &[PathBuf],
     is_album: bool,
@@ -220,12 +254,9 @@ pub fn plan_normalization(
                 }
                 continue;
             }
-            let has_complete_album_tags = group.iter().all(|&index| {
-                metadata[index].is_some_and(|gain| is_requested_scope(gain.source, mode))
-            });
-            if has_complete_album_tags {
+            if let Some(plan) = album_metadata_plan(group.iter().map(|&index| metadata[index])) {
                 for &index in &group {
-                    plans[index] = metadata[index].map(metadata_plan);
+                    plans[index] = Some(plan);
                 }
                 continue;
             }

@@ -14,6 +14,8 @@ aede play /chemin/vers/morceau.flac --normalize track
 
 En lecture piste, un tag valide du périmètre demandé est prioritaire. Sans lui, Aède consulte l’analyse FlacCompagnon actuelle, puis le cache dérivé frais. L’autre périmètre de métadonnées peut servir de repli si aucune mesure appropriée n’est prête. Les tags retenus invalides sont signalés, pas masqués. Pour l’album, la donnée doit couvrir tout le programme ordonné : on ne calcule pas ses LUFS en moyennant ceux des pistes.
 
+Les tags d’album sont utilisés lorsque chaque piste indique le même ajustement au niveau de référence de lecture. Aède utilise une seule limite de crête pour tout l’album. Elle tient compte de la crête la plus élevée et du plein niveau numérique si la crête d’une piste est inconnue. Le gain d’album FlacCompagnon est fixé pour la session. Si un fichier change ensuite, il faut relancer la lecture avec les informations à jour.
+
 Si crête vraie et crête d’échantillon importées sont présentes et finies, la réserve de gain ne repose jamais sur une crête inférieure à celle des échantillons. Cette borne dérivée prudente conserve le rapport attribué inchangé ; une crête vraie absente reste inconnue. La [comparaison DSP](../../coding/dsp-comparison.md) détaille le cas de fin de filtre qui justifie cette protection.
 
 ## Apprendre pendant l’écoute

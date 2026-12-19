@@ -561,11 +561,30 @@ fn complete_flaccompagnon_album_evidence_is_preferred_then_expires_as_one_progra
         ready.prepare(0).unwrap().unwrap().label,
         "FlacCompagnon album"
     );
+    let conclusions_path = crate::conclusions::conclusions_path(directory.path());
+    let retained = std::fs::read(&conclusions_path).unwrap();
+    let original_first = std::fs::read(&a).unwrap();
     wave(&b, 48000, 0.5);
+    std::fs::File::options()
+        .write(true)
+        .open(&b)
+        .unwrap()
+        .set_times(
+            std::fs::FileTimes::new().set_modified(
+                std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000),
+            ),
+        )
+        .unwrap();
     assert!(
-        ready.prepare(1).unwrap().is_none(),
-        "a later source must not retain stale imported gain"
+        ready
+            .prepare(1)
+            .err()
+            .expect("a changed source must refuse the active album's frozen gain")
+            .to_string()
+            .contains("audio programme changed after normalization was prepared")
     );
+    assert_eq!(std::fs::read(conclusions_path).unwrap(), retained);
+    assert_eq!(std::fs::read(&a).unwrap(), original_first);
     let fresh = super::super::gain_plan::plan_normalization(
         &paths,
         true,
@@ -594,10 +613,39 @@ fn offline_album_unavailability_keeps_one_level_without_falling_back_to_track_ta
         .join("tests/playback_fixtures/flac/playback-stereo.flac");
     let source_before = std::fs::read(&source).unwrap();
     let mut failures = Vec::new();
-    for (name, album_gains, complete_album) in [
-        ("track-only", [None, None], false),
-        ("partial-album", [Some("-6 dB"), None], false),
-        ("complete-album", [Some("-6 dB"), Some("-6 dB")], true),
+    for (name, album_gains, album_peaks, expected_album) in [
+        ("track-only", [None, None], [None, None], None),
+        ("partial-album", [Some("-6 dB"), None], [None, None], None),
+        (
+            "conflicting-album",
+            [Some("-6 dB"), Some("-3 dB")],
+            [None, None],
+            None,
+        ),
+        (
+            "complete-album",
+            [Some("-6 dB"), Some("-6 dB")],
+            [None, None],
+            Some((-6., None)),
+        ),
+        (
+            "different-peaks",
+            [Some("+6 dB"), Some("+6 dB")],
+            [Some("0.25"), Some("0.8")],
+            Some((6., Some(0.8))),
+        ),
+        (
+            "partial-peak",
+            [Some("+6 dB"), Some("+6 dB")],
+            [Some("0.25"), None],
+            Some((6., None)),
+        ),
+        (
+            "partial-overfull-peak",
+            [Some("+6 dB"), Some("+6 dB")],
+            [None, Some("1.2")],
+            Some((6., Some(1.2))),
+        ),
     ] {
         let directory = crate::store_lock::test_support::Directory::new(name);
         let paths = [
@@ -614,6 +662,9 @@ fn offline_album_unavailability_keeps_one_level_without_falling_back_to_track_ta
             if let Some(gain) = album_gains[index] {
                 assert!(tags.insert_text(ItemKey::ReplayGainAlbumGain, gain.into()));
             }
+            if let Some(peak) = album_peaks[index] {
+                assert!(tags.insert_text(ItemKey::ReplayGainAlbumPeak, peak.into()));
+            }
             tags.save_to_path(path, WriteOptions::default()).unwrap();
             let actual = crate::tags::read(path).unwrap();
             assert_eq!(
@@ -621,6 +672,7 @@ fn offline_album_unavailability_keeps_one_level_without_falling_back_to_track_ta
                 Some(["-3 dB", "-9 dB"][index])
             );
             assert_eq!(actual.first("replaygain_album_gain"), album_gains[index]);
+            assert_eq!(actual.first("replaygain_album_peak"), album_peaks[index]);
         }
         let files = paths
             .iter()
@@ -653,18 +705,16 @@ fn offline_album_unavailability_keeps_one_level_without_falling_back_to_track_ta
             let expected = (0..paths.len())
                 .map(|index| {
                     if mode == Mode::Track {
-                        Some(("ReplayGain track", [-3., -9.][index]))
-                    } else if complete_album {
-                        Some(("ReplayGain album", -6.))
+                        Some(("ReplayGain track", [-3., -9.][index], None))
                     } else {
-                        None
+                        expected_album.map(|(gain, peak)| ("ReplayGain album", gain, peak))
                     }
                 })
                 .collect::<Vec<_>>();
             let offline = plan_normalization(&paths, false, None, directory.path(), mode)
                 .unwrap()
                 .into_iter()
-                .map(|plan| plan.map(|plan| (plan.label, plan.gain_db)))
+                .map(|plan| plan.map(|plan| (plan.label, plan.gain_db, plan.source_peak)))
                 .collect::<Vec<_>>();
             if offline != expected {
                 failures.push(format!(
@@ -679,7 +729,7 @@ fn offline_album_unavailability_keeps_one_level_without_falling_back_to_track_ta
                     ready
                         .prepare(index)
                         .unwrap()
-                        .map(|plan| (plan.label, plan.gain_db)),
+                        .map(|plan| (plan.label, plan.gain_db, plan.source_peak)),
                 );
                 assert!(
                     !ready.is_measuring(),

@@ -9,7 +9,9 @@ use aede_dsp::{
     loudness::{LoudnessError, LoudnessProgramme},
 };
 
-use super::{GainPlan, album_groups, is_requested_scope, measured_plan, metadata_plan};
+use super::{
+    GainPlan, album_groups, album_metadata_plan, is_requested_scope, measured_plan, metadata_plan,
+};
 use crate::conclusions::{self, Conclusions};
 use crate::model::Catalog;
 use crate::playback::loudness::{self, CachedProgramme, CachedTrack, ProgrammeFile};
@@ -581,77 +583,70 @@ impl<'a> ReadyNormalization<'a> {
                 )
             })
             .collect::<Result<Vec<_>, _>>()?;
-        for &i in &indices {
-            self.plans[i] = None;
-        }
-        if !contains_members {
-            let imported = super::super::album_report::preferred(&self.cache.analyses, &files)
-                .or_else(|| {
-                    self.catalog
-                        .and_then(|c| super::super::album_report::preferred(&c.analyses, &files))
-                });
-            if let Some(value) = imported {
-                for &i in &indices {
-                    self.plans[i] = value.map(|value| measured_plan(value, true, true));
+        let imported = if contains_members {
+            None
+        } else {
+            super::super::album_report::preferred(&self.cache.analyses, &files).or_else(|| {
+                self.catalog
+                    .and_then(|c| super::super::album_report::preferred(&c.analyses, &files))
+            })
+        };
+        let plan = if let Some(value) = imported {
+            value.map(|value| measured_plan(value, true, true))
+        } else {
+            let metadata = indices
+                .iter()
+                .map(|&index| {
+                    let gain = if let Some(member) = self.source_member(index) {
+                        normalization::select_raw(
+                            &member.tags,
+                            self.mode,
+                            normalization::DEFAULT_TARGET_LUFS,
+                        )
+                    } else {
+                        let raw = tags::read(&self.paths[index])?;
+                        normalization::select_raw(
+                            &raw,
+                            self.mode,
+                            normalization::DEFAULT_TARGET_LUFS,
+                        )
+                    };
+                    gain.map_err(|error| Box::new(error) as Box<dyn Error>)
+                })
+                .collect::<Result<Vec<_>, Box<dyn Error>>>()?;
+            if let Some(plan) = album_metadata_plan(metadata) {
+                Some(plan)
+            } else if !contains_members
+                && let Some(cached) = self.cache.loudness_programmes.iter().find(|cached| {
+                    cached.files == files && cached.listening_stereo == self.listening_stereo
+                })
+            {
+                cached
+                    .measurement
+                    .map(|value| measured_plan(value, true, false))
+            } else {
+                // Learn one programme for a later play without changing the level now.
+                if !contains_members
+                    && self.capture_enabled
+                    && let Some(&first) = indices.first()
+                {
+                    self.learnable_album_starts[first] = true;
+                    if first == index {
+                        self.capture = Some(Capture {
+                            indices: indices.clone(),
+                            files: files.clone(),
+                            next: 0,
+                            meter: Some(LoudnessProgramme::new()),
+                        });
+                    }
                 }
-                // Re-admit imported source identities on every source opening and seek.
-                return Ok(());
+                None
             }
-        }
-        let metadata = indices
-            .iter()
-            .map(|&index| {
-                let gain = if let Some(member) = self.source_member(index) {
-                    normalization::select_raw(
-                        &member.tags,
-                        self.mode,
-                        normalization::DEFAULT_TARGET_LUFS,
-                    )
-                } else {
-                    let raw = tags::read(&self.paths[index])?;
-                    normalization::select_raw(&raw, self.mode, normalization::DEFAULT_TARGET_LUFS)
-                };
-                gain.map_err(|error| Box::new(error) as Box<dyn Error>)
-            })
-            .collect::<Result<Vec<_>, Box<dyn Error>>>()?;
-        for (&source, file) in indices.iter().zip(&files) {
-            self.prepared_files[source] = Some(file.clone());
-        }
-        if metadata
-            .iter()
-            .all(|gain| gain.is_some_and(|gain| is_requested_scope(gain.source, self.mode)))
-        {
-            for (&index, gain) in indices.iter().zip(metadata) {
-                self.plans[index] = gain.map(metadata_plan);
-            }
-        } else if !contains_members
-            && let Some(cached) = self.cache.loudness_programmes.iter().find(|cached| {
-                cached.files == files && cached.listening_stereo == self.listening_stereo
-            })
-        {
-            let plan = cached
-                .measurement
-                .map(|value| measured_plan(value, true, false));
-            for &index in &indices {
-                self.plans[index] = plan;
-            }
-        } else if !contains_members
-            && self.capture_enabled
-            && let Some(&first) = indices.first()
-        {
-            // Incomplete album metadata must not turn album mode into a series
-            // of per-track adjustments. Learn one programme for a later play.
-            self.learnable_album_starts[first] = true;
-            if first == index {
-                self.capture = Some(Capture {
-                    indices: indices.clone(),
-                    files,
-                    next: 0,
-                    meter: Some(LoudnessProgramme::new()),
-                });
-            }
-        }
-        for index in indices {
+        };
+        // A later open or seek must validate the original complete programme.
+        for (index, file) in indices.into_iter().zip(files) {
+            self.prepared_files[index] = Some(file);
+            self.plans[index] = plan;
             self.prepared[index] = true;
         }
         Ok(())
