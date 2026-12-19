@@ -44,6 +44,45 @@ fn a_timed_line_gives_up_its_moment() {
 }
 
 #[test]
+fn lrc_line_endings_preserve_verse_breaks_cues_and_trailing_offsets() {
+    let rows = [
+        "[00:01]first",
+        "",
+        "[00:02]second",
+        "[00:03]",
+        "[offset:+250]",
+    ];
+    let expected = vec![
+        Line {
+            at_ms: Some(1_250),
+            text: "first".into(),
+        },
+        Line {
+            at_ms: None,
+            text: String::new(),
+        },
+        Line {
+            at_ms: Some(2_250),
+            text: "second".into(),
+        },
+        Line {
+            at_ms: Some(3_250),
+            text: String::new(),
+        },
+    ];
+    for contents in [
+        rows.join("\n"),
+        rows.join("\r\n"),
+        rows.join("\r"),
+        "[00:01]first\r\r[00:02]second\r\n[00:03]\n[offset:+250]\r".into(),
+    ] {
+        assert_eq!(parse(&contents), expected);
+        assert_eq!(parse_complete(&contents, 64).unwrap(), expected);
+        assert_eq!(from_tag("track.flac", &contents).unwrap().lines, expected);
+    }
+}
+
+#[test]
 fn an_unrepresentable_timestamp_stays_readable_as_plain_lyrics() {
     for raw in [
         "[9223372036854775807:00]all aboard",

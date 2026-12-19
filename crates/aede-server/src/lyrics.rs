@@ -29,15 +29,17 @@ struct Selected {
     mtime_subseconds: u32,
     tag: Option<String>,
     sidecar: Option<PathBuf>,
+    discover_adjacent: bool,
 }
 
-fn sidecar(track: &Track, file: &AudioFile) -> Option<PathBuf> {
-    if track.sacd.is_some() || track.image_member.is_some() {
+fn presentation_sidecar(track: &Track, file: &AudioFile) -> Option<PathBuf> {
+    if track.image_member.is_some() {
         return None;
     }
     file.lyrics_path.as_ref().map(PathBuf::from).or_else(|| {
-        let candidate = lyrics::sidecar_of(Path::new(&file.path));
-        candidate.is_file().then_some(candidate)
+        lyrics::find_local_sidecar(Path::new(&file.path))
+            .ok()
+            .flatten()
     })
 }
 
@@ -57,7 +59,7 @@ pub(crate) fn presentation_state(
     if let Some(timing) = timing
         && let Some(&mtime_subseconds) = catalog.file_mtime_subseconds.get(&file.path)
     {
-        let sidecar = sidecar(track, file);
+        let sidecar = presentation_sidecar(track, file);
         if tag.is_none() && sidecar.is_none() {
             return (false, None);
         }
@@ -102,6 +104,7 @@ fn select(catalog: &Catalog, requested: &EntityRef) -> Result<Selected, ApiError
     if tag.is_some_and(|text| text.len() > MAX_INPUT_BYTES) {
         return Err(too_large());
     }
+    let discover_adjacent = track.sacd.is_none() && track.image_member.is_none();
     Ok(Selected {
         reference: reference(catalog, EntityKind::Track, id).ok_or_else(unavailable)?,
         path: PathBuf::from(&file.path),
@@ -109,7 +112,12 @@ fn select(catalog: &Catalog, requested: &EntityRef) -> Result<Selected, ApiError
         mtime: file.mtime,
         mtime_subseconds,
         tag: tag.map(str::to_owned),
-        sidecar: sidecar(track, &file),
+        sidecar: file
+            .lyrics_path
+            .as_ref()
+            .filter(|_| discover_adjacent)
+            .map(PathBuf::from),
+        discover_adjacent,
     })
 }
 
@@ -185,7 +193,13 @@ fn source(selected: &Selected) -> CurrentTrack<'_> {
 }
 
 fn serialized(selected: &Selected) -> Result<Vec<u8>, ApiError> {
-    let lyrics = lyrics::read_current(source(selected)).map_err(read_failure)?;
+    let source = source(selected);
+    let lyrics = if selected.discover_adjacent {
+        lyrics::read_current_with_adjacent(source)
+    } else {
+        lyrics::read_current(source)
+    }
+    .map_err(read_failure)?;
     let answer = Answer {
         track: &selected.reference,
         lyrics: lyrics.as_ref().map(|lyrics| Words {
@@ -232,10 +246,13 @@ async fn read(
             let selected =
                 runtime::track_source(state, &requested, |catalog| select(catalog, &requested))?;
             let bytes = if parameters.summary == Some(true) {
-                let synced = state
-                    .lyrics_timing
-                    .read(source(&selected))
-                    .map_err(read_failure)?;
+                let source = source(&selected);
+                let synced = if selected.discover_adjacent {
+                    state.lyrics_timing.read_with_adjacent(source)
+                } else {
+                    state.lyrics_timing.read(source)
+                }
+                .map_err(read_failure)?;
                 serde_json::to_vec(&serde_json::json!({
                     "track": selected.reference,
                     "available": synced.is_some(),

@@ -1,4 +1,7 @@
-use super::{CurrentTrack, Metadata, Path, ReadError, audio_matches, confined, fs, read_current};
+use super::{
+    CurrentTrack, Metadata, Path, ReadError, audio_matches, confined, find_local_sidecar, fs,
+    read_current,
+};
 use std::collections::BTreeMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::PathBuf;
@@ -82,6 +85,27 @@ impl TimingCache {
         }
         self.read_with(source, |source| {
             Ok(read_current(source)?.map(|lyrics| lyrics.synced()))
+        })
+    }
+
+    /// Also discover an adjacent LRC for a whole file with no catalogued sidecar.
+    pub fn read_with_adjacent(&self, source: CurrentTrack<'_>) -> Result<Option<bool>, ReadError> {
+        if source.sidecar.is_some() {
+            return self.read(source);
+        }
+        let adjacent = match find_local_sidecar(source.path) {
+            Ok(path) => path,
+            Err(error) => {
+                // A failed probe must not hide valid embedded words.
+                return match read_current(source)? {
+                    Some(lyrics) => Ok(Some(lyrics.synced())),
+                    None => Err(error),
+                };
+            }
+        };
+        self.read(CurrentTrack {
+            sidecar: adjacent.as_deref(),
+            ..source
         })
     }
 

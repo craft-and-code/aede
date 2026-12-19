@@ -178,8 +178,16 @@ pub fn has_source(path: &Path, tag: Option<&str>, sidecar: Option<&Path>) -> boo
     }) {
         return true;
     }
-    let adjacent = super::sidecar_of(path);
-    let sidecar = sidecar.unwrap_or(&adjacent);
+    let adjacent;
+    let sidecar = if let Some(sidecar) = sidecar {
+        sidecar
+    } else {
+        let Ok(Some(path)) = find_local_sidecar(path) else {
+            return false;
+        };
+        adjacent = path;
+        &adjacent
+    };
     fs::symlink_metadata(sidecar).is_ok_and(|metadata| {
         metadata.is_file()
             && !metadata.file_type().is_symlink()
@@ -300,7 +308,8 @@ fn read_catalogued(
     Ok(lyrics)
 }
 
-fn find_local_sidecar(audio: &Path) -> Result<Option<PathBuf>, ReadError> {
+/// Find the preferred adjacent LRC spelling. Complete readers revalidate the candidate.
+pub fn find_local_sidecar(audio: &Path) -> Result<Option<PathBuf>, ReadError> {
     // Probe only names an LRC could have, even in a very large album directory.
     // Keep lowercase priority and use the scanner's path order for other cases.
     for extension in [

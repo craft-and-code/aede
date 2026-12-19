@@ -25,8 +25,8 @@ use std::path::{Path, PathBuf};
 #[path = "lyrics_source.rs"]
 mod source;
 pub use source::{
-    CurrentTrack, ReadError, TimingCache, has_source, read_current, read_current_with_adjacent,
-    read_local,
+    CurrentTrack, ReadError, TimingCache, find_local_sidecar, has_source, read_current,
+    read_current_with_adjacent, read_local,
 };
 
 #[path = "lyrics_timeline.rs"]
@@ -212,6 +212,8 @@ fn parse_with_budget(text: &str, budget: usize) -> Vec<Line> {
 
 fn parse_bounded(text: &str, budget: usize, complete: bool) -> (Vec<Line>, bool) {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    // `lines` handles LF and CRLF; older files can also use a bare CR.
+    let raw_lines = || text.lines().flat_map(|line| line.split('\r'));
     let mut offset_ms: i64 = 0;
     let mut lines = Vec::new();
     let mut used_text = 0usize;
@@ -219,15 +221,14 @@ fn parse_bounded(text: &str, budget: usize, complete: bool) -> (Vec<Line>, bool)
     // Reserve the raw spelling of later lines, so an accepted chorus cannot
     // consume the space needed to retain subsequent words and timestamps.
     let mut remaining_raw = 0usize;
-    for raw in text.lines() {
+    for raw in raw_lines() {
         remaining_raw = remaining_raw.saturating_add(raw.len());
         if let Some(offset) = header(raw, "offset").and_then(|value| value.trim().parse().ok()) {
             offset_ms = offset;
         }
     }
-    for raw in text.lines() {
+    for raw in raw_lines() {
         remaining_raw = remaining_raw.saturating_sub(raw.len());
-        let raw = raw.trim_end_matches('\r');
         if header(raw, "offset").is_some() || is_header(raw) {
             continue;
         }

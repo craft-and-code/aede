@@ -379,19 +379,76 @@ fn newly_fetched_adjacent_lyrics_are_visible_without_a_catalog_rescan() {
         let original = std::fs::read(&track.path).unwrap();
         let (address, server) = start_server(fixture.0.clone()).await;
         let token = login(address, "alice");
+        let detail = format!("/api/v1/track?ref={}", encoded(&track.reference));
+        let summary = format!("{}&summary=true", path(&track.reference));
         assert!(
             http(address, "GET", &path(&track.reference), Some(&token), "").1["lyrics"].is_null()
         );
-        std::fs::write(
-            aede_core::lyrics::sidecar_of(&track.path),
-            "[00:01]Fetched words",
-        )
-        .unwrap();
-        let (status, body, _) = http(address, "GET", &path(&track.reference), Some(&token), "");
-        assert_eq!(status, 200, "{body}");
-        assert_eq!(body["lyrics"]["source"], "sidecar");
-        assert_eq!(body["lyrics"]["lines"][0]["text"], "Fetched words");
+        for extension in ["lrc", "LRC", "LrC"] {
+            let sidecar = track.path.with_extension(extension);
+            std::fs::write(&sidecar, "[00:01]Fetched words").unwrap();
+            let (status, body, _) = http(address, "GET", &path(&track.reference), Some(&token), "");
+            assert_eq!(status, 200, "{extension}: {body}");
+            assert_eq!(body["lyrics"]["source"], "sidecar", "{extension}: {body}");
+            assert_eq!(body["lyrics"]["lines"][0]["text"], "Fetched words");
+            for url in [&summary, &detail] {
+                let (status, body, _) = http(address, "GET", url, Some(&token), "");
+                assert_eq!(status, 200, "{extension}: {body}");
+                let field = if url == &summary {
+                    "synced"
+                } else {
+                    "lyrics_synced"
+                };
+                assert_eq!(body[field], true, "{extension}: {body}");
+            }
+            std::fs::remove_file(sidecar).unwrap();
+            let (_, body, _) = http(address, "GET", &summary, Some(&token), "");
+            assert_eq!(body["available"], false, "{extension}");
+        }
         assert_eq!(std::fs::read(&track.path).unwrap(), original);
+        server.abort();
+    });
+}
+
+#[test]
+fn native_lyrics_report_an_invalid_discovered_sidecar_unless_the_track_has_words() {
+    test_runtime().block_on(async {
+        let fixture = Fixture::new();
+        let track = install_wav(&fixture, 8000).await;
+        set_words(&fixture, None, None).await;
+        let (address, server) = start_server(fixture.0.clone()).await;
+        let token = login(address, "alice");
+        let complete = path(&track.reference);
+        let summary = format!("{complete}&summary=true");
+        let (_, absent, _) = http(address, "GET", &summary, Some(&token), "");
+        assert_eq!(absent["available"], false);
+
+        let sidecar = lyrics::sidecar_of(&track.path);
+        std::fs::create_dir(&sidecar).unwrap();
+        for url in [&complete, &summary] {
+            failure(address, url, Some(&token), 409, "lyrics_changed");
+        }
+
+        set_words(&fixture, Some("[00:01]Tag words"), None).await;
+        let (status, words, _) = http(address, "GET", &complete, Some(&token), "");
+        assert_eq!(status, 200, "{words}");
+        assert_eq!(words["lyrics"]["source"], "tag");
+        let (status, timing, _) = http(address, "GET", &summary, Some(&token), "");
+        assert_eq!(status, 200, "{timing}");
+        assert_eq!(timing["synced"], true);
+
+        set_words(&fixture, Some("[ar:metadata only]"), None).await;
+        for url in [&complete, &summary] {
+            failure(address, url, Some(&token), 409, "lyrics_changed");
+        }
+        std::fs::remove_dir(&sidecar).unwrap();
+        std::fs::write(&sidecar, "[00:01]Sidecar words").unwrap();
+        let (status, words, _) = http(address, "GET", &complete, Some(&token), "");
+        assert_eq!(status, 200, "{words}");
+        assert_eq!(words["lyrics"]["source"], "sidecar");
+        let (status, timing, _) = http(address, "GET", &summary, Some(&token), "");
+        assert_eq!(status, 200, "{timing}");
+        assert_eq!(timing["synced"], true);
         server.abort();
     });
 }

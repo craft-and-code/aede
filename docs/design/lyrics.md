@@ -43,6 +43,8 @@ resets the offset, and an invalid value leaves the preceding valid value in plac
 
 The static lyrics reader reads at most 256 KiB from a sidecar. Repeated timestamps share a text budget across the whole song: 1 MiB for sidecars, and the greater of 1 MiB or four times the input's UTF-8 byte length for tag lyrics. If expanding a line would exceed the remaining budget, that line is kept once as literal, unsynchronized text, including every original timestamp and word. Space is reserved for later lines so an oversized chorus cannot hide the rest of the song. Ordinary twice-timed choruses still produce both timed lines. Malformed timestamps remain readable as literal text. This includes signed minutes or seconds, seconds outside 0–59, invalid fractions and values that cannot fit in milliseconds. A signed `[offset:]` still shifts valid cues. Playback and the native lyrics API use a complete, bounded read and refuse excessive expansion instead of degrading its timing.
 
+The shared parser recognizes LF, CRLF and bare CR as line endings, including when a source mixes them. Verse breaks, timestamped clearing lines and offsets after the words retain their meaning in tags and sidecars.
+
 The static reader checks for an ordinary file before opening it and checks the opened descriptor again. A catalogued sidecar replaced by a FIFO is refused instead of waiting for a writer; symbolic links to ordinary files remain readable. These checks do not guarantee protection against a concurrent replacement between the metadata check and opening the path.
 
 **Where they live follows the rule the rest of the catalog follows.** Tag lyrics
@@ -263,6 +265,8 @@ audio identity and the current LRC metadata before reusing it. Editing,
 replacing or removing the LRC invalidates the timing decision without a
 catalogue scan. The cache contains no lyric text and is rebuilt on demand after
 an Aède restart.
+
+For whole files, the complete route and the timing summary apply the same validation to a newly discovered sidecar as to a catalogued one. A directory at the preferred lowercase `.lrc` path yields `lyrics_changed` when no usable embedded words are available.
 
 Phémios can use this route independently of the audio stream, then follow its
 own playback clock to highlight and scroll the active cue. Audio transmission
