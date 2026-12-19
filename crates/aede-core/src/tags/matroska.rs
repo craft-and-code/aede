@@ -4,7 +4,12 @@ use std::{
     fs::File,
     panic::{AssertUnwindSafe, catch_unwind},
 };
-use symphonia::core::{codecs::*, formats::FormatOptions, meta::StandardTagKey, probe::Hint};
+use symphonia::core::{
+    codecs::*,
+    formats::FormatOptions,
+    meta::{StandardTagKey, Value},
+    probe::Hint,
+};
 
 pub(super) fn read(file: &mut File) -> Result<RawTags, TagError> {
     catch_unwind(AssertUnwindSafe(|| read_inner(file)))
@@ -69,6 +74,9 @@ fn read_inner(file: &mut File) -> Result<RawTags, TagError> {
     }
     if let Some(revision) = probed.format.metadata().current() {
         for tag in revision.tags() {
+            let Value::String(value) = &tag.value else {
+                continue;
+            };
             let key = match tag.std_key {
                 Some(StandardTagKey::TrackTitle) => "title",
                 Some(StandardTagKey::Artist) => "artist",
@@ -80,7 +88,7 @@ fn read_inner(file: &mut File) -> Result<RawTags, TagError> {
                 Some(StandardTagKey::Date) => "date",
                 _ => tag.key.as_str(),
             };
-            tags.insert(key, tag.value.to_string());
+            tags.insert(key, value.as_str());
         }
     }
     Ok(tags)

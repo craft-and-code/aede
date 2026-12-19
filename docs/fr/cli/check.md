@@ -2,7 +2,7 @@
 
 check relit les sommes intégrées aux conteneurs pris en charge : CRC des trames FLAC et des pages Ogg Vorbis/Opus. Il détecte les dégâts couverts par ces sommes. MP3, MP4, WAV et AIFF ne fournissent pas de somme compatible avec cette vérification : « aucune somme » ne signifie pas « vérifié sain ».
 
-Par défaut, les verdicts des fichiers inchangés sont réutilisés. --full relit tout le périmètre, utile après un soupçon de panne de disque. Si rien n’attend, le rapport courant s’affiche. Un dossier facultatif limite les fichiers catalogués ; scanner la nouvelle musique avant de la vérifier.
+Un verdict est réutilisé si le fichier est présent et si sa taille et sa date de modification correspondent au catalogue. Un fichier absent ou modifié apparaît comme non vérifié, et ce contrôle des métadonnées conserve le verdict mémorisé. --full relit tout le périmètre, utile après un soupçon de panne de disque. Un dossier facultatif restreint la sélection. Scanner les fichiers nouveaux ou modifiés avant de les vérifier.
 
 Pour un dossier indexé via un lien symbolique, le lien et le chemin du dossier physique permettent de sélectionner ses fichiers.
 
@@ -43,7 +43,7 @@ aede check --threads 4
 
 Lire les verdicts, catégories endommagé/sans somme/illisible comprises. Le traitement check actuel peut finir avec code 0 malgré des fichiers illisibles ou verdicts endommagés : la réussite du processus ne prouve pas leur santé. Arguments invalides et erreurs de catalogue/stockage restent refusés.
 
-Le flux complet doit respecter la limite actuelle de lecture de 2 Gio : audio FLAC après les métadonnées, ou fichier Ogg entier. Les flux plus grands et les fichiers dont la taille change pendant la lecture sont signalés en erreur, sans nouveau verdict. Une lecture partielle ne peut pas produire un verdict intact. Les verdicts existants restent réutilisés sans `--full`.
+Le flux complet doit respecter la limite actuelle de lecture de 2 Gio : audio FLAC après les métadonnées, ou fichier Ogg entier. Les flux plus grands et les fichiers dont la taille change pendant la lecture sont signalés en erreur, sans nouveau verdict. Une lecture partielle ne peut pas produire un verdict intact. Pour un fichier inchangé, `--full` force une nouvelle lecture avec la limite actuelle.
 
 Une relecture échouée retire l’ancien verdict de ce fichier, pour qu’une prochaine tentative reste possible. Les autres conclusions et les fichiers pas encore tentés sont conservés. Les anciennes versions pouvaient garder un verdict limité au préfixe à la limite de lecture ; utiliser `--full` sur les dossiers contenant de gros fichiers contrôlés par ces versions.
 
@@ -57,7 +57,7 @@ Guide détaillé existant : [integrity.md](../../integrity.md).
 
 `aede check --decode-test [fichier-ou-dossier…]` relit et décode toute la sélection sans lecture audio ni écriture des fichiers. Pour le FLAC, Aède appelle toujours `flaccompagnon_core::decode::verify_flac_md5`, l’entrée Rust commune du crate Analyse, sans lancer le programme externe `flac`. Les autres formats utilisent le décodeur habituel. Le rapport nomme le vérificateur et distingue le MD5 vérifié de son absence. Un fichier illisible, modifié ou refusé entraîne un échec après le rapport des autres fichiers. Les conclusions CRC et analyses enregistrées ne sont pas remplacées. Un chemin exact encore enregistré dans le catalogue reste sélectionnable après disparition du fichier : son verdict `ko` accompagne les autres résultats. Les chemins absents inconnus et les dossiers absents restent refusés ; la sélection du contrôle ordinaire est inchangée.
 
-Sous Unix, le contrôle compare le périphérique et l’inode du fichier avant et après le décodage. Remplacer le fichier au même chemin entraîne un échec, même si sa taille et sa date de modification sont identiques.
+Avant le décodage, la taille et la date de modification du fichier doivent correspondre à celles du catalogue, avec la fraction de seconde si elle est disponible. Relancer `aede scan` si le fichier a changé. Sous Unix, le contrôle compare aussi le périphérique et l’inode avant et après le décodage. Un remplacement pendant le décodage entraîne un échec même si ces dates et tailles sont identiques.
 
 Le décodage d’une source hors FLAC doit produire au moins une trame audio. Un fichier WAV réduit à son en-tête reçoit un verdict d’échec.
 

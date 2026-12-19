@@ -13,6 +13,7 @@ fn m2_jobs_audit_exact_decode_worker_reports_missing_files_without_losing_other_
     let present = music.join("01-present.flac");
     let missing = music.join("02-missing.flac");
     let unlisted = music.join("03-unlisted.flac");
+    let replaced = music.join("04-replaced.flac");
     let unknown = music.join("unknown.flac");
     let absent_folder = music.join("absent-folder");
     let original = std::fs::read(
@@ -20,11 +21,11 @@ fn m2_jobs_audit_exact_decode_worker_reports_missing_files_without_losing_other_
             .join("../aede-core/tests/fixtures/track.flac"),
     )
     .unwrap();
-    for path in [&present, &missing, &unlisted] {
+    for path in [&present, &missing, &unlisted, &replaced] {
         std::fs::write(path, &original).unwrap();
     }
     let mut catalog = aede_core::model::build(
-        [&present, &missing]
+        [&present, &missing, &replaced]
             .into_iter()
             .enumerate()
             .map(|(index, path)| {
@@ -36,7 +37,7 @@ fn m2_jobs_audit_exact_decode_worker_reports_missing_files_without_losing_other_
                 aede_core::model::ScannedFile {
                     path: path.to_str().unwrap().into(),
                     size: original.len() as u64,
-                    mtime: 1,
+                    mtime: aede_core::clock::mtime_seconds(&std::fs::metadata(path).unwrap()),
                     tags,
                     folder_cover: None,
                     sidecar: None,
@@ -53,9 +54,12 @@ fn m2_jobs_audit_exact_decode_worker_reports_missing_files_without_losing_other_
         file.properties.codec = "flac".into();
     }
     assert_eq!(catalog.releases.len(), 1);
-    assert_eq!(catalog.releases[0].track_ids.len(), 2);
+    assert_eq!(catalog.releases[0].track_ids.len(), 3);
     aede_core::store::save(&catalog, &aede_core::store::catalog_path(&library.dir)).unwrap();
     std::fs::remove_file(&missing).unwrap();
+    let replacement = include_bytes!("../../aede-core/tests/fixtures/hires.flac");
+    assert_ne!(replacement.len(), original.len());
+    std::fs::write(&replaced, replacement).unwrap();
     let stored = ["catalog.json", "conclusions.json", "user.json"]
         .map(|name| std::fs::read(library.dir.join(name)).ok());
     for (selected, expected) in [
@@ -68,6 +72,10 @@ fn m2_jobs_audit_exact_decode_worker_reports_missing_files_without_losing_other_
             Some(vec![(&present, "ok"), (&missing, "ko")]),
         ),
         (vec![&missing], Some(vec![(&missing, "ko")])),
+        (
+            vec![&present, &replaced],
+            Some(vec![(&present, "ok"), (&replaced, "ko")]),
+        ),
     ] {
         // This is the exact file-vector argument shape of JobRequest::Check.
         let output = Command::new(env!("CARGO_BIN_EXE_aede"))
@@ -96,6 +104,13 @@ fn m2_jobs_audit_exact_decode_worker_reports_missing_files_without_losing_other_
             for (row, (path, status)) in rows.iter().zip(expected) {
                 assert_eq!(row.field_str("path").as_deref(), path.to_str());
                 assert_eq!(row.field_str("status").as_deref(), Some(status));
+                if path == &replaced {
+                    assert!(
+                        row.field_str("message")
+                            .unwrap()
+                            .contains("changed since the scan")
+                    );
+                }
             }
         } else {
             assert!(!output.status.success(), "unknown selection {selected:?}");
@@ -108,6 +123,7 @@ fn m2_jobs_audit_exact_decode_worker_reports_missing_files_without_losing_other_
         );
         assert_eq!(std::fs::read(&present).unwrap(), original);
         assert_eq!(std::fs::read(&unlisted).unwrap(), original);
+        assert_eq!(std::fs::read(&replaced).unwrap().as_slice(), replacement);
         assert!(!missing.exists());
     }
 }
@@ -128,6 +144,9 @@ fn album_decode_worker_uses_analysis_core_instead_of_an_installed_flac_program()
     let mut catalog = library.catalog.clone();
     catalog.files[0].path = path.to_str().unwrap().into();
     catalog.files[0].properties.codec = "flac".into();
+    let metadata = std::fs::metadata(&path).unwrap();
+    catalog.files[0].size = metadata.len();
+    catalog.files[0].mtime = aede_core::clock::mtime_seconds(&metadata);
     aede_core::store::save(&catalog, &aede_core::store::catalog_path(&library.dir)).unwrap();
     let bin = library.dir.join("bin");
     std::fs::create_dir(&bin).unwrap();

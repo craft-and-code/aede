@@ -296,8 +296,11 @@ fn read_opened(file: &mut std::fs::File, allow_images: bool) -> Result<RawTags, 
 
     // Exact coded ADTS timing and properties come from the shared header walk.
     // Unqualified profiles retain the metadata fallback independently of playback.
-    if let Some(properties) = aede_audio::decode::read_adts_properties(file)
-        .map_err(|_| TagError::Malformed("invalid ADTS structure"))?
+    if let Some(properties) =
+        aede_audio::decode::probe_adts_properties(file).map_err(|error| match error {
+            symphonia::core::errors::Error::IoError(error) => TagError::Io(error),
+            _ => TagError::Malformed("invalid ADTS structure"),
+        })?
     {
         return adts::read(file, size, &properties);
     }

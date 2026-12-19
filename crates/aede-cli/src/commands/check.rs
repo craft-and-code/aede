@@ -76,7 +76,7 @@ pub fn check(args: &Args) -> Res {
     // already done — leaving the user with "every file already has a verdict"
     // and no way to learn which verdict.
     if queue.is_empty() {
-        report(&catalog, &scope, 0, None, &[]);
+        report(&catalog, &scope, 0, None, Vec::new());
         return Ok(());
     }
 
@@ -168,7 +168,7 @@ pub fn check(args: &Args) -> Res {
         &scope,
         total,
         Some(started.elapsed().as_millis()),
-        &failures,
+        failures,
     );
     Ok(())
 }
@@ -237,26 +237,40 @@ fn report(
     scope: &[String],
     read: usize,
     elapsed_ms: Option<u128>,
-    failures: &[(String, String)],
+    mut failures: Vec<(String, String)>,
 ) {
-    let (mut intact, mut damaged, mut nothing, mut unchecked) = (0usize, 0usize, 0usize, 0usize);
+    let (mut intact, mut nothing, mut unchecked) = (0usize, 0usize, 0usize);
+    let mut damaged = Vec::new();
     for file in catalog
         .files
         .iter()
         .filter(|f| super::in_scope(&f.path, scope))
     {
-        match file.integrity.as_ref().map(|r| &r.verdict) {
-            Some(Verdict::Intact) => intact += 1,
-            Some(Verdict::Damaged { .. }) => damaged += 1,
-            Some(Verdict::NothingToCheck) => nothing += 1,
-            None => unchecked += 1,
+        let Some(record) = &file.integrity else {
+            unchecked += 1;
+            continue;
+        };
+        // An offline or changed source cannot contribute a current verdict.
+        // Keep its historical result for the original source or a later scan.
+        let observed = std::fs::metadata(&file.path)
+            .map_err(aede_core::tags::TagError::from)
+            .and_then(|metadata| integrity::validate_catalogued_metadata(catalog, file, &metadata));
+        if let Err(error) = observed {
+            failures.push((file.path.clone(), error.to_string()));
+            unchecked += 1;
+            continue;
+        }
+        match &record.verdict {
+            Verdict::Intact => intact += 1,
+            Verdict::Damaged { detail } => damaged.push((&file.path, detail)),
+            Verdict::NothingToCheck => nothing += 1,
         }
     }
 
     println!("{}", ui::section("Integrity"));
     let mut table = Table::plain(2).align(1, Align::Right);
     table.push(vec!["Intact".into(), intact.to_string()]);
-    table.push(vec!["Damaged".into(), damaged.to_string()]);
+    table.push(vec!["Damaged".into(), damaged.len().to_string()]);
     table.push(vec!["No checksum in the file".into(), nothing.to_string()]);
     if unchecked > 0 {
         table.push(vec!["Not verified".into(), unchecked.to_string()]);
@@ -282,8 +296,14 @@ fn report(
         // A scope holding none of the catalog no longer reaches this point:
         // `scope_of` refuses it, for all five commands that take a folder
         // rather than for this one alone. What is left is the empty catalog.
-        None if intact + damaged + nothing + unchecked == 0 => {
+        None if intact + damaged.len() + nothing + unchecked == 0 => {
             println!("  {}", ui::yellow("the catalog holds no file"))
+        }
+        None if unchecked > 0 => {
+            println!(
+                "  {}",
+                ui::dim("some retained verdicts could not be reused")
+            );
         }
         None => {
             println!("  {}", ui::dim("nothing to read: it all has a verdict"));
@@ -291,19 +311,11 @@ fn report(
         }
     }
 
-    if damaged > 0 {
+    if !damaged.is_empty() {
         println!("{}", ui::section("Damaged files"));
         let mut t = Table::new(&["File", "Problem"]).path_limit(0, 60);
-        for file in catalog
-            .files
-            .iter()
-            .filter(|f| super::in_scope(&f.path, scope))
-        {
-            if let Some(record) = &file.integrity
-                && let Verdict::Damaged { detail } = &record.verdict
-            {
-                t.push(vec![ui::literal(&file.path), ui::literal(detail)]);
-            }
+        for (path, detail) in damaged {
+            t.push(vec![ui::literal(path), ui::literal(detail)]);
         }
         print!("{}", t.render());
         println!(
@@ -315,7 +327,7 @@ fn report(
     }
 
     if !failures.is_empty() {
-        super::print_failure_table("Unreadable files", "File", failures);
+        super::print_failure_table("Unreadable files", "File", &failures);
     }
 }
 

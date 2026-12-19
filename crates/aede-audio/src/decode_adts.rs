@@ -87,12 +87,14 @@ pub(super) fn inspect_at(
 pub fn read_adts_properties(
     file: &mut File,
 ) -> std::result::Result<Option<AdtsProperties>, DecodeError> {
-    if !file
-        .metadata()
-        .map_err(|e| DecodeError(e.to_string()))?
-        .is_file()
-    {
-        return Err(DecodeError("ADTS source is not a regular file".into()));
+    probe_adts_properties(file).map_err(|e| DecodeError(e.to_string()))
+}
+
+/// Read the same coded properties while preserving I/O failures for callers
+/// that distinguish unavailable media from invalid framing.
+pub fn probe_adts_properties(file: &mut File) -> Result<Option<AdtsProperties>> {
+    if !file.metadata()?.is_file() {
+        return Err(Error::DecodeError("ADTS source is not a regular file"));
     }
     match inspect_reset(file, None) {
         Ok(layout) => Ok(layout.map(|l| AdtsProperties {
@@ -100,19 +102,25 @@ pub fn read_adts_properties(
             parameters: l.params,
         })),
         Err(Error::Unsupported(_)) => Ok(None),
-        Err(e) => Err(DecodeError(e.to_string())),
+        Err(e) => Err(e),
     }
 }
 fn inspect_reset(file: &mut File, start: Option<u64>) -> Result<Option<Layout>> {
-    let result = inspect_inner(file, start);
+    let result = file
+        .metadata()
+        .map_err(Error::IoError)
+        .and_then(|metadata| inspect_inner(file, metadata.len(), start));
     file.seek(SeekFrom::Start(0))?;
     result
 }
-fn inspect_inner(file: &mut File, start: Option<u64>) -> Result<Option<Layout>> {
-    let length = file.metadata()?.len();
+fn inspect_inner(
+    file: &mut (impl Read + Seek),
+    length: u64,
+    start: Option<u64>,
+) -> Result<Option<Layout>> {
     let start = match start {
         Some(start) => start,
-        None => super::source::leading_id3_end(file, length).map_err(|_| INVALID)?,
+        None => super::source::leading_id3_end(file, length)?,
     };
     file.seek(SeekFrom::Start(start))?;
     let mut magic = [0; 2];
@@ -130,7 +138,13 @@ fn inspect_inner(file: &mut File, start: Option<u64>) -> Result<Option<Layout>> 
     while at < length {
         file.seek(SeekFrom::Start(at))?;
         let mut bytes = [0; 7];
-        file.read_exact(&mut bytes).map_err(|_| INVALID)?;
+        file.read_exact(&mut bytes).map_err(|error| {
+            if error.kind() == io::ErrorKind::UnexpectedEof {
+                INVALID
+            } else {
+                Error::IoError(error)
+            }
+        })?;
         // ID3v1 is metadata after the last access unit, not encoded audio.
         if length - at == 128 && &bytes[..3] == b"TAG" {
             break;
@@ -275,3 +289,7 @@ impl FormatReader for Reader {
         result
     }
 }
+
+#[cfg(test)]
+#[path = "decode_adts_tests.rs"]
+mod tests;

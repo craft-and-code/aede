@@ -92,10 +92,53 @@ fn packet_reassembly() {
     ]
     .concat();
     let pages = parse_pages(&data);
-    let packets = reassemble_packets(&pages, 7, 2);
+    let packets = reassemble_packets(&pages, 7, 2, false);
     assert_eq!(packets.len(), 2);
     assert_eq!(packets[0], b"\x01vorbis-ident");
     assert_eq!(packets[1].len(), 265);
+}
+
+#[test]
+fn packet_reassembly_requires_a_real_boundary_at_eof_and_after_a_broken_continuation() {
+    let prefix = [b'x'; 255];
+    let head = page(7, 0, false, &[b"id", &prefix]);
+    let pages = parse_pages(&head);
+    assert_eq!(reassemble_packets(&pages, 7, 2, false), [b"id".to_vec()]);
+    assert_eq!(
+        reassemble_packets(&pages, 7, 2, true),
+        [b"id".to_vec(), prefix.to_vec()]
+    );
+
+    let data = [head, page(7, 0, false, &[b"next"])].concat();
+    assert_eq!(
+        reassemble_packets(&parse_pages(&data), 7, 2, false),
+        [b"id".to_vec(), b"next".to_vec()]
+    );
+
+    let data = [
+        page(7, 0, false, &[b"id", &prefix]),
+        page(9, 0, false, &[b"other stream"]),
+        page(7, 0, true, &[b"end", b"extra"]),
+    ]
+    .concat();
+    assert_eq!(
+        reassemble_packets(&parse_pages(&data), 7, 2, false),
+        [b"id".to_vec(), [&prefix[..], b"end"].concat()]
+    );
+}
+
+#[test]
+fn an_orphan_ogg_continuation_cannot_become_a_metadata_packet() {
+    let prefix = [b'x'; 255];
+    let data = [
+        page(7, u64::MAX, true, &[&prefix]),
+        page(7, 0, true, &[b"orphan suffix", b"next"]),
+    ]
+    .concat();
+    assert_eq!(
+        reassemble_packets(&parse_pages(&data), 7, 1, false),
+        [b"next".to_vec()]
+    );
 }
 
 #[test]
@@ -107,6 +150,16 @@ fn last_granule_position() {
     ]
     .concat();
     assert_eq!(last_granule(&data, 7), Some(44_100));
+}
+
+#[test]
+fn ogg_duration_ignores_negative_granule_positions() {
+    let invalid = [i64::MIN, -2, -1].map(|granule| page(7, granule as u64, false, &[b"a"]));
+    assert_eq!(last_granule(&invalid.concat(), 7), None);
+
+    let mut with_timing = page(7, 44_100, false, &[b"a"]);
+    with_timing.extend(invalid.concat());
+    assert_eq!(last_granule(&with_timing, 7), Some(44_100));
 }
 
 #[test]
@@ -201,7 +254,17 @@ fn an_unaligned_tail_does_not_admit_a_complete_capture_spanning_the_final_page()
 fn ogg_flac_unknown_header_count_and_unknown_total_use_bounded_comments_and_tail() {
     let original = include_bytes!("../../../aede-audio/tests/fixtures/ogg-flac/mono16.oga");
     let pages = parse_pages(original);
-    let packets = reassemble_packets(&pages, pages[0].serial, 2);
+    let packets = reassemble_packets(&pages, pages[0].serial, 2, false);
+    let mut comments = packets[1].clone();
+    let vendor_len = u32::from_le_bytes(comments[4..8].try_into().unwrap()) as usize;
+    let count = &mut comments[8 + vendor_len..12 + vendor_len];
+    let new_count = u32::from_le_bytes((&*count).try_into().unwrap()) + 1;
+    count.copy_from_slice(&new_count.to_le_bytes());
+    let text = b"__opus_pre_skip=44100";
+    comments.extend_from_slice(&(text.len() as u32).to_le_bytes());
+    comments.extend_from_slice(text);
+    let block_size = (comments.len() - 4) as u32;
+    comments[1..4].copy_from_slice(&block_size.to_be_bytes()[1..]);
     for total_unknown in [false, true] {
         let mut identification = packets[0].clone();
         identification[7..9].fill(0);
@@ -212,7 +275,7 @@ fn ogg_flac_unknown_header_count_and_unknown_total_use_bounded_comments_and_tail
         }
         let bytes = [
             page(7, 0, false, &[&identification]),
-            page(7, 0, false, &[&packets[1]]),
+            page(7, 0, false, &[&comments]),
             page(
                 7,
                 if total_unknown { 44100 } else { 88200 },
@@ -228,11 +291,47 @@ fn ogg_flac_unknown_header_count_and_unknown_total_use_bounded_comments_and_tail
         assert_eq!(tags.properties.bit_depth, Some(16));
     }
 }
+
+#[test]
+fn ogg_flac_requires_a_completed_comment_packet_at_eof() {
+    let original = include_bytes!("../../../aede-audio/tests/fixtures/ogg-flac/mono16.oga");
+    let pages = parse_pages(original);
+    let mut identification = reassemble_packets(&pages, pages[0].serial, 1, false).remove(0);
+    identification[7..9].copy_from_slice(&1u16.to_be_bytes());
+
+    let title = b"TITLE=Packet boundary";
+    let vendor = vec![b'x'; 255 - 4 - 12 - title.len()];
+    let mut comment = vec![0x84, 0, 0, 251];
+    comment.extend_from_slice(&(vendor.len() as u32).to_le_bytes());
+    comment.extend_from_slice(&vendor);
+    comment.extend_from_slice(&1u32.to_le_bytes());
+    comment.extend_from_slice(&(title.len() as u32).to_le_bytes());
+    comment.extend_from_slice(title);
+    assert_eq!(comment.len(), 255);
+
+    let mut bytes = page(7, 0, false, &[&identification]);
+    bytes.extend(page(7, u64::MAX, false, &[&comment]));
+    let truncated = super::super::test_support::BinaryFile::new("oga", &bytes);
+    for result in [truncated.read(), truncated.read_from_file()] {
+        assert!(matches!(
+            result,
+            Err(TagError::Malformed("missing Ogg FLAC comments"))
+        ));
+    }
+
+    bytes.extend(page(7, 0, true, &[b""]));
+    let complete = super::super::test_support::BinaryFile::new("oga", &bytes);
+    for tags in [complete.read().unwrap(), complete.read_from_file().unwrap()] {
+        assert_eq!(tags.first("title"), Some("Packet boundary"));
+        assert_eq!(tags.properties.duration_ms, Some(1000));
+    }
+}
+
 #[test]
 fn ogg_flac_cover_discovery_requires_complete_packets_and_nonempty_picture_data() {
     let original = include_bytes!("../../../aede-audio/tests/fixtures/ogg-flac/mono16.oga");
     let pages = parse_pages(original);
-    let headers = reassemble_packets(&pages, pages[0].serial, 2);
+    let headers = reassemble_packets(&pages, pages[0].serial, 2, false);
     let mut comments = headers[1].clone();
     comments[0] &= 0x7f;
     let png = include_bytes!("../../tests/fixtures/images/rgba.png");
@@ -285,7 +384,7 @@ fn ogg_flac_cover_discovery_requires_complete_packets_and_nonempty_picture_data(
 fn ogg_flac_mapping_rejects_inconsistent_identification_without_invented_properties() {
     let bytes = include_bytes!("../../../aede-audio/tests/fixtures/ogg-flac/mono16.oga");
     let pages = parse_pages(bytes);
-    let packet = reassemble_packets(&pages, pages[0].serial, 1).remove(0);
+    let packet = reassemble_packets(&pages, pages[0].serial, 1, false).remove(0);
     for (at, value) in [(5, 2), (9, b'X'), (13, 1), (16, 33)] {
         let mut packet = packet.clone();
         packet[at] = value;
@@ -309,7 +408,7 @@ fn m0_audit_opus_absolute_granule_origins_do_not_become_extra_programme_duration
         ),
     ] {
         let pages = parse_pages(original);
-        let head = reassemble_packets(&pages, pages[0].serial, 1).remove(0);
+        let head = reassemble_packets(&pages, pages[0].serial, 1, false).remove(0);
         assert!(head.starts_with(b"OpusHead"));
         let channels = u16::from(head[9]);
         let pre_skip = u64::from(u16::from_le_bytes([head[10], head[11]]));

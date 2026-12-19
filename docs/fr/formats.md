@@ -78,11 +78,15 @@ Les lecteurs de métadonnées, l’extraction des images intégrées et les vér
 
 Les propriétés MP4 proviennent des pistes audio, sans remplacement par une piste vidéo. Le WAV PCM extensible distingue les bits utiles de la largeur de stockage ; les codecs AIFC compressés non pris en charge n’ont pas de précision PCM ni de durée déduites.
 
+Un WAV qui contient plusieurs blocs `fmt ` ou `data` est signalé comme mal formé. Lorsque les deux blocs sont présents une seule fois, la durée se calcule à partir de la taille des données et du débit en octets, quel que soit leur ordre.
+
 Une fréquence AIFF/AIFC qui ne peut pas être représentée par une fréquence positive du catalogue laisse la fréquence, la durée et le débit inconnus. Les autres tags lisibles, le nombre de canaux et la précision restent disponibles. Utiliser `scan --full` pour actualiser les métadonnées déjà en cache ; cette opération ne réécrit pas l’en-tête source.
 
 Pour AAC dans MP4, les fréquences supérieures à 65535 Hz proviennent de la configuration du décodeur `esds`, lue avec des limites strictes, car elles ne tiennent pas dans le champ 16.16 de l’entrée audio. Les fréquences ordinaires conservent leur interprétation existante ; il ne s’agit pas d’un validateur complet des extensions HE-AAC ni d’un décodeur. Une configuration tronquée ou non prise en charge ne remplace pas la fréquence de l’entrée. Utiliser `scan --full` pour appliquer la fréquence corrigée aux métadonnées déjà en cache.
 
 La recherche de durée Ogg suit les limites des pages complètes. Dans la fenêtre de fin, le CRC existant sert à reconnaître une page lors de la resynchronisation depuis une position inconnue ; cette lecture bornée n’est pas un contrôle d’intégrité du fichier entier et ne décode pas l’audio.
+
+Les positions de granule négatives sont ignorées pour calculer la durée Ogg. Vorbis et Ogg FLAC utilisent leur propre chronologie, indépendamment du pre-skip d’Opus. Un paquet dont la continuation est rompue ou que la fin du fichier laisse incomplet ne fournit pas de tags. À la limite de lecture du scan, les champs complets d’un commentaire long peuvent encore être retenus. `scan --full` actualise les métadonnées Ogg et WAV déjà en cache.
 
 La durée Opus vient de l’inspecteur partagé sans décodage, après retrait de l’origine des granules et du pre-skip. Elle suit le même flux logique que les tags, y compris dans un fichier multiplexé. Le [décalage d’origine du RFC 7845 §4.5](https://www.rfc-editor.org/rfc/rfc7845.html#section-4.5) n’ajoute aucune durée audio. L’admission en lecture reste distincte. `scan --full` actualise les anciennes durées en cache.
 

@@ -19,7 +19,11 @@ pub(super) fn run(catalog: &Catalog, scope: &[String], json: bool) -> Res {
         .filter(|file| super::super::in_scope(&file.path, scope))
         .map(|file| FileResult {
             path: &file.path,
-            outcome: verify(Path::new(&file.path), file.properties.codec == "flac"),
+            outcome: verify_source(Path::new(&file.path), |path, before| {
+                integrity::validate_catalogued_metadata(catalog, file, before)
+                    .map_err(|error| error.to_string())?;
+                decode_file(path, file.properties.codec == "flac")
+            }),
         });
     let failed = if json {
         write_json(&mut std::io::stdout().lock(), rows)?
@@ -104,25 +108,23 @@ fn structured(rows: &[FileResult<'_>]) -> aede_core::json::Json {
     report
 }
 
-fn verify(path: &Path, flac: bool) -> Result<Verification, String> {
-    verify_source(path, |path| {
-        if flac {
-            analysis_flac(path)
-        } else {
-            native(path)
-        }
-    })
+fn decode_file(path: &Path, flac: bool) -> Result<Verification, String> {
+    if flac {
+        analysis_flac(path)
+    } else {
+        native(path)
+    }
 }
 
 fn verify_source(
     path: &Path,
-    decode: impl FnOnce(&Path) -> Result<Verification, String>,
+    decode: impl FnOnce(&Path, &std::fs::Metadata) -> Result<Verification, String>,
 ) -> Result<Verification, String> {
     let before = std::fs::symlink_metadata(path).map_err(|e| e.to_string())?;
     if !before.is_file() {
         return Err("source must be a regular file, not a link".into());
     }
-    let verdict = decode(path)?;
+    let verdict = decode(path, &before)?;
     let after = std::fs::symlink_metadata(path).map_err(|e| e.to_string())?;
     if !after.is_file() || !aede_core::scan::same_file_snapshot(&before, &after) {
         return Err("source changed during verification".into());

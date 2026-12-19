@@ -34,7 +34,7 @@ La vérification exige le flux complet. Le lecteur actuel refuse plus de 2 Gio d
 
 ## Réutilisation et portée
 
-Les verdicts sont dans `conclusions.json`, rattachés aux fichiers inchangés. Le scan ordinaire les garde ; un fichier modifié rend son ancien verdict inéligible. check normal saute les verdicts actuels mais affiche le rapport de toute la portée. `--full` les relit volontairement.
+Les verdicts sont dans `conclusions.json`, rattachés aux fichiers inchangés. Le scan ordinaire conserve les conclusions en cours de validité. `check` réutilise un verdict lorsque le fichier est présent et que sa taille et sa date de modification correspondent au catalogue. Pour un fichier absent ou modifié, le rapport indique « Non vérifié » et conserve le verdict mémorisé. `--full` relit les fichiers et applique la règle d’échec décrite ci-dessus.
 
 Avant d’enregistrer un verdict, `check` compare la taille et la date de modification du fichier ouvert à celles du catalogue, avec la fraction de seconde lorsqu’elle est disponible. Relancez `aede scan` si elles diffèrent. Un changement détecté pendant la vérification empêche aussi l’enregistrement d’un nouveau verdict.
 

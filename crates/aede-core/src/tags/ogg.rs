@@ -30,12 +30,13 @@ pub fn read(file: &mut File, file_size: u64) -> Result<RawTags, TagError> {
     tags.properties.container = "ogg".into();
 
     let head = read_at_most(file, 0, HEAD_WINDOW)?;
+    let bounded_head = head.len() == HEAD_WINDOW && (head.len() as u64) < file_size;
     let pages = parse_pages(&head);
     if pages.is_empty() {
         return Err(TagError::UnrecognizedFormat);
     }
     let serial = pages[0].serial;
-    let packets = reassemble_packets(&pages, serial, 2);
+    let packets = reassemble_packets(&pages, serial, 2, bounded_head);
 
     let Some(identification) = packets.first() else {
         return Err(TagError::Malformed(
@@ -50,7 +51,7 @@ pub fn read(file: &mut File, file_size: u64) -> Result<RawTags, TagError> {
         read_opus_identification(identification, &mut tags)
     } else if identification.starts_with(b"\x7fFLAC") {
         let limit = flac_mapping::header_packets(identification)?;
-        let headers = reassemble_packets(&pages, serial, limit);
+        let headers = reassemble_packets(&pages, serial, limit, bounded_head);
         flac_mapping::read(&headers, &mut tags)?;
         known_flac_duration = tags.properties.duration_ms.is_some();
         tags.properties.sample_rate
@@ -102,10 +103,7 @@ pub fn read(file: &mut File, file_size: u64) -> Result<RawTags, TagError> {
         let tail_start = file_size.saturating_sub(TAIL_WINDOW as u64);
         let tail = read_at_most(file, tail_start, TAIL_WINDOW)?;
         if let Some(granule) = last_granule(&tail, serial) {
-            let samples = granule.saturating_sub(tags.pre_skip());
-            if rate > 0 {
-                tags.properties.duration_ms = duration_ms(samples, rate);
-            }
+            tags.properties.duration_ms = duration_ms(granule, rate);
         }
     }
 
@@ -139,7 +137,7 @@ pub(crate) fn flac_pictures(
         return Ok(None);
     };
     let serial = page.serial;
-    let identification = reassemble_packets(&pages, serial, 1);
+    let identification = reassemble_packets(&pages, serial, 1, false);
     let Some(first) = identification
         .first()
         .filter(|p| p.starts_with(b"\x7fFLAC"))
@@ -150,7 +148,7 @@ pub(crate) fn flac_pictures(
     // Extraction is on demand; unlike scanning it can spend the same 32 MiB
     // envelope used by the image validator on container metadata.
     let head = read_at_most(file, 0, 32 * 1024 * 1024)?;
-    let packets = reassemble_packets(&parse_pages(&head), serial, limit);
+    let packets = reassemble_packets(&parse_pages(&head), serial, limit, false);
     let mut images = Vec::new();
     for (_, body) in flac_mapping::blocks(&packets).filter(|(kind, _)| *kind == 6) {
         if !flac_mapping::picture_has_data(body)? {
@@ -183,12 +181,10 @@ impl PreSkip for RawTags {
 
 struct Page<'a> {
     serial: u32,
-    granule: u64,
+    granule: i64,
     /// Whether the first packet of this page continues the previous packet.
     continued: bool,
     segments: Vec<&'a [u8]>,
-    /// Whether the last segment is exactly 255 bytes (incomplete packet).
-    last_segment_full: bool,
 }
 
 fn parse_pages(data: &[u8]) -> Vec<Page<'_>> {
@@ -232,7 +228,6 @@ fn parse_page_window(data: &[u8], resynchronise: bool) -> Vec<Page<'_>> {
         let mut body = table_start + segment_count;
 
         let mut segments = Vec::with_capacity(segment_count);
-        let mut last_full = false;
         for &len in table {
             let len = len as usize;
             if body + len > data.len() {
@@ -244,7 +239,6 @@ fn parse_page_window(data: &[u8], resynchronise: bool) -> Vec<Page<'_>> {
             }
             segments.push(&data[body..body + len]);
             body += len;
-            last_full = len == 255;
         }
 
         if resynchronise {
@@ -264,7 +258,7 @@ fn parse_page_window(data: &[u8], resynchronise: bool) -> Vec<Page<'_>> {
 
         pages.push(Page {
             serial,
-            granule: u64::from_le_bytes([
+            granule: i64::from_le_bytes([
                 data[offset + 6],
                 data[offset + 7],
                 data[offset + 8],
@@ -276,42 +270,45 @@ fn parse_page_window(data: &[u8], resynchronise: bool) -> Vec<Page<'_>> {
             ]),
             continued: header_type & 0x01 != 0,
             segments,
-            last_segment_full: last_full,
         });
         offset = body;
     }
     pages
 }
 
-/// Glues the segments back into logical packets. A packet ends on a segment of
-/// fewer than 255 bytes.
-fn reassemble_packets(pages: &[Page<'_>], serial: u32, limit: usize) -> Vec<Vec<u8>> {
+/// A packet ends on a segment of fewer than 255 bytes. A metadata scan that
+/// stops at its read limit may still read complete fields from a comment prefix.
+fn reassemble_packets(
+    pages: &[Page<'_>],
+    serial: u32,
+    limit: usize,
+    allow_comment_prefix: bool,
+) -> Vec<Vec<u8>> {
     let mut packets = Vec::new();
     let mut current: Vec<u8> = Vec::new();
-    let mut pending = false;
 
     for page in pages.iter().filter(|p| p.serial == serial) {
-        if !page.continued && pending {
-            // Next page continues nothing: close whatever was left hanging.
-            packets.push(std::mem::take(&mut current));
-            pending = false;
+        let mut skip_continuation = page.continued && current.is_empty();
+        if !page.continued {
+            // A packet that was never completed cannot supply metadata.
+            current.clear();
         }
-        for (i, segment) in page.segments.iter().enumerate() {
+        for segment in &page.segments {
+            let ends_packet = segment.len() < 255;
+            if skip_continuation {
+                skip_continuation = !ends_packet;
+                continue;
+            }
             current.extend_from_slice(segment);
-            let is_last = i + 1 == page.segments.len();
-            let ends_packet = segment.len() < 255 || (is_last && !page.last_segment_full);
             if ends_packet {
                 packets.push(std::mem::take(&mut current));
-                pending = false;
-            } else {
-                pending = true;
+                if packets.len() == limit {
+                    return packets;
+                }
             }
         }
-        if packets.len() >= limit {
-            break;
-        }
     }
-    if pending && !current.is_empty() {
+    if allow_comment_prefix && packets.len() == 1 && !current.is_empty() {
         packets.push(current);
     }
     packets
@@ -368,8 +365,8 @@ fn last_granule(tail: &[u8], serial: u32) -> Option<u64> {
     // "OggS", and a truncated trailing header does not describe a complete page.
     parse_page_window(tail, true)
         .into_iter()
-        .filter(|page| page.serial == serial && page.granule != u64::MAX)
-        .map(|page| page.granule)
+        .filter(|page| page.serial == serial)
+        .filter_map(|page| u64::try_from(page.granule).ok())
         .next_back()
 }
 

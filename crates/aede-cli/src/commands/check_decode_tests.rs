@@ -1,4 +1,9 @@
 use super::*;
+
+fn verify(path: &Path, flac: bool) -> Result<Verification, String> {
+    verify_source(path, |path, _| decode_file(path, flac))
+}
+
 fn fixture() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../aede-core/tests/fixtures/track.flac")
 }
@@ -102,7 +107,7 @@ fn replacing_the_decoded_file_with_the_same_length_and_mtime_invalidates_the_ver
         .set_modified(before.modified().unwrap())
         .unwrap();
 
-    let result = verify_source(&original.0, |path| {
+    let result = verify_source(&original.0, |path, _| {
         let verdict = analysis_flac(path)?;
         std::fs::rename(&replacement.0, path).unwrap();
         let after = std::fs::metadata(path).unwrap();

@@ -23,6 +23,7 @@ pub fn read_wav(file: &mut File, file_size: u64) -> Result<RawTags, TagError> {
     tags.properties.container = "wav".into();
 
     let mut byte_rate = 0u32;
+    let mut data_size = None;
     let mut offset = 12u64; // "RIFF" + size + "WAVE"
 
     while offset + 8 <= file_size {
@@ -39,6 +40,9 @@ pub fn read_wav(file: &mut File, file_size: u64) -> Result<RawTags, TagError> {
 
         match &id {
             b"fmt " => {
+                if !tags.properties.codec.is_empty() {
+                    return Err(TagError::Malformed("duplicate WAV format chunk"));
+                }
                 let data = read_at_most(file, body, size.min(40) as usize)?;
                 let mut c = Cursor::new(&data);
                 let truncated = || TagError::Malformed("truncated WAV format chunk");
@@ -74,8 +78,10 @@ pub fn read_wav(file: &mut File, file_size: u64) -> Result<RawTags, TagError> {
                 // do not establish decoded linear PCM precision.
                 tags.properties.bit_depth = (tags.properties.lossless && bits > 0).then_some(bits);
             }
-            b"data" if byte_rate > 0 => {
-                tags.properties.duration_ms = Some(size * 1000 / byte_rate as u64);
+            b"data" => {
+                if data_size.replace(size).is_some() {
+                    return Err(TagError::Malformed("duplicate WAV audio data chunk"));
+                }
             }
             b"LIST" => {
                 let capped = size.min(MAX_META_CHUNK as u64) as usize;
@@ -98,6 +104,9 @@ pub fn read_wav(file: &mut File, file_size: u64) -> Result<RawTags, TagError> {
 
     if tags.properties.codec.is_empty() {
         return Err(TagError::Malformed("missing WAV format chunk"));
+    }
+    if let Some(size) = data_size {
+        tags.properties.duration_ms = super::bytes::duration_ms(size, byte_rate);
     }
     if let Some(rate) = byte_rate.checked_mul(8)
         && rate > 0

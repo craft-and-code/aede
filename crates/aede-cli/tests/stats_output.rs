@@ -1277,10 +1277,16 @@ fn m0_audit_check_reports_keep_source_paths_and_verdict_reasons_literal() {
         let cached = run(&["check"], color);
         assert!(cached.status.success(), "{cached:?}");
         let cached = String::from_utf8(cached.stdout).unwrap();
-        assert!(
-            cached.contains("nothing to read: it all has a verdict"),
-            "cached surface was not exercised: {cached:?}"
-        );
+        for expected in [
+            "retained verdicts could not be reused",
+            "Not verified",
+            "Unreadable files",
+        ] {
+            assert!(
+                cached.contains(expected),
+                "{expected} missing from {cached:?}"
+            );
+        }
         if color {
             assert!(
                 cached.contains("\x1b[1m"),
@@ -1292,7 +1298,7 @@ fn m0_audit_check_reports_keep_source_paths_and_verdict_reasons_literal() {
                 "NO_COLOR must not carry terminal instructions"
             );
         }
-        for wanted in [shown_present, shown_detail] {
+        for wanted in [shown_present, shown_missing, shown_detail] {
             if !cached.contains(wanted) {
                 failures.push(format!(
                     "cached check color={color}: missing {wanted:?}: {cached:?}"

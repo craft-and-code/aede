@@ -111,24 +111,40 @@ pub fn check_catalogued(
     catalog: &crate::model::Catalog,
     file: &crate::model::AudioFile,
 ) -> Result<Report, TagError> {
-    let fraction = catalog.file_mtime_subseconds.get(&file.path).copied();
     check_source(Path::new(&file.path), MAX_BYTES, |metadata| {
-        let matches_time = metadata
-            .modified()?
-            .duration_since(std::time::UNIX_EPOCH)
-            .is_ok_and(|modified| {
-                modified.as_secs() == file.mtime
-                    && fraction.is_none_or(|expected| modified.subsec_nanos() == expected)
-            });
-        if metadata.len() != file.size || !matches_time {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                "file changed since the scan; run aede scan before checking it",
-            )
-            .into());
-        }
-        Ok(())
+        validate_catalogued_metadata(catalog, file, metadata)
     })
+}
+
+/// Require a regular source with the size and modification time retained by the scan.
+pub fn validate_catalogued_metadata(
+    catalog: &crate::model::Catalog,
+    file: &crate::model::AudioFile,
+    metadata: &std::fs::Metadata,
+) -> Result<(), TagError> {
+    if !metadata.is_file() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "audio source must be a regular file",
+        )
+        .into());
+    }
+    let fraction = catalog.file_mtime_subseconds.get(&file.path).copied();
+    let matches_time = metadata
+        .modified()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .is_ok_and(|modified| {
+            modified.as_secs() == file.mtime
+                && fraction.is_none_or(|expected| modified.subsec_nanos() == expected)
+        });
+    if metadata.len() != file.size || !matches_time {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "file changed since the scan; run aede scan before checking it",
+        )
+        .into());
+    }
+    Ok(())
 }
 
 fn check_with_limit(path: &Path, max_bytes: usize) -> Result<Report, TagError> {

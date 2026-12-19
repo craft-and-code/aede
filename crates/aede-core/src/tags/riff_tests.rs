@@ -274,6 +274,54 @@ fn wav_without_a_format_chunk_is_refused_by_all_metadata_entry_points() {
 }
 
 #[test]
+fn wav_metadata_requires_one_unambiguous_format_and_data_extent() {
+    type Chunk<'a> = (&'a [u8; 4], &'a [u8]);
+
+    let format = extensible_format(1);
+    let other_format = extensible_format(6);
+    let data = [0; 1764];
+    let fmt = (b"fmt ", format.as_slice());
+    let audio = (b"data", data.as_slice());
+    let cases: [(&[Chunk<'_>], Option<&str>); 4] = [
+        (&[fmt, audio], None),
+        (&[audio, fmt], None),
+        (
+            &[fmt, audio, (b"fmt ", other_format.as_slice())],
+            Some("duplicate WAV format chunk"),
+        ),
+        (
+            &[fmt, audio, (b"data", &[])],
+            Some("duplicate WAV audio data chunk"),
+        ),
+    ];
+    for (chunks, malformed) in cases {
+        let mut bytes = b"RIFF\0\0\0\0WAVE".to_vec();
+        for &(name, payload) in chunks {
+            bytes.extend_from_slice(name);
+            bytes.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+            bytes.extend_from_slice(payload);
+        }
+        let size = (bytes.len() - 8) as u32;
+        bytes[4..8].copy_from_slice(&size.to_le_bytes());
+        let source = super::super::test_support::BinaryFile::new("wav", &bytes);
+        for result in [source.read(), source.read_from_file()] {
+            if let Some(reason) = malformed {
+                assert!(
+                    matches!(&result, Err(TagError::Malformed(found)) if *found == reason),
+                    "{result:?}"
+                );
+            } else {
+                let tags = result.unwrap();
+                assert_eq!(tags.properties.codec, "pcm");
+                assert_eq!(tags.properties.channels, Some(1));
+                assert_eq!(tags.properties.duration_ms, Some(10));
+            }
+        }
+        assert_eq!(std::fs::read(source.path()).unwrap(), bytes);
+    }
+}
+
+#[test]
 fn wav_info_list() {
     let mut data = Vec::new();
     for (id, value) in [(b"INAM", "So What"), (b"IART", "Miles Davis")] {

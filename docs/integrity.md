@@ -29,7 +29,7 @@ Verification requires the complete stream. The current reader refuses more than 
 
 ## Reuse and current scope
 
-Verdicts live in `conclusions.json` and attach to unchanged catalogued files. A regular scan preserves current conclusions; a changed file makes its old verdict ineligible. A normal check skips current verdicts but still prints the report for every file in scope. `--full` deliberately rereads them.
+Verdicts live in `conclusions.json` and attach to unchanged catalogued files. A regular scan preserves current conclusions. A normal check reuses a stored verdict after confirming that the source is still present and that its size and modification time match the catalogue. When a file is missing or changed, the report marks it unverified and keeps the stored verdict. An explicit `--full` recheck reads the files again and follows the failed-recheck policy above.
 
 Before recording a verdict, `check` compares the opened file's size and modification date with the catalogue, including fractional seconds when available. If they differ, run `aede scan` before retrying. Changes detected during verification also prevent a new verdict.
 
