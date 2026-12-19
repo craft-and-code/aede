@@ -239,22 +239,22 @@ pub(super) fn produce_with_gain(
     mut decoder: PcmStreamDecoder,
     mut converter: Converter,
     mut producer: PcmProducer,
-    offset: f64,
+    mut discard_frames: u64,
     signals: &Signals,
     gain: &Gain,
 ) -> Result<(), String> {
-    let mut skip = (offset * f64::from(decoder.sample_rate)) as u64;
+    let current = || {
+        if signals.cancel.load(Ordering::Acquire) || signals.failed.load(Ordering::Acquire) {
+            Err(crate::decode::DecodeError("Audio decoding retired.".into()))
+        } else {
+            Ok(())
+        }
+    };
+    let may_drain_empty = discard_frames != 0;
     let mut frames = 0_u64;
     while !signals.cancel.load(Ordering::Acquire) {
         let next = decoder
-            .next_chunk_f64_admitted(|| {
-                if signals.cancel.load(Ordering::Acquire) || signals.failed.load(Ordering::Acquire)
-                {
-                    Err(crate::decode::DecodeError("Audio decoding retired.".into()))
-                } else {
-                    Ok(())
-                }
-            })
+            .next_chunk_f64_admitted(current)
             .map_err(|e| e.to_string());
         *signals
             .source
@@ -264,8 +264,8 @@ pub(super) fn produce_with_gain(
             break;
         };
         let count = packet.len() / decoder.channels;
-        let discarded = skip.min(count as u64) as usize;
-        skip -= discarded as u64;
+        let discarded = discard_frames.min(count as u64) as usize;
+        discard_frames -= discarded as u64;
         let input = &packet[discarded * decoder.channels..];
         frames += (input.len() / decoder.channels) as u64;
         if input.is_empty() {
@@ -277,7 +277,7 @@ pub(super) fn produce_with_gain(
         return Ok(());
     }
     // Seek at/past EOF naturally drains; an empty original file remains a failure.
-    if frames == 0 && offset == 0. {
+    if frames == 0 && !may_drain_empty {
         return Err("No audio data decoded.".into());
     }
     converter.emit(&mut producer, &[], true, gain.value(), signals)?;
@@ -293,11 +293,12 @@ pub(super) fn produce(
     offset: f64,
     signals: &Signals,
 ) -> Result<(), String> {
+    let discard_frames = (offset * f64::from(decoder.sample_rate)) as u64;
     produce_with_gain(
         decoder,
         converter,
         producer,
-        offset,
+        discard_frames,
         signals,
         &Gain::default(),
     )

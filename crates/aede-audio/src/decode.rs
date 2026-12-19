@@ -47,6 +47,9 @@ mod aiff_layout;
 mod flac_layout;
 #[path = "decode_flac_native.rs"]
 mod flac_native;
+#[cfg(feature = "dsp")]
+#[path = "decode_flac_seek.rs"]
+pub(crate) mod flac_seek;
 #[path = "decode_guard.rs"]
 mod guard;
 #[path = "decode_matroska.rs"]
@@ -416,7 +419,12 @@ impl PcmStreamDecoder {
         }
         file.seek(SeekFrom::Start(0))
             .map_err(|e| DecodeError(e.to_string()))?;
-        let pcm = SymphoniaDecoder::from_file_with_options(path, file, options)?;
+        let pcm = SymphoniaDecoder::from_file_with_options(
+            path,
+            file,
+            options,
+            has_magic && &magic == b"fLaC",
+        )?;
         Ok(Self {
             progress: Default::default(),
             sample_rate: pcm.sample_rate,
@@ -499,6 +507,8 @@ struct SymphoniaDecoder {
     capacity: u64,
     failed: bool,
     strict_codec: Option<&'static str>,
+    native_flac: bool,
+    seek_origin: Option<u64>,
     expected_frames: Option<u64>,
     digest_reference: Option<[u8; 16]>,
     decoder_eof: bool,
@@ -515,12 +525,13 @@ impl SymphoniaDecoder {
     /// Open a local regular file and probe its default audio track with gapless trimming.
     #[cfg(any(test, feature = "dsp"))]
     fn from_file(path: &Path, file: File) -> Result<Self, DecodeError> {
-        Self::from_file_with_options(path, file, DecodeOptions::default())
+        Self::from_file_with_options(path, file, DecodeOptions::default(), false)
     }
     fn from_file_with_options(
         path: &Path,
         file: File,
         options: DecodeOptions,
+        native_flac: bool,
     ) -> Result<Self, DecodeError> {
         let mut hint = Hint::new();
         if let Some(extension) = path.extension().and_then(|s| s.to_str()) {
@@ -587,6 +598,8 @@ impl SymphoniaDecoder {
             capacity: 0,
             failed: false,
             strict_codec,
+            native_flac: native_flac && strict_codec == Some("FLAC"),
+            seek_origin: None,
             digest_reference,
             decoder_eof: false,
             digest_verdict: crate::integrity::Verdict::Pending,
@@ -629,7 +642,9 @@ impl SymphoniaDecoder {
                         self.failed = true;
                         return Err(DecodeError("incomplete Opus stream".into()));
                     }
-                    if self.digest_reference.is_some() {
+                    if self.digest_reference.is_some()
+                        && self.digest_verdict != crate::integrity::Verdict::Partial
+                    {
                         self.digest_verdict = match verification {
                             Some(true) => crate::integrity::Verdict::Verified,
                             Some(false) => crate::integrity::Verdict::Failed,
@@ -660,6 +675,15 @@ impl SymphoniaDecoder {
             }
             if packet.track_id() != self.track_id {
                 continue;
+            }
+            if self.native_flac
+                && let Some(origin) = self.seek_origin
+                && origin.checked_add(self.decoded_frames) != Some(packet.ts)
+            {
+                self.failed = true;
+                return Err(DecodeError(
+                    "FLAC frames are missing, repeated or out of order".into(),
+                ));
             }
             let decoder = self.decoder.as_mut();
             let decoded = match catch_unwind(AssertUnwindSafe(move || {

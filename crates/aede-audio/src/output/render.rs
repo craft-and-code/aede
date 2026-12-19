@@ -154,6 +154,7 @@ fn build(
                         let at = info.timestamp();
                         let delay = at.playback.duration_since(at.callback);
                         let frames = data.len() / usize::from(config.channels());
+                        signals.callback_frames.store(frames, Ordering::Release);
                         signals.latency.observe(delay, frames);
                         render_callback(
                             data,

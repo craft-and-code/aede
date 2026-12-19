@@ -412,6 +412,11 @@ pub struct QueueObserver {
     capacity_frames: usize,
 }
 impl QueueObserver {
+    #[cfg(feature = "output")]
+    pub(crate) fn input_closed(&self) -> bool {
+        self.counters.closed.load(Ordering::Acquire)
+    }
+
     pub fn snapshot(&self) -> QueueSnapshot {
         let submitted = self.counters.submitted_samples.load(Ordering::Acquire);
         let consumed = self.counters.consumed_samples.load(Ordering::Acquire);

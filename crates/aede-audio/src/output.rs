@@ -6,8 +6,9 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
     },
+    time::{Duration, Instant},
 };
 mod filter_updates;
 mod render;
@@ -59,6 +60,7 @@ struct Signals {
     diagnostics: Mutex<Option<crate::dsp::effects::DspDiagnostics>>,
     source: Mutex<Option<crate::integrity::SourceReport>>,
     driver_xruns: AtomicU64,
+    callback_frames: AtomicUsize,
     latency: crate::latency::OutputLatency,
     tail: crate::output_tail::Quiescence,
     effects: Mutex<filter_updates::FilterUpdates>,
@@ -78,6 +80,7 @@ impl Default for Signals {
             diagnostics: Mutex::new(None),
             source: Mutex::new(None),
             driver_xruns: AtomicU64::new(0),
+            callback_frames: AtomicUsize::new(0),
             latency: Default::default(),
             tail: Default::default(),
             effects: Mutex::new(Default::default()),
@@ -204,9 +207,8 @@ impl MinimalPlayer {
         let profile_identity = profile
             .as_ref()
             .and_then(|_| identity::Identity::capture(path));
-        let decoder = PcmStreamDecoder::open_for_playback(path).map_err(|e| e.to_string());
-        current()?;
-        let decoder = decoder?;
+        let (decoder, discard_frames) =
+            PcmStreamDecoder::open_at_playback_offset(path, offset, current)?;
         if let Some(identity) = &profile_identity {
             identity.check(path)?;
         }
@@ -262,7 +264,7 @@ impl MinimalPlayer {
                     decoder,
                     converter,
                     producer,
-                    offset,
+                    discard_frames,
                     &owned,
                     &worker_gain,
                 ) && !owned.cancel.load(Ordering::Acquire)
@@ -337,8 +339,8 @@ impl MinimalPlayer {
     pub fn resume(&self) {
         self.signals.paused.store(false, Ordering::Release);
     }
-    /// Reopen the decoder and discard a cancellable prefix. No full-file PCM cache.
-    /// Only this explicit seek replaces the stream; pause and gain are preserved.
+    /// Reopen at a native FLAC packet or discard cancellable pre-roll for other sources.
+    /// Prepare new PCM before replacing the stream; pause and gain are preserved.
     pub fn seek(&mut self, seconds: f64) -> Result<(), String> {
         self.seek_admitted(seconds, || Ok(()))
     }
@@ -366,7 +368,11 @@ impl MinimalPlayer {
         };
         replace_prepared(
             admitted,
-            || Self::open_at(&path, gain, seconds, profile, &admitted),
+            || {
+                let next = Self::open_at(&path, gain, seconds, profile, &admitted)?;
+                next.wait_for_seek_prefill(&admitted)?;
+                Ok(next)
+            },
             |next| {
                 install_prepared(
                     self,
@@ -378,6 +384,34 @@ impl MinimalPlayer {
                 )
             },
         )
+    }
+
+    fn wait_for_seek_prefill(
+        &self,
+        current: &impl Fn() -> Result<(), String>,
+    ) -> Result<(), String> {
+        let render = self
+            .profile
+            .as_ref()
+            .map(|(p, _)| p.render)
+            .unwrap_or_default();
+        let reserve = render.prefill_frames(self.rate)?;
+        // A slow file or backend may still need the old buffering path. Do not
+        // hold the control thread indefinitely waiting for a replacement.
+        let deadline = Instant::now() + Duration::from_millis(u64::from(render.buffer_ms));
+        loop {
+            current()?;
+            if let Some(error) = self.snapshot().error {
+                return Err(error);
+            }
+            let callback = self.signals.callback_frames.load(Ordering::Acquire);
+            let closed = self.observer.input_closed();
+            let queue = self.observer.snapshot();
+            if seek_prefilled(queue, reserve, callback, closed) || Instant::now() >= deadline {
+                return Ok(());
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
     }
     /// Generated DSP observations from the decoder worker, possibly ahead of the device queue.
     pub fn dsp_diagnostics(&self) -> Option<crate::dsp::effects::DspDiagnostics> {
@@ -448,6 +482,16 @@ impl Drop for MinimalPlayer {
         }
         // No retired worker accumulation. Stop/seek may wait for one regular-file decode read.
     }
+}
+
+fn seek_prefilled(
+    queue: crate::queue::QueueSnapshot,
+    reserve: usize,
+    callback: usize,
+    closed: bool,
+) -> bool {
+    callback != 0
+        && (closed || queue.queued_frames >= reserve.max(callback).min(queue.capacity_frames))
 }
 
 // Keep the existing prepare/replace order testable without opening a physical device.

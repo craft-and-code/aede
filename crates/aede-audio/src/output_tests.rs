@@ -1,6 +1,58 @@
 use super::*;
 use std::cell::Cell;
 
+#[test]
+fn seek_prefill_waits_for_the_device_and_enough_audio_unless_the_suffix_is_complete() {
+    let (mut producer, _consumer) = crate::queue::pcm_queue::<f64>(1, 8, false).unwrap();
+    let observer = producer.observer();
+    producer.write_samples(&[0.25; 4]).unwrap();
+    assert!(!seek_prefilled(
+        observer.snapshot(),
+        4,
+        0,
+        observer.input_closed()
+    ));
+    assert!(!seek_prefilled(
+        observer.snapshot(),
+        4,
+        6,
+        observer.input_closed()
+    ));
+    assert!(seek_prefilled(
+        observer.snapshot(),
+        4,
+        2,
+        observer.input_closed()
+    ));
+    assert!(!seek_prefilled(
+        observer.snapshot(),
+        6,
+        2,
+        observer.input_closed()
+    ));
+
+    producer.close_input();
+    assert!(seek_prefilled(
+        observer.snapshot(),
+        8,
+        8,
+        observer.input_closed()
+    ));
+    assert!(!seek_prefilled(
+        observer.snapshot(),
+        8,
+        0,
+        observer.input_closed()
+    ));
+}
+
+#[test]
+fn seek_prefill_cannot_require_more_than_the_queue_can_hold() {
+    let (mut producer, _consumer) = crate::queue::pcm_queue::<f64>(1, 4, false).unwrap();
+    producer.write_samples(&[0.25; 4]).unwrap();
+    assert!(seek_prefilled(producer.snapshot(), 2, 8, false));
+}
+
 fn pcm_config(rate: u32) -> cpal::SupportedStreamConfig {
     cpal::SupportedStreamConfig::new(
         2,
