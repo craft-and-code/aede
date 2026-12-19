@@ -80,7 +80,8 @@ async fn read(
         {
             frames.hash(&mut hash);
         }
-        let path = state.data_dir.join("waveforms").join(format!(
+        let cache_dir = state.data_dir.join("waveforms");
+        let path = cache_dir.join(format!(
             "v1-{}-{}-{:016x}.json",
             aede_core::PCM_DECODER_PROVENANCE,
             aede_core::PCM_ADMISSION_REVISION,
@@ -119,10 +120,11 @@ async fn read(
         };
         let bytes =
             serde_json::to_vec(&view).map_err(|_| failure("waveform serialization failed"))?;
-        fs::create_dir_all(path.parent().ok_or_else(|| failure("invalid cache path"))?)
-            .map_err(|_| failure("waveform cache unavailable"))?;
-        aede_core::store::write_new_atomic(&path, &bytes)
-            .map_err(|_| failure("waveform cache write failed"))?;
+        if let Err(error) = fs::create_dir_all(&cache_dir)
+            .and_then(|()| aede_core::store::write_new_atomic(&path, &bytes))
+        {
+            eprintln!("could not cache the decoded waveform: {error}");
+        }
         confirm_access(&state, &identity)?;
         Ok(Json(view))
     })

@@ -109,6 +109,33 @@ fn waveform_cache_reuses_complete_source_data_and_refuses_changed_audio() {
     });
 }
 #[test]
+fn an_unavailable_cache_cannot_hide_a_verified_waveform() {
+    test_runtime().block_on(async {
+        let fixture = Fixture::new();
+        let track = install_wav(&fixture, 16_001).await;
+        let original = fs::read(&track.path).unwrap();
+        let cache_dir = fixture.0.data_dir.join("waveforms");
+        fs::write(&cache_dir, b"retained file").unwrap();
+        let (address, server) = start_server(fixture.0.clone()).await;
+        let path = format!("/api/v1/waveform?ref={}", encoded(&track.reference));
+
+        let (status, body, _) = http(address, "GET", &path, Some(ADMIN_TOKEN), "");
+        assert_eq!(status, 200, "{body}");
+        let view: View = serde_json::from_value(body).unwrap();
+        assert_eq!(view.reference, track.reference);
+        assert_eq!(view.duration_ms, 2_000);
+        assert_eq!(view.peaks.len(), 63);
+        assert!(valid(&view));
+        assert_eq!(fs::read(&cache_dir).unwrap(), b"retained file");
+        assert_eq!(fs::read(&track.path).unwrap(), original);
+
+        fs::write(&track.path, [original.as_slice(), &[0]].concat()).unwrap();
+        assert_eq!(http(address, "GET", &path, Some(ADMIN_TOKEN), "").0, 409);
+        server.abort();
+    });
+}
+
+#[test]
 fn waveform_cache_rejects_truncated_peak_coverage_without_replacing_the_artifact() {
     test_runtime().block_on(async {
         let fixture = Fixture::new();

@@ -52,11 +52,15 @@ pub fn decode_catalogue(
         .read_block::<Infallible>(|_| Ok(()))
         .map_err(|error| error.to_string())?
     {
+        // This display envelope is bounded at unity. Clamp the finite f64
+        // samples before narrowing so a valid over cannot turn into infinity.
+        let display_samples = block
+            .samples
+            .iter()
+            .map(|sample| sample.abs().min(1.) as f32)
+            .collect::<Vec<_>>();
         envelope
-            .push_interleaved(
-                &block.samples.iter().map(|v| *v as f32).collect::<Vec<_>>(),
-                usize::from(format.channels()),
-            )
+            .push_interleaved(&display_samples, usize::from(format.channels()))
             .map_err(|error| error.to_string())?;
         if start.elapsed() > budget || envelope.frames() > u64::from(format.sample_rate()) * 86400 {
             return Err("waveform decode budget exceeded".into());
@@ -69,15 +73,9 @@ pub fn decode_catalogue(
     if envelope.frames() == 0 {
         return Err("empty audio source".into());
     }
-    let mut waveform = envelope
+    envelope
         .finish(format.sample_rate())
-        .map_err(|error| error.to_string())?;
-    // Existing clients accept [0,1] display heights. The shared analysis data
-    // retains overs; only this presentation projection is clipped.
-    for peak in &mut waveform.peaks {
-        *peak = peak.min(1.);
-    }
-    Ok(waveform)
+        .map_err(|error| error.to_string())
 }
 #[cfg(test)]
 #[path = "waveform_tests.rs"]

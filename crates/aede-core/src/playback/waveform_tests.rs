@@ -4,7 +4,18 @@ fn source(path: &Path) -> Vec<u8> {
     source_at(path, 48000, 1024)
 }
 fn source_at(path: &Path, rate: u32, frames: u32) -> Vec<u8> {
-    let bytes = frames * 2 * 4;
+    write_float_source(
+        path,
+        rate,
+        std::iter::repeat_n([1.25, -0.25], frames as usize),
+    )
+}
+fn write_float_source(
+    path: &Path,
+    rate: u32,
+    frames: impl ExactSizeIterator<Item = [f64; 2]>,
+) -> Vec<u8> {
+    let bytes = u32::try_from(frames.len() * 2 * 8).unwrap();
     let mut wave = Vec::new();
     wave.extend(b"RIFF");
     wave.extend((36 + bytes).to_le_bytes());
@@ -13,17 +24,29 @@ fn source_at(path: &Path, rate: u32, frames: u32) -> Vec<u8> {
     wave.extend(3u16.to_le_bytes());
     wave.extend(2u16.to_le_bytes());
     wave.extend(rate.to_le_bytes());
-    wave.extend((rate * 8).to_le_bytes());
-    wave.extend(8u16.to_le_bytes());
-    wave.extend(32u16.to_le_bytes());
+    wave.extend((rate * 16).to_le_bytes());
+    wave.extend(16u16.to_le_bytes());
+    wave.extend(64u16.to_le_bytes());
     wave.extend(b"data");
     wave.extend(bytes.to_le_bytes());
-    for _ in 0..frames {
-        wave.extend(1.25f64.to_le_bytes());
-        wave.extend((-0.25f64).to_le_bytes());
-    }
+    wave.extend(frames.flatten().flat_map(f64::to_le_bytes));
     std::fs::write(path, &wave).unwrap();
     wave
+}
+#[test]
+fn finite_float64_overs_saturate_only_their_display_buckets() {
+    let source_file = TemporarySource::wav(&[]);
+    let path = source_file.path();
+    let wide = f64::from(f32::MAX) * 2.;
+    let mut frames = [[0.25, -0.5]; 513];
+    frames[..256].fill([wide, -0.25]);
+    frames[256..512].fill([0.25, -wide]);
+    let original = write_float_source(path, 48_000, frames.into_iter());
+    let waveform = decode(path, Duration::from_secs(5)).unwrap();
+    assert_eq!(waveform.duration_ms, 10);
+    assert_eq!(waveform.bucket_frames, 256);
+    assert_eq!(waveform.peaks, [1., 1., 0.5]);
+    assert_eq!(std::fs::read(path).unwrap(), original);
 }
 #[test]
 fn waveform_projection_keeps_existing_bounds_without_rewriting_the_source() {
