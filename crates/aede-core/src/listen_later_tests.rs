@@ -421,6 +421,46 @@ fn artist_selection_uses_owned_discography_and_can_be_removed_atomically() {
 }
 
 #[test]
+fn legacy_edition_aliases_share_selection_and_artist_badges_with_the_current_reference() {
+    let (catalog, first, _, album) = fixtures::library();
+    let legacy = EntityRef::new(EntityKind::Release, format!("{}/Disc 1", album.key));
+    assert_ne!(legacy, album);
+    assert_eq!(legacy.resolve(&catalog), album.resolve(&catalog));
+    let mut data = UserData::default();
+    for owner in ["owner", "other"] {
+        set(&catalog, &mut data, owner, &album, true, 1).unwrap();
+    }
+    observe(&catalog, &mut data, "owner", &first, 2, &[[0, 500]], None);
+
+    // A personal store can retain the spelling used before the discs were grouped.
+    data.listen_later[0].reference = legacy.to_token();
+    let mut restored = crate::user::from_json(&crate::user::to_json(&data)).unwrap();
+    let page = project(&catalog, &restored, "owner");
+    assert_eq!(page["items"][0]["reference"], legacy.to_token());
+    assert_eq!(page["artists"][0]["selected"], true);
+    set(&catalog, &mut restored, "owner", &album, true, 3).unwrap();
+    assert_eq!(restored.listen_later, data.listen_later);
+
+    let unrelated = restored.listen_later[1].clone();
+    let mut unavailable = restored.clone();
+    set(
+        &Catalog::default(),
+        &mut unavailable,
+        "owner",
+        &legacy,
+        false,
+        4,
+    )
+    .unwrap();
+    assert_eq!(unavailable.listen_later.entries, vec![unrelated.clone()]);
+    set(&catalog, &mut restored, "owner", &album, false, 4).unwrap();
+    assert_eq!(restored.listen_later.entries, vec![unrelated.clone()]);
+    set(&catalog, &mut restored, "owner", &album, true, 5).unwrap();
+    set(&catalog, &mut restored, "owner", &legacy, false, 6).unwrap();
+    assert_eq!(restored.listen_later.entries, vec![unrelated]);
+}
+
+#[test]
 fn fragment_limits_remain_explicit_and_complete_evidence_survives_private_roundtrips_and_reset() {
     let (catalog, first, _, _) = fixtures::library();
     let mut data = UserData::default();
@@ -487,6 +527,60 @@ fn newly_scanned_album_members_need_their_own_post_addition_evidence() {
         "owner",
         &second,
         2,
+        &[[0, 1000]],
+        Some(1000),
+    );
+    assert!(data.listen_later.is_empty());
+}
+
+#[test]
+fn a_track_removed_from_a_pending_edition_cannot_add_coverage_to_it() {
+    let (mut catalog, first, second, album) = fixtures::library();
+    let mut data = UserData::default();
+    set(&catalog, &mut data, "owner", &album, true, 1).unwrap();
+    observe(&catalog, &mut data, "owner", &first, 2, &[[0, 500]], None);
+    let first_id = first.resolve(&catalog).unwrap();
+    let album_id = album.resolve(&catalog).unwrap();
+    catalog.releases[album_id as usize]
+        .track_ids
+        .retain(|id| *id != first_id);
+    catalog.tracks[first_id as usize].release_id = None;
+
+    let saved = data.listen_later.clone();
+    observe(
+        &catalog,
+        &mut data,
+        "owner",
+        &first,
+        3,
+        &[[500, 1000]],
+        Some(1000),
+    );
+    assert_eq!(data.listen_later, saved);
+    assert!(completion_times(&catalog, &data, "owner").is_empty());
+    assert_eq!(
+        project(&catalog, &data, "owner")["items"][0]["track_count"],
+        1
+    );
+
+    set(&catalog, &mut data, "owner", &first, true, 4).unwrap();
+    observe(
+        &catalog,
+        &mut data,
+        "owner",
+        &first,
+        5,
+        &[[0, 1000]],
+        Some(1000),
+    );
+    assert_eq!(data.listen_later.entries, saved.entries);
+    assert!(completion_times(&catalog, &data, "owner").contains_key(&first));
+    observe(
+        &catalog,
+        &mut data,
+        "owner",
+        &second,
+        6,
         &[[0, 1000]],
         Some(1000),
     );

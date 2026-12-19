@@ -257,6 +257,16 @@ pub fn set_collection(
     set_targets(catalog, data, owner, refs, selected, stamp)
 }
 
+fn selection_key(catalog: &Catalog, target: EntityRef) -> EntityRef {
+    if target.kind == EntityKind::Release
+        && let Some(id) = target.resolve(catalog)
+        && let Some(canonical) = EntityRef::of(catalog, EntityKind::Release, id)
+    {
+        return canonical;
+    }
+    target
+}
+
 fn set_targets(
     catalog: &Catalog,
     data: &mut UserData,
@@ -268,18 +278,27 @@ fn set_targets(
     if owner.is_empty() || owner.len() > 256 || stamp == 0 {
         return Err(invalid());
     }
-    let keys: BTreeSet<_> = refs.iter().map(EntityRef::to_token).collect();
+    let refs = refs
+        .into_iter()
+        .map(|target| selection_key(catalog, target));
     let mut next = data.listen_later.clone();
     if !selected {
-        next.retain(|row| row.owner != owner || !keys.contains(&row.reference));
+        let keys: BTreeSet<_> = refs.collect();
+        next.retain(|row| {
+            row.owner != owner
+                || !reference(&row.reference)
+                    .is_ok_and(|target| keys.contains(&selection_key(catalog, target)))
+        });
     } else {
         let selection = AlbumSelection::new(data, owner);
+        let mut pending: BTreeSet<_> = next
+            .iter()
+            .filter(|row| row.owner == owner)
+            .filter_map(|row| reference(&row.reference).ok())
+            .map(|target| selection_key(catalog, target))
+            .collect();
         for target in refs {
-            let token = target.to_token();
-            if next
-                .iter()
-                .any(|row| row.owner == owner && row.reference == token)
-            {
+            if !pending.insert(target.clone()) {
                 continue;
             }
             let tracks = members(catalog, &target, &selection)?;
@@ -288,7 +307,7 @@ fn set_targets(
             }
             next.push(Entry {
                 owner: owner.into(),
-                reference: token,
+                reference: target.to_token(),
                 generation: stamp.to_string(),
                 added_at: stamp / 1_000_000_000,
                 tracks,
@@ -322,7 +341,10 @@ pub fn observe(
     if !data.listen_later.iter().any(|row| row.owner == owner) {
         return;
     }
-    let Some(current) = target.resolve(catalog).and_then(|id| track(catalog, id)) else {
+    let Some(track_id) = target.resolve(catalog) else {
+        return;
+    };
+    let Some(current) = track(catalog, track_id) else {
         return;
     };
     let selection = AlbumSelection::new(data, owner);
@@ -336,13 +358,23 @@ pub fn observe(
         .iter_mut()
         .filter(|row| row.owner == owner)
     {
-        if !included_in_album && entry.reference.starts_with("release:") {
-            continue;
-        }
         if !entry
             .generation
             .parse::<u64>()
             .is_ok_and(|stamp| started_stamp >= stamp)
+        {
+            continue;
+        }
+        let Ok(queued) = reference(&entry.reference) else {
+            continue;
+        };
+        // A saved range does not make a former member eligible after a rescan.
+        if queued.kind == EntityKind::Release
+            && (!included_in_album
+                || queued
+                    .resolve(catalog)
+                    .and_then(|release_id| catalog.release(release_id))
+                    .is_none_or(|release| !release.track_ids.contains(&track_id)))
         {
             continue;
         }
@@ -354,10 +386,8 @@ pub fn observe(
             .any(|saved| saved.reference == current.reference)
             && remaining > 0
             && entry.tracks.len() < MAX_ENTRY_TRACKS
-            && reference(&entry.reference)
-                .ok()
-                .and_then(|target| members(catalog, &target, &selection).ok())
-                .is_some_and(|tracks| tracks.iter().any(|row| row.reference == current.reference))
+            && members(catalog, &queued, &selection)
+                .is_ok_and(|tracks| tracks.iter().any(|row| row.reference == current.reference))
         {
             entry.tracks.push(current.clone());
             remaining -= 1;
@@ -441,7 +471,6 @@ pub(crate) fn project_with_label_totals(
     label_totals: &BTreeMap<Id, usize>,
 ) -> Value {
     let mut items = Vec::new();
-    let mut selected_releases = BTreeSet::new();
     let mut selected_ids = BTreeSet::new();
     let mut entries = data
         .listen_later
@@ -496,7 +525,6 @@ pub(crate) fn project_with_label_totals(
                 })
         });
         if title.is_some() && target.is_some_and(|target| target.kind == EntityKind::Release) {
-            selected_releases.insert(entry.reference.as_str());
             selected_ids.extend(id);
         }
         let mut item = json!({"reference":entry.reference,"title":title,"available":title.is_some(),"added_at":entry.added_at,"completed_tracks":completed,"track_count":current.as_ref().map_or(entry.tracks.len(),Vec::len),"progress_limited":progress_limited});
@@ -505,7 +533,7 @@ pub(crate) fn project_with_label_totals(
         }
         items.push(item);
     }
-    if selected_releases.is_empty() {
+    if selected_ids.is_empty() {
         return json!({"version":1,"order":"insertion","items":items,"artists":[]});
     }
     let mut by_artist = BTreeMap::<Id, BTreeSet<Id>>::new();
@@ -543,10 +571,17 @@ pub(crate) fn project_with_label_totals(
                 .insert(release);
         }
     }
-    let artists:Vec<_>=by_artist.into_iter().filter_map(|(id,albums)|{
-      let count=albums.iter().filter(|id|EntityRef::of(catalog,EntityKind::Release,**id).is_some_and(|r|selected_releases.contains(r.to_token().as_str()))).count();
-      (count>0).then(||EntityRef::of(catalog,EntityKind::Artist,id).map(|r|json!({"reference":r.to_token(),"selected":count==albums.len(),"partial":count<albums.len()}))).flatten()
-    }).collect();
+    let artists: Vec<_> = by_artist
+        .into_iter()
+        .filter_map(|(id, albums)| {
+            let count = albums.intersection(&selected_ids).count();
+            if count == 0 {
+                return None;
+            }
+            let reference = EntityRef::of(catalog, EntityKind::Artist, id)?;
+            Some(json!({"reference":reference.to_token(),"selected":count==albums.len(),"partial":count<albums.len()}))
+        })
+        .collect();
     let labels: Vec<_> = by_label
         .into_iter()
         .filter_map(|(label, (available, pending))| {

@@ -18,6 +18,8 @@ With `listen_later_clear_v1`, the same POST accepts exactly `{"clear":true}`. It
 
 The version-1 response has `items` and `artists`. A nonempty response advertises `"order":"insertion"` and returns pending items in stored insertion order. New additions follow the previous entries even when multiple writes share the same second. Each pending item carries `reference`, nullable `title`, `available`, Unix-second `added_at`, `completed_tracks`, `track_count` and `progress_limited`. A track item also carries the optional canonical `release` reference when its edition is available, so the client can use its cover without loading the Tracks view. Artist rows with any selected album carry `reference`, `selected` and `partial`; complete and partial selection are distinct. Missing targets remain stored, removable and explicitly unavailable. No inferred relocation is attempted for these entries.
 
+When a legacy disc-folder reference resolves to one current edition, both spellings address the same pending selection. Repeating an addition preserves the stored reference, generation and progress. Either spelling removes the selection, and artist indicators use the resolved edition.
+
 On SQLite, read-only lists use the selected tracks and editions plus the album associations of the relevant performing artists. This preserves partial artist selection without loading the full catalogue. Supervised accounts still use the filtered catalogue. An owner’s legacy track omissions that require reassociation use complete catalogue reconciliation before projection, preserving its ambiguity and conflict rules without relocating pending entries or rewriting the personal store.
 
 ## Evidence since addition
@@ -26,13 +28,17 @@ An entry's admission generation is an exact Unix-nanosecond decimal string, inde
 
 The native socket ledger supplies original source-time microsecond intervals from acknowledged programme frames. Pauses, buffering, unsent/discarded output, DSP drain/padding and seek gaps do not create heard source ranges. Repeated and overlapping passages merge rather than adding duration twice. Original DSD output converts its existing original-sample cursor; PCM uses its admitted source position and output clock. A real decoder end marker must also have been consumed. Completion requires a continuous union from zero through that confirmed end, possibly across sessions. A cursor at EOF alone is insufficient.
 
+For decoded PCM, the server uses the source frame count at EOF to establish the end of the heard range and the confirmed duration. This keeps completion evidence stable across output clocks that round the converted frame count differently.
+
 For original DSD, a Stop or interrupted connection can contribute acknowledged ranges. Only a successful final ACK after native drain and device restoration can confirm the source end.
 
 Existing millisecond history and individual full-visit counters retain their contract. Sub-millisecond source evidence can contribute without inventing a millisecond visit. A seeked or partial individual visit remains partial even when separate sessions collectively prove full source coverage.
 
 Coverage is bound to canonical track identity and catalogue size, mtime/subsecond and metadata revision. Changed evidence resets that queued source's old ranges. This is catalogue identity evidence, not a cryptographic checksum or proof of physical DAC output. Every eligible member of a pending edition must qualify. Newly scanned members acquire their own evidence, subject to the same budgets. An edition with no eligible members stays pending. Missing members/editions do not fabricate success.
 
-APE CUE coverage also records the start and end frames of the selected slice. Coverage and completion proofs saved before those bounds were recorded are excluded from current CUE progress. The limit indicator reflects only current source revisions.
+Once a track leaves an edition, subsequent playback cannot add to that edition's retained ranges or create a completion proof from them. An explicit track selection can still collect its own coverage.
+
+APE CUE coverage also records the start and end frames of the selected slice. The server verifies the sheet on disk at track completion and before saving the listen. A missing sheet or retimed slice prevents coverage and history from being assigned to stale bounds before a rescan. Coverage and completion proofs saved before those bounds were recorded are excluded from current CUE progress. The limit indicator reflects only current source revisions.
 
 Completed tracks retain source-qualified private completion proofs after pending entries disappear. The shared album-completion projection can reuse these proofs without inventing a complete individual visit. Private Home dates use the proof confirmation time when available. History reset removes the owner's proofs and resets pending coverage, preserving membership; undo of a retained track visit conservatively retires its cumulative proof and pending source coverage. Previously retired selections are not recreated by undo/reset.
 
