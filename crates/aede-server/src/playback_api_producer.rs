@@ -217,6 +217,12 @@ impl Output<'_> {
     }
 }
 
+struct PreparedTrack {
+    track: PcmTrack,
+    gain: f64,
+    album_filter: Option<aede_dsp::multichannel::Profile>,
+}
+
 fn prepare_track(
     source: &TrackSource,
     sources: &[TrackSource],
@@ -224,7 +230,7 @@ fn prepare_track(
     settings: &ProducerSettings,
     normalization: &mut ReadyNormalization,
     cancelled: &AtomicBool,
-) -> Result<(PcmTrack, f64), ProducerStop> {
+) -> Result<PreparedTrack, ProducerStop> {
     validate_source(source).map_err(ProducerStop::Failed)?;
     let mut track = PcmTrack::open_catalogue_stereo_cancellable(
         &source.path,
@@ -257,6 +263,25 @@ fn prepare_track(
             .retain_source_channels()
             .map_err(|_| ProducerStop::Failed(StreamFailure::PROCESSING_FAILED))?;
     }
+    let album_filter = match source.album_dsp.as_deref() {
+        Some(profile) if settings.album_client => {
+            // The wire layout may already be stereo after downmix. Independent
+            // corrections still require two channels in the decoded source.
+            profile
+                .validate_source(track.source_format())
+                .map_err(|_| ProducerStop::Failed(StreamFailure::PROCESSING_FAILED))?;
+            None
+        }
+        Some(profile) => {
+            let filter = profile
+                .for_bus(track.source_format().layout(), track.format().layout())
+                .map_err(|_| ProducerStop::Failed(StreamFailure::PROCESSING_FAILED))?;
+            PcmSession::validate_source_filter(track.format(), filter.as_ref())
+                .map_err(|_| ProducerStop::Failed(StreamFailure::PROCESSING_FAILED))?;
+            filter
+        }
+        None => None,
+    };
     validate_source(source).map_err(ProducerStop::Failed)?;
     if settings.normalize == Mode::Album && index == 0 {
         // Album gain preparation can inspect every member of the exact queue
@@ -294,7 +319,11 @@ fn prepare_track(
         aede_audio::playback::TARGET_LUFS
     };
     let gain = output_gain_at_target(gain, settings.tone, target)?;
-    Ok((track, gain))
+    Ok(PreparedTrack {
+        track,
+        gain,
+        album_filter,
+    })
 }
 
 fn output_gain(gain: Option<GainPlan>, tone: ToneControls) -> Result<f64, ProducerStop> {
@@ -397,11 +426,15 @@ pub(super) fn produce(
             &mut normalization,
             &cancelled,
         );
-        let (mut track, gain) = match prepared {
+        let PreparedTrack {
+            mut track,
+            gain,
+            album_filter,
+        } = match prepared {
             Ok(prepared) => prepared,
             Err(failure) => {
                 // A completed preceding source keeps its valid converter tail
-                // even when the next occurrence cannot be opened.
+                // even when the next occurrence cannot be prepared.
                 if let Some(session) = &mut session {
                     let format = session.output_format();
                     let tail = session
@@ -464,16 +497,32 @@ pub(super) fn produce(
         let session = session
             .as_mut()
             .ok_or(ProducerStop::Failed(StreamFailure::STREAM_FAILED))?;
+        let has_server_filters = album_filter.is_some()
+            || !settings.tone.is_flat()
+            || settings
+                .pre_downmix
+                .as_ref()
+                .is_some_and(|profile| profile.enabled);
+        session
+            .set_source_filter(album_filter)
+            .map_err(|_| ProducerStop::Failed(StreamFailure::PROCESSING_FAILED))?;
+        session
+            .begin_track(index, gain)
+            .map_err(|_| ProducerStop::Failed(StreamFailure::PROCESSING_FAILED))?;
         let format = session.output_format();
         if output_format != Some(format) {
-            output.pcm_peak = if let Some(prepared) = &settings.prepared_album {
+            // This catalogue contains only selected analyses. An isolated
+            // track report cannot confirm an entire album's peak.
+            let peak = if has_server_filters || rate != track.format().sample_rate() {
+                None
+            } else if let Some(prepared) = &settings.prepared_album {
                 prepared
                     .gain()
                     .map_err(ProducerStop::Failed)?
                     .and_then(|plan| plan.source_peak)
-                    .map(|peak| peak * 10_f64.powf(gain / 20.))
-                    .filter(|peak| peak.is_finite())
             } else if settings.client_dsp
+                && (settings.normalize != Mode::Album || source.album.is_none())
+                && track.source_format().layout() == track.format().layout()
                 && source.sacd.is_none()
                 && source.image_member.is_none()
                 && !settings.assume_alac_layout
@@ -483,33 +532,17 @@ pub(super) fn produce(
                     &settings.normalization_catalog,
                     &peak_cache,
                     &source.file,
-                    settings.normalize == Mode::Album,
+                    false,
                 )
-                .map(|peak| peak * 10_f64.powf(gain / 20.))
-                .filter(|p| p.is_finite())
             } else {
                 None
             };
+            output.pcm_peak = peak
+                .map(|peak| peak * 10_f64.powf(gain / 20.))
+                .filter(|peak| peak.is_finite());
             output.format(format, index, settings.queue)?;
             output_format = Some(format);
         }
-        let album_filter = if settings.album_client {
-            None
-        } else {
-            source
-                .album_dsp
-                .as_ref()
-                .map(|album| album.for_bus(track.source_format().layout(), track.format().layout()))
-                .transpose()
-                .map_err(|_| ProducerStop::Failed(StreamFailure::PROCESSING_FAILED))?
-                .flatten()
-        };
-        session
-            .set_source_filter(album_filter)
-            .map_err(|_| ProducerStop::Failed(StreamFailure::PROCESSING_FAILED))?;
-        session
-            .begin_track(index, gain)
-            .map_err(|_| ProducerStop::Failed(StreamFailure::PROCESSING_FAILED))?;
         loop {
             if cancelled.load(AtomicOrdering::Acquire) {
                 return Err(ProducerStop::Cancelled);

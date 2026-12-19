@@ -136,6 +136,80 @@ fn an_unavailable_cache_cannot_hide_a_verified_waveform() {
 }
 
 #[test]
+fn cached_cue_waveforms_follow_current_boundaries_even_before_a_rescan() {
+    test_runtime().block_on(async {
+        let fixture = Fixture::new();
+        let music = fixture.0.data_dir.join("cue-music");
+        fs::create_dir(&music).unwrap();
+        let audio = music.join("programme.ape");
+        let original = include_bytes!("../../aede-audio/tests/fixtures/native-extra/ramp.ape");
+        fs::write(&audio, original).unwrap();
+        let cue = music.join("programme.cue");
+        let sheet = concat!(
+            "TITLE \"Example Edition\"\nPERFORMER \"Example Artist\"\nFILE \"programme.ape\" WAVE\n",
+            "TRACK 01 AUDIO\nTITLE \"First\"\nINDEX 01 00:00:00\n",
+            "TRACK 02 AUDIO\nTITLE \"Second\"\nINDEX 01 00:01:00\n",
+        );
+        fs::write(&cue, sheet).unwrap();
+        let roots = [music];
+        let (catalog, report) =
+            aede_core::scan::scan(&roots, None, &Default::default(), |_| {}).unwrap();
+        assert!(report.failures.is_empty(), "{report:?}");
+        let track = catalog
+            .tracks
+            .iter()
+            .find(|track| track.image_member.as_deref() == Some("cue-track-01"))
+            .unwrap();
+        let reference = EntityRef::of(&catalog, EntityKind::Track, track.id).unwrap();
+        let catalogue = store::catalog_path(&fixture.0.data_dir);
+        store::save_catalog_only(&catalog, &catalogue).unwrap();
+        *fixture.0.catalog.write().await = Some(catalog.clone());
+        let (address, server) = start_server(fixture.0.clone()).await;
+        let request = format!("/api/v1/waveform?ref={}", encoded(&reference.to_token()));
+        let get = || http(address, "GET", &request, Some(ADMIN_TOKEN), "");
+        let (status, mut first, _) = get();
+        assert_eq!(status, 200, "{first}");
+        assert_eq!(first["duration_ms"], 1000);
+        let cache_dir = fixture.0.data_dir.join("waveforms");
+        let cached = fs::read_dir(&cache_dir).unwrap().next().unwrap().unwrap().path();
+        let peaks = first["peaks"].as_array_mut().unwrap();
+        let marker = serde_json::json!(0.03125_f32);
+        assert!(peaks.iter().any(|peak| peak != &marker));
+        peaks.fill(marker);
+        let retained = serde_json::to_vec(&first).unwrap();
+        fs::write(&cached, &retained).unwrap();
+
+        let retitled = sheet.replace("TITLE \"First\"", "TITLE \"Retitled\"");
+        fs::write(&cue, &retitled).unwrap();
+        let (status, reused, _) = get();
+        assert_eq!(status, 200, "{reused}");
+        assert_eq!(reused, first, "a title change must retain the cached envelope");
+        fs::remove_file(&cue).unwrap();
+        let (status, missing, _) = get();
+        assert_eq!(status, 409, "{missing}");
+        let moved = retitled.replace("INDEX 01 00:01:00", "INDEX 01 00:01:01");
+        fs::write(&cue, &moved).unwrap();
+        let (status, unavailable, _) = get();
+        assert_eq!(status, 409, "{unavailable}");
+        assert_eq!(unavailable["error"]["code"], "waveform_unavailable");
+        assert_eq!(fs::read(&cached).unwrap(), retained);
+
+        let (rescanned, report) =
+            aede_core::scan::scan(&roots, Some(&catalog), &Default::default(), |_| {}).unwrap();
+        assert!(report.failures.is_empty(), "{report:?}");
+        assert!(reference.resolve(&rescanned).is_some());
+        store::save_catalog_only(&rescanned, &catalogue).unwrap();
+        *fixture.0.catalog.write().await = Some(rescanned);
+        let (status, rebuilt, _) = get();
+        assert_eq!(status, 200, "{rebuilt}");
+        assert_eq!(rebuilt["duration_ms"], 1013);
+        assert_eq!(fs::read(&cached).unwrap(), retained);
+        assert_eq!(fs::read(&audio).unwrap(), original.as_slice());
+        server.abort();
+    });
+}
+
+#[test]
 fn waveform_cache_rejects_truncated_peak_coverage_without_replacing_the_artifact() {
     test_runtime().block_on(async {
         let fixture = Fixture::new();

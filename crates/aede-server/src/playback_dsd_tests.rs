@@ -1,6 +1,6 @@
 //! Original-bit WebSocket transport, independent of device output or PCM decoding.
 use super::*;
-use crate::accounts_test_support::{Fixture, login};
+use crate::accounts_test_support::{Fixture, http, login};
 use crate::playback_test_support::{InstalledTrack, ServerFrame, install_wav, upgraded_socket};
 use crate::test_support::{start_server, test_runtime};
 
@@ -588,6 +588,14 @@ fn original_dsd_full_stop_ack_preserves_duration_without_certifying_completion()
             };
             let (address, server) = start_server(fixture.0.clone()).await;
             let token = login(address, "alice");
+            let (status, reply, _) = http(
+                address,
+                "POST",
+                "/api/me/v1/listen-later",
+                Some(&token),
+                &serde_json::json!({"reference":installed.reference,"selected":true}).to_string(),
+            );
+            assert_eq!(status, 200, "{reply}");
             let mut socket = upgraded_socket(address, &token);
             let mut start = serde_json::json!({
                 "type":"start", "track":installed.reference,
@@ -631,6 +639,18 @@ fn original_dsd_full_stop_ack_preserves_duration_without_certifying_completion()
                 .unwrap();
             assert_eq!(saved.plays.len(), 1);
             assert_eq!(saved.plays[0].completed, !dop || !stop);
+            if dop && stop {
+                assert_eq!(saved.listen_later.len(), 1);
+                let track = &saved.listen_later[0].tracks[0];
+                let rate = u128::from(format["source_rate"].as_u64().unwrap());
+                let samples = u128::from(format["source_samples"].as_u64().unwrap());
+                assert_eq!(track.spans, [[0, (samples * 1_000_000 / rate) as u64]]);
+                assert_eq!(track.end_us, None);
+                assert!(saved.listen_later.completed.is_empty());
+            } else {
+                assert!(saved.listen_later.is_empty());
+                assert_eq!(saved.listen_later.completed.len(), 1);
+            }
             server.abort();
         }
     });
@@ -649,6 +669,14 @@ fn abandoned_original_dsd_queue_cannot_certify_a_fully_acknowledged_prior_track(
         .await;
         let (address, server) = start_server(fixture.0.clone()).await;
         let token = login(address, "alice");
+        let (status, reply, _) = http(
+            address,
+            "POST",
+            "/api/me/v1/listen-later",
+            Some(&token),
+            &serde_json::json!({"reference":installed.reference,"selected":true}).to_string(),
+        );
+        assert_eq!(status, 200, "{reply}");
         let mut socket = upgraded_socket(address, &token);
         socket.send_text(
             &serde_json::json!({
@@ -668,6 +696,9 @@ fn abandoned_original_dsd_queue_cannot_certify_a_fully_acknowledged_prior_track(
                 assert_eq!(saved.plays.len(), 1);
                 assert_eq!(saved.plays[0].ms_played, 23);
                 assert!(!saved.plays[0].completed);
+                assert_eq!(saved.listen_later.len(), 1);
+                assert_eq!(saved.listen_later[0].tracks[0].end_us, None);
+                assert!(saved.listen_later.completed.is_empty());
                 server.abort();
                 return;
             }

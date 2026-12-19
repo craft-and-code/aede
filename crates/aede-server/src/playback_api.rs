@@ -1528,7 +1528,7 @@ async fn drive_inner(
                 control: None,
             },
             incoming = async {
-                if album_preparation && interactive.is_some() {
+                if interactive.is_some() {
                     interactive::receive(socket, &mut before_format_ack, interactive).await
                 } else {
                     wait_for_format(socket).await.map(|open| if open { interactive::Incoming::Continue } else { interactive::Incoming::Closed })
@@ -2511,12 +2511,16 @@ async fn playback_stream(
     } else {
         Vec::new()
     };
-    if (!start.queue || start.dsd_output == DsdOutput::Dop) && !end.completed {
+    let original_dsd = start.dsd_output == DsdOutput::Dop;
+    if (!start.queue || original_dsd) && !end.completed {
         // The original singleton contract completes only after the socket's
         // EOF handshake. Original DSD also requires that final handshake:
-        // a full Stop count may follow failed native drain/restoration.
+        // a full Stop count proves coverage even if native drain/restoration failed.
         for listen in &mut listens {
             listen.completed = false;
+            if original_dsd {
+                listen.end_us = None;
+            }
         }
     }
     let record = (!listens.is_empty()).then(|| ListenRecord {

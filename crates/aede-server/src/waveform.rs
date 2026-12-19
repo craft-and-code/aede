@@ -1,6 +1,6 @@
 //! Authenticated, source-guarded complete-track waveform cache.
 use super::auth::confirm_access;
-use super::playback_api::{source_from_catalog, validate_source};
+use super::playback_api::{TrackSource, source_from_catalog, validate_source};
 use super::*;
 use aede_core::playback::waveform;
 use std::collections::hash_map::DefaultHasher;
@@ -96,7 +96,7 @@ async fn read(
             && view.reference == query.reference
             && valid(&view)
         {
-            validate_source(&source).map_err(|_| failure("source changed"))?;
+            revalidate(&source)?;
             confirm_access(&state, &identity)?;
             return Ok(Json(view));
         }
@@ -110,7 +110,7 @@ async fn read(
             eprintln!("waveform decode failed: {message}");
             failure("audio could not be decoded within waveform budget")
         })?;
-        validate_source(&source).map_err(|_| failure("source changed while decoding"))?;
+        revalidate(&source)?;
         let view = View {
             reference: query.reference,
             duration_ms: decoded.duration_ms,
@@ -130,6 +130,17 @@ async fn read(
     })
     .await
     .map_err(|_| failure("waveform worker failed"))?
+}
+fn revalidate(source: &TrackSource) -> Result<(), ApiError> {
+    if let Some(member) = &source.image_member {
+        member
+            .validate_cue_source(&source.path)
+            .map_err(|message| {
+                eprintln!("waveform CUE validation failed: {message}");
+                failure("CUE source changed or unavailable; rescan first")
+            })?;
+    }
+    validate_source(source).map_err(|_| failure("source changed or unavailable; rescan first"))
 }
 fn cached_bytes(path: &Path) -> std::io::Result<Vec<u8>> {
     let mut bytes = Vec::new();

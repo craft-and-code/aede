@@ -69,6 +69,15 @@ impl Entry {
         self.cue.as_ref().map(|range| (range.start, range.end))
     }
 
+    /// Validate a CUE interval against the current sheet and APE header without decoding audio.
+    /// Ordinary image members have no separate CUE sheet to check.
+    pub fn validate_cue_source(&self, source: &Path) -> Result<(), String> {
+        if let Some(range) = &self.cue {
+            crate::cue::Playback::open_checked_decoder(source, self, range)?;
+        }
+        Ok(())
+    }
+
     /// Retain lightweight coordinates for an original-file copy plan.
     pub fn selection(&self) -> Selection {
         Selection {

@@ -2,6 +2,63 @@ use super::*;
 use crate::{listen_later, model, store, store_lock::test_support::Directory, user::UserData};
 
 #[test]
+fn indexed_history_counts_distinct_pending_album_members_before_the_limit() {
+    let directory = Directory::new("sqlite_listen_later_repeated_history_members");
+    let mut catalog = model::build(
+        ["one", "two"]
+            .into_iter()
+            .map(|name| {
+                model::tests::track(
+                    &format!("/library/Example/{name}.flac"),
+                    &[("album", "Example"), ("artist", "Band")],
+                    1000,
+                )
+            })
+            .collect(),
+        vec!["/library".into()],
+        10,
+        &[],
+    );
+    let release = &mut catalog.releases[0];
+    let release_id = release.id;
+    let [first_id, second_id] = release.track_ids.as_slice() else {
+        panic!("expected two tracks");
+    };
+    let (first_id, second_id) = (*first_id, *second_id);
+    release.track_ids.extend(std::iter::repeat_n(
+        first_id,
+        listen_later::MAX_ENTRY_TRACKS,
+    ));
+    let album = EntityRef::of(&catalog, EntityKind::Release, release_id).unwrap();
+    let first = EntityRef::of(&catalog, EntityKind::Track, first_id).unwrap();
+    let second = EntityRef::of(&catalog, EntityKind::Track, second_id).unwrap();
+    let mut data = UserData::default();
+    listen_later::set(&catalog, &mut data, "alice", &album, true, 1).unwrap();
+
+    store::save_catalog_only(&catalog, &store::catalog_path(directory.path())).unwrap();
+    store::sqlite::migrate(directory.path()).unwrap();
+    let reader = Reader::open(&store::catalog_path(directory.path()))
+        .unwrap()
+        .unwrap();
+    let evidence = reader
+        .history_evidence(std::slice::from_ref(&first), &[], &[album])
+        .unwrap();
+    assert!(second.resolve(&evidence).is_some());
+    listen_later::observe(
+        &evidence,
+        &mut data,
+        "alice",
+        &first,
+        2,
+        &[[0, 1_000_000]],
+        Some(1_000_000),
+    );
+    let progress = listen_later::project(&evidence, &data, "alice");
+    assert_eq!(progress["items"][0]["completed_tracks"], 1);
+    assert_eq!(progress["items"][0]["track_count"], 2);
+}
+
+#[test]
 fn projected_album_keeps_guest_discography_and_excludes_writing_only_credits() {
     let directory = Directory::new("sqlite_listen_later");
     let files = [

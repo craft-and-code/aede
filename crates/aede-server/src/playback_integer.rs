@@ -1,7 +1,7 @@
 //! Thin authenticated-source adapter; codec, framing and digest rules belong to aede-audio.
 use super::*;
 use aede_audio::{
-    integer::IntegerFileDecoder,
+    integer::{Error as IntegerDecodeError, IntegerFileDecoder},
     integer_transport::{Context, ENCODING, Encoder},
 };
 pub(super) fn produce(
@@ -29,12 +29,9 @@ pub(super) fn produce(
         / 1000;
     let position = reader
         .skip_frames(requested, || cancelled.load(AtomicOrdering::Acquire))
-        .map_err(|_| {
-            if cancelled.load(AtomicOrdering::Acquire) {
-                ProducerStop::Cancelled
-            } else {
-                ProducerStop::Failed(StreamFailure::INVALID_SEEK)
-            }
+        .map_err(|failure| match failure {
+            IntegerDecodeError::SeekCancelled => ProducerStop::Cancelled,
+            _ => ProducerStop::Failed(StreamFailure::DECODE_FAILED),
         })?;
     if position.frames != requested {
         return Err(ProducerStop::Failed(StreamFailure::INVALID_SEEK));

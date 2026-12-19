@@ -29,6 +29,48 @@ fn integer_start_requires_one_original_source_without_processing_or_clock_conver
     queue["tracks"] = json!(["track:example"]);
     assert!(Start::parse(&queue.to_string()).is_err());
 }
+
+#[test]
+fn integer_seek_distinguishes_decoding_failure_from_a_verified_past_end_position() {
+    test_runtime().block_on(async {
+        let fixture = Fixture::new();
+        install_wav(&fixture, 8).await;
+        for (name, broken, expected) in [
+            ("valid.flac", false, "invalid_seek"),
+            ("invalid.flac", true, "decode_failed"),
+        ] {
+            let installed =
+                crate::playback_test_support::additional_flac(&fixture, name, broken).await;
+            let original = std::fs::read(&installed.path).unwrap();
+            let reader = IntegerFileDecoder::open(&installed.path).unwrap();
+            let position_ms = (reader.total_frames().unwrap() * 1_000)
+                .div_ceil(u64::from(reader.format().sample_rate()))
+                + 1;
+            drop(reader);
+            let start =
+                Start::parse(&start_request(&installed.reference, true, 1_000).unwrap()).unwrap();
+            let (sources, catalog) = current_sources(&fixture.0, &start.references)
+                .await
+                .unwrap();
+            let mut options = settings(catalog, fixture.0.data_dir.clone(), &start);
+            options.first_position_ms = position_ms;
+            let (mut output, worker) = spawn_producer(
+                sources,
+                options,
+                std::sync::Arc::new(AtomicBool::new(false)),
+            );
+
+            let Some(ProducerEvent::Error(error)) = output.recv().await else {
+                panic!("a refused seek must report its failure before publishing media");
+            };
+            assert_eq!(error.code, expected, "{name}");
+            assert!(output.recv().await.is_none());
+            worker.await.unwrap();
+            assert_eq!(std::fs::read(&installed.path).unwrap(), original);
+        }
+    });
+}
+
 #[test]
 fn authenticated_integer_stream_respects_partial_ack_windows_and_complete_history() {
     test_runtime().block_on(async {

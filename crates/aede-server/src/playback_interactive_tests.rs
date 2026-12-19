@@ -6,6 +6,69 @@ use crate::test_support::{sample_state, start_server, test_runtime};
 use std::io::ErrorKind;
 
 #[test]
+fn interactive_stop_is_accepted_while_waiting_for_format() {
+    test_runtime().block_on(async {
+        let fixture = Fixture::new();
+        let installed = install_wav(&fixture, 8).await;
+        let accounts = fixture.accounts();
+        let (captured, _) =
+            auth::start_session(&fixture.0, &accounts, accounts.find("alice").unwrap()).unwrap();
+        let start = Start::parse(
+            &serde_json::json!({"type":"start", "track":installed.reference, "interactive":true})
+                .to_string(),
+        )
+        .unwrap();
+        let base = initial_state(&fixture.0, &captured, &start).await.unwrap();
+        let (sources, _) = current_sources(&fixture.0, &start.references)
+            .await
+            .unwrap();
+        let epoch = Epoch {
+            number: 0,
+            dsd_output: start.dsd_output,
+            position_samples: None,
+            entries: base.entries.clone(),
+            base,
+            sender: None,
+            failed: Arc::new(AtomicBool::new(false)),
+        };
+        let (mut socket, mut client, server) =
+            crate::playback_test_support::socket_pair(auth::session_token(&captured)).await;
+        let (producer, mut receiver) = mpsc::channel(PRODUCER_EVENTS);
+        let mut shutdown = fixture.0.shutdown.subscribe();
+        let mut timeline = ListeningTimeline::default();
+        // Keep the producer open without publishing a format, independently of
+        // the decoder's speed and the order in which the socket is polled.
+        client.send_text(r#"{"type":"stop","epoch":0,"frames":0}"#);
+        let end = tokio::time::timeout(
+            Duration::from_secs(2),
+            drive_inner(
+                &mut socket,
+                &fixture.0,
+                &captured,
+                &mut receiver,
+                &mut shutdown,
+                &sources,
+                DriveMode {
+                    album_preparation: false,
+                    queue: true,
+                    interactive: Some(&epoch),
+                },
+                &mut timeline,
+            ),
+        )
+        .await
+        .expect("Stop should retire a pending format");
+        drop(producer);
+        assert!(end.failure.is_none());
+        assert!(matches!(end.control, Some(Control::Stop)));
+        assert_eq!(end.acknowledged_frames, 0);
+        assert!(end.sample_rate.is_none());
+        assert!(timeline.coverage(0, &sources).is_empty());
+        server.abort();
+    });
+}
+
+#[test]
 fn logout_during_volatile_initialization_cannot_publish_a_queue_to_a_replacement_login() {
     test_runtime().block_on(async {
         let fixture = Fixture::new();
@@ -552,6 +615,59 @@ fn named_resume_survives_server_state_recreation_and_stays_private_to_its_owner(
 }
 
 #[test]
+fn named_resume_accepts_a_source_cursor_beyond_the_manual_seek_limit() {
+    test_runtime().block_on(async {
+        let fixture = Fixture::new();
+        // A one-Hz source gives a real recording longer than one day without
+        // storing or streaming a day's worth of ordinary audio for the test.
+        let installed =
+            crate::playback_test_support::install_wav_at_rate(&fixture, 86_403, 1, 1).await;
+        let accounts = fixture.accounts();
+        let (captured, _) =
+            auth::start_session(&fixture.0, &accounts, accounts.find("alice").unwrap()).unwrap();
+        let profile = "long-source";
+        let start = Start::parse(
+            &serde_json::json!({
+                "type":"start", "track":installed.reference, "interactive":true,
+                "profile":profile, "normalize":"off",
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let mut saved = initial_state(&fixture.0, &captured, &start).await.unwrap();
+        saved.position_ms = MAX_SEEK_POSITION_MS + 1000;
+        saved.settings.sample_rate = Some(1);
+        let mut data = private_data(&fixture);
+        data.set_playback_state(saved.clone()).unwrap();
+        user::save(&data, &user::user_path(&fixture.0.data_dir)).unwrap();
+
+        let (address, server) = start_server(fixture.0.clone()).await;
+        let token = login(address, "alice");
+        let mut socket = upgraded_socket(address, &token);
+        send(
+            &mut socket,
+            serde_json::json!({"type":"resume", "profile":profile}),
+        );
+        assert_eq!(
+            next_text(&mut socket, "queue")["position_ms"],
+            saved.position_ms
+        );
+        let format = next_text(&mut socket, "format");
+        assert_eq!(format["position_ms"], saved.position_ms);
+        assert_eq!(format["sample_rate"], 1);
+        let records = finish(&mut socket, 0);
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0]["ms_played"], 2000);
+        assert_eq!(records[0]["completed"], false);
+        let after = private_data(&fixture);
+        let checkpoint = after.playback_state(&captured.owner, profile).unwrap();
+        assert_eq!(checkpoint.current_occurrence, None);
+        assert_eq!(checkpoint.position_ms, 0);
+        server.abort();
+    });
+}
+
+#[test]
 fn named_resume_survives_sqlite_publication_without_loading_the_graph() {
     check_named_resume(true);
 }
@@ -701,7 +817,7 @@ fn stale_resume_identity_and_duplicate_live_profile_are_refused_without_overwrit
 }
 
 #[test]
-fn cue_profile_resume_refuses_rescanned_timing_changes_without_replacing_saved_state() {
+fn cue_profile_resume_refuses_timing_changes_before_and_after_a_rescan() {
     test_runtime().block_on(async {
         let fixture = Fixture::new();
         let music = fixture.0.data_dir.join("cue-music");
@@ -790,6 +906,25 @@ fn cue_profile_resume_refuses_rescanned_timing_changes_without_replacing_saved_s
         std::fs::write(&user_path, proved).unwrap();
 
         std::fs::write(&cue, retitled.replace("INDEX 01 00:01:00", "INDEX 01 00:01:01")).unwrap();
+        let before = std::fs::read(&user_path).unwrap();
+        let mut socket = upgraded_socket(address, &token);
+        send(&mut socket, serde_json::json!({"type":"resume","profile":"cue-profile"}));
+        let ServerFrame::Text(first) = socket.next() else {
+            panic!("a stale CUE interval must be refused explicitly before rescanning");
+        };
+        assert_eq!(first["type"], "error", "resume announced a stale interval: {first}");
+        assert_eq!(first["code"], "source_changed", "{first}");
+        assert!(matches!(socket.next(), ServerFrame::Close));
+        socket.close();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while fixture.0.player_profiles.lock().unwrap().contains(&profile) {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("a refused resume must release its profile after the close handshake");
+        assert_eq!(std::fs::read(&user_path).unwrap(), before);
+
         let (changed, report) = aede_core::scan::scan(&roots, Some(&retagged), &Default::default(), |_| {}).unwrap();
         assert!(report.failures.is_empty(), "{report:?}");
         let track = changed.track(reference.resolve(&changed).unwrap()).unwrap();
@@ -1192,6 +1327,81 @@ fn invalid_future_edits_leave_queue_identity_and_next_occurrence_counter_unchang
         );
         assert_eq!(finished.entries.len(), 4);
         assert_eq!(next_id, 4);
+    });
+}
+
+#[test]
+fn future_edit_refuses_a_missing_retained_source_and_allows_its_removal() {
+    test_runtime().block_on(async {
+        let fixture = Fixture::new();
+        let current = install_wav(&fixture, 24_000).await;
+        let missing =
+            crate::playback_test_support::additional_flac(&fixture, "retained.flac", false).await;
+        let references = [
+            EntityRef::parse_token(&current.reference).unwrap(),
+            EntityRef::parse_token(&missing.reference).unwrap(),
+        ];
+        let (sources, _) = current_sources(&fixture.0, &references).await.unwrap();
+        let original = PlaybackState {
+            owner: "local".into(),
+            profile: "desktop".into(),
+            session_id: "test_session".into(),
+            revision: 1,
+            entries: vec![
+                entry(&sources[0], 1),
+                entry(&sources[1], 2),
+                entry(&sources[0], 3),
+            ],
+            current_occurrence: Some(1),
+            position_ms: 10,
+            settings: PlaybackSettings::default(),
+            updated_at: 0,
+        };
+        std::fs::remove_file(missing.path).unwrap();
+
+        let mut snapshot = original.clone();
+        let mut next_id = 3;
+        assert_eq!(
+            edit(
+                &fixture.0,
+                &mut snapshot,
+                1,
+                vec![
+                    Item {
+                        occurrence: None,
+                        track: Some(current.reference)
+                    },
+                    Item {
+                        occurrence: Some(2),
+                        track: None
+                    },
+                ],
+                &mut next_id,
+            )
+            .await
+            .unwrap_err()
+            .code,
+            "source_unavailable"
+        );
+        assert_eq!(snapshot, original);
+        assert_eq!(next_id, 3);
+
+        edit(
+            &fixture.0,
+            &mut snapshot,
+            1,
+            vec![Item {
+                occurrence: Some(3),
+                track: None,
+            }],
+            &mut next_id,
+        )
+        .await
+        .unwrap();
+        let mut expected = original;
+        expected.entries.remove(1);
+        assert_eq!(snapshot, expected);
+        assert_eq!(next_id, 3);
     });
 }
 

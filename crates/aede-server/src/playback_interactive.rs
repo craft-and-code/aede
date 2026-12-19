@@ -12,7 +12,7 @@ use checkpoint::{ProfileLease, Snapshot, Writer, persist_snapshot, read_profile}
 
 const MAX_ACTIONS: usize = 128;
 const MAX_LISTENS: usize = 256;
-const MAX_POSITION_MS: u64 = 24 * 60 * 60 * 1_000;
+const MAX_SEEK_POSITION_MS: u64 = 24 * 60 * 60 * 1_000;
 const MAX_EXACT_INTEGER: u64 = (1u64 << 53) - 1;
 
 #[derive(Deserialize)]
@@ -163,7 +163,9 @@ pub(super) async fn receive(
                     frames,
                     position_ms: Some(position),
                     position_samples: None,
-                } if position <= MAX_POSITION_MS => (epoch, frames, Some(Control::Seek(position))),
+                } if position <= MAX_SEEK_POSITION_MS => {
+                    (epoch, frames, Some(Control::Seek(position)))
+                }
                 Frame::Seek {
                     epoch: number,
                     frames,
@@ -223,19 +225,24 @@ fn entry(source: &TrackSource, occurrence: u64) -> PlaybackEntry {
     }
 }
 
+fn source_matches(entry: &PlaybackEntry, source: &TrackSource) -> bool {
+    entry.track == source.reference
+        && entry.cue_frames
+            == source
+                .image_member
+                .as_ref()
+                .and_then(aede_core::data_image::Entry::cue_frames)
+        && entry.source.size == source.file.size
+        && entry.source.mtime == source.file.mtime
+        && entry.source.mtime_ns == Some(source.mtime_subseconds)
+}
+
 fn sources_match(entries: &[PlaybackEntry], sources: &[TrackSource]) -> bool {
     entries.len() == sources.len()
-        && entries.iter().zip(sources).all(|(entry, source)| {
-            entry.track == source.reference
-                && entry.cue_frames
-                    == source
-                        .image_member
-                        .as_ref()
-                        .and_then(aede_core::data_image::Entry::cue_frames)
-                && entry.source.size == source.file.size
-                && entry.source.mtime == source.file.mtime
-                && entry.source.mtime_ns == Some(source.mtime_subseconds)
-        })
+        && entries
+            .iter()
+            .zip(sources)
+            .all(|(entry, source)| source_matches(entry, source))
 }
 
 async fn validate_sources(
@@ -247,7 +254,17 @@ async fn validate_sources(
     }
     let mut shutdown = state.shutdown.subscribe();
     let mut worker = tokio::task::spawn_blocking(move || {
-        sources.iter().try_for_each(validate_source)?;
+        for source in &sources {
+            validate_source(source)?;
+            if let Some(member) = &source.image_member {
+                member
+                    .validate_cue_source(&source.path)
+                    .map_err(|message| {
+                        eprintln!("playback CUE validation failed: {message}");
+                        StreamFailure::SOURCE_CHANGED
+                    })?;
+            }
+        }
         Ok::<_, StreamFailure>(sources)
     });
     tokio::select! {
@@ -327,9 +344,6 @@ async fn initial_state(
             updated_at: clock::now_seconds(),
         }
     };
-    if snapshot.position_ms > MAX_POSITION_MS {
-        return Err(StreamFailure::INVALID_SEEK);
-    }
     snapshot.revision = previous
         .as_ref()
         .map_or(Some(1), |state| state.revision.checked_add(1))
@@ -451,19 +465,9 @@ async fn edit(
     if prefix + items.len() > MAX_QUEUE_TRACKS {
         return Err(StreamFailure::INVALID_CONTROL);
     }
-    let references = items
-        .iter()
-        .filter_map(|item| item.track.as_deref())
-        .map(|track| {
-            EntityRef::parse_token(track)
-                .filter(|reference| reference.kind == EntityKind::Track)
-                .ok_or(StreamFailure::INVALID_CONTROL)
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    let (new_sources, _) = current_sources(state, &references).await?;
-    let mut additions = new_sources.iter();
+    let mut references = Vec::with_capacity(items.len());
+    let mut planned = Vec::with_capacity(items.len());
     let mut seen = BTreeSet::new();
-    let mut future = Vec::new();
     let mut next = *next_id;
     for item in items {
         match (item.occurrence, item.track) {
@@ -472,20 +476,38 @@ async fn edit(
                     .iter()
                     .find(|entry| entry.occurrence == id)
                     .ok_or(StreamFailure::INVALID_CONTROL)?;
-                future.push(entry.clone());
+                references.push(entry.track.clone());
+                planned.push((id, Some(entry)));
             }
-            (None, Some(_)) => {
-                let source = additions.next().ok_or(StreamFailure::TRACK_NOT_FOUND)?;
+            (None, Some(track)) => {
+                let reference = EntityRef::parse_token(&track)
+                    .filter(|reference| reference.kind == EntityKind::Track)
+                    .ok_or(StreamFailure::INVALID_CONTROL)?;
                 next = next
                     .checked_add(1)
                     .filter(|id| *id <= MAX_EXACT_INTEGER)
                     .ok_or(StreamFailure::INVALID_CONTROL)?;
-                future.push(entry(source, next));
+                references.push(reference);
+                planned.push((next, None));
             }
             _ => return Err(StreamFailure::INVALID_CONTROL),
         }
     }
-    validate_sources(state, new_sources).await?;
+    let mut future = Vec::with_capacity(planned.len());
+    if !references.is_empty() {
+        let (sources, _) = current_sources(state, &references).await?;
+        if sources.len() != planned.len() {
+            return Err(StreamFailure::TRACK_NOT_FOUND);
+        }
+        for ((id, retained), source) in planned.into_iter().zip(&sources) {
+            match retained {
+                Some(saved) if source_matches(saved, source) => future.push(saved.clone()),
+                Some(_) => return Err(StreamFailure::SOURCE_CHANGED),
+                None => future.push(entry(source, id)),
+            }
+        }
+        validate_sources(state, sources).await?;
+    }
     if snapshot.current_occurrence.is_none() {
         snapshot.current_occurrence = future.first().map(|entry| entry.occurrence);
         snapshot.position_ms = 0;
@@ -883,10 +905,11 @@ pub(super) async fn run(
         failure = Some(error);
     }
     if start.dsd_output == DsdOutput::Dop && !completed {
-        // Keep the actual consumed duration on Stop/error, but only the
-        // final ACK/EOF handshake certifies successful native DSD cleanup.
+        // Retain consumed duration and coverage. Confirming the source end
+        // also requires the DoP client's final ACK after native cleanup.
         for visit in visits.values_mut() {
             visit.listen.completed = false;
+            visit.listen.end_us = None;
         }
     }
     let mut ordered_visits: Vec<_> = visits

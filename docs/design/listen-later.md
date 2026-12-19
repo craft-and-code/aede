@@ -26,6 +26,8 @@ An entry's admission generation is an exact Unix-nanosecond decimal string, inde
 
 The native socket ledger supplies original source-time microsecond intervals from acknowledged programme frames. Pauses, buffering, unsent/discarded output, DSP drain/padding and seek gaps do not create heard source ranges. Repeated and overlapping passages merge rather than adding duration twice. Original DSD output converts its existing original-sample cursor; PCM uses its admitted source position and output clock. A real decoder end marker must also have been consumed. Completion requires a continuous union from zero through that confirmed end, possibly across sessions. A cursor at EOF alone is insufficient.
 
+For original DSD, a Stop or interrupted connection can contribute acknowledged ranges. Only a successful final ACK after native drain and device restoration can confirm the source end.
+
 Existing millisecond history and individual full-visit counters retain their contract. Sub-millisecond source evidence can contribute without inventing a millisecond visit. A seeked or partial individual visit remains partial even when separate sessions collectively prove full source coverage.
 
 Coverage is bound to canonical track identity and catalogue size, mtime/subsecond and metadata revision. Changed evidence resets that queued source's old ranges. This is catalogue identity evidence, not a cryptographic checksum or proof of physical DAC output. Every eligible member of a pending edition must qualify. Newly scanned members acquire their own evidence, subject to the same budgets. An edition with no eligible members stays pending. Missing members/editions do not fabricate success.

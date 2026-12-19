@@ -484,6 +484,21 @@ pub(crate) struct Playback {
 
 impl Playback {
     pub(crate) fn open(path: &Path, member: &Entry, range: Range) -> Result<Self, String> {
+        let decoder = Self::open_checked_decoder(path, member, &range)?;
+        let mut playback = Self {
+            decoder,
+            range,
+            position: 0,
+        };
+        playback.seek(0)?;
+        Ok(playback)
+    }
+
+    pub(crate) fn open_checked_decoder(
+        path: &Path,
+        member: &Entry,
+        range: &Range,
+    ) -> Result<ApePcm16Decoder, String> {
         if !range.valid(&member.path) {
             return Err("invalid CUE selection".into());
         }
@@ -499,16 +514,10 @@ impl Playback {
             return Err("APE file changed; scan again".into());
         }
         let (decoder, frames) = decoder(file)?;
-        if !sheet.ranges(&range.sheet, frames)?.contains(&range) {
+        if !sheet.ranges(&range.sheet, frames)?.contains(range) {
             return Err("CUE track boundaries changed; scan again".into());
         }
-        let mut playback = Self {
-            decoder,
-            range,
-            position: 0,
-        };
-        playback.seek(0)?;
-        Ok(playback)
+        Ok(decoder)
     }
 
     pub(crate) fn seek(&mut self, relative: u64) -> Result<u64, String> {

@@ -217,6 +217,147 @@ fn original_dsd_and_integer_routes_refuse_album_correction_intent() {
     }
 }
 
+async fn album_profile_events(
+    sources: Vec<TrackSource>,
+    settings: ProducerSettings,
+) -> Vec<ProducerEvent> {
+    let (mut receiver, worker) =
+        spawn_producer(sources, settings, Arc::new(AtomicBool::new(false)));
+    let mut events = Vec::new();
+    while let Some(event) = receiver.recv().await {
+        events.push(event);
+    }
+    worker.await.unwrap();
+    events
+}
+
+#[tokio::test]
+async fn incompatible_album_eq_is_refused_before_format_and_preserves_a_completed_predecessor() {
+    let fixture = crate::accounts_test_support::Fixture::new();
+    let installed = crate::playback_test_support::install_wav(&fixture, 4_000).await;
+    let reference = EntityRef::parse_token(&installed.reference).unwrap();
+    let (mut sources, catalog) = current_sources(&fixture.0, &[reference]).await.unwrap();
+    let uncorrected = sources[0].clone();
+    let mut profile = aede_audio::playback::PlaybackProfile::neutral();
+    let eq = &mut profile.effects.equalizer;
+    eq.enabled = true;
+    eq.bands[0].enabled = true;
+    eq.bands[0].gain_db = 3.;
+    eq.right = Some(Box::new(eq.clone()));
+    eq.channels_linked = false;
+    sources[0].album_dsp = Some(Arc::new(
+        user::AlbumProfile::from_profile(&profile).unwrap(),
+    ));
+
+    for delivery in ["client", "server"] {
+        let start = Start::parse(
+            &serde_json::json!({
+                "type":"start", "track":installed.reference, "normalize":"off",
+                "interactive":true, "album_dsp":delivery,
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let mut settings = settings(catalog.clone(), fixture.0.data_dir.clone(), &start);
+        configure(&mut settings, &sources);
+        let events = album_profile_events(sources.clone(), settings).await;
+        assert!(
+            matches!(events.as_slice(), [ProducerEvent::Error(error)] if error.code == "processing_failed"),
+            "{delivery} must refuse an independent correction for a mono source before sending format or PCM"
+        );
+    }
+
+    let start = Start::parse(
+        &serde_json::json!({
+            "type":"start", "tracks":[installed.reference, installed.reference],
+            "normalize":"off", "sample_rate":16_000, "album_dsp":"server",
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let settings = settings(catalog, fixture.0.data_dir.clone(), &start);
+    let events = album_profile_events(vec![uncorrected, sources.remove(0)], settings).await;
+    assert!(
+        matches!(events.last(), Some(ProducerEvent::Error(error)) if error.code == "processing_failed")
+    );
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(event, ProducerEvent::Track(track) if track.index != 0))
+    );
+    let completed = events.iter().find_map(|event| match event {
+        ProducerEvent::TrackEnd(track) => Some((track.index, track.end_frame)),
+        _ => None,
+    });
+    assert_eq!(
+        completed,
+        Some((0, 8_000)),
+        "the first track retains its resampler tail and end marker"
+    );
+    let frames: u64 = events
+        .iter()
+        .filter_map(|event| match event {
+            ProducerEvent::Audio { frames, .. } => Some(*frames),
+            _ => None,
+        })
+        .sum();
+    assert_eq!(frames, 8_000);
+}
+
+#[tokio::test]
+async fn client_peak_requires_evidence_for_the_admitted_programme_and_effects() {
+    let fixture = crate::accounts_test_support::Fixture::new();
+    let installed = crate::playback_test_support::install_stereo_wav(&fixture, 4_000).await;
+    let reference = EntityRef::parse_token(&installed.reference).unwrap();
+    let (sources, mut catalog) = current_sources(&fixture.0, &[reference]).await.unwrap();
+    assert!(sources[0].album.is_some());
+    let file = &sources[0].file;
+    let mut report = aede_core::json::Json::obj();
+    report.set("format", "WAV".into());
+    catalog.analyses.push(aede_core::analysis::FileAnalysis {
+        path: file.path.clone(),
+        source: "flaccompagnon".into(),
+        size_bytes: file.size,
+        modified_unix: file.mtime,
+        source_data: Some(report),
+        true_peak_dbtp: Some(-6.),
+        ..Default::default()
+    });
+    let mut profile = aede_audio::playback::PlaybackProfile::neutral();
+    profile.effects.equalizer.enabled = true;
+    profile.effects.equalizer.bands[0].enabled = true;
+    profile.effects.equalizer.bands[0].gain_db = 3.;
+    let album_profile = Arc::new(user::AlbumProfile::from_profile(&profile).unwrap());
+    for (normalize, server_eq, expected_peak) in [
+        ("track", false, Some(10_f64.powf(-6. / 20.))),
+        ("album", false, None),
+        ("track", true, None),
+    ] {
+        let start = Start::parse(
+            &serde_json::json!({
+                "type":"start", "track":installed.reference, "normalize":normalize,
+                "interactive":true, "client_dsp":true,
+                "album_dsp":if server_eq { "server" } else { "off" },
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let mut sources = sources.clone();
+        if server_eq {
+            sources[0].album_dsp = Some(album_profile.clone());
+        }
+        let settings = settings(catalog.clone(), fixture.0.data_dir.clone(), &start);
+        let events = album_profile_events(sources, settings).await;
+        let Some(ProducerEvent::Format(format)) = events.first() else {
+            panic!("expected PCM format in {normalize} mode");
+        };
+        assert_eq!(
+            format.pcm_peak, expected_peak,
+            "{normalize}, server EQ={server_eq}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn album_profile_preparation_waits_for_a_short_personal_store_writer() {
     let fixture = crate::accounts_test_support::Fixture::new();

@@ -356,8 +356,10 @@ impl Reader {
         }
         self.releases(&mut tables, releases.iter().copied())?;
         for id in releases {
-            let members = json_ids(&tables["release"][&id], "track_ids");
-            if members.len() <= 4096 {
+            let members: BTreeSet<_> = json_ids(&tables["release"][&id], "track_ids")
+                .into_iter()
+                .collect();
+            if members.len() <= crate::listen_later::MAX_ENTRY_TRACKS {
                 for track in members {
                     self.get(&mut tables, "track", track)?;
                 }
