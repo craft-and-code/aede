@@ -14,6 +14,27 @@ fn local_packets_preserve_samples_and_header_until_eof() {
     assert_eq!(result, input);
     assert!(decoder.next_chunk().unwrap().is_none());
 }
+
+#[test]
+fn a_confirmed_eof_never_polls_the_packet_reader_again() {
+    let wave = Wave::new(&[0.25, -0.5], 2);
+    let mut decoder = PcmStreamDecoder::open(&wave.0).unwrap();
+    assert_eq!(decoder.next_chunk().unwrap().unwrap(), vec![0.25, -0.5]);
+    assert!(decoder.next_chunk().unwrap().is_none());
+    let evidence = decoder.integrity();
+    assert!(evidence.completed);
+
+    let (mut decoder, reads) = fixtures::panic_on_next_packet(decoder);
+    let refusal = decoder
+        .next_chunk_f64_admitted(|| Err(DecodeError("retired".into())))
+        .unwrap_err();
+    assert_eq!(refusal.to_string(), "retired");
+    assert!(decoder.next_chunk_f64().unwrap().is_none());
+    assert!(decoder.next_chunk().unwrap().is_none());
+    assert_eq!(reads.load(std::sync::atomic::Ordering::Relaxed), 0);
+    assert_eq!(decoder.integrity(), evidence);
+}
+
 #[test]
 fn non_finite_samples_cannot_reach_a_device() {
     let wave = Wave::new(&[0., f32::NAN], 2);
@@ -26,6 +47,34 @@ fn non_finite_samples_cannot_reach_a_device() {
             .contains("non-finite")
     );
 }
+#[test]
+fn the_float32_reader_refuses_overflow_without_affecting_the_float64_reader() {
+    for magnitude in [1.0e100, -1.0e100] {
+        let input = [0.25, magnitude, -1.25, 0.0];
+        let wave = Wave::new_f64(&input, 2);
+        let original = std::fs::read(&wave.0).unwrap();
+        let mut narrowed = PcmStreamDecoder::open(&wave.0).unwrap();
+        let error = narrowed.next_chunk().unwrap_err().to_string();
+        assert!(error.contains("finite float32"), "{error}");
+        assert!(narrowed.next_chunk().is_err());
+        assert!(narrowed.next_chunk_f64().is_err());
+        assert!(!narrowed.integrity().completed);
+
+        let mut native = PcmStreamDecoder::open(&wave.0).unwrap();
+        let mut actual = Vec::new();
+        while let Some(block) = native.next_chunk_f64().unwrap() {
+            actual.extend(block);
+        }
+        assert_eq!(actual, input);
+        assert_eq!(std::fs::read(&wave.0).unwrap(), original);
+    }
+
+    let wave = Wave::new_f64(&[1.25, -2.0], 2);
+    let mut decoder = PcmStreamDecoder::open(&wave.0).unwrap();
+    assert_eq!(decoder.next_chunk().unwrap(), Some(vec![1.25, -2.0]));
+    assert!(decoder.next_chunk().unwrap().is_none());
+}
+
 #[test]
 fn invalid_header_and_non_regular_sources_are_errors() {
     assert!(PcmStreamDecoder::open(&std::env::temp_dir()).is_err());

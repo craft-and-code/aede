@@ -446,14 +446,34 @@ impl PcmStreamDecoder {
         &mut self,
         current: impl FnMut() -> Result<(), DecodeError>,
     ) -> Result<Option<Vec<f32>>, DecodeError> {
-        self.next_chunk_f64_admitted(current)
-            .map(|v| v.map(|s| s.into_iter().map(|v| v as f32).collect()))
+        let Some(samples) = self.next_chunk_f64_admitted(current)? else {
+            return Ok(None);
+        };
+        let narrowed: Vec<_> = samples.into_iter().map(|sample| sample as f32).collect();
+        if narrowed.iter().any(|sample| !sample.is_finite()) {
+            // The source packet was consumed; continuing would silently skip it.
+            self.progress.failed = true;
+            return Err(DecodeError(
+                "PCM sample exceeds the finite float32 range".into(),
+            ));
+        }
+        Ok(Some(narrowed))
     }
     /// Recheck caller ownership during progressive reads, including DSD filtering.
     pub fn next_chunk_f64_admitted(
         &mut self,
         mut current: impl FnMut() -> Result<(), DecodeError>,
     ) -> Result<Option<Vec<f64>>, DecodeError> {
+        if self.progress.failed {
+            return Err(DecodeError(
+                "audio decoder cannot continue after a failure".into(),
+            ));
+        }
+        if self.progress.completed {
+            // The final packet and codec state were already validated at EOF.
+            current()?;
+            return Ok(None);
+        }
         let interrupted = std::cell::Cell::new(false);
         let mut admitted = || {
             let result = current();

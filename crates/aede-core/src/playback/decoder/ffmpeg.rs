@@ -15,6 +15,7 @@ pub(crate) struct FfmpegStream {
     pending_bytes: Vec<u8>,
     frame_bytes: usize,
     done: bool,
+    failed: bool,
 }
 
 impl FfmpegStream {
@@ -125,10 +126,25 @@ impl FfmpegStream {
             pending_bytes: Vec::new(),
             frame_bytes: usize::from(channels) * 8,
             done: false,
+            failed: false,
         })
     }
 
     pub(crate) fn next_chunk(&mut self) -> Result<Option<Vec<f64>>, Error> {
+        if self.failed {
+            return Err(Error::External(
+                "ffmpeg cannot continue after a decode failure".into(),
+            ));
+        }
+        if self.done {
+            return Ok(None);
+        }
+        let result = self.read_chunk();
+        self.failed = result.is_err();
+        result
+    }
+
+    fn read_chunk(&mut self) -> Result<Option<Vec<f64>>, Error> {
         let mut buffer = [0; 16_384];
         loop {
             let complete = self.pending_bytes.len() / self.frame_bytes * self.frame_bytes;

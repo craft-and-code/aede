@@ -69,6 +69,8 @@ Explicit Opus/MP3 exports in FlacCompagnon reuse the shared `RateConverter` when
 
 No FFprobe is needed by Aède's spectral fallback: the external decoder emits a bounded self-describing float WAV header. It establishes actual rate/channel count rather than trusting catalogue hints. Phémios CUE/APE no longer invokes FFprobe or FFmpeg; profiles outside the shared native gate are explicit refusals. Decoder executables are never automatically downloaded.
 
+An external decoder failure retires the playback or spectral reader. Later reads return an error, and successful EOF stays repeatable only for a cleanly completed stream.
+
 ## Corpus and acceptance checklist
 
 Keep existing original fixtures and generators; extend them rather than adding redundant container copies. A listed fixture is software coverage, not acceptance of every stream using that codec. The matrix is complete as an inventory; the global qualification corpus is **not yet complete**.

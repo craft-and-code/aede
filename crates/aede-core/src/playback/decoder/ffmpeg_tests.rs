@@ -28,5 +28,29 @@ exit 0
     assert!(
         matches!(stream.next_chunk(), Err(Error::External(message)) if message.contains("audio decoding failed"))
     );
+    for _ in 0..2 {
+        assert!(
+            matches!(stream.next_chunk(), Err(Error::External(_))),
+            "a failed decoder must stay failed"
+        );
+    }
     assert_eq!(std::fs::read(input.path()).unwrap(), b"fixture");
+}
+
+#[test]
+fn a_clean_fallback_end_remains_available_as_eof_on_later_reads() {
+    let input = TemporarySource::wav(b"fixture");
+    let program = input.path().with_file_name("fake-ffmpeg");
+    std::fs::write(
+        &program,
+        "#!/bin/sh\nprintf '\\000\\000\\000\\000\\000\\000\\000\\000'\nexit 0\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+    let mut stream =
+        FfmpegStream::open_with_program(input.path(), 8_000, 1, program.to_str().unwrap()).unwrap();
+    assert_eq!(stream.next_chunk().unwrap(), Some(vec![0.]));
+    assert!(stream.next_chunk().unwrap().is_none());
+    assert!(stream.next_chunk().unwrap().is_none());
 }
