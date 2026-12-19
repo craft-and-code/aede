@@ -1,5 +1,7 @@
 # Aède — Current state
 
+M0 verification (2026-12-19). `tools/check.sh` passes on Apple Silicon macOS with the locked offline workspace and FFmpeg coverage required. The workspace passes 5,165 tests and four doctests, with nine ignored cases. The patched Vorbis suite passes six tests separately. The site render tests, bilingual documentation and Rustdoc checks, pseudo-terminal tests, MCP protocol smoke test and optimized build also pass. The run permitted loopback fixtures and child-process checks. See [the M0 catalogue, diagnosis and storage review](m0-review.md).
+
 M0, M0.5 and M0.6 verification (2026-12-14). The locked offline workspace with default features passes 5,032 Rust tests with nine ignored cases on Apple Silicon macOS. FFmpeg conversion coverage was required, and the patched Vorbis suite passes six tests separately. The 39 website tests, pseudo-terminal suites, MCP protocol smoke test and formatting checks pass. The full Rust run used local loopback and child-process access for its fixtures. See [catalogue, query, backup and copy safeguards](m0-review.md).
 
 M0 follow-up verification (2026-12-12). The locked offline default workspace passes 5,012 Rust tests with nine ignored cases on Apple Silicon macOS. The patched Vorbis suite passes six tests separately. FFmpeg conversion coverage is required in this run. See [the catalogue, query and copy corrections](m0-review.md).

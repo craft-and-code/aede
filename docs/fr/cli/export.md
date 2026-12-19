@@ -1,6 +1,6 @@
 # export — Exporter le catalogue et le graphe
 
-export décrit tout le catalogue sans nom/filtre d’entité. Par défaut : JSON structurel du catalogue. --json rend ce choix explicite. --csv produit une ligne par album ; --tracks exige --csv et produit une ligne par piste.
+export décrit tout le catalogue sans nom/filtre d’entité. Le format par défaut est le JSON structurel du catalogue, lu indépendamment du fichier des conclusions. --json rend ce choix explicite. --csv produit une ligne par album. --tracks exige --csv et produit une ligne par piste.
 
 --graph crée un fichier JSON versionné aede-graph réunissant catalogue, conclusions, sources, informations personnelles, décisions et liens attribués matérialisés. Incompatible avec CSV, il garde la provenance. Utile pour inspecter le graphe ailleurs ; backup reste le format prévu pour restaurer.
 
@@ -8,7 +8,7 @@ export décrit tout le catalogue sans nom/filtre d’entité. Par défaut : JSON
 
 Les champs techniques d’une piste décrivent le programme sélectionné, y compris un morceau dans une image disque. Les résumés de format, fréquence et profondeur des albums combinent ces programmes. Chemins, tailles et intégrité décrivent les fichiers physiques sources ; chaque image partagée compte une seule fois dans la taille d’un album. Les tableaux bruts JSON/CSV des requêtes suivent les mêmes règles.
 
-Une fréquence d’échantillonnage, une profondeur en bits, un nombre de canaux ou un débit à zéro représente une valeur indéterminée. La cellule de piste est vide en CSV et vaut `null` en JSON. Les résumés d’albums affichent seulement les fréquences et les profondeurs strictement positives. La colonne des labels présente chaque identité de label une seule fois, dans l’ordre enregistré.
+Une fréquence d’échantillonnage, une profondeur en bits, un nombre de canaux ou un débit à zéro représente une valeur indéterminée. La cellule de piste est vide en CSV et vaut `null` en JSON. Les résumés d’albums affichent seulement les fréquences et les profondeurs strictement positives. Chaque label, genre d’album et artiste principal de piste apparaît une seule fois, à sa première position enregistrée.
 
 Si l’artiste d’album est inconnu, le champ est vide en CSV et vaut `null` en JSON. Les compilations identifiées sans artiste d’album nommé portent le libellé « Various Artists ».
 
@@ -50,6 +50,8 @@ aede export --graph --output graph.json
 ## Résultat et erreurs
 
 Choisir un chemin de rapport distinct des stores actifs. Les exports refusent les données/verrous actifs, l’audio existant, les liens symboliques et cibles non ordinaires avant mutation, et remplacent atomiquement les rapports ordinaires ; voir la [référence des options](options.md).
+
+Si le fichier des conclusions est un lien symbolique dont la cible est indisponible, cette cible reste réservée. L’export JSON structurel peut être écrit vers une destination distincte.
 
 Un chemin de sortie contenant `..` doit passer par des dossiers existants. Un composant absent ou un fichier ordinaire avant `..` entraîne un refus avant la création de dossiers. La même vérification s’applique aux destinations de sauvegarde données en argument.
 

@@ -8,7 +8,7 @@ export describes the whole catalog and takes no entity name/filter. The default 
 
 Track technical fields describe the selected programme, including an audio member inside an image. Album format/rate/depth summaries combine those programmes. Paths, byte counts and integrity describe their physical source files; each shared image counts once in an album's byte total. The same rules apply to raw JSON/CSV query tables.
 
-A stored zero for sample rate, bit depth, channel count or bitrate is unknown. Its track cell is empty in CSV and `null` in JSON. Album summaries list only positive sample rates and bit depths. The album label column lists each credited label identity once, in its recorded order.
+A stored zero for sample rate, bit depth, channel count or bitrate is unknown. Its track cell is empty in CSV and `null` in JSON. Album summaries list only positive sample rates and bit depths. Album labels, album genres and primary track artists each list an identity once, in its first recorded position.
 
 Without a known album artist, the album-artist field is empty in CSV and `null` in raw JSON tables. Album and track rows use “Various Artists” for compilations without a named album artist.
 
@@ -50,6 +50,8 @@ aede export --graph --output graph.json
 ## Result and errors
 
 Choose a report path outside the active stores. Exports refuse active data/lock paths, existing audio, symbolic links and non-regular targets before mutation, and replace ordinary report files atomically; see the shared [output rules](options.md).
+
+An unavailable target of a symbolic link used by the conclusions store still counts as a reserved path. A structural JSON export can write to a separate destination while that target is unavailable.
 
 An output path containing `..` must pass through existing directories. A missing component or a regular file before `..` is refused before creating output folders. The same check applies to positional backup destinations.
 
