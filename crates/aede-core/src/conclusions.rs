@@ -9,6 +9,7 @@ use crate::json::{self, Json};
 use crate::model::{AudioFile, Catalog, Id, IntegrityRecord};
 use crate::playback::loudness::{CachedProgramme, CachedTrack, Measurement, ProgrammeFile};
 use crate::store::{self, StoreError};
+use aede_dsp::loudness::MEASURED_LUFS_RANGE;
 
 /// Independent on-disk format version for the conclusions store.
 pub const FORMAT_VERSION: u32 = 1;
@@ -278,9 +279,8 @@ fn measurement_from_json(value: Option<&Json>) -> Result<Option<Measurement>, St
     if value.get("true_peak").is_some() && peak.is_none() {
         return Err(StoreError::ConclusionsInvalid("invalid true peak"));
     }
-    if !loudness.is_finite()
+    if !MEASURED_LUFS_RANGE.contains(&loudness)
         || peak.is_some_and(|peak| !peak.is_finite() || peak < 0.0 || peak > f32::MAX as f64)
-        || !(-100.0..=20.0).contains(&loudness)
     {
         return Err(StoreError::ConclusionsInvalid(
             "out-of-range loudness measurement",

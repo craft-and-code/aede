@@ -16,6 +16,8 @@ In track playback, a valid tag for the requested scope is preferred. If absent, 
 
 Album tags apply when every member specifies the same adjustment at the playback reference. Aède uses one peak bound for the programme. It takes the highest reported peak and also accounts for full scale when a member’s peak is unknown. A prepared FlacCompagnon album gain stays fixed for the session. A later source change requires restarting playback with current programme evidence.
 
+An imported album measurement supplies playback gain only within the programme meter’s range of −100 to +20 LUFS. Values outside that range remain in the report, and playback can use album tags, a compatible cached measurement or its normal measurement path.
+
 When both an imported true peak and sample peak are present and finite, playback headroom never uses a peak lower than that sample peak. This conservative derived bound leaves the attributed report unchanged; an absent true peak remains unknown. The [DSP comparison](../coding/dsp-comparison.md) explains the finite-tail case motivating it.
 
 ## Learn during listening
@@ -25,6 +27,8 @@ Missing loudness is observed from original decoded PCM **before** downmix, rate 
 An interrupted/skipped/failed track cannot be saved as a complete track measurement. Album capture needs every track of the complete uninterrupted programme in order. Without valid album tags/cache, the current album keeps an unchanged level rather than adopting each track's loudness independently. A file changed during playback invalidates capture. Silence, insufficient measurable programme or an unsupported source layout can yield no usable LUFS; unknown is kept explicit rather than computed from an unlabelled channel guess.
 
 The current derived loudness-cache method is version 5; older derived caches are discarded because earlier boundary/true-peak handling and whole-second source identity could reuse incorrect or stale values. Decoder provenance expires derived measurements separately after shared codec corrections. Imported FlacCompagnon analysis remains distinct and is not erased by that cache invalidation. Affected old decoder results, and legacy projections without codec identity, remain evidence but require a fresh analysis before supplying a gain decision.
+
+Precomputing an album measurement replaces only the matching ordered programme and decoding settings. A measurement for another DSD listening rate or channel configuration remains available.
 
 ## Measurement limits
 

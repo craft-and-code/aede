@@ -3,12 +3,15 @@
 //! This layer knows only sample format and samples. Decoding, file identity,
 //! metadata precedence, and persistence belong to the playback core.
 
-use std::fmt;
+use std::{fmt, ops::RangeInclusive};
 
 use ebur128::{EbuR128, Mode};
 
 use crate::PcmFormat;
 use crate::peak_tail::{PeakTail, validate_meter_rate};
+
+/// Integrated LUFS values retained by the programme meter and its playback caches.
+pub const MEASURED_LUFS_RANGE: RangeInclusive<f64> = -100.0..=20.0;
 
 /// Integrated programme loudness and peak of the original PCM.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -140,7 +143,7 @@ impl LoudnessProgramme {
         }
         let loudness =
             EbuR128::loudness_global_multiple(self.sections.iter().map(|section| &section.meter))?;
-        if !loudness.is_finite() || !(-100.0..=20.0).contains(&loudness) {
+        if !MEASURED_LUFS_RANGE.contains(&loudness) {
             return Ok(None);
         }
         // ebur128 does not oversample at 192 kHz or above. A sample peak

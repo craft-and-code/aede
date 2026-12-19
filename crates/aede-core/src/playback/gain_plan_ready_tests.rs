@@ -539,7 +539,47 @@ fn prepared_album_gain_refuses_a_changed_successor_before_reusing_its_measuremen
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+#[test]
+fn invalid_track_only_gain_does_not_block_album_preparation_or_offline_planning() {
+    let directory = root();
+    let path = tagged_flac_fixture(&directory, &["REPLAYGAIN_TRACK_GAIN=malformed"]);
+    let paths = [path];
+    let original = std::fs::read(&paths[0]).unwrap();
+    let mut lazy =
+        ReadyNormalization::new(&paths, false, None, &directory, NormalizationMode::Album).unwrap();
+    assert!(lazy.prepare(0).unwrap().is_none());
+    assert!(lazy.is_measuring());
+    let reuse =
+        ReadyNormalization::new(&paths, false, None, &directory, NormalizationMode::Album).unwrap();
+    assert!(reuse.reuse_album_gain().unwrap().is_none());
+    assert!(!conclusions::conclusions_path(&directory).exists());
+    let plans =
+        super::super::plan_normalization(&paths, false, None, &directory, NormalizationMode::Album)
+            .unwrap();
+    assert_eq!(plans.len(), 1);
+    assert_eq!(plans[0].unwrap().label, "measured album");
+    let mut track =
+        ReadyNormalization::new(&paths, false, None, &directory, NormalizationMode::Track).unwrap();
+    assert!(
+        matches!(track.prepare(0), Err(error) if error.to_string().contains("replaygain_track_gain"))
+    );
+    assert_eq!(std::fs::read(&paths[0]).unwrap(), original);
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
 fn replaygain_fixture(directory: &Path) -> PathBuf {
+    tagged_flac_fixture(
+        directory,
+        &[
+            "REPLAYGAIN_TRACK_GAIN=-4.0 dB",
+            "REPLAYGAIN_TRACK_PEAK=0.8",
+            "REPLAYGAIN_ALBUM_GAIN=-6.0 dB",
+            "REPLAYGAIN_ALBUM_PEAK=0.9",
+        ],
+    )
+}
+
+fn tagged_flac_fixture(directory: &Path, entries: &[&str]) -> PathBuf {
     let path = fixture(directory, "tagged.flac");
     let original = std::fs::read(&path).expect("FLAC bytes");
     assert_eq!(&original[..4], b"fLaC");
@@ -561,12 +601,6 @@ fn replaygain_fixture(directory: &Path) -> PathBuf {
             break;
         }
     }
-    let entries = [
-        "REPLAYGAIN_TRACK_GAIN=-4.0 dB",
-        "REPLAYGAIN_TRACK_PEAK=0.8",
-        "REPLAYGAIN_ALBUM_GAIN=-6.0 dB",
-        "REPLAYGAIN_ALBUM_PEAK=0.9",
-    ];
     let mut comment = Vec::new();
     comment.extend_from_slice(&0u32.to_le_bytes());
     comment.extend_from_slice(&(entries.len() as u32).to_le_bytes());
@@ -1151,6 +1185,68 @@ fn dsd_profiles_have_distinct_cache_identities_and_cannot_change_after_preparati
         assert!(ready.with_dsd_rate(Default::default()).is_err());
     }
     std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn offline_album_measurement_preserves_a_cached_alternate_dsd_clock() {
+    let directory = root();
+    let path = directory.join("source.dsf");
+    let original = include_bytes!("../../../aede-audio/tests/fixtures/tone.dsf");
+    std::fs::write(&path, original).unwrap();
+    let default = loudness::identity(&path).unwrap();
+    let rate = aede_audio::dsd::ListeningRate::Hz176400;
+    let alternate = loudness::identity_with_rate(&path, None, Default::default(), rate).unwrap();
+    assert_ne!(default.key(), alternate.key());
+
+    let mut stale = default.clone();
+    stale.mtime_subseconds = None;
+    let retained = CachedProgramme {
+        files: vec![alternate],
+        listening_stereo: false,
+        measurement: Some(loudness::Measurement {
+            integrated_lufs: -24.,
+            true_peak: Some(0.5),
+        }),
+    };
+    let cache_path = conclusions::conclusions_path(&directory);
+    conclusions::save(
+        &Conclusions {
+            loudness_programmes: vec![
+                retained.clone(),
+                CachedProgramme {
+                    files: vec![stale],
+                    listening_stereo: false,
+                    measurement: None,
+                },
+            ],
+            ..Default::default()
+        },
+        &cache_path,
+    )
+    .unwrap();
+
+    let paths = [path.clone()];
+    super::super::plan_normalization(&paths, false, None, &directory, NormalizationMode::Album)
+        .unwrap();
+    let cache = conclusions::load(&cache_path).unwrap().unwrap();
+    assert_eq!(cache.loudness_programmes.len(), 2);
+    assert!(cache.loudness_programmes.contains(&retained));
+    assert!(
+        cache
+            .loudness_programmes
+            .iter()
+            .any(|entry| { entry.files.as_slice() == std::slice::from_ref(&default) })
+    );
+
+    let mut playback =
+        ReadyNormalization::new(&paths, false, None, &directory, NormalizationMode::Album)
+            .unwrap()
+            .with_dsd_rate(rate)
+            .unwrap();
+    assert_eq!(playback.prepare(0).unwrap().unwrap().gain_db, 6.);
+    assert!(!playback.is_measuring());
+    assert_eq!(std::fs::read(&path).unwrap(), original.as_slice());
+    std::fs::remove_dir_all(directory).unwrap();
 }
 
 #[test]

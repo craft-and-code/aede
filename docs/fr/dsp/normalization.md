@@ -18,7 +18,7 @@ La cible actuelle est **−18 LUFS**, une référence de volume perçu, pas un p
 
 ReplayGain enregistre gain de piste/album et parfois crêtes correspondantes, avec référence nominale −18 LUFS. Les gains R128 d’Opus utilisent −23 LUFS et des valeurs à virgule fixe ; Aède les adapte à sa cible −18. Le gain obligatoire de l’en-tête Opus est distinct, appliqué par le décodeur avant la normalisation R128. Sur Opus, R128 passe avant ReplayGain si les deux existent.
 
-Le sélecteur de métadonnées cherche le périmètre demandé, puis l’autre seulement s’il manque. En mode piste, la politique de lecture peut privilégier une mesure récente avant ce repli ; voir [Mesures](measurements.md). Un tag retenu mal formé/contradictoire provoque une erreur, pas un choix silencieux d’autre valeur. Aucun tag original n’est réécrit.
+En mode piste, le lecteur cherche un gain de piste et peut privilégier une mesure récente avant d’utiliser un gain d’album en dernier recours. Voir [Mesures](measurements.md). En mode album, seuls les tags d’album de chaque morceau entrent dans le choix du gain commun. Pour un morceau Opus, un tag ReplayGain d’album reste donc utilisable si le R128 est renseigné uniquement pour la piste. Un tag mal formé ou contradictoire dans le périmètre retenu provoque une erreur. Aucun tag original n’est réécrit.
 
 ## Sans information prête
 

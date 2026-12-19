@@ -16,6 +16,8 @@ En lecture piste, un tag valide du périmètre demandé est prioritaire. Sans lu
 
 Les tags d’album sont utilisés lorsque chaque piste indique le même ajustement au niveau de référence de lecture. Aède utilise une seule limite de crête pour tout l’album. Elle tient compte de la crête la plus élevée et du plein niveau numérique si la crête d’une piste est inconnue. Le gain d’album FlacCompagnon est fixé pour la session. Si un fichier change ensuite, il faut relancer la lecture avec les informations à jour.
 
+Une mesure d’album importée fournit un gain de lecture uniquement dans la plage du mesureur, de −100 à +20 LUFS. Les valeurs hors plage restent dans le rapport. La lecture peut alors utiliser les tags d’album, une mesure compatible en cache ou son circuit de mesure habituel.
+
 Si crête vraie et crête d’échantillon importées sont présentes et finies, la réserve de gain ne repose jamais sur une crête inférieure à celle des échantillons. Cette borne dérivée prudente conserve le rapport attribué inchangé ; une crête vraie absente reste inconnue. La [comparaison DSP](../../coding/dsp-comparison.md) détaille le cas de fin de filtre qui justifie cette protection.
 
 ## Apprendre pendant l’écoute
@@ -25,6 +27,8 @@ Le volume manquant est mesuré sur le PCM original décodé **avant** mélange d
 Une piste interrompue/sautée/en erreur n’est pas enregistrée comme mesure complète. La capture album exige toutes ses pistes dans l’ordre, sans interruption. Sans tags/cache album valides, le niveau actuel reste inchangé plutôt que s’adapter piste par piste. Un fichier modifié invalide la capture. Silence, programme insuffisant ou agencement source non pris en charge peuvent empêcher une mesure LUFS exploitable : l’inconnu reste explicite, sans inventer les positions des canaux.
 
 La méthode actuelle du cache dérivé est version 5 ; les versions antérieures sont rejetées car certaines limites de décodage/crêtes finales et l’identité à la seconde pouvaient réutiliser des valeurs incorrectes ou périmées. La provenance du décodeur invalide séparément les mesures dérivées après une correction des codecs partagés. Les analyses FlacCompagnon importées restent distinctes et ne sont pas effacées par cette invalidation. Les anciens résultats des décodeurs concernés et les anciennes projections sans identité de codec demeurent des informations, mais exigent une nouvelle analyse avant de fournir une décision de gain.
+
+Le précalcul d’une mesure d’album remplace uniquement celle du même programme ordonné et des mêmes réglages de décodage. Une mesure faite à une autre fréquence d’écoute DSD ou avec une autre configuration de canaux reste disponible.
 
 ## Limites des mesures
 

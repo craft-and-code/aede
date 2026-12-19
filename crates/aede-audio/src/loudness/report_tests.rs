@@ -19,9 +19,9 @@ fn complete_reports_reuse_exact_sources_and_refuse_stale_or_partial_evidence() {
             .unwrap()
             .is_none()
     );
-    // Legal floating PCM may exceed 0 dBFS: keep every representable meter value.
+    // Floating PCM can exceed 0 dBFS and still produce a usable measurement.
     let mut floating = value.clone();
-    floating["measurement"] = serde_json::json!({"integrated_lufs":25.0,"true_peak":20.0});
+    floating["measurement"] = serde_json::json!({"integrated_lufs":18.0,"true_peak":20.0});
     assert_eq!(
         cache
             .import_report(&paths, &floating, "decoder-v1", || Ok(()))
@@ -30,7 +30,7 @@ fn complete_reports_reuse_exact_sources_and_refuse_stale_or_partial_evidence() {
             .measurement()
             .unwrap()
             .integrated_lufs,
-        25.0
+        18.0
     );
     floating["measurement"]["true_peak"] = serde_json::json!(1e-300);
     assert!(
@@ -47,13 +47,21 @@ fn complete_reports_reuse_exact_sources_and_refuse_stale_or_partial_evidence() {
             .is_none()
     );
     floating["measurement"]["true_peak"] = serde_json::json!(20.0);
-    floating["measurement"]["integrated_lufs"] = serde_json::json!(1e300);
-    assert!(
-        cache
-            .import_report(&paths, &floating, "decoder-v1", || Ok(()))
-            .unwrap()
-            .is_none()
-    );
+    let previous = cache.measure(&paths, || Ok(())).unwrap();
+    for outside_meter in [-1e300, -100.01, 20.01, 1e300] {
+        floating["measurement"]["integrated_lufs"] = serde_json::json!(outside_meter);
+        assert!(
+            cache
+                .import_report(&paths, &floating, "decoder-v1", || Ok(()))
+                .unwrap()
+                .is_none(),
+            "out-of-range evidence {outside_meter} LUFS"
+        );
+        assert!(Arc::ptr_eq(
+            &previous,
+            &cache.measure(&paths, || Ok(())).unwrap()
+        ));
+    }
     for key in ["method", "measurement", "files"] {
         let mut broken = value.clone();
         broken[key] = false.into();

@@ -1,4 +1,4 @@
-use super::{Error, Mode, Selection, Source, select};
+use super::{Error, Mode, Selection, Source, select, select_album_raw};
 use crate::model::AudioFile;
 use crate::tags::{AudioProperties, RawTags};
 
@@ -84,6 +84,51 @@ fn opus_r128_uses_q7_8_and_its_own_reference_level() {
             source: Source::OpusR128Album,
             source_peak: None,
         }))
+    );
+}
+
+#[test]
+fn programme_gain_prefers_album_tags_and_ignores_track_only_values() {
+    let album_gain = |codec, entries: &[(&str, &str)]| {
+        let audio = file(codec, entries);
+        select_album_raw(
+            &RawTags {
+                properties: audio.properties,
+                fields: audio.tags,
+                ..Default::default()
+            },
+            -18.0,
+        )
+    };
+    for track_gain in ["-573", "malformed"] {
+        assert_eq!(
+            album_gain(
+                "opus",
+                &[
+                    ("r128_track_gain", track_gain),
+                    ("replaygain_album_gain", "-3 dB"),
+                ]
+            ),
+            Ok(Some(Selection {
+                gain_db: -3.0,
+                source: Source::ReplayGainAlbum,
+                source_peak: None,
+            }))
+        );
+    }
+    assert_eq!(
+        album_gain("flac", &[("replaygain_track_gain", "malformed")]),
+        Ok(None)
+    );
+    assert_eq!(
+        album_gain(
+            "opus",
+            &[
+                ("r128_album_gain", "malformed"),
+                ("replaygain_album_gain", "-3 dB"),
+            ]
+        ),
+        Err(Error::InvalidTag("r128_album_gain"))
     );
 }
 

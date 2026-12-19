@@ -96,26 +96,39 @@ pub fn select_raw(raw: &RawTags, mode: Mode, target_lufs: f64) -> Result<Option<
     select_values(&raw.properties.codec, &raw.fields, mode, target_lufs)
 }
 
+/// A programme gain requires album tags. Track fallback is only for single-file selection.
+pub(super) fn select_album_raw(
+    raw: &RawTags,
+    target_lufs: f64,
+) -> Result<Option<Selection>, Error> {
+    select_scopes(&raw.properties.codec, &raw.fields, &[false], target_lufs)
+}
+
 fn select_values(
     codec: &str,
     tags: &BTreeMap<String, Vec<String>>,
     mode: Mode,
     target_lufs: f64,
 ) -> Result<Option<Selection>, Error> {
-    if mode == Mode::Off {
-        return Ok(None);
-    }
-    if !target_lufs.is_finite() || !(-100.0..=0.0).contains(&target_lufs) {
-        return Err(Error::InvalidTarget);
-    }
-
     let scopes = match mode {
         Mode::Track => [true, false],
         Mode::Album => [false, true],
         Mode::Off => return Ok(None),
     };
+    select_scopes(codec, tags, &scopes, target_lufs)
+}
+
+fn select_scopes(
+    codec: &str,
+    tags: &BTreeMap<String, Vec<String>>,
+    scopes: &[bool],
+    target_lufs: f64,
+) -> Result<Option<Selection>, Error> {
+    if !target_lufs.is_finite() || !(-100.0..=0.0).contains(&target_lufs) {
+        return Err(Error::InvalidTarget);
+    }
     if codec == "opus" {
-        for track in scopes {
+        for &track in scopes {
             let key = if track {
                 "r128_track_gain"
             } else {
@@ -136,7 +149,7 @@ fn select_values(
         }
     }
 
-    for track in scopes {
+    for &track in scopes {
         let key = if track {
             "replaygain_track_gain"
         } else {

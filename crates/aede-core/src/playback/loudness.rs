@@ -8,7 +8,7 @@ use std::error::Error;
 use std::path::Path;
 
 use aede_audio::loudness::{ProgrammeReader, measure_readers};
-use aede_dsp::PcmFormat;
+use aede_dsp::{PcmFormat, loudness::MEASURED_LUFS_RANGE};
 
 use crate::analysis::FileAnalysis;
 
@@ -230,7 +230,7 @@ pub fn from_flaccompagnon(analyses: &[FileAnalysis], file: &ProgrammeFile) -> Op
             return None;
         }
         let loudness = analysis.integrated_lufs?;
-        if !loudness.is_finite() || !(-100.0..=20.0).contains(&loudness) {
+        if !MEASURED_LUFS_RANGE.contains(&loudness) {
             return None;
         }
         let peak = super::preventive::report_peak(analysis);

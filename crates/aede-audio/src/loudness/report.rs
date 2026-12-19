@@ -1,7 +1,10 @@
 //! Portable complete-programme evidence. Historical reports stay readable;
 //! only exact current membership/decoder/policy evidence admits playback gain.
 use super::{MeasuredProgramme, Measurement, ProgrammeCache};
-use crate::source_identity::{Identity, file_revision};
+use crate::{
+    dsp::loudness::MEASURED_LUFS_RANGE,
+    source_identity::{Identity, file_revision},
+};
 use serde_json::{Value, json};
 use std::{
     path::{Path, PathBuf},
@@ -113,7 +116,7 @@ impl ProgrammeCache {
             } else {
                 let Some(lufs) = value["measurement"]["integrated_lufs"]
                     .as_f64()
-                    .filter(|v| v.is_finite() && 10_f64.powf(*v / 20.).is_finite())
+                    .filter(|v| MEASURED_LUFS_RANGE.contains(v))
                 else {
                     return Ok(None);
                 };

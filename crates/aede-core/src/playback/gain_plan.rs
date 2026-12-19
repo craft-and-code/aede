@@ -128,6 +128,18 @@ fn album_metadata_plan(
     Some(plan)
 }
 
+fn replace_programme(cache: &mut Conclusions, item: CachedProgramme) {
+    cache.loudness_programmes.retain(|cached| {
+        cached.listening_stereo != item.listening_stereo
+            || cached
+                .files
+                .iter()
+                .map(ProgrammeFile::key)
+                .ne(item.files.iter().map(ProgrammeFile::key))
+    });
+    cache.loudness_programmes.push(item);
+}
+
 fn album_groups(
     paths: &[PathBuf],
     is_album: bool,
@@ -195,7 +207,13 @@ pub fn plan_normalization(
         .collect::<Result<Vec<_>, _>>()?;
     let metadata = tags
         .iter()
-        .map(|raw| normalization::select_raw(raw, mode, normalization::DEFAULT_TARGET_LUFS))
+        .map(|raw| {
+            if mode == NormalizationMode::Album {
+                normalization::select_album_raw(raw, normalization::DEFAULT_TARGET_LUFS)
+            } else {
+                normalization::select_raw(raw, mode, normalization::DEFAULT_TARGET_LUFS)
+            }
+        })
         .collect::<Result<Vec<_>, _>>()?;
     let cache_path = conclusions::conclusions_path(directory);
     let cache = conclusions::load(&cache_path)?.unwrap_or_default();
@@ -306,15 +324,7 @@ pub fn plan_normalization(
             .unwrap_or_else(|| catalog.map(Conclusions::from_catalog).unwrap_or_default());
         current.loudness_tracks.extend(new_tracks);
         for item in new_programmes {
-            current.loudness_programmes.retain(|cached| {
-                cached.listening_stereo
-                    || cached
-                        .files
-                        .iter()
-                        .map(|file| &file.path)
-                        .ne(item.files.iter().map(|file| &file.path))
-            });
-            current.loudness_programmes.push(item);
+            replace_programme(&mut current, item);
         }
         conclusions::save(&current, &cache_path)?;
     }

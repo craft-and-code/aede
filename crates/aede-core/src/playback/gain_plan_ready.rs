@@ -11,6 +11,7 @@ use aede_dsp::{
 
 use super::{
     GainPlan, album_groups, album_metadata_plan, is_requested_scope, measured_plan, metadata_plan,
+    replace_programme,
 };
 use crate::conclusions::{self, Conclusions};
 use crate::model::Catalog;
@@ -103,18 +104,6 @@ impl LoudnessUpdate {
         conclusions::save(&current, &path)?;
         Ok(())
     }
-}
-
-fn replace_programme(cache: &mut Conclusions, item: CachedProgramme) {
-    cache.loudness_programmes.retain(|cached| {
-        cached.listening_stereo != item.listening_stereo
-            || cached
-                .files
-                .iter()
-                .map(ProgrammeFile::key)
-                .ne(item.files.iter().map(ProgrammeFile::key))
-    });
-    cache.loudness_programmes.push(item);
 }
 
 struct Capture {
@@ -597,21 +586,17 @@ impl<'a> ReadyNormalization<'a> {
             let metadata = indices
                 .iter()
                 .map(|&index| {
-                    let gain = if let Some(member) = self.source_member(index) {
-                        normalization::select_raw(
-                            &member.tags,
-                            self.mode,
-                            normalization::DEFAULT_TARGET_LUFS,
-                        )
+                    let raw;
+                    let tags = if let Some(member) = self.source_member(index) {
+                        &member.tags
                     } else {
-                        let raw = tags::read(&self.paths[index])?;
-                        normalization::select_raw(
-                            &raw,
-                            self.mode,
-                            normalization::DEFAULT_TARGET_LUFS,
-                        )
+                        raw = tags::read(&self.paths[index])?;
+                        &raw
                     };
-                    gain.map_err(|error| Box::new(error) as Box<dyn Error>)
+                    Ok(normalization::select_album_raw(
+                        tags,
+                        normalization::DEFAULT_TARGET_LUFS,
+                    )?)
                 })
                 .collect::<Result<Vec<_>, Box<dyn Error>>>()?;
             if let Some(plan) = album_metadata_plan(metadata) {
