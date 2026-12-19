@@ -80,6 +80,24 @@ fn one_shared_engine_prefills_drains_restores_and_never_reopens_after_completion
     assert_eq!(opened.load(Ordering::SeqCst), 1);
     assert_eq!(closed.load(Ordering::SeqCst), 1);
     stream.close().unwrap();
+
+    // The next CLI track checks the previous route again after finalization.
+    // Its confirmed drain remains observable without starting another worker.
+    let owner_checks = AtomicUsize::new(0);
+    let retired = stream
+        .poll_admitted(|| {
+            owner_checks.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        })
+        .unwrap();
+    assert!(retired.completed);
+    assert!(retired.stopped);
+    assert_eq!(retired.consumed_frames, 1);
+    assert_eq!(owner_checks.load(Ordering::SeqCst), 1);
+    assert!(stream.write(&[1, -1]).is_err());
+    stream.close().unwrap();
+    assert_eq!(opened.load(Ordering::SeqCst), 1);
+    assert_eq!(closed.load(Ordering::SeqCst), 1);
 }
 #[test]
 fn invalid_input_cannot_be_replaced_by_a_successful_empty_eof() {

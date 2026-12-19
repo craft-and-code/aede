@@ -1,5 +1,37 @@
 use super::*;
 use crate::{queue::pcm_queue, test_support::Wave};
+
+#[test]
+fn native_flac_preview_seek_starts_on_the_requested_sample_inside_a_packet() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/integer32/pcm32-2ch.flac");
+    let render = |start: usize| {
+        let rate = PcmStreamDecoder::open_for_playback(&path)
+            .unwrap()
+            .sample_rate;
+        let offset = (start as f64 + 0.25) / f64::from(rate);
+        let (decoder, discard_frames) =
+            PcmStreamDecoder::open_at_playback_offset(&path, offset, &|| Ok(())).unwrap();
+        let converter = Converter::new(&decoder, rate, 2, 1.).unwrap();
+        let (producer, mut consumer) = pcm_queue(2, 8192, false).unwrap();
+        let signals = Signals::default();
+        produce_with_gain(
+            decoder,
+            converter,
+            producer,
+            discard_frames,
+            &signals,
+            &Gain::default(),
+        )
+        .unwrap();
+        let mut output = vec![0.; consumer.available_frames() * 2];
+        consumer.render_mapped(&mut output, 0., |value| value);
+        output
+    };
+    let whole = render(0);
+    assert_eq!(whole.len(), 4233 * 2);
+    assert_eq!(render(4200), whole[4200 * 2..]);
+}
 #[test]
 fn stereo_effects_on_wide_devices_match_a_stereo_device() {
     let input: Vec<_> = (0..64)
@@ -85,8 +117,7 @@ fn unprofiled_wide_preview_starts_at_the_requested_volume() {
             let converter = Converter::new(&decoder, 48000, output_channels, gain.value()).unwrap();
             let (producer, mut consumer) =
                 pcm_queue(usize::from(output_channels), 256, false).unwrap();
-            produce_with_gain(decoder, converter, producer, 0., &Signals::default(), &gain)
-                .unwrap();
+            produce_with_gain(decoder, converter, producer, 0, &Signals::default(), &gain).unwrap();
             let mut output = vec![0.; usize::from(output_channels)];
             consumer.render_mapped(&mut output, 0., |v| v);
             let mut expected = vec![0.; usize::from(output_channels)];

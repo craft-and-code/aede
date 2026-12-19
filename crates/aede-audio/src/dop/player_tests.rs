@@ -302,6 +302,33 @@ fn route_failure_retires_output_and_can_never_be_labelled_complete_or_revived_by
 }
 
 #[test]
+fn repeated_close_preserves_a_failed_dac_restoration() {
+    let (source, _) = reference(4000, 2);
+    let trace = Arc::new(Trace::default());
+    let mut player = open(&source.0, trace.clone(), true, false);
+    player.seek_frame_admitted(100, || Ok(())).unwrap();
+    trace.fail_replacement_close.store(true, Ordering::Release);
+
+    let first = player.close().unwrap_err();
+    assert!(first.contains("replacement DAC restoration failed"));
+    assert_eq!(player.close(), Err(first.clone()));
+    let final_state = player.snapshot();
+    assert_eq!(final_state.error, Some(first));
+    assert!(!final_state.completed);
+    assert_eq!(trace.closed.load(Ordering::Acquire), 2);
+}
+
+#[test]
+fn absolute_dop_seek_past_a_partial_last_word_starts_at_eof() {
+    let source = source(&dsf(&[vec![0x69; 3]], 2_822_400, 17, true));
+    let info = Reader::from_file(File::open(&source.0).unwrap())
+        .unwrap()
+        .info();
+    assert_eq!(frame_at_time(Duration::from_micros(6), info), 1);
+    assert_eq!(frame_at_time(Duration::from_micros(7), info), 2);
+}
+
+#[test]
 fn owner_retirement_during_preparation_closes_threads_before_any_original_bit_is_sent() {
     let (source, _) = reference(4000, 2);
     let trace = Arc::new(Trace::default());

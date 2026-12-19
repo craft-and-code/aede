@@ -68,21 +68,24 @@ impl PcmStreamDecoder {
             ),
         };
         let progress = &self.progress;
-        let covered = progress.completed
-            || match &self.source {
-                StreamSource::Pcm(p) => {
-                    p.decoder_eof && p.expected_frames == Some(p.decoded_frames)
-                }
-                StreamSource::Native(p) => {
-                    p.digest_evidence().actual.is_some() && p.info().frames == Some(progress.frames)
-                }
-                _ => false,
-            };
+        let skipped_prefix = matches!(&self.source, StreamSource::Pcm(p) if p.seek_origin.is_some_and(|origin| origin > 0));
+        let covered = !skipped_prefix
+            && (progress.completed
+                || match &self.source {
+                    StreamSource::Pcm(p) => {
+                        p.decoder_eof && p.expected_frames == Some(p.decoded_frames)
+                    }
+                    StreamSource::Native(p) => {
+                        p.digest_evidence().actual.is_some()
+                            && p.info().frames == Some(progress.frames)
+                    }
+                    _ => false,
+                });
         let structure = if covered && known_length {
             Verdict::Verified
         } else if progress.failed {
             Verdict::Failed
-        } else if progress.interrupted {
+        } else if progress.interrupted || skipped_prefix {
             Verdict::Partial
         } else if covered {
             Verdict::Unsupported
@@ -92,7 +95,7 @@ impl PcmStreamDecoder {
         let checksum = if checksum == Verdict::Pending {
             if covered {
                 Verdict::Verified
-            } else if progress.failed || progress.interrupted {
+            } else if progress.failed || progress.interrupted || skipped_prefix {
                 Verdict::Partial
             } else {
                 Verdict::Pending

@@ -14,7 +14,7 @@ use symphonia::core::audio::{AudioBufferRef, SampleBuffer, SignalSpec};
 use symphonia::core::codecs::{CODEC_TYPE_FLAC, Decoder, DecoderOptions};
 use symphonia::core::conv::ConvertibleSample;
 use symphonia::core::errors::Error as SymError;
-use symphonia::core::formats::{FormatReader, SeekMode, SeekTo};
+use symphonia::core::formats::FormatReader;
 
 use super::{Error, FlacMd5Status};
 
@@ -185,23 +185,12 @@ impl<S: ConvertibleSample> FlacDecoder<S> {
             return Ok(None);
         }
         let result = catch_unwind(AssertUnwindSafe(|| {
-            let seek = self
-                .format
-                .seek(
-                    SeekMode::Accurate,
-                    SeekTo::TimeStamp {
-                        ts: frame,
-                        track_id: self.track_id,
-                    },
-                )
-                .map_err(decode_error)?;
-            if seek.track_id != self.track_id || seek.required_ts != frame || seek.actual_ts > frame
-            {
-                return Err(decode_error("FLAC seek returned an invalid source cursor"));
-            }
+            let origin =
+                crate::decode::flac_seek::packet_origin(self.format.as_mut(), self.track_id, frame)
+                    .map_err(decode_error)?;
             self.decoder.reset();
-            self.skipped_frames = seek.actual_ts;
-            Ok(Some(seek.actual_ts))
+            self.skipped_frames = origin;
+            Ok(Some(origin))
         }))
         .unwrap_or_else(|_| Err(decode_error("FLAC seek rejected malformed source data")));
         if let Err(error) = &result {

@@ -52,9 +52,15 @@ The [native Phémios effects](effects.md) have separate preventive-gain and true
 
 ## Shared renderer settings
 
+The shared preview player seeks directly to the containing packet in native FLAC files with a known length, then discards only the leading frames of that packet. It keeps the PCM output and DSP preparation required for a seek. Other formats, targets at or beyond the declared end, and failed packet positioning fall back to progressive decoding. A skipped FLAC prefix leaves full-stream integrity evidence partial.
+
+During a seek, the previous preview remains active while the replacement stream starts paused and buffers the target position. The handoff waits for a device callback and the normal startup reserve, or for a short suffix to finish decoding. If the replacement fails to fill within the configured buffer duration, the normal startup buffering path still applies. Device stream replacement can still have host-dependent latency.
+
 Version-one playback profiles accept an optional `render` object: `target_lufs` (−30 to −9, default −18), `output_rate` (null/automatic or an admitted clock), `quality` (`standard`/`high`) and `buffer_ms` (100–4000, default 500). Normalization remains off/track/album. All validation, gain ownership, conversion and JSON merging live in Aède; clients only edit the shared document. Defaults preserve existing profiles. `high` doubles the sinc filter budget from 256 to 512 frames when conversion is needed; it uses more worker CPU and does not imply a measured audible improvement. Requested clocks fail explicitly if the device cannot supply them. Original-bit routes refuse PCM renderer settings.
 
 Native PCM queues reserve one fifth of their capacity at startup and recovery, with a 50 ms minimum. At 48 kHz a 100 ms capacity holds 4,800 frames versus 24,000 at the 500 ms default. A shorter reserve reduces the amount of already processed audio before a live change and increases sensitivity to worker scheduling delays. Phémios requests a bounded 1–5 second server ACK window when necessary; the default remains one second. ACKs still count consumed source frames, never prebuffered audio or inserted silence. Driver Xruns are counted and remain recoverable; other terminal output faults retire playback. No buffer guarantees deadlines under arbitrary load. DSP, decoding, HTTP, hashes and UI polling stay off the device callback.
+
+When the callback requests more frames than the configured startup or recovery reserve, output waits for a complete callback up to the queue's capacity. A full queue can still deliver frames to a larger callback. Closing input releases any remaining audio below the reserve.
 
 ## Shared final PCM quantization
 

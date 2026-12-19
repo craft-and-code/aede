@@ -348,8 +348,11 @@ impl<S: QueueSample> PcmConsumer<S> {
             return;
         }
         let available_frames = self.ring.slots() / self.channels;
+        // Avoid restarting directly into another shortage. A request bigger
+        // than the whole queue must still advance when the queue is full.
+        let callback_reserve = requested_frames.min(self.capacity_frames);
         if let Some(gate) = &mut self.gate
-            && !gate.ready(available_frames, closed_before)
+            && !gate.ready(available_frames, closed_before, callback_reserve)
         {
             if gate.rebuffering() {
                 self.counters
@@ -386,7 +389,12 @@ impl<S: QueueSample> PcmConsumer<S> {
         // Fresh closure plus an empty queue proves this callback tail is outside the
         // programme, including ordinary playback. A late final close is not starvation.
         let finished = self.counters.closed.load(Ordering::Acquire) && self.ring.slots() == 0;
-        if missing_frames > 0 && (started_before || (self.strict && consumed > 0)) && !finished {
+        // The ring commit can precede its producer diagnostic counter. Once
+        // audio has left the ring, the subsequent silence is a real shortage.
+        if missing_frames > 0
+            && !finished
+            && (started_before || self.counters.consumed_samples.load(Ordering::Relaxed) > 0)
+        {
             self.counters
                 .underrun_frames
                 .fetch_add(missing_frames as u64, Ordering::Release);
@@ -412,6 +420,11 @@ pub struct QueueObserver {
     capacity_frames: usize,
 }
 impl QueueObserver {
+    #[cfg(feature = "output")]
+    pub(crate) fn input_closed(&self) -> bool {
+        self.counters.closed.load(Ordering::Acquire)
+    }
+
     pub fn snapshot(&self) -> QueueSnapshot {
         let submitted = self.counters.submitted_samples.load(Ordering::Acquire);
         let consumed = self.counters.consumed_samples.load(Ordering::Acquire);

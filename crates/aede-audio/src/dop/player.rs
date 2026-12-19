@@ -51,6 +51,7 @@ pub struct Player {
     decoder: Option<JoinHandle<()>>,
     driver: Option<JoinHandle<Result<(), String>>>,
     closed: bool,
+    close_error: Option<String>,
 }
 impl Player {
     /// Open a DAC explicitly declared DoP-compatible by its user. Hardware must
@@ -206,6 +207,7 @@ impl Player {
             decoder: None,
             driver: None,
             closed: false,
+            close_error: None,
         };
         current()?;
         if signals.expected == 0 {
@@ -302,6 +304,8 @@ impl Player {
                 "DoP native control thread stopped unexpectedly".into(),
             );
         }
+        let completed = self.signals.completed.load(Ordering::Acquire);
+        let error = self.close_error.clone().or_else(|| self.signals.error());
         Snapshot {
             position_samples: self
                 .offset
@@ -310,10 +314,10 @@ impl Player {
                 .min(self.source.samples),
             source_rate: self.source.sample_rate,
             source_samples: self.source.samples,
-            completed: self.signals.completed.load(Ordering::Acquire),
+            completed: completed && error.is_none(),
             paused: self.signals.paused.load(Ordering::Acquire),
             muted: self.signals.muted.load(Ordering::Acquire),
-            error: self.signals.error(),
+            error,
         }
     }
     /// Seek on the same retained file, at the 16-bit transport boundary. Output
@@ -381,10 +385,10 @@ impl Player {
         Ok(previous)
     }
     /// Stop native output and restore the device before waiting for source I/O.
-    /// Repeated close is harmless; source/native errors remain observable.
+    /// Repeated close returns the original cleanup result without retrying it.
     pub fn close(&mut self) -> Result<(), String> {
         if self.closed {
-            return Ok(());
+            return self.close_error.clone().map_or(Ok(()), Err);
         }
         self.closed = true;
         self.signals.cancel.store(true, Ordering::Release);
@@ -404,7 +408,9 @@ impl Player {
         if errors.is_empty() {
             Ok(())
         } else {
-            Err(errors.join("; "))
+            let error = errors.join("; ");
+            self.close_error = Some(error.clone());
+            Err(error)
         }
     }
 }
@@ -420,8 +426,11 @@ fn selected_reader(
 }
 
 fn frame_at_time(position: Duration, source: Info) -> u64 {
-    (position.as_nanos() * u128::from(source.sample_rate) / 16_000_000_000)
-        .min(u128::from(source.samples.div_ceil(16))) as u64
+    let target = position.as_nanos() * u128::from(source.sample_rate);
+    if target >= u128::from(source.samples) * 1_000_000_000 {
+        return source.samples.div_ceil(16);
+    }
+    (target / 16_000_000_000) as u64
 }
 impl Drop for Player {
     fn drop(&mut self) {

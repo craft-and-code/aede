@@ -631,6 +631,30 @@ fn a_first_frame_published_before_its_counter_still_starts_strict_accounting() {
 }
 
 #[test]
+fn ordinary_underruns_count_as_soon_as_audio_leaves_the_ring() {
+    use std::sync::atomic::Ordering;
+
+    let (mut producer, mut consumer) = pcm_queue::<f64>(1, 2, false).unwrap();
+    // The writer commits samples before updating the diagnostic counter.
+    producer.ring.push(0.5).unwrap();
+    let mut output = [9.; 2];
+    consumer.render_mapped(&mut output, 0., |sample| sample);
+    assert_eq!(output, [0.5, 0.]);
+    consumer.render_mapped(&mut output, 0., |sample| sample);
+    assert_eq!(output, [0.; 2]);
+    producer
+        .counters
+        .submitted_samples
+        .fetch_add(1, Ordering::Release);
+
+    let snapshot = producer.snapshot();
+    assert_eq!(snapshot.consumed_frames, 1);
+    assert_eq!(snapshot.underrun_frames, 3);
+    assert_eq!(snapshot.underrun_callbacks, 2);
+    assert!(!snapshot.failed);
+}
+
+#[test]
 fn concurrent_integer_handoff_preserves_low_bits_and_every_source_frame() {
     let frames = 8_193;
     let source = (0..frames)
@@ -688,10 +712,12 @@ fn configurable_reserve_waits_at_start_and_recovers_without_consuming_silence() 
     assert_eq!(writer.snapshot().queued_frames, 2);
     assert_eq!(writer.snapshot().underrun_frames, 0);
     writer.write_samples(&[0.5; 4]).unwrap();
-    let mut long = [1.; 12];
+    reader.render_mapped(&mut block, 0., |v| v);
+    assert_eq!(block, [0.25; 4]);
+    let mut long = [1.; 8];
     reader.render_mapped(&mut long, 0., |v| v);
-    assert_eq!(&long[..8], &[0.25, 0.25, 0.25, 0.25, 0.5, 0.5, 0.5, 0.5]);
-    assert_eq!(&long[8..], &[0.; 4]);
+    assert_eq!(&long[..4], &[0.5; 4]);
+    assert_eq!(&long[4..], &[0.; 4]);
     assert_eq!(writer.snapshot().underrun_frames, 2);
     writer.write_samples(&[0.75; 2]).unwrap();
     reader.render_mapped(&mut block, 0., |v| v);
@@ -702,6 +728,43 @@ fn configurable_reserve_waits_at_start_and_recovers_without_consuming_silence() 
     assert_eq!(block, [0.75, 0.75, 0., 0.]);
     assert_eq!(reader.consumed_frames(), 5);
     assert_eq!(writer.snapshot().underrun_frames, 4);
+}
+
+#[test]
+fn prefill_waits_for_one_callback_at_start_and_after_starvation() {
+    let (mut writer, reader) = pcm_queue::<f64>(1, 8, false).unwrap();
+    let mut reader = reader.with_reserve_frames(2).unwrap();
+    let mut block = [9.; 4];
+    writer.write_samples(&[0.25; 2]).unwrap();
+    reader.render_mapped(&mut block, 0., |sample| sample);
+    assert_eq!(block, [0.; 4]);
+    assert_eq!(writer.snapshot().queued_frames, 2);
+    assert_eq!(writer.snapshot().underrun_callbacks, 0);
+    writer.write_samples(&[0.5; 2]).unwrap();
+    reader.render_mapped(&mut block, 0., |sample| sample);
+    assert_eq!(block, [0.25, 0.25, 0.5, 0.5]);
+
+    reader.render_mapped(&mut block, 0., |sample| sample);
+    assert_eq!(block, [0.; 4]);
+    writer.write_samples(&[0.75; 2]).unwrap();
+    reader.render_mapped(&mut block, 0., |sample| sample);
+    assert_eq!(block, [0.; 4]);
+    assert_eq!(writer.snapshot().consumed_frames, 4);
+    writer.write_samples(&[1.; 2]).unwrap();
+    reader.render_mapped(&mut block, 0., |sample| sample);
+    assert_eq!(block, [0.75, 0.75, 1., 1.]);
+    assert_eq!(writer.snapshot().consumed_frames, 8);
+}
+
+#[test]
+fn a_callback_larger_than_the_full_queue_still_consumes_available_pcm() {
+    let (mut writer, reader) = pcm_queue::<f64>(1, 4, false).unwrap();
+    let mut reader = reader.with_reserve_frames(2).unwrap();
+    writer.write_samples(&[0.5; 4]).unwrap();
+    let mut block = [9.; 6];
+    reader.render_mapped(&mut block, 0., |sample| sample);
+    assert_eq!(block, [0.5, 0.5, 0.5, 0.5, 0., 0.]);
+    assert_eq!(writer.snapshot().consumed_frames, 4);
 }
 
 #[test]

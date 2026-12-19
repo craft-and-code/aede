@@ -79,7 +79,7 @@ impl<const N: usize> ChannelTransport<N> {
         Ok(self)
     }
     pub fn ready(&mut self, available: usize, finished: bool) -> bool {
-        self.gate.ready(available, finished)
+        self.gate.ready(available, finished, 0)
     }
     pub fn rebuffering(&self) -> bool {
         self.gate.rebuffering()

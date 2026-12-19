@@ -21,8 +21,12 @@ impl BufferGate {
         self.reserve = reserve;
         Ok(())
     }
-    pub fn ready(&mut self, available: usize, finished: bool) -> bool {
-        let reserve = self.seek_reserve.unwrap_or(self.reserve).min(self.reserve);
+    pub fn ready(&mut self, available: usize, finished: bool, minimum_frames: usize) -> bool {
+        let reserve = self
+            .seek_reserve
+            .unwrap_or(self.reserve)
+            .min(self.reserve)
+            .max(minimum_frames);
         if self.buffering && available < reserve && !finished {
             return false;
         }

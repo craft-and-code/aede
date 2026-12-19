@@ -160,8 +160,8 @@ impl StreamOutput {
     pub fn pause(&self, paused: bool) {
         self.signals.paused.store(paused, Ordering::Release);
     }
-    /// Poll on the control thread, including while paused. Caller checks source
-    /// ownership immediately before programme admission and throughout playback.
+    /// Poll on the control thread, including while paused. A completed drain
+    /// remains observable after close. The caller still checks source ownership.
     pub fn poll_admitted(
         &mut self,
         current: impl Fn() -> Result<(), String>,
@@ -178,6 +178,13 @@ impl StreamOutput {
         result
     }
     fn poll(&mut self, current: &impl Fn() -> Result<(), String>) -> Result<Snapshot, String> {
+        if self.closed {
+            let snapshot = self.snapshot();
+            if snapshot.completed {
+                current()?;
+                return Ok(snapshot);
+            }
+        }
         self.current()?;
         current()?;
         if self.worker.is_none()
