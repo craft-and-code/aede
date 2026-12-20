@@ -111,6 +111,58 @@ fn malformed_musicbrainz_recording_ids_cannot_be_acoustic_candidates() {
 }
 
 #[test]
+fn malformed_metadata_cannot_silently_change_a_recording_candidate() {
+    let id = "11111111-1111-4111-8111-111111111111";
+    for fields in [
+        r#""title":17"#,
+        r#""artists":{"name":"Artist"}"#,
+        r#""artists":[false]"#,
+        r#""artists":[{"name":17}]"#,
+        r#""releasegroups":"Album""#,
+        r#""releasegroups":[{},{"title":17}]"#,
+    ] {
+        let response = json(&format!(
+            r#"{{"status":"ok","results":[{{"id":"hit","score":0.95,"recordings":[{{"id":"{id}",{fields}}}]}}]}}"#
+        ));
+        assert!(
+            matches!(
+                checked_candidates(&response),
+                Err(LookupFailure::Malformed(_))
+            ),
+            "{fields}"
+        );
+        assert!(best(&response).is_none());
+    }
+
+    let response = json(&format!(
+        r#"{{"status":"ok","results":[{{"id":"hit","score":0.95,"recordings":[{{"id":"{id}","title":null,"artists":null,"releasegroups":[{{}},{{"title":"Album"}}]}}]}}]}}"#
+    ));
+    let candidate = checked_candidates(&response).unwrap().pop().unwrap();
+    assert_eq!(candidate.album.as_deref(), Some("Album"));
+    assert!(candidate.title.is_none() && candidate.artists.is_empty());
+}
+
+#[test]
+fn equally_scored_duplicates_keep_the_more_complete_metadata() {
+    let id = "11111111-1111-4111-8111-111111111111";
+    let sparse = format!(r#"{{"id":"earlier","score":0.9,"recordings":[{{"id":"{id}"}}]}}"#);
+    let complete = format!(
+        r#"{{"id":"later","score":0.9,"recordings":[{{"id":"{id}","title":"Title","artists":[{{"name":"Artist"}}],"releasegroups":[{{"title":"Album"}}]}}]}}"#
+    );
+    for rows in [
+        format!("{sparse},{complete}"),
+        format!("{complete},{sparse}"),
+    ] {
+        let response = json(&format!(r#"{{"status":"ok","results":[{rows}]}}"#));
+        let found = checked_candidates(&response).unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].title.as_deref(), Some("Title"));
+        assert_eq!(found[0].artists, ["Artist"]);
+        assert_eq!(found[0].album.as_deref(), Some("Album"));
+    }
+}
+
+#[test]
 fn a_score_outside_the_services_range_is_not_an_identification() {
     for score in ["-0.1", "1.1", "null", "\"0.9\""] {
         let response = json(&format!(

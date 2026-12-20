@@ -27,6 +27,15 @@ mod tests;
 
 /// Text values retain their multiplicity; an empty list removes the field.
 pub type Fields = BTreeMap<String, Vec<String>>;
+
+/// A field can hold up to 32 values of 16 KiB each, without embedded NULs.
+pub fn valid_text_values(values: &[String]) -> bool {
+    values.len() <= 32
+        && values
+            .iter()
+            .all(|text| text.len() <= 16_384 && !text.contains('\0'))
+}
+
 /// The exact original file and editable text, not catalogue-derived metadata.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -256,7 +265,7 @@ fn edit(tag: &mut Tag, fields: &Fields) -> Result<(), String> {
         return Err("select from 1 to 128 changed fields".into());
     }
     for (name, v) in fields {
-        if v.len() > 32 || v.iter().any(|s| s.len() > 16_384 || s.contains('\0')) {
+        if !valid_text_values(v) {
             return Err("tag text exceeds its limits".into());
         }
         if name == "track" {

@@ -1,5 +1,10 @@
 //! Exact-edition proposals only; the provider never writes local tags.
 use super::*;
+use aede_core::musicbrainz::{id_key, valid_id};
+use std::collections::BTreeSet;
+
+const MAX_PROPOSALS: usize = 4096;
+
 pub(crate) struct Provider(pub(super) std::sync::Mutex<aede_core::http::Client>);
 impl Default for Provider {
     fn default() -> Self {
@@ -24,7 +29,7 @@ pub(super) fn routes() -> Router<ApiState> {
 async fn lookup(State(state): State<ApiState>, request: Request) -> Result<Json<Value>, ApiError> {
     let identity = access(&state, &request)?;
     let input: Lookup = personal::json_body(request).await?;
-    if !aede_core::musicbrainz::valid_id(&input.release_id) {
+    if !valid_id(&input.release_id) {
         return Err(denied("choose an exact MusicBrainz release ID"));
     }
     let permit = state
@@ -56,68 +61,183 @@ async fn lookup(State(state): State<ApiState>, request: Request) -> Result<Json<
         {
             return Err(denied("MusicBrainz returned a different edition"));
         }
-        Ok(Json(json!({"source":source,"items":proposals(&response)})))
+        Ok(Json(json!({"source":source,"items":proposals(&response)?})))
     })
     .await
     .map_err(|_| denied("provider unavailable"))?
 }
-pub(super) fn artist(value: &Value) -> String {
-    value["artist-credit"]
+pub(super) fn artist(value: &Value) -> Result<String, ApiError> {
+    let invalid_credit = || invalid_response("MusicBrainz returned an unreadable artist credit");
+    let credits = match value.get("artist-credit") {
+        None | Some(Value::Null) => return Ok(String::new()),
+        Some(value) => value.as_array().ok_or_else(invalid_credit)?,
+    };
+    let mut artist = String::new();
+    for credit in credits {
+        let name = match credit.get("name") {
+            None | Some(Value::Null) => None,
+            Some(value) => Some(value.as_str().ok_or_else(invalid_credit)?)
+                .filter(|name| !name.trim().is_empty()),
+        };
+        let name = name
+            .or_else(|| field_text(&credit["artist"], "name"))
+            .ok_or_else(invalid_credit)?;
+        let join = match credit.get("joinphrase") {
+            None | Some(Value::Null) => "",
+            Some(value) => value.as_str().ok_or_else(invalid_credit)?,
+        };
+        artist.push_str(name);
+        artist.push_str(join);
+    }
+    Ok(artist)
+}
+
+fn field_text<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
+    value
+        .get(key)?
+        .as_str()
+        .filter(|text| !text.trim().is_empty())
+}
+
+fn invalid_response(reason: &'static str) -> ApiError {
+    error(
+        StatusCode::BAD_GATEWAY,
+        "file_tags_musicbrainz_response",
+        reason,
+    )
+}
+
+fn positions(rows: &[Value]) -> Result<(Vec<u16>, Option<u16>), ApiError> {
+    let mut seen = BTreeSet::new();
+    let mut positions = Vec::with_capacity(rows.len());
+    for row in rows {
+        let position = row["position"]
+            .as_u64()
+            .and_then(|n| u16::try_from(n).ok())
+            .filter(|&n| n > 0)
+            .ok_or_else(|| invalid_response("MusicBrainz returned an unreadable position"))?;
+        if !seen.insert(position) {
+            return Err(invalid_response(
+                "MusicBrainz repeated a disc or track position",
+            ));
+        }
+        positions.push(position);
+    }
+    // Distinct positive positions are complete only when their maximum equals their count.
+    let total = u16::try_from(rows.len())
+        .ok()
+        .filter(|n| seen.last() == Some(n));
+    Ok((positions, total))
+}
+
+fn optional_uuid(value: Option<&Value>) -> Result<Option<&str>, ApiError> {
+    match value {
+        None | Some(Value::Null) => Ok(None),
+        Some(value) => value
+            .as_str()
+            .filter(|id| valid_id(id))
+            .map(Some)
+            .ok_or_else(|| {
+                invalid_response("MusicBrainz returned an unreadable track or recording ID")
+            }),
+    }
+}
+
+fn proposals(release: &Value) -> Result<Vec<Value>, ApiError> {
+    let mut items = Vec::new();
+    let media = release["media"]
+        .as_array()
+        .ok_or_else(|| invalid_response("MusicBrainz returned no readable media list"))?;
+    let (discs, disc_total) = positions(media)?;
+    let album_artist = artist(release)?;
+    let genres: Vec<String> = release["genres"]
         .as_array()
         .into_iter()
         .flatten()
-        .map(|c| {
-            format!(
-                "{}{}",
-                c["name"]
-                    .as_str()
-                    .or_else(|| c["artist"]["name"].as_str())
-                    .unwrap_or(""),
-                c["joinphrase"].as_str().unwrap_or("")
-            )
-        })
-        .collect()
-}
-pub(super) fn proposals(release: &Value) -> Vec<Value> {
-    let mut items = Vec::new();
-    let media = release["media"].as_array().cloned().unwrap_or_default();
-    for medium in &media {
-        let tracks = medium["tracks"].as_array().cloned().unwrap_or_default();
-        for track in &tracks {
+        .filter_map(|genre| field_text(genre, "name").map(str::to_owned))
+        .collect();
+    let mut release_track_ids = BTreeSet::new();
+    for (medium, disc) in media.iter().zip(discs) {
+        let tracks = match medium.get("tracks") {
+            None | Some(Value::Null) => continue,
+            Some(value) => value
+                .as_array()
+                .ok_or_else(|| invalid_response("MusicBrainz returned an unreadable track list"))?,
+        };
+        if items.len() + tracks.len() > MAX_PROPOSALS {
+            return Err(invalid_response(
+                "MusicBrainz returned too many track positions",
+            ));
+        }
+        let (track_positions, listed_total) = positions(tracks)?;
+        let track_total = match medium.get("track-count") {
+            None | Some(Value::Null) => listed_total,
+            Some(value) => Some(
+                value
+                    .as_u64()
+                    .and_then(|count| u16::try_from(count).ok())
+                    .filter(|count| track_positions.iter().all(|position| position <= count))
+                    .ok_or_else(|| {
+                        invalid_response("MusicBrainz returned an inconsistent track total")
+                    })?,
+            ),
+        };
+        for (track, track_number) in tracks.iter().zip(track_positions) {
+            let recording = &track["recording"];
+            if !recording.is_null() && !recording.is_object() {
+                return Err(invalid_response(
+                    "MusicBrainz returned an unreadable recording",
+                ));
+            }
+            let recording_id = optional_uuid(recording.get("id"))?.map(id_key);
+            let release_track_id = optional_uuid(track.get("id"))?;
+            if let Some(id) = release_track_id
+                && !release_track_ids.insert(id_key(id))
+            {
+                return Err(invalid_response("MusicBrainz repeated a release-track ID"));
+            }
+            let mut performer = artist(track)?;
+            if performer.is_empty() {
+                performer = artist(recording)?;
+            }
             let mut fields = Fields::new();
-            for (key, v) in [
-                ("title", track["title"].as_str().unwrap_or("").to_owned()),
-                ("album", release["title"].as_str().unwrap_or("").to_owned()),
-                ("album_artist", artist(release)),
-                ("artist", artist(track)),
-                ("year", release["date"].as_str().unwrap_or("").to_owned()),
+            for (key, value) in [
+                (
+                    "title",
+                    field_text(track, "title").or_else(|| field_text(recording, "title")),
+                ),
+                ("album", field_text(release, "title")),
+                ("album_artist", Some(album_artist.as_str())),
+                ("artist", Some(performer.as_str())),
+                ("year", field_text(release, "date")),
             ] {
-                if !v.is_empty() {
-                    fields.insert(key.into(), vec![v]);
+                if let Some(value) = value.filter(|text| !text.is_empty()) {
+                    fields.insert(key.into(), vec![value.to_owned()]);
                 }
             }
-            let genres: Vec<String> = release["genres"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|genre| genre["name"].as_str().map(str::to_owned))
-                .collect();
             if !genres.is_empty() {
-                fields.insert("genre".into(), genres);
+                fields.insert("genre".into(), genres.clone());
             }
-            if !fields.contains_key("artist")
-                && let Some(artists) = fields.get("album_artist").cloned()
+            // Staging a number without a total would clear a retained total at write time.
+            if let Some(total) = track_total {
+                fields.insert("track".into(), vec![format!("{track_number}/{total}")]);
+            }
+            if let Some(total) = disc_total {
+                fields.insert("disc".into(), vec![format!("{disc}/{total}")]);
+            }
+            if fields
+                .values()
+                .any(|values| !tag_edit::valid_text_values(values))
             {
-                fields.insert("artist".into(), artists);
+                return Err(invalid_response("MusicBrainz tag text exceeds its limits"));
             }
-            if let (Some(n), Some(d)) = (track["position"].as_u64(), medium["position"].as_u64()) {
-                fields.insert("track".into(), vec![format!("{n}/{}", tracks.len())]);
-                fields.insert("disc".into(), vec![format!("{d}/{}", media.len())]);
-                items.push(json!({"track":n,"disc":d,"recording_id":track["recording"]["id"],"release_track_id":track["id"],"fields":fields}));
-            }
+            items.push(json!({
+                "track":track_number, "disc":disc, "recording_id":recording_id,
+                "release_track_id":release_track_id, "fields":fields,
+            }));
         }
     }
-    items
+    Ok(items)
 }
 #[cfg(test)]
 #[path = "file_tags_musicbrainz_tests.rs"]

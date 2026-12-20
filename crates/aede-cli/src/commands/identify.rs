@@ -86,14 +86,6 @@ pub fn run(
         return Ok(());
     }
 
-    // Checked before anything is asked, so a missing key costs no requests and
-    // no waiting — and the message explains rather than orders. The *reading*
-    // happened at the edge, in `fetch`: a pass that reached into the process
-    // environment could not be handed a different answer by a test, because
-    // that environment is one variable shared by every thread.
-    let key = asked.key.as_deref().ok_or_else(acoustid::no_key)?;
-    let secrets = [key.to_owned()];
-
     // Fetch shares the MusicBrainz throttle across passes, even when this
     // service permits requests more frequently.
     let total_ms =
@@ -120,8 +112,13 @@ pub fn run(
     ) {
         return Ok(());
     }
+    // Only a live lookup needs an application key. Fetch reads it once so
+    // the pass can also run with a fake transport and independent credentials.
+    let key = asked.key.as_deref().ok_or_else(acoustid::no_key)?;
+    let secrets = [key.to_owned()];
 
     let (mut named, mut unknown, mut failed) = (0usize, 0usize, 0usize);
+    let mut invalid_response = None;
     let mut pending = queue(&survey.targets);
     let mut done = 0usize;
     let total = survey.targets.len();
@@ -146,18 +143,24 @@ pub fn run(
             }
         };
 
-        // A bad key answers `200 OK` with `"status": "error"`. Left unread,
-        // every file in the library would be filed as "asked, and it does not
-        // know", and the reader would conclude their music is unidentifiable.
-        // So it stops the run: one wrong key is wrong for every file, and
-        // carrying on would spend an hour proving it.
-        if let Some(refusal) = acoustid::refused(&answer) {
-            println!();
-            let refusal = super::secret_output::redact(refusal, &secrets);
-            return Err(format!("AcoustID refused: {refusal}").into());
-        }
+        let candidates = match acoustid::checked_candidates(&answer) {
+            Ok(candidates) => candidates,
+            // An explicit service refusal can apply to the entire batch.
+            Err(acoustid::LookupFailure::Provider(refusal)) => {
+                println!();
+                let refusal = super::secret_output::redact(refusal, &secrets);
+                return Err(format!("AcoustID refused: {refusal}").into());
+            }
+            Err(acoustid::LookupFailure::Malformed(reason)) => {
+                invalid_response.get_or_insert(reason);
+                failed += 1;
+                done += 1;
+                super::fetch::report_failed(&target.path, &reason);
+                continue;
+            }
+        };
 
-        match acoustid::best(&answer) {
+        match candidates.into_iter().next() {
             Some(heard) => {
                 named += 1;
                 store(held, target, Some(heard));
@@ -183,6 +186,9 @@ pub fn run(
             "  {}",
             ui::dim("aede sources shows what it heard beside what your tags say")
         );
+    }
+    if let Some(reason) = invalid_response {
+        return Err(format!("AcoustID returned an invalid answer: {reason}").into());
     }
     Ok(())
 }

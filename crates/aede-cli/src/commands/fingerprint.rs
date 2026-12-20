@@ -55,13 +55,21 @@ struct Survey {
 pub fn fingerprint(args: &Args) -> Res {
     let full = args.has("full");
     let missing = args.has("missing");
+    let list = args.has("list");
+    if list
+        && let Some(option) = ["full", "missing", "dry-run"]
+            .into_iter()
+            .find(|option| args.has(option))
+    {
+        return Err(format!("--list cannot be combined with --{option}").into());
+    }
     if full && missing {
         return Err("--full and --missing are mutually exclusive".into());
     }
     let catalog = super::load(args)?;
     let scope = super::scope_of(args, &catalog)?;
     let wanted = super::fetch::names_given(args);
-    if args.has("list") {
+    if list {
         return listed(&catalog, &scope, &wanted);
     }
     let selection = if full {
@@ -259,7 +267,7 @@ fn survey(catalog: &Catalog, scope: &[String], wanted: &[String], selection: Sel
             track
                 .mbid
                 .as_deref()
-                .is_some_and(|id| !id.trim().is_empty())
+                .is_some_and(aede_core::musicbrainz::valid_id)
         })
         .map(|track| track.file_id)
         .collect();

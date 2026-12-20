@@ -10,16 +10,16 @@ use aede_core::tags::{AudioProperties, RawTags};
 
 /// A library of one file per entry: `(title, artist, milliseconds)`.
 fn library(files: &[(&str, &str, u64)]) -> Catalog {
-    tagged(files, false)
+    tagged(files, None)
 }
 
 /// The same, with a MusicBrainz recording identifier in every file's tags —
 /// which is what a file that has been through Picard looks like.
 fn from_picard(files: &[(&str, &str, u64)]) -> Catalog {
-    tagged(files, true)
+    tagged(files, Some("a3e4f5c6-1111-4111-8111-111111111111"))
 }
 
-fn tagged(files: &[(&str, &str, u64)], recording_id: bool) -> Catalog {
+fn tagged(files: &[(&str, &str, u64)], recording_id: Option<&str>) -> Catalog {
     let scanned = files
         .iter()
         .enumerate()
@@ -33,8 +33,8 @@ fn tagged(files: &[(&str, &str, u64)], recording_id: bool) -> Catalog {
                 tags.insert("albumartist", *artist);
             }
             tags.insert("album", "An album");
-            if recording_id {
-                tags.insert("musicbrainz_trackid", "a3e4f5c6");
+            if let Some(recording_id) = recording_id {
+                tags.insert("musicbrainz_trackid", recording_id);
             }
             tags.properties = AudioProperties {
                 duration_ms: (*ms > 0).then_some(*ms),
@@ -178,6 +178,25 @@ fn a_file_that_already_carries_a_recording_id_is_not_decoded_for_one() {
     // `--full` lifts it, because a *wrong* recording identifier is the one
     // thing nothing else in this program can catch.
     assert_eq!(survey(&catalog, &[], &[], Selection::Full).targets.len(), 1);
+}
+
+#[test]
+fn a_malformed_recording_tag_leaves_an_unnamed_file_eligible_for_fingerprinting() {
+    let catalog = tagged(&[("", "", 183_000)], Some("a3e4f5c6"));
+    assert_eq!(catalog.tracks[0].mbid.as_deref(), Some("a3e4f5c6"));
+    let found = survey(&catalog, &[], &[], Selection::Unidentified);
+    assert_eq!(found.already_identified, 0);
+    assert_eq!(found.targets.len(), 1);
+    assert_eq!(found.targets[0].id, catalog.files[0].id);
+}
+
+#[test]
+fn listing_fingerprints_refuses_computation_options_before_loading_the_catalog() {
+    for option in ["--full", "--missing", "--dry-run"] {
+        let args = Args::parse(vec!["fingerprint".into(), "--list".into(), option.into()]);
+        let error = fingerprint(&args).unwrap_err().to_string();
+        assert_eq!(error, format!("--list cannot be combined with {option}"));
+    }
 }
 
 #[test]

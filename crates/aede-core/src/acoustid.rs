@@ -151,119 +151,150 @@ pub fn best(response: &Json) -> Option<Heard> {
 /// All distinct recording candidates with usable MusicBrainz UUIDs, ranked by score and identity.
 /// The caller must retain user choice: one fingerprint does not identify an edition.
 pub fn candidates(response: &Json) -> Vec<Heard> {
-    if response.get("status").and_then(Json::as_str) != Some("ok") {
-        return Vec::new();
+    checked_candidates(response).unwrap_or_default()
+}
+
+/// A refused lookup, distinct from a successful empty result.
+#[derive(Debug, PartialEq, Eq)]
+pub enum LookupFailure {
+    /// AcoustID explicitly refused the request.
+    Provider(String),
+    /// The response cannot establish a candidate or an absence.
+    Malformed(&'static str),
+}
+
+impl std::fmt::Display for LookupFailure {
+    fn fmt(&self, output: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Provider(message) => output.write_str(message),
+            Self::Malformed(message) => output.write_str(message),
+        }
     }
+}
+
+/// Read a complete AcoustID response before publishing any evidence from it.
+pub fn checked_candidates(response: &Json) -> Result<Vec<Heard>, LookupFailure> {
+    match response.get("status").and_then(Json::as_str) {
+        Some("ok") => {}
+        Some("error") => {
+            return Err(LookupFailure::Provider(
+                response
+                    .get("error")
+                    .and_then(|error| error.field_str("message"))
+                    .unwrap_or_else(|| "the service reported an error".into()),
+            ));
+        }
+        _ => {
+            return Err(LookupFailure::Malformed(
+                "the service did not say it was ok",
+            ));
+        }
+    };
+    let results =
+        response
+            .get("results")
+            .and_then(Json::as_arr)
+            .ok_or(LookupFailure::Malformed(
+                "the service returned no valid results array",
+            ))?;
     let mut found = std::collections::BTreeMap::<String, Heard>::new();
-    for result in response
-        .get("results")
-        .and_then(Json::as_arr)
-        .into_iter()
-        .flatten()
-    {
-        let Some(score) = result
+    for result in results {
+        let invalid_result = LookupFailure::Malformed(
+            "the service returned a result without a valid track identifier or score",
+        );
+        if result
+            .get("id")
+            .and_then(Json::as_str)
+            .is_none_or(|id| id.trim().is_empty())
+        {
+            return Err(invalid_result);
+        }
+        let score = result
             .field_f64("score")
             .filter(|s| s.is_finite() && (0.0..=1.0).contains(s))
-        else {
-            continue;
+            .ok_or(invalid_result)?;
+        let recordings = match result.get("recordings") {
+            None => &[],
+            Some(value) => value.as_arr().ok_or(INVALID_RECORDING)?,
         };
-        for recording in result
-            .get("recordings")
-            .and_then(Json::as_arr)
-            .into_iter()
-            .flatten()
-        {
-            let Some(id) = recording
-                .field_str("id")
+        for recording in recordings {
+            let id = recording
+                .get("id")
+                .and_then(Json::as_str)
                 .filter(|id| crate::musicbrainz::valid_id(id))
-            else {
-                continue;
+                .ok_or(INVALID_RECORDING)?;
+            let candidate = Heard {
+                recording: id.to_owned(),
+                score,
+                title: optional_text(recording, "title")?.map(str::to_owned),
+                artists: names_in(recording, "artists", "name")?
+                    .into_iter()
+                    .map(str::to_owned)
+                    .collect(),
+                album: names_in(recording, "releasegroups", "title")?
+                    .first()
+                    .map(|title| (*title).to_owned()),
             };
-            let key = id.to_ascii_lowercase();
-            if found.get(&key).is_some_and(|old| old.score >= score) {
-                continue;
+            let key = crate::musicbrainz::id_key(id).into_owned();
+            if found.get(&key).is_none_or(|previous| {
+                candidate
+                    .score
+                    .total_cmp(&previous.score)
+                    .then_with(|| metadata_fields(&candidate).cmp(&metadata_fields(previous)))
+                    .is_gt()
+            }) {
+                found.insert(key, candidate);
             }
-            found.insert(
-                key,
-                Heard {
-                    recording: id,
-                    score,
-                    title: recording.field_str("title").filter(|s| !s.is_empty()),
-                    artists: recording
-                        .get("artists")
-                        .and_then(Json::as_arr)
-                        .into_iter()
-                        .flatten()
-                        .filter_map(|a| a.field_str("name").filter(|s| !s.is_empty()))
-                        .collect(),
-                    album: recording
-                        .get("releasegroups")
-                        .and_then(Json::as_arr)
-                        .and_then(|g| g.first())
-                        .and_then(|g| g.field_str("title")),
-                },
-            );
         }
     }
     let mut values: Vec<_> = found.into_values().collect();
     // Stable score sorting retains the canonical UUID order supplied by the map.
     values.sort_by(|a, b| b.score.total_cmp(&a.score));
-    values
+    Ok(values)
 }
 
-/// `true` when the service reported a failure rather than an empty answer.
-///
-/// `status` is `ok` or `error`, and an error carries a message worth showing —
-/// a bad key answers `200 OK` with `"status": "error"`, which a client
-/// reading only the HTTP code would file as "this file is unknown" for every
-/// file in the library.
-/// Only `ok` with a result array is a successful lookup; an empty array is a
-/// genuine miss, while a missing or malformed array is a failed answer.
-/// Recording metadata is optional, but a present recording table must contain
-/// valid MusicBrainz recording UUIDs. An unreadable table is not a negative identification.
-pub fn refused(response: &Json) -> Option<String> {
-    match response.field_str("status").as_deref() {
-        Some("ok") => {
-            let Some(results) = response.get("results").and_then(Json::as_arr) else {
-                return Some("the service returned no valid results array".to_string());
-            };
-            if results.iter().any(|result| {
-                result
-                    .get("id")
-                    .and_then(Json::as_str)
-                    .is_none_or(|id| id.trim().is_empty())
-                    || result
-                        .field_f64("score")
-                        .is_none_or(|score| !score.is_finite() || !(0.0..=1.0).contains(&score))
-            }) {
-                Some(
-                    "the service returned a result without a valid track identifier or score"
-                        .to_string(),
-                )
-            } else if results.iter().any(|result| {
-                result.get("recordings").is_some_and(|recordings| {
-                    recordings.as_arr().is_none_or(|recordings| {
-                        recordings.iter().any(|recording| {
-                            recording
-                                .get("id")
-                                .and_then(Json::as_str)
-                                .is_none_or(|id| !crate::musicbrainz::valid_id(id))
-                        })
-                    })
-                })
-            }) {
-                Some("the service returned invalid recording metadata".to_string())
-            } else {
-                None
-            }
+const INVALID_RECORDING: LookupFailure =
+    LookupFailure::Malformed("the service returned invalid recording metadata");
+
+fn optional_text<'a>(row: &'a Json, field: &str) -> Result<Option<&'a str>, LookupFailure> {
+    let Some(value) = row.get(field).filter(|value| !matches!(value, Json::Null)) else {
+        return Ok(None);
+    };
+    let text = value.as_str().ok_or(INVALID_RECORDING)?;
+    Ok((!text.trim().is_empty()).then_some(text))
+}
+
+fn names_in<'a>(
+    recording: &'a Json,
+    table: &str,
+    field: &str,
+) -> Result<Vec<&'a str>, LookupFailure> {
+    let rows = match recording.get(table) {
+        None | Some(Json::Null) => &[],
+        Some(value) => value.as_arr().ok_or(INVALID_RECORDING)?,
+    };
+    let mut names = Vec::new();
+    for row in rows {
+        if !matches!(row, Json::Obj(_)) {
+            return Err(INVALID_RECORDING);
         }
-        _ => Some(
-            response
-                .get("error")
-                .and_then(|e| e.field_str("message"))
-                .unwrap_or_else(|| "the service did not say it was ok".to_string()),
-        ),
+        names.extend(optional_text(row, field)?);
     }
+    Ok(names)
+}
+
+fn metadata_fields(answer: &Heard) -> usize {
+    usize::from(answer.title.is_some())
+        + usize::from(!answer.artists.is_empty())
+        + usize::from(answer.album.is_some())
+}
+
+/// The failure message for a refused or malformed lookup.
+/// Use [`checked_candidates`] to distinguish failures when reading candidates.
+pub fn refused(response: &Json) -> Option<String> {
+    checked_candidates(response)
+        .err()
+        .map(|failure| failure.to_string())
 }
 
 /// What to tell somebody who has no application key.

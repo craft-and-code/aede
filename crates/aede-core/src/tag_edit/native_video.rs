@@ -1,5 +1,5 @@
 //! Native metadata writers for containers not covered by Lofty, without media decoding or remuxing.
-use super::{Fields, avi, matroska, video_binary as io};
+use super::{Fields, avi, matroska, valid_text_values, video_binary as io};
 use std::{fs::File, path::Path};
 #[derive(Clone, Copy)]
 enum Kind {
@@ -72,9 +72,7 @@ pub(super) fn save(path: &Path, fields: &Fields) -> Result<bool, String> {
     }
     if fields.is_empty()
         || fields.len() > 128
-        || fields
-            .values()
-            .any(|v| v.len() > 32 || v.iter().any(|s| s.len() > 16384 || s.contains('\0')))
+        || fields.values().any(|values| !valid_text_values(values))
     {
         return Err("tag text exceeds its limits".into());
     }

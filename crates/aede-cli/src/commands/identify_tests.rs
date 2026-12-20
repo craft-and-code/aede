@@ -570,6 +570,49 @@ fn a_file_the_service_does_not_know_is_recorded_as_asked() {
 }
 
 #[test]
+fn malformed_metadata_leaves_that_file_retryable_and_the_batch_continues() {
+    let dir = sandbox("malformed_outside_the_rest_of_the_batch");
+    let path = sources::sources_path(&dir);
+    let mut catalog = library(true);
+    let mut file = catalog.files[0].clone();
+    file.id = 1;
+    file.path = "/music/Miles/02.flac".into();
+    catalog.files.push(file);
+    let mut track = catalog.tracks[0].clone();
+    track.id = 1;
+    track.file_id = 1;
+    catalog.tracks.push(track);
+    let first = EntityRef::of(&catalog, EntityKind::Track, 0).unwrap();
+    let second = EntityRef::of(&catalog, EntityKind::Track, 1).unwrap();
+
+    let mut held = sources::Sources::default();
+    let mut transport = Canned {
+        answers: vec![
+            Ok(r#"{"status":"ok","results":{}}"#.into()),
+            Ok(HEARD.into()),
+        ],
+        asked: Vec::new(),
+    };
+    assert!(
+        run(
+            &catalog,
+            &mut transport,
+            &[],
+            &mut held,
+            &path,
+            &asked_for(false, false)
+        )
+        .is_err()
+    );
+    assert_eq!(transport.asked.len(), 2);
+    assert!(held.get(&first, acoustid::SOURCE).is_none());
+    assert!(held.get(&second, acoustid::SOURCE).is_some());
+    assert_eq!(sources::load_all(&path).unwrap().unwrap(), held);
+    assert_eq!(waiting(&catalog, &held), 1);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn malformed_recording_metadata_cannot_erase_a_reviewed_identification_or_cache_a_miss() {
     let catalog = library(true);
     for (index, recordings) in [
@@ -773,17 +816,28 @@ fn no_key_is_refused_before_a_single_request() {
         answers: Vec::new(),
         asked: Vec::new(),
     };
+    let path = sources::sources_path(&dir);
+    run(
+        &catalog,
+        &mut transport,
+        &[],
+        &mut layer,
+        &path,
+        &with_key(false, true, None),
+    )
+    .expect("an offline preview does not require the service key");
     let error = run(
         &catalog,
         &mut transport,
         &[],
         &mut layer,
-        &sources::sources_path(&dir),
+        &path,
         &with_key(false, false, None),
     )
     .expect_err("no key");
     assert!(error.to_string().contains("acoustid.org/new-application"));
     assert!(transport.asked.is_empty(), "nothing was asked");
+    assert!(!path.exists());
     let _ = std::fs::remove_dir_all(&dir);
 }
 
