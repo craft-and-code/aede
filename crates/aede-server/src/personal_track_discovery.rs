@@ -283,7 +283,7 @@ pub(super) async fn read(
     bounded_text(&query.reference, "ref", MAX_REFERENCE_BYTES)?;
     spawn_personal(state.inspection_slots.clone(), move || {
         owner.admit(&state, ())?;
-        let (guard, catalog, data) = locked_personal(&state)?;
+        let (guard, catalog, data) = locked_personal_read(&state)?;
         let id = crate::catalog::filter_reference(&catalog, &query.reference, EntityKind::Track)?;
         let seed = catalog.track(id).ok_or_else(unavailable)?;
         let sources = if parental::filters_catalogue(&state) {

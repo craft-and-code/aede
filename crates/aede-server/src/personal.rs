@@ -691,26 +691,29 @@ fn inspect_personal<T>(
 // Catalog and user data must describe the same completed writer operation.
 // A cached catalog can predate user.json and reconcile a new track's note onto
 // a different track. Keep the lock through validation and any resulting save.
-fn locked_personal_full(data_dir: &Path) -> Result<(StoreLock, Catalog, UserData), ApiError> {
-    let guard = StoreLock::try_acquire(data_dir).map_err(personal_lock_failure)?;
-    load_locked_personal(data_dir, guard)
-}
-
 fn load_locked_personal(
-    data_dir: &Path,
+    state: &ApiState,
     guard: StoreLock,
 ) -> Result<(StoreLock, Catalog, UserData), ApiError> {
+    let data_dir = &state.data_dir;
     let catalog = read_personal_catalog(data_dir)?;
     let data = load_personal(data_dir, &catalog)?;
-    Ok((guard, catalog, data))
+    let visible = crate::parental::view_owned(state, catalog)?;
+    Ok((guard, visible, data))
 }
 
 pub(super) fn locked_personal(
     state: &ApiState,
 ) -> Result<(StoreLock, Catalog, UserData), ApiError> {
-    let (guard, catalog, data) = locked_personal_full(&state.data_dir)?;
-    let visible = crate::parental::view_owned(state, catalog)?;
-    Ok((guard, visible, data))
+    let guard = StoreLock::try_acquire(&state.data_dir).map_err(personal_lock_failure)?;
+    load_locked_personal(state, guard)
+}
+
+pub(super) fn locked_personal_read(
+    state: &ApiState,
+) -> Result<(StoreLock, Catalog, UserData), ApiError> {
+    let guard = StoreLock::try_read(&state.data_dir).map_err(personal_lock_failure)?;
+    load_locked_personal(state, guard)
 }
 
 fn locked_playback_personal(state: &ApiState) -> Result<(StoreLock, Catalog, UserData), ApiError> {
@@ -727,9 +730,7 @@ fn locked_playback_personal(state: &ApiState) -> Result<(StoreLock, Catalog, Use
             }
         },
     )?;
-    let (guard, catalog, data) = load_locked_personal(&state.data_dir, guard)?;
-    let visible = crate::parental::view_owned(state, catalog)?;
-    Ok((guard, visible, data))
+    load_locked_personal(state, guard)
 }
 
 fn locked_update<T>(
@@ -1123,11 +1124,17 @@ fn history_tracks(catalog: &Catalog, mut targets: BTreeSet<&EntityRef>) -> Vec<H
 /// One feed row summarises its retained visits before history pagination.
 fn podcast_visits<'a>(data: &'a UserData, owner: &str) -> impl Iterator<Item = PlayView> + 'a {
     let mut by_feed: BTreeMap<&str, Vec<&user::ExternalListen>> = BTreeMap::new();
-    for row in data.podcast_history.iter().filter(|row| row.owner == owner) {
+    for row in data
+        .podcast_history
+        .iter()
+        .rev()
+        .filter(|row| row.owner == owner && !row.broadcasts.is_empty())
+    {
         by_feed.entry(&row.key).or_default().push(row);
     }
     by_feed.into_values().filter_map(|mut visits| {
-        visits.sort_by_key(|row| std::cmp::Reverse((row.started_at, &row.event_id)));
+        // Keep newest journal entries first when several visits share a second.
+        visits.sort_by_key(|row| std::cmp::Reverse(row.started_at));
         let latest = *visits.first()?;
         let mut seen = BTreeSet::new();
         let episodes = visits
@@ -1181,6 +1188,7 @@ fn history_page(
             visits.extend(
                 data.radio_history
                     .iter()
+                    .rev()
                     .filter(|row| row.owner == owner)
                     .map(Visit::Radio),
             );
@@ -1457,12 +1465,21 @@ async fn reset_history(
     if !input.confirm {
         return Err(invalid_query("explicit confirmation is required"));
     }
-    let data_dir = state.data_dir.clone();
     spawn_personal(state.inspection_slots.clone(), move || {
-        locked_update(&data_dir, &state, &owner, |_, data| {
-            let (events, counters) = data.forget_history(&owner.id);
-            Ok(Json(ResetHistoryResult { events, counters }))
-        })
+        let _guard = StoreLock::try_acquire(&state.data_dir).map_err(personal_lock_failure)?;
+        owner.recheck(&state)?;
+        let mut data = read_personal(&state.data_dir)?;
+        let (events, counters) = data.forget_history(&owner.id);
+        owner.recheck(&state)?;
+        user::save(&data, &user::user_path(&state.data_dir)).map_err(|failure| {
+            eprintln!("API history reset failed: {failure}");
+            error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "store_error",
+                "personal history could not be cleared",
+            )
+        })?;
+        owner.admit(&state, Json(ResetHistoryResult { events, counters }))
     })?
     .await
     .map_err(|_| unavailable())?
@@ -1750,7 +1767,11 @@ async fn collection_albums(
                 .ok_or_else(collection_unavailable)?;
             let parsed = aede_core::query::parse(&saved.expression)
                 .map_err(|failure| invalid_query(failure.to_string()))?;
-            let sources = inspection::held_sources(&state)?;
+            let sources = if matches!(parsed, aede_core::query::Query::Manual(_)) {
+                Default::default()
+            } else {
+                inspection::held_sources(&state)?
+            };
             let context =
                 aede_core::query::Context::new(catalog, &data, &owner.id).with_sources(&sources);
             owner.admit(&state, collection_album_projection(&context, &parsed)?)
@@ -1815,41 +1836,42 @@ struct CollectionListQuery {
     kind: Option<CollectionListKind>,
 }
 
+fn matching_collections<'a>(
+    data: &'a UserData,
+    owner: &'a str,
+    favourites: bool,
+    kind: Option<CollectionListKind>,
+) -> impl Iterator<Item = &'a user::Collection> {
+    data.collections.iter().filter(move |row| {
+        row.owner == owner
+            && (!favourites || row.favourite)
+            && kind.is_none_or(|kind| {
+                row.expression.starts_with(aede_core::collections::PREFIX)
+                    == matches!(kind, CollectionListKind::Manual)
+            })
+    })
+}
+
 fn ordered_collections<'a>(
     data: &'a UserData,
-    owner: &str,
+    owner: &'a str,
     favourites: bool,
     kind: Option<CollectionListKind>,
 ) -> Vec<&'a user::Collection> {
-    let mut rows: Vec<_> = data
-        .collections
-        .iter()
-        .filter(|row| {
-            row.owner == owner
-                && (!favourites || row.favourite)
-                && kind.is_none_or(|kind| {
-                    row.expression.starts_with(aede_core::collections::PREFIX)
-                        == matches!(kind, CollectionListKind::Manual)
-                })
-        })
-        .collect();
+    let mut rows: Vec<_> = matching_collections(data, owner, favourites, kind).collect();
     rows.sort_by_cached_key(|row| (text::normalize(&row.name), row.name.as_str()));
     rows
 }
 
 fn collection_directory(
-    data: &UserData,
-    owner: &str,
+    rows: &[&user::Collection],
     offset: usize,
     limit: usize,
     scanned_at: u64,
-    favourites: bool,
-    kind: Option<CollectionListKind>,
 ) -> Json<CollectionsResponse> {
-    let rows = ordered_collections(data, owner, favourites, kind);
     let total = rows.len();
     let items = rows
-        .into_iter()
+        .iter()
         .skip(offset)
         .take(limit)
         .map(|row| serde_json::json!({"id": row.id, "name": row.name}))
@@ -1881,26 +1903,18 @@ async fn collections(
             let guard = StoreLock::try_read(&for_read.data_dir).map_err(personal_lock_failure)?;
             let data = read_personal(&for_read.data_dir)?;
             if !directory
-                && data
-                    .collections
-                    .iter()
-                    .any(|row| row.owner == for_owner.id && row.favourite)
+                && matching_collections(&data, &for_owner.id, favourites, kind)
+                    .nth(offset)
+                    .is_some()
             {
                 return Ok(None);
             }
+            let rows = ordered_collections(&data, &for_owner.id, favourites, kind);
             runtime::sqlite_page(&for_read, |reader| {
                 drop(guard);
                 for_owner.admit(
                     &for_read,
-                    collection_directory(
-                        &data,
-                        &for_owner.id,
-                        offset,
-                        limit,
-                        reader.scanned_at,
-                        favourites,
-                        kind,
-                    ),
+                    collection_directory(&rows, offset, limit, reader.scanned_at),
                 )
             })
         })
@@ -1915,23 +1929,23 @@ async fn collections(
     spawn_personal_admitted(permit, move || {
         inspect_personal(&state, |catalog, data| {
             owner.recheck(&state)?;
+            let rows = ordered_collections(&data, &owner.id, favourites, kind);
             if directory {
                 return owner.admit(
                     &state,
-                    collection_directory(
-                        &data,
-                        &owner.id,
-                        offset,
-                        limit,
-                        catalog.scanned_at,
-                        favourites,
-                        kind,
-                    ),
+                    collection_directory(&rows, offset, limit, catalog.scanned_at),
                 );
             }
-            let rows = ordered_collections(&data, &owner.id, favourites, kind);
             let total = rows.len();
-            let sources = inspection::held_sources(&state)?;
+            let definitions = rows.iter().skip(offset).take(limit);
+            let sources = if definitions
+                .clone()
+                .any(|row| !row.expression.starts_with(aede_core::collections::PREFIX))
+            {
+                inspection::held_sources(&state)?
+            } else {
+                Default::default()
+            };
             let context =
                 aede_core::query::Context::new(catalog, &data, &owner.id).with_sources(&sources);
             let listen_later_selection = user::AlbumSelection::new(&data, &owner.id);
@@ -1941,10 +1955,7 @@ async fn collections(
                 .filter(|item| item.owner == owner.id)
                 .map(|item| item.reference.as_str())
                 .collect();
-            let items = rows
-                .into_iter()
-                .skip(offset)
-                .take(limit)
+            let items = definitions
                 .map(|definition| {
                     let mut row = collection_view(definition)?;
                     if let Some(summary) = collection_duration::summary(

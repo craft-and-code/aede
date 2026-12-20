@@ -102,8 +102,8 @@ fn document(
                 .track_ids
                 .iter()
                 .filter_map(|&id| catalog.track(id))
-                .filter_map(|track| catalog.file(track.file_id))
-                .map(|file| file.properties.codec.as_str())
+                .filter_map(|track| catalog.track_properties(track))
+                .map(|properties| properties.codec.as_str())
                 .filter(|format| !format.is_empty())
                 .collect();
             let format = (!formats.is_empty()).then(|| {
@@ -133,7 +133,7 @@ async fn read(
     let reference = anchor(&parsed_query(query)?.reference)?;
     spawn_personal(state.inspection_slots.clone(), move || {
         owner.admit(&state, ())?;
-        let (_guard, catalog, data) = locked_personal(&state)?;
+        let (_guard, catalog, data) = locked_personal_read(&state)?;
         owner.admit(
             &state,
             Json(document(&catalog, &data, &owner.id, &reference)?),

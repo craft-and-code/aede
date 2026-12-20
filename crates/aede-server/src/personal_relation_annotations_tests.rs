@@ -60,7 +60,25 @@ fn annotations_share_exact_cli_edges_and_refuse_cross_owner_or_stale_writes() {
     assert_eq!(saved.0, 200, "{}", saved.1);
     assert_eq!(saved.1["annotation"]["note"], "Livret");
     assert_eq!(http(address, "PUT", &target, Some(&alice), change).0, 409);
-    let alice_index = http(address, "GET", index, Some(&alice), "");
+    let path = user::user_path(&fixture.0.data_dir);
+    let before = std::fs::read(&path).unwrap();
+    for (expected, value) in [
+        (vec!["À vérifier"], vec!["replacement", "replacement"]),
+        (vec!["À vérifier", "À vérifier"], vec!["replacement"]),
+    ] {
+        let body = serde_json::json!({
+            "expected": {"note":"Livret", "tags":expected},
+            "value": {"note":"Changed", "tags":value}
+        });
+        let (status, reply, _) = http(address, "PUT", &target, Some(&alice), &body.to_string());
+        assert_eq!(status, 400, "{reply}");
+        assert_eq!(reply["error"]["code"], "invalid_body");
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+    }
+    let alice_index = {
+        let _reader = StoreLock::try_read(&fixture.0.data_dir).unwrap();
+        http(address, "GET", index, Some(&alice), "")
+    };
     assert_eq!(alice_index.0, 200);
     assert!(alice_index.1["reference"].is_null());
     assert_eq!(alice_index.1["total"], 1);
@@ -102,6 +120,35 @@ fn annotations_share_exact_cli_edges_and_refuse_cross_owner_or_stale_writes() {
             .relation_annotations
             .is_empty()
     );
+    assert_eq!(http(address, "PUT", &target, Some(&alice), change).0, 200);
+    {
+        let _writer = StoreLock::try_acquire(&fixture.0.data_dir).unwrap();
+        let mut data = user::load(&path).unwrap().unwrap();
+        let mut duplicate = data.relation_annotations[0].clone();
+        duplicate.note = Some("Note importée".into());
+        duplicate.updated_at += 1;
+        data.relation_annotations.push(duplicate);
+        user::save(&data, &path).unwrap();
+    }
+    let (_, page, _) = http(address, "GET", index, Some(&alice), "");
+    assert_eq!(page["total"], 1);
+    assert_eq!(page["items"][0]["annotation"]["note"], "Livret");
+    let edit = r#"{"expected":{"note":"Livret","tags":["À vérifier"]},"value":{"note":"Pochette","tags":["À vérifier"]}}"#;
+    assert_eq!(
+        http(address, "PUT", &indexed_target, Some(&alice), edit).0,
+        200
+    );
+    let clear = clear.replace("Livret", "Pochette");
+    for path in [&target, &indexed_target] {
+        assert_eq!(http(address, "PUT", path, Some(&alice), &clear).0, 409);
+    }
+    let data = user::load(&path).unwrap().unwrap();
+    let notes: Vec<_> = data
+        .relation_annotations
+        .iter()
+        .map(|row| row.note.as_deref())
+        .collect();
+    assert_eq!(notes, [Some("Pochette"), Some("Note importée")]);
     server.abort();
 }
 

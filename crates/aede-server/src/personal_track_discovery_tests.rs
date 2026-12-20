@@ -141,6 +141,40 @@ async fn discovery_requires_a_named_account_and_an_exact_track() {
 }
 
 #[test]
+fn discovery_shares_the_catalogue_lock_with_other_readers() {
+    use crate::accounts_test_support::{Fixture, http, login};
+    use crate::test_support::{encoded, start_server, test_runtime};
+
+    let runtime = test_runtime();
+    let fixture = Fixture::new();
+    let reference = {
+        let held = fixture.0.catalog.try_read().unwrap();
+        let catalog = held.as_ref().unwrap();
+        EntityRef::of(catalog, EntityKind::Track, catalog.tracks[0].id)
+            .unwrap()
+            .to_token()
+    };
+    let (address, server) = runtime.block_on(start_server(fixture.0.clone()));
+    let token = login(address, "alice");
+    let route = format!(
+        "/api/me/v1/presentation/track-discovery?ref={}",
+        encoded(&reference)
+    );
+
+    let reader = StoreLock::try_read(&fixture.0.data_dir).unwrap();
+    let (status, reply, _) = http(address, "GET", &route, Some(&token), "");
+    assert_eq!(status, 200, "{reply}");
+    assert_eq!(reply["reference"], reference);
+    drop(reader);
+
+    let _writer = StoreLock::try_acquire(&fixture.0.data_dir).unwrap();
+    let (status, reply, _) = http(address, "GET", &route, Some(&token), "");
+    assert_eq!(status, 409, "{reply}");
+    assert_eq!(reply["error"]["code"], "store_busy");
+    server.abort();
+}
+
+#[test]
 fn reasons_use_exact_identity_and_skip_omissions_and_duplicate_recordings() {
     let recordings = [0, 1, 2, 1, 3, 4, 0, 5];
     let mut catalog = Catalog {

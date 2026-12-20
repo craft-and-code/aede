@@ -149,6 +149,26 @@ fn invalid() -> StoreError {
     StoreError::Invalid("invalid personal account backup")
 }
 
+fn check_restore_rows(document: &Json, personal: &UserData) -> Result<(), StoreError> {
+    // The ordinary store reader tolerates some empty legacy records. A complete
+    // account replacement must account for every supplied row.
+    for (field, retained) in [
+        ("set_aside", personal.set_aside.len()),
+        ("relation_annotations", personal.relation_annotations.len()),
+        ("relinks", personal.relinks.len()),
+        ("same_artist", 0),
+        ("track_identities", 0),
+    ] {
+        if document
+            .get(field)
+            .is_some_and(|rows| rows.as_arr().is_none_or(|rows| rows.len() != retained))
+        {
+            return Err(invalid());
+        }
+    }
+    Ok(())
+}
+
 // IDs must remain unique across owners. Derive a stable replacement for a
 // collision so restoring the same document again keeps the recipient's links.
 fn replacement_ids<'a>(
@@ -200,10 +220,15 @@ pub fn from_json(value: &Json) -> Result<Archive, StoreError> {
     }
     let document = value.get("personal").ok_or_else(invalid)?;
     let personal = crate::user::from_json(document)?;
+    check_restore_rows(document, &personal)?;
     if let Some(history) = document.get("relinks") {
-        // A portable replacement must refuse a damaged undo record, never discard it silently.
-        if history.as_arr().ok_or_else(invalid)?.len() != personal.relinks.len() {
-            return Err(invalid());
+        for (row, relink) in history
+            .as_arr()
+            .ok_or_else(invalid)?
+            .iter()
+            .zip(&personal.relinks)
+        {
+            check_restore_rows(row.get("before").ok_or_else(invalid)?, &relink.before)?;
         }
     }
     let filtered = for_owner(&personal, OWNER);
@@ -354,6 +379,15 @@ pub fn prepare(
     }
     assets::preflight(data, &photos)?;
     Ok((restored, photos))
+}
+
+/// Stage the validated personal replacement before writing its photo originals.
+/// The caller retains the writer lock and publishes only after all originals are present.
+pub fn stage_replacement(
+    data: &Path,
+    prepared: &UserData,
+) -> Result<crate::copy::TemporaryOutput, StoreError> {
+    crate::user::stage(prepared, &crate::user::user_path(data))
 }
 
 #[cfg(test)]

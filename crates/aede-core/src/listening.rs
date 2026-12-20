@@ -6,9 +6,11 @@ use crate::{
 use std::collections::BTreeSet;
 /// Confirmed complete track identities for exactly one owner. Legacy recent visits remain usable.
 pub fn completed_tracks(data: &UserData, owner: &str) -> BTreeSet<EntityRef> {
+    // History and ordinary counter reads give precedence to the first retained row.
+    let mut seen = BTreeSet::new();
     data.counts
         .iter()
-        .filter(|row| row.owner == owner && row.completed_count > 0)
+        .filter(|row| row.owner == owner && seen.insert(&row.track) && row.completed_count > 0)
         .map(|row| row.track.clone())
         .chain(
             data.plays

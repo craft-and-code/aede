@@ -15,12 +15,11 @@ pub(super) fn summary(
     artists: usize,
     completed: usize,
 ) -> Value {
-    let annotations: BTreeMap<_, _> = data
-        .annotations
-        .iter()
-        .filter(|row| row.owner == owner)
-        .map(|row| (&row.target, row))
-        .collect();
+    let mut annotations = BTreeMap::new();
+    for row in data.annotations.iter().filter(|row| row.owner == owner) {
+        // Keep the first record for exact legacy duplicates, as UserData::find does.
+        annotations.entry(&row.target).or_insert(row);
+    }
     let loved = |reference: &EntityRef| annotations.get(reference).is_some_and(|row| row.loved);
     let favourite_albums = index
         .catalog

@@ -84,6 +84,13 @@ fn duplicate_preference_keys_are_refused_without_mutating_any_owner() {
 }
 
 #[test]
+fn duplicate_fields_inside_preference_values_are_refused_before_any_save() {
+    assert_ambiguous_preferences_are_refused(
+        r#"{"values":{"phemios.setting":false,"phemios.retained":{"layout":[{"enabled":true,"\u0065nabled":false}]}}}"#,
+    );
+}
+
+#[test]
 fn escaped_equivalent_preference_keys_are_refused_without_mutating_any_owner() {
     assert_ambiguous_preferences_are_refused(
         r#"{"values":{"phemios.setting":true,"phemios.\u0073etting":false}}"#,
@@ -285,6 +292,9 @@ fn preference_http_writes_are_private_role_checked_and_patch_fields_independentl
         );
         let own = http(address, "GET", route, Some(&one), "");
         assert_eq!(own.1["values"]["phemios.duration"], true);
+        let (status, refusal, _) = http(address, "GET", route, Some(&one), "{}");
+        assert_eq!(status, 400, "{refusal}");
+        assert_eq!(refusal["error"]["code"], "invalid_body");
         assert_eq!(
             http(address, "GET", route, Some(&two), "").1["values"],
             serde_json::json!({})

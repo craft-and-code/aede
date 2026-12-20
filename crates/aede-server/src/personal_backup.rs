@@ -28,7 +28,7 @@ struct Upload {
 pub(super) fn routes() -> Router<ApiState> {
     Router::new().route("/api/me/v1/backup", get(export).post(import))
 }
-fn stamp(value: &str) -> String {
+fn stamp(value: impl Hash) -> String {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     value.hash(&mut hasher);
     format!("{:016x}", hasher.finish())
@@ -47,10 +47,32 @@ fn refused() -> ApiError {
         "invalid personal account backup",
     )
 }
-fn revision(data: &UserData, owner: &str) -> String {
-    stamp(&format!(
-        "{owner}:{}",
-        user::to_json(&account_backup::for_owner(data, owner)).to_string_compact()
+fn revision(data: &UserData, prepared: &UserData, owner: &str) -> String {
+    // Foreign records matter only if they change the IDs assigned to this import.
+    let collections: Vec<_> = prepared
+        .collections
+        .iter()
+        .filter(|row| row.owner == owner)
+        .map(|row| row.id.as_str())
+        .collect();
+    let playlists: Vec<_> = prepared
+        .playlists
+        .iter()
+        .filter(|row| row.owner == owner)
+        .map(|row| row.id.as_str())
+        .collect();
+    let relinks: Vec<_> = prepared
+        .relinks
+        .iter()
+        .filter(|row| row.owner == owner)
+        .map(|row| row.id)
+        .collect();
+    stamp((
+        owner,
+        user::to_json(&account_backup::for_owner(data, owner)).to_string_compact(),
+        collections,
+        playlists,
+        relinks,
     ))
 }
 async fn export(
@@ -62,6 +84,7 @@ async fn export(
         kind: Kind::Account,
     } = parsed_query(input)?;
     let owner = PersonalOwner::from_request(&state, &request)?;
+    empty_body(&body(request).await?)?;
     let result = spawn_personal(state.inspection_slots.clone(), move || {
         let _guard = StoreLock::try_read(&state.data_dir).map_err(personal_lock_failure)?;
         owner.recheck(&state)?;
@@ -99,24 +122,31 @@ async fn import(
     .await
     .map_err(|_| refused())?
     .map_err(|_| refused())?;
-    let input: Upload = jobs::decode(&bytes).map_err(|_| refused())?;
-    let Kind::Account = input.kind;
-    if input.document.len() > account_backup::MAX_BYTES || input.preserve_local_admin {
-        return Err(refused());
-    }
     spawn_personal_admitted(permit, move || {
-        let _guard = StoreLock::try_acquire(&state.data_dir).map_err(personal_lock_failure)?;
+        owner.recheck(&state)?;
+        let input: Upload = jobs::decode(&bytes).map_err(|_| refused())?;
+        drop(bytes);
+        let Kind::Account = input.kind;
+        if input.document.len() > account_backup::MAX_BYTES || input.preserve_local_admin {
+            return Err(refused());
+        }
+        let document_revision = stamp(&input.document);
+        let document = aede_core::json::parse_unique_keys(&input.document).map_err(|_| refused())?;
+        let archive = account_backup::from_json(&document).map_err(|_| refused())?;
+        drop(document);
+        let _guard = if input.apply {
+            StoreLock::try_acquire(&state.data_dir)
+        } else {
+            StoreLock::try_read(&state.data_dir)
+        }.map_err(personal_lock_failure)?;
         owner.recheck(&state)?;
         let current = read_personal(&state.data_dir)?;
-        let revision = revision(&current, &owner.id);
-        let document_revision = stamp(&input.document);
-        let archive = account_backup::from_json(&aede_core::json::parse(&input.document).map_err(|_| refused())?)
-            .map_err(|_| refused())?;
         let summary = serde_json::json!({"personal":"replace", "made_at":archive.made_at(),
             "annotations":archive.personal().annotations.len(), "playlists":archive.personal().playlists.len(),
             "collections":archive.personal().collections.len(), "physical_items":archive.personal().physical_items.len(),
             "photos":archive.photo_count()});
         let (prepared, photos) = account_backup::prepare(&current, archive, &owner.id, &state.data_dir).map_err(|_| refused())?;
+        let revision = revision(&current, &prepared, &owner.id);
         if input.apply {
             if input.revision.as_deref() != Some(&revision) || input.document_revision.as_deref() != Some(&document_revision) {
                 return Err(error(StatusCode::CONFLICT, "account_backup_changed", "personal data changed; review this backup again"));
@@ -125,9 +155,12 @@ async fn import(
             let _audio = state.playback_slots.clone().try_acquire_many_owned(MAX_PLAYBACKS as u32)
                 .map_err(|_| error(StatusCode::CONFLICT, "library_restore_busy", "stop playback before restoring"))?;
             owner.recheck(&state)?;
+            let replacement = account_backup::stage_replacement(&state.data_dir, &prepared)
+                .map_err(|_| storage())?;
+            owner.recheck(&state)?;
             aede_core::physical::assets::restore(&state.data_dir, &photos).map_err(|_| storage())?;
             owner.recheck(&state)?;
-            user::save(&prepared, &user::user_path(&state.data_dir)).map_err(|_| storage())?;
+            replacement.publish().map_err(|_| storage())?;
         }
         owner.admit(&state, Json(serde_json::json!({"revision":revision, "document_revision":document_revision,
             "summary":summary, "applied":input.apply, "reconnect_required":false})))

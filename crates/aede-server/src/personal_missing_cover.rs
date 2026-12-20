@@ -21,7 +21,7 @@ fn select(
     {
         return Err(invalid_query("invalid missing-album selector"));
     }
-    let (_lock, catalog, data) = locked_personal(state)?;
+    let (_lock, catalog, data) = locked_personal_read(state)?;
     owner.recheck(state)?;
     let sources = crate::inspection::held_sources(state)?;
     if !rows(&catalog, &sources, &data, &owner.id, true)?

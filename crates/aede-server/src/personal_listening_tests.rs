@@ -3,6 +3,60 @@ use crate::test_support::{start_server, test_runtime};
 use aede_core::{model::EntityKind, user::EntityRef};
 
 #[test]
+fn history_reset_works_even_with_an_unreadable_catalogue() {
+    use crate::store;
+    use aede_core::user::{self, Play, UserData};
+
+    let runtime = test_runtime();
+    let fixture = Fixture::new();
+    let state = &fixture.0;
+    let accounts = fixture.accounts();
+    let alice = &accounts.find("alice").unwrap().id;
+    let bob = &accounts.find("bob").unwrap().id;
+    let track = {
+        let held = state.catalog.blocking_read();
+        EntityRef::of(held.as_ref().unwrap(), EntityKind::Track, 0).unwrap()
+    };
+    let mut data = UserData::default();
+    for owner in [alice, bob] {
+        data.record_play(Play {
+            position_ms: None,
+            owner: owner.to_owned(),
+            track: track.clone(),
+            at: 1,
+            ms_played: 100,
+            completed: false,
+        });
+    }
+    data.entry(alice, &track, 1).note = Some("Keep this note".into());
+    let path = user::user_path(&state.data_dir);
+    user::save(&data, &path).unwrap();
+    let (address, server) = runtime.block_on(start_server(state.clone()));
+    let token = login(address, "alice");
+    let catalog = store::catalog_path(&state.data_dir);
+    let damaged = b"unreadable catalogue";
+    std::fs::write(&catalog, damaged).unwrap();
+    let (status, reply, _) = http(
+        address,
+        "DELETE",
+        "/api/me/v1/history",
+        Some(&token),
+        r#"{"confirm":true}"#,
+    );
+    assert_eq!(status, 200, "{reply}");
+    assert_eq!(reply, serde_json::json!({"events":1,"counters":1}));
+    let saved = user::load(&path).unwrap().unwrap();
+    assert_eq!(saved.play_count(alice, &track), 0);
+    assert_eq!(saved.play_count(bob, &track), 1);
+    assert_eq!(
+        saved.find(alice, &track).unwrap().note.as_deref(),
+        Some("Keep this note")
+    );
+    assert_eq!(std::fs::read(catalog).unwrap(), damaged);
+    server.abort();
+}
+
+#[test]
 fn sqlite_completed_only_does_not_hydrate_the_catalogue_and_is_owner_private() {
     use crate::{runtime, store};
     use aede_core::{

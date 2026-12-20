@@ -1,6 +1,7 @@
 //! Explicit owner-private recovery, using the same inventory and reversible edits as the CLI.
 use super::*;
 use serde_json::{Value, json};
+use std::hash::{DefaultHasher, Hash, Hasher};
 const LIMIT: usize = 50;
 
 pub(super) fn routes() -> Router<ApiState> {
@@ -57,7 +58,7 @@ async fn list(
         bounded_text(q, "q", 256)?;
     }
     spawn_personal(state.inspection_slots.clone(), move || {
-        let (_guard, catalog, data) = locked_personal(&state)?;
+        let (_guard, catalog, data) = locked_personal_read(&state)?;
         owner.recheck(&state)?;
         allowed(&state)?;
         let view = selection.view.as_deref().unwrap_or("waiting");
@@ -192,7 +193,13 @@ fn execute(
     let undo = matches!(input, Change::PreviewUndo { .. } | Change::Undo { .. });
     let (from, to, id) = match input {
         Change::Preview { from, to } | Change::Apply { from, to, .. } => {
-            (reference(from)?, reference(to)?, None)
+            let from = reference(from)?;
+            let to = reference(to)?;
+            let destination = to
+                .resolve(catalog)
+                .and_then(|id| EntityRef::of(catalog, to.kind, id))
+                .ok_or_else(|| refused("the destination is not in the catalogue".into()))?;
+            (from, destination, None)
         }
         Change::PreviewUndo { id } | Change::Undo { id, .. } => {
             let row = data
@@ -214,6 +221,13 @@ fn execute(
     }
     .map_err(refused)?;
     let revision = data.reattachment_revision(owner, &from, &to);
+    let revision = if let Some(id) = id {
+        let mut hash = DefaultHasher::new();
+        (id, &revision).hash(&mut hash);
+        format!("{:016x}", hash.finish())
+    } else {
+        revision
+    };
     if let Change::Apply {
         revision: expected, ..
     }
@@ -257,7 +271,7 @@ async fn change(State(state): State<ApiState>, request: Request) -> Result<Json<
                 execute(catalog, data, &owner.id, &input).map(Json)
             })
         } else {
-            let (_guard, catalog, mut data) = locked_personal(&state)?;
+            let (_guard, catalog, mut data) = locked_personal_read(&state)?;
             allowed(&state)?;
             owner.admit(
                 &state,

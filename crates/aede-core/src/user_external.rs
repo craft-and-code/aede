@@ -156,11 +156,16 @@ fn validate_history(rows: &[ExternalListen], kind: &str) -> Result<(), StoreErro
 }
 /// Admit monotone cumulative evidence once. Delayed/repeated responses cannot add the same time twice.
 /// Retired session IDs can be forgotten because their original start is no longer admissible.
-pub fn record(
+pub fn record(data: &mut UserData, incoming: ExternalListen, now: u64) -> Result<(), StoreError> {
+    record_update(data, incoming, now).map(|_| ())
+}
+
+/// Record cumulative evidence and report whether it changed the persistent state.
+pub fn record_update(
     data: &mut UserData,
     mut incoming: ExternalListen,
     now: u64,
-) -> Result<(), StoreError> {
+) -> Result<bool, StoreError> {
     validate(data)?;
     incoming.updated_at = now;
     if !valid_programme(&incoming) {
@@ -192,7 +197,7 @@ pub fn record(
     }
     let previous = existing.map_or(0, |row| row.duration_ms);
     if incoming.duration_ms <= previous {
-        return Ok(());
+        return Ok(previous > 0 && fill_visit_labels(data, &incoming));
     }
     let total = if incoming.kind == "video" {
         None
@@ -230,8 +235,8 @@ pub fn record(
         .external_listens
         .iter()
         .filter(|row| {
-            row.owner != incoming.owner
-                || (now.saturating_sub(row.started_at) <= DAY && row.event_id != incoming.event_id)
+            now.saturating_sub(row.started_at) <= DAY
+                && (row.owner != incoming.owner || row.event_id != incoming.event_id)
         })
         .cloned()
         .collect();
@@ -256,7 +261,7 @@ pub fn record(
     }
     let history = match incoming.kind.as_str() {
         "radio" => Some(&mut data.radio_history),
-        "podcast" if !incoming.broadcasts.is_empty() => Some(&mut data.podcast_history),
+        "podcast" => Some(&mut data.podcast_history),
         "video" => Some(&mut data.video_history),
         _ => None,
     };
@@ -266,12 +271,7 @@ pub fn record(
                 .iter_mut()
                 .filter(|row| row.owner == incoming.owner && row.key == incoming.key)
             {
-                if previous.artist.is_none() {
-                    previous.artist.clone_from(&incoming.artist);
-                }
-                if previous.album.is_none() {
-                    previous.album.clone_from(&incoming.album);
-                }
+                fill_video_labels(previous, &incoming);
             }
         }
         if let Some(visit) = history
@@ -299,8 +299,48 @@ pub fn record(
             data.external_totals.push(total);
         }
     }
-    Ok(())
+    Ok(true)
 }
+
+fn fill_visit_labels(data: &mut UserData, incoming: &ExternalListen) -> bool {
+    let history = match incoming.kind.as_str() {
+        "radio" if !incoming.broadcasts.is_empty() => &mut data.radio_history,
+        "podcast" if !incoming.broadcasts.is_empty() => &mut data.podcast_history,
+        "video" if incoming.artist.is_some() || incoming.album.is_some() => &mut data.video_history,
+        _ => return false,
+    };
+    let Some(visit) = history.iter_mut().find(|row| {
+        row.owner == incoming.owner
+            && row.event_id == incoming.event_id
+            && row.key == incoming.key
+            && row.started_at == incoming.started_at
+    }) else {
+        return false;
+    };
+    if incoming.kind == "video" {
+        return fill_video_labels(visit, incoming);
+    }
+    if visit.broadcasts.is_empty() {
+        visit.broadcasts.clone_from(&incoming.broadcasts);
+        return true;
+    }
+    false
+}
+
+fn fill_video_labels(visit: &mut ExternalListen, incoming: &ExternalListen) -> bool {
+    let mut changed = false;
+    for (saved, label) in [
+        (&mut visit.artist, &incoming.artist),
+        (&mut visit.album, &incoming.album),
+    ] {
+        if saved.is_none() && label.is_some() {
+            saved.clone_from(label);
+            changed = true;
+        }
+    }
+    changed
+}
+
 /// Stable duration ranking of recorded client evidence, never inferred from subscription/favourite flags.
 pub fn top(data: &UserData, owner: &str, kind: &str, limit: usize) -> Vec<ExternalTotal> {
     let mut rows: Vec<_> = data
@@ -342,6 +382,9 @@ pub(super) fn merge_history(rows: &mut Vec<ExternalListen>, incoming: Vec<Extern
                 }
                 if held.album.is_none() {
                     held.album = visit.album;
+                }
+                if held.broadcasts.is_empty() {
+                    held.broadcasts = visit.broadcasts;
                 }
             }
         } else {

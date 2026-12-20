@@ -157,10 +157,14 @@ pub(super) async fn rename(
                         "The collection changed; refresh before editing.",
                     ));
                 }
-                let sources = inspection::held_sources(&state)?;
-                let context =
-                    aede_core::query::Context::new(catalog, data, &owner.id).with_sources(&sources);
                 let expression = if edit.radios.is_empty() {
+                    let sources = if edit.action == "freeze" && edit.references.is_empty() {
+                        inspection::held_sources(&state)?
+                    } else {
+                        Default::default()
+                    };
+                    let context = aede_core::query::Context::new(catalog, data, &owner.id)
+                        .with_sources(&sources);
                     aede_core::collections::edit_definition(
                         &held.expression,
                         &context,

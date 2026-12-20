@@ -640,7 +640,7 @@ pub struct UserData {
     pub external_listens: Vec<ExternalListen>,
     /// Recent radio visits and their station-declared programme, independent of the retry journal.
     pub radio_history: Vec<ExternalListen>,
-    /// Recent labelled podcast episode visits, independent of the retry journal.
+    /// Recent podcast visits, including visits awaiting an episode label, independent of the retry journal.
     pub podcast_history: Vec<ExternalListen>,
     /// Recent local video visits, independent of the retry journal.
     pub video_history: Vec<ExternalListen>,
@@ -842,7 +842,8 @@ impl UserData {
     }
 
     /// Removes one exact or uniquely equivalent owner annotation.
-    /// Ambiguous history is refused without deleting or merging any row.
+    /// Ambiguous history or an exact duplicate that would become visible
+    /// prevents removal.
     pub fn remove_relation_in(
         &mut self,
         catalog: &Catalog,
@@ -851,6 +852,12 @@ impl UserData {
     ) -> Result<bool, String> {
         match self.relation_annotation_match(catalog, owner, relation) {
             RelationAnnotationMatch::Unique(index) => {
+                let selected = &self.relation_annotations[index];
+                if self.relation_annotations[index + 1..].iter().any(|row| {
+                    row.owner == owner && row.relation == selected.relation && !row.is_empty()
+                }) {
+                    return Err("clearing this annotation would expose a retained duplicate".into());
+                }
                 self.relation_annotations.remove(index);
                 Ok(true)
             }

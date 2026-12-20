@@ -37,20 +37,28 @@ pub(super) async fn read(
             .ok_or_else(collection_unavailable)?;
         let manual = aede_core::collections::ManualCollection::decode(&saved.expression)
             .map_err(invalid_query)?;
+        if radios_only {
+            return for_owner.admit(
+                &for_read,
+                Some(project(
+                    saved,
+                    &manual,
+                    &Catalog::default(),
+                    true,
+                    offset,
+                    limit,
+                )),
+            );
+        }
         runtime::sqlite_page(&for_read, |reader| {
             drop(lock);
-            let tracks =
-                manual
-                    .tracks
-                    .iter()
-                    .skip(offset)
-                    .take(if radios_only { 0 } else { limit });
+            let tracks = manual.tracks.iter().skip(offset).take(limit);
             let catalog = reader
                 .collection_member_evidence(tracks)
                 .map_err(runtime::sqlite_read_failed)?;
             for_owner.admit(
                 &for_read,
-                project(saved, &manual, &catalog, radios_only, offset, limit),
+                project(saved, &manual, &catalog, false, offset, limit),
             )
         })
     })?
@@ -70,7 +78,7 @@ pub(super) async fn read(
                 .map_err(invalid_query)?;
             owner.admit(
                 &state,
-                project(saved, &manual, catalog, radios_only, offset, limit),
+                project(saved, &manual, catalog, false, offset, limit),
             )
         })
     })?

@@ -61,7 +61,9 @@ async fn write(
     owner.require_mutation()?;
     let key = key(input)?;
     let mut edit: Edit = json_body(request).await?;
-    if !valid(&edit.expected) || !valid(&edit.note) {
+    // The expected text is only compared with the stored value. A retained
+    // note above today's limit must be repairable without losing that guard.
+    if !valid(&edit.note) {
         return Err(invalid_query("invalid radio note"));
     }
     if edit.note.trim().is_empty() {

@@ -7,6 +7,158 @@ use aede_core::accounts;
 const ROUTE: &str = "/api/me/v1/backup";
 
 #[test]
+fn account_export_refuses_a_request_body() {
+    let runtime = test_runtime();
+    let fixture = Fixture::new();
+    let (address, server) = runtime.block_on(start_server(fixture.0.clone()));
+    let alice = login(address, "alice");
+    let route = format!("{ROUTE}?kind=account");
+    for method in ["GET", "HEAD"] {
+        let (status, reply, _) = http(address, method, &route, Some(&alice), r#"{"owner":"bob"}"#);
+        assert_eq!(status, 400, "{method}: {reply}");
+        if method == "GET" {
+            assert_eq!(reply["error"]["code"], "invalid_body");
+        }
+        assert_eq!(http(address, method, &route, Some(&alice), "").0, 200);
+    }
+    server.abort();
+}
+
+#[test]
+fn account_restore_preview_binds_the_imported_id_mapping() {
+    let runtime = test_runtime();
+    let fixture = Fixture::new();
+    let state = &fixture.0;
+    let accounts = fixture.accounts();
+    let alice_id = &accounts.find("alice").unwrap().id;
+    let bob_id = &accounts.find("bob").unwrap().id;
+    let path = user::user_path(&state.data_dir);
+    let mut data = UserData::default();
+    data.save_collection(alice_id, "Archived Jazz", "genre:Jazz", 1)
+        .unwrap();
+    let mut claimed = data.collections[0].clone();
+    user::save(&data, &path).unwrap();
+    let archive = account_backup::capture(&state.data_dir, alice_id).unwrap();
+    let document = account_backup::to_json(&archive).to_string_compact();
+    let original = serde_json::json!({"kind":"account", "document":document});
+
+    let (address, server) = runtime.block_on(start_server(state.clone()));
+    let alice = login(address, "alice");
+    let preview = || {
+        let (status, reply, _) = http(address, "POST", ROUTE, Some(&alice), &original.to_string());
+        assert_eq!(status, 200, "{reply}");
+        reply
+    };
+    let apply = |preview: &serde_json::Value| {
+        let mut input = original.clone();
+        input["apply"] = true.into();
+        input["revision"] = preview["revision"].clone();
+        input["document_revision"] = preview["document_revision"].clone();
+        http(address, "POST", ROUTE, Some(&alice), &input.to_string())
+    };
+
+    // The destination no longer contains Alice's collection. The archived ID is free at preview time.
+    data.collections.clear();
+    user::save(&data, &path).unwrap();
+    let first = {
+        let _reader = StoreLock::try_read(&state.data_dir).unwrap();
+        preview()
+    };
+    claimed.owner = bob_id.to_owned();
+    data.collections.push(claimed.clone());
+    user::save(&data, &path).unwrap();
+    let before = std::fs::read(&path).unwrap();
+    let (status, reply, _) = apply(&first);
+    assert_eq!(status, 409, "{reply}");
+    assert_eq!(reply["error"]["code"], "account_backup_changed");
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+
+    let refreshed = preview();
+    data.collections[0].expression = "genre:Rock".into();
+    user::save(&data, &path).unwrap();
+    let (status, reply, _) = apply(&refreshed);
+    assert_eq!(status, 200, "{reply}");
+    let restored = user::load(&path).unwrap().unwrap();
+    let alice_collection = restored.collection(alice_id, "Archived Jazz").unwrap();
+    let bob_collection = restored.collection(bob_id, "Archived Jazz").unwrap();
+    assert_ne!(alice_collection.id, claimed.id);
+    assert_eq!(bob_collection.id, claimed.id);
+    assert_eq!(bob_collection.expression, "genre:Rock");
+    server.abort();
+}
+
+#[cfg(unix)]
+#[test]
+fn account_restore_stages_the_personal_file_before_publishing_originals() {
+    use aede_core::physical;
+
+    let runtime = test_runtime();
+    let source = Fixture::new();
+    let source = &source.0.data_dir;
+    let fixture = Fixture::new();
+    let mut archived = UserData::default();
+    let item = "1".repeat(64);
+    physical::put(
+        &mut archived,
+        "portable-source",
+        &item,
+        0,
+        physical::Item {
+            title: "Test copy".into(),
+            format: "cd".into(),
+            status: "owned".into(),
+            ..Default::default()
+        },
+        1,
+    )
+    .unwrap();
+    let photo = physical::Photo {
+        id: "2".repeat(64),
+        kind: "cover".into(),
+        caption: "Test cover".into(),
+        extension: "png".into(),
+        source: None,
+        credit: String::new(),
+    };
+    archived.physical_items[0].photos.push(photo.clone());
+    user::save(&archived, &user::user_path(source)).unwrap();
+    physical::assets::save(
+        source,
+        "portable-source",
+        &item,
+        &photo,
+        include_bytes!("../../aede-core/tests/fixtures/images/rgba.png"),
+    )
+    .unwrap();
+    let archive = account_backup::capture(source, "portable-source").unwrap();
+    let mut input = serde_json::json!({
+        "kind": "account",
+        "document": account_backup::to_json(&archive).to_string_compact(),
+    });
+
+    let destination = &fixture.0.data_dir;
+    let path = user::user_path(destination);
+    user::save(&UserData::default(), &path).unwrap();
+    let (address, server) = runtime.block_on(start_server(fixture.0.clone()));
+    let alice = login(address, "alice");
+    let (status, preview, _) = http(address, "POST", ROUTE, Some(&alice), &input.to_string());
+    assert_eq!(status, 200, "{preview}");
+    let retained = destination.join("retained-user.json");
+    std::fs::rename(&path, &retained).unwrap();
+    std::os::unix::fs::symlink(&retained, &path).unwrap();
+    let before = std::fs::read(&retained).unwrap();
+    input["apply"] = true.into();
+    input["revision"] = preview["revision"].clone();
+    input["document_revision"] = preview["document_revision"].clone();
+    let (status, rejected, _) = http(address, "POST", ROUTE, Some(&alice), &input.to_string());
+    assert_eq!(status, 500, "{rejected}");
+    assert_eq!(rejected["error"]["code"], "account_backup_unavailable");
+    assert_eq!(std::fs::read(&retained).unwrap(), before);
+    assert!(!destination.join(physical::assets::DIRECTORY).exists());
+    server.abort();
+}
+
+#[test]
 fn m2_private_store_audit_cold_catalogue_cannot_block_account_transfers_or_manual_inventory() {
     use aede_core::{physical, store_lock::StoreLock};
 
@@ -243,6 +395,29 @@ fn account_import_document_with_older_note(fixture: &Fixture) -> String {
     data.entry(&owner, &target, 2).note = Some("Current note".into());
     user::save(&data, &path).unwrap();
     document
+}
+
+#[test]
+fn account_restore_rejects_repeated_fields_in_the_archive_document() {
+    let runtime = test_runtime();
+    let fixture = Fixture::new();
+    let document = account_import_document_with_older_note(&fixture);
+    let duplicate = document.replacen("\"made_at\":", "\"made_at\":0,\"made_at\":", 1);
+    assert_ne!(duplicate, document);
+    let (address, server) = runtime.block_on(start_server(fixture.0.clone()));
+    let alice = login(address, "alice");
+    let path = user::user_path(&fixture.0.data_dir);
+    let before = std::fs::read(&path).unwrap();
+    let input = |document| serde_json::json!({"kind":"account","document":document}).to_string();
+    assert_eq!(
+        http(address, "POST", ROUTE, Some(&alice), &input(document)).0,
+        200
+    );
+    let (status, refusal, _) = http(address, "POST", ROUTE, Some(&alice), &input(duplicate));
+    assert_eq!(status, 400, "{refusal}");
+    assert_eq!(refusal["error"]["code"], "account_backup_refused");
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+    server.abort();
 }
 
 #[test]

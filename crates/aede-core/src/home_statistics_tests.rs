@@ -333,6 +333,31 @@ fn owner_summary_favourites_remain_direct_and_owner_tags_are_distinct() {
 }
 
 #[test]
+fn personal_summary_uses_the_same_legacy_annotation_as_the_entity() {
+    let catalog = library();
+    let mut data = UserData::default();
+    let album = EntityRef::of(&catalog, EntityKind::Release, catalog.releases[0].id).unwrap();
+    let current = data.entry("alice", &album, 1);
+    current.rating = Some(2);
+    let mut duplicate = current.clone();
+    duplicate.loved = true;
+    duplicate.rating = Some(5);
+    duplicate.note = Some("Older note".into());
+    duplicate.tags.insert("Older tag".into());
+    data.annotations.push(duplicate);
+    data.entry("bob", &album, 1).loved = true;
+
+    let result = report(&catalog, &data, "alice", Some(1), 100, Options::default()).unwrap();
+    let summary = &result["personal_summary"];
+    assert_eq!(summary["favourite_albums"], 0);
+    assert_eq!(summary["favourites"], 0);
+    assert_eq!(summary["average_rating"], 2.0);
+    assert_eq!(summary["rated_items"], 1);
+    assert_eq!(summary["noted_items"], 0);
+    assert_eq!(summary["tags"], 0);
+}
+
+#[test]
 fn iana_civil_days_keep_the_short_and_long_dst_days_and_repeated_hour() {
     let catalog = library();
     for (day, now_text, events, hours) in [

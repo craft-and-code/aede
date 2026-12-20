@@ -379,11 +379,21 @@ impl std::error::Error for ParseError {}
 /// # Ok::<(), aede_core::json::ParseError>(())
 /// ```
 pub fn parse(input: &str) -> Result<Json, ParseError> {
+    parse_document(input, false)
+}
+
+/// Read a document whose object fields must be unambiguous, including escaped key spellings.
+pub fn parse_unique_keys(input: &str) -> Result<Json, ParseError> {
+    parse_document(input, true)
+}
+
+fn parse_document(input: &str, unique_keys: bool) -> Result<Json, ParseError> {
     let bytes = input.as_bytes();
     let mut p = Parser {
         bytes,
         pos: 0,
         depth: 0,
+        unique_keys,
     };
     p.skip_ws();
     let value = p.value()?;
@@ -398,6 +408,7 @@ struct Parser<'a> {
     bytes: &'a [u8],
     pos: usize,
     depth: usize,
+    unique_keys: bool,
 }
 
 impl<'a> Parser<'a> {
@@ -507,7 +518,9 @@ impl<'a> Parser<'a> {
             self.expect(b':')?;
             self.skip_ws();
             let value = self.value()?;
-            map.insert(key, value);
+            if map.insert(key, value).is_some() && self.unique_keys {
+                return Err(self.err("duplicate object key"));
+            }
             self.skip_ws();
             match self.peek() {
                 Some(b',') => self.pos += 1,

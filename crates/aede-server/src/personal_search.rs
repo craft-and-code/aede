@@ -77,11 +77,8 @@ async fn search(
     }
     runtime::ensure_graph(&state).await?;
     spawn_personal(state.inspection_slots.clone(), move || {
-        let (_guard, catalog, data) = locked_personal(&state)?;
+        let (_guard, catalog, data) = locked_personal_read(&state)?;
         owner.recheck(&state)?;
-        let sources = inspection::held_sources(&state)?;
-        let context =
-            aede_core::query::Context::new(&catalog, &data, &owner.id).with_sources(&sources);
         let parsed = match parsed {
             Some(parsed) => parsed,
             None => {
@@ -104,6 +101,13 @@ async fn search(
                     .map_err(|e| invalid_query(e.to_string()))?
             }
         };
+        let sources = if matches!(&parsed, Expression::Manual(_)) {
+            Default::default()
+        } else {
+            inspection::held_sources(&state)?
+        };
+        let context =
+            aede_core::query::Context::new(&catalog, &data, &owner.id).with_sources(&sources);
         owner.admit(
             &state,
             Json(search_page(
@@ -148,9 +152,15 @@ fn search_page(
     }
     let mut page =
         crate::presentation::track_pages::render_rows(catalog, &rows, offset, limit, None)?;
-    // Private annotations can replace a match without changing the catalog or result count.
+    // Ordinals can be reused across publications, even with the same scan timestamp.
     let mut revision = DefaultHasher::new();
-    rows.hash(&mut revision);
+    rows.len().hash(&mut revision);
+    for id in rows {
+        EntityRef::of(catalog, EntityKind::Track, id)
+            .ok_or_else(unavailable)?
+            .key
+            .hash(&mut revision);
+    }
     page["result_revision"] = serde_json::json!(format!("{:016x}", revision.finish()));
     Ok(page)
 }

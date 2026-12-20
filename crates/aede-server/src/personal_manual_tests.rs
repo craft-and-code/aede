@@ -4,6 +4,160 @@ use crate::test_support::{encoded, start_server, test_runtime};
 use serde_json::json;
 
 #[test]
+fn explicit_manual_membership_and_album_lookup_survive_unreadable_sources() {
+    let runtime = test_runtime();
+    let fixture = Fixture::new();
+    let state = &fixture.0;
+    let (release, track) = {
+        let held = state.catalog.blocking_read();
+        let catalog = held.as_ref().unwrap();
+        (
+            EntityRef::of(catalog, EntityKind::Release, 0)
+                .unwrap()
+                .to_token(),
+            EntityRef::of(catalog, EntityKind::Track, 0)
+                .unwrap()
+                .to_token(),
+        )
+    };
+    let (address, server) = runtime.block_on(start_server(state.clone()));
+    let alice = login(address, "alice");
+    let (status, manual, _) = http(
+        address,
+        "PUT",
+        "/api/me/v1/collection?name=Manual",
+        Some(&alice),
+        r#"{"kind":"manual"}"#,
+    );
+    assert_eq!(status, 200, "{manual}");
+    let (status, smart, _) = http(
+        address,
+        "PUT",
+        "/api/me/v1/collection?name=Smart",
+        Some(&alice),
+        r#"{"expression":"played:>=0"}"#,
+    );
+    assert_eq!(status, 200, "{smart}");
+    let sources = aede_core::sources::sources_path(&state.data_dir);
+    std::fs::write(&sources, b"unreadable sources").unwrap();
+    let id = manual["id"].as_str().unwrap();
+    let path = format!("/api/me/v1/collection?id={id}");
+    let add = json!({"action":"add", "revision":manual["revision"], "references":[track]});
+    let (status, added, _) = http(address, "PATCH", &path, Some(&alice), &add.to_string());
+    assert_eq!(status, 200, "{added}");
+    let albums = format!("/api/me/v1/collection/albums?id={id}");
+    let (status, projection, _) = http(address, "GET", &albums, Some(&alice), "");
+    assert_eq!(status, 200, "{projection}");
+    assert_eq!(projection["items"], json!([release]));
+
+    let search = format!(
+        "/api/me/v1/search?collection_id={id}&revision={}",
+        added["revision"].as_str().unwrap()
+    );
+    let (status, playback, _) = http(address, "GET", &search, Some(&alice), "");
+    assert_eq!(status, 200, "{playback}");
+    assert_eq!(playback["total"], 1);
+    assert_eq!(playback["items"][0]["reference"], track);
+
+    // The following smart rule is outside this page and must not read its sources.
+    let list = "/api/me/v1/collections?limit=1";
+    let (status, manual_page, _) = http(address, "GET", list, Some(&alice), "");
+    assert_eq!(status, 200, "{manual_page}");
+    assert_eq!(manual_page["total"], 2);
+    assert_eq!(manual_page["items"][0]["id"], id);
+    assert_eq!(manual_page["items"][0]["track_count"], 1);
+    assert_eq!(manual_page["items"][0]["release_refs"], json!([release]));
+    let (status, smart_page, _) = http(
+        address,
+        "GET",
+        &format!("{list}&offset=1"),
+        Some(&alice),
+        "",
+    );
+    assert_eq!(status, 500, "{smart_page}");
+    assert_eq!(smart_page["error"]["code"], "sources_unavailable");
+
+    let remove = json!({"action":"remove", "revision":added["revision"], "references":[track]});
+    let (status, removed, _) = http(address, "PATCH", &path, Some(&alice), &remove.to_string());
+    assert_eq!(status, 200, "{removed}");
+    assert_eq!(removed["member_count"], 0);
+
+    let smart_path = format!("/api/me/v1/collection?id={}", smart["id"].as_str().unwrap());
+    let freeze = json!({"action":"freeze", "revision":smart["revision"]});
+    let (status, reply, _) = http(
+        address,
+        "PATCH",
+        &smart_path,
+        Some(&alice),
+        &freeze.to_string(),
+    );
+    assert_eq!(status, 500, "{reply}");
+    assert_eq!(reply["error"]["code"], "sources_unavailable");
+    assert_eq!(std::fs::read(&sources).unwrap(), b"unreadable sources");
+    server.abort();
+}
+
+#[test]
+fn collection_radio_pages_remain_private_when_the_catalogue_is_unavailable() {
+    let runtime = test_runtime();
+    let fixture = Fixture::new();
+    let state = &fixture.0;
+    let track = {
+        let held = state.catalog.blocking_read();
+        EntityRef::of(held.as_ref().unwrap(), EntityKind::Track, 0)
+            .unwrap()
+            .to_token()
+    };
+    let (address, server) = runtime.block_on(start_server(state.clone()));
+    let alice = login(address, "alice");
+    let bob = login(address, "bob");
+    let (status, manual, _) = http(
+        address,
+        "PUT",
+        "/api/me/v1/collection?name=WithRadio",
+        Some(&alice),
+        r#"{"kind":"manual"}"#,
+    );
+    assert_eq!(status, 200, "{manual}");
+    let id = manual["id"].as_str().unwrap();
+    let station = json!({"uuid":"12345678-1234-4234-8234-123456789abc","name":"Example Radio","country":"France","tags":"rock","codec":"MP3","bitrate":128});
+    let edit = json!({"action":"add","revision":manual["revision"],"references":[track],"radios":[station]});
+    let (status, added, _) = http(
+        address,
+        "PATCH",
+        &format!("/api/me/v1/collection?id={id}"),
+        Some(&alice),
+        &edit.to_string(),
+    );
+    assert_eq!(status, 200, "{added}");
+    {
+        let _writer = StoreLock::try_acquire(&state.data_dir).unwrap();
+        let path = store::catalog_path(&state.data_dir);
+        std::fs::write(path, b"unreadable catalogue").unwrap();
+        *state.catalog.blocking_write() = None;
+    }
+    let route = format!("/api/me/v1/collection/members?id={id}&kind=radio&limit=1");
+    let (status, page, _) = http(address, "GET", &route, Some(&alice), "");
+    assert_eq!(status, 200, "{page}");
+    assert_eq!(page["total"], 1);
+    assert_eq!(page["revision"], added["revision"]);
+    assert_eq!(page["items"][0]["radio"], station);
+    assert_eq!(http(address, "GET", &route, Some(&bob), "").0, 404);
+    let (status, next, _) = http(
+        address,
+        "GET",
+        &format!("{route}&offset=1"),
+        Some(&alice),
+        "",
+    );
+    assert_eq!(status, 200, "{next}");
+    assert_eq!(next["total"], 1);
+    assert_eq!(next["items"], json!([]));
+    assert!(state.catalog.blocking_read().is_none());
+    server.abort();
+}
+
+#[test]
 fn sqlite_collection_reads_keep_the_catalogue_cold_and_the_owner_private() {
     use crate::{runtime, store};
     use aede_core::{collections::ManualCollection, store_lock::StoreLock};
@@ -33,6 +187,11 @@ fn sqlite_collection_reads_keep_the_catalogue_cold_and_the_owner_private() {
         .unwrap();
     data.save_collection(owner, "Dynamic", "played:>=0", 8)
         .unwrap();
+    data.collections
+        .iter_mut()
+        .find(|row| row.name == "Dynamic")
+        .unwrap()
+        .favourite = true;
     let id = &data.collection(owner, "Exact").unwrap().id;
     let path = store::catalog_path(&state.data_dir);
     let mut publication = runtime::storage_stamp(&path);
@@ -63,10 +222,23 @@ fn sqlite_collection_reads_keep_the_catalogue_cold_and_the_owner_private() {
         0
     );
     let favourites = "/api/me/v1/collections?favourites=true";
-    let (status, empty, _) = http(address, "GET", favourites, Some(&alice), "");
-    assert_eq!(status, 200, "{empty}");
-    assert_eq!(empty["total"], 0);
-    assert!(state.catalog.blocking_read().is_none());
+    for (account, filter, total) in [
+        (&bob, "", 0),
+        (&alice, "&kind=manual", 0),
+        (&alice, "&offset=1", 1),
+    ] {
+        let (status, empty, _) = http(
+            address,
+            "GET",
+            &format!("{favourites}{filter}"),
+            Some(account),
+            "",
+        );
+        assert_eq!(status, 200, "{empty}");
+        assert_eq!(empty["total"], total);
+        assert_eq!(empty["items"], json!([]));
+        assert!(state.catalog.blocking_read().is_none(), "{filter}");
+    }
     let members = format!("/api/me/v1/collection/members?id={id}&limit=1");
     let (status, first, _) = http(address, "GET", &members, Some(&alice), "");
     assert_eq!(status, 200, "{first}");

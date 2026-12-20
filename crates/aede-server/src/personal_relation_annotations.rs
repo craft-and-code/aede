@@ -23,7 +23,20 @@ struct Selection {
 #[serde(deny_unknown_fields)]
 struct Text {
     note: Option<String>,
+    #[serde(deserialize_with = "unique_tags")]
     tags: BTreeSet<String>,
+}
+
+fn unique_tags<'de, D: serde::Deserializer<'de>>(input: D) -> Result<BTreeSet<String>, D::Error> {
+    let values = Vec::<String>::deserialize(input)?;
+    let count = values.len();
+    let tags: BTreeSet<_> = values.into_iter().collect();
+    if tags.len() != count {
+        return Err(serde::de::Error::custom(
+            "duplicate relation annotation tag",
+        ));
+    }
+    Ok(tags)
 }
 
 impl From<&user::RelationAnnotation> for Text {
@@ -109,10 +122,11 @@ fn annotated(
     supervised: bool,
     offset: usize,
 ) -> (usize, Vec<serde_json::Value>) {
+    let mut seen = BTreeSet::new();
     let mut saved: Vec<_> = data
         .relation_annotations
         .iter()
-        .filter(|row| row.owner == owner && !row.is_empty())
+        .filter(|row| row.owner == owner && seen.insert(&row.relation) && !row.is_empty())
         .collect();
     if saved.is_empty() {
         return (0, Vec::new());
@@ -168,7 +182,7 @@ async fn list(
         return Err(invalid_query("invalid relation page"));
     }
     spawn_personal(state.inspection_slots.clone(), move || {
-        let (guard, catalog, data) = locked_personal(&state)?;
+        let (guard, catalog, data) = locked_personal_read(&state)?;
         owner.recheck(&state)?;
         let sources = inspection::held_sources(&state)?;
         drop(guard);
@@ -244,7 +258,7 @@ async fn save(
                     .ok_or_else(unavailable_relation)?
                     .relation
                     .clone();
-                if matches.next().is_some() {
+                if matches.any(|row| row.relation != reference) {
                     return Err(unavailable_relation());
                 }
                 reference
@@ -263,7 +277,7 @@ async fn save(
             let value = change.value;
             if value == Text::default() {
                 data.remove_relation_in(catalog, &owner.id, &reference)
-                    .map_err(invalid_query)?;
+                    .map_err(|detail| error(StatusCode::CONFLICT, "annotation_changed", detail))?;
                 return Ok(None);
             }
             let now = clock::now_seconds();

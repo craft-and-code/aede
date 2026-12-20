@@ -3,6 +3,69 @@ use super::*;
 mod fixtures;
 
 #[test]
+fn an_edition_with_every_track_hidden_stays_selected_with_no_playable_tracks() {
+    let (catalog, first, second, album) = fixtures::library();
+    let mut data = UserData::default();
+    set(&catalog, &mut data, "owner", &album, true, 1).unwrap();
+    for reference in [&first, &second] {
+        data.entry("owner", reference, 1).album_hidden = true;
+    }
+    let page = project(&catalog, &data, "owner");
+    assert_eq!(page["items"][0]["reference"], album.to_token());
+    assert_eq!(page["items"][0]["title"], "Example");
+    assert_eq!(page["items"][0]["track_count"], 0);
+    assert_eq!(page["items"][0]["available"], false);
+    assert_eq!(page["artists"][0]["selected"], true);
+    assert_eq!(page["artists"][0]["partial"], false);
+}
+
+#[test]
+fn new_album_members_can_reuse_a_full_entrys_obsolete_coverage_slots() {
+    let (mut catalog, first, second, album) = fixtures::library();
+    let second_id = second.resolve(&catalog).unwrap();
+    let album_id = album.resolve(&catalog).unwrap() as usize;
+    catalog.releases[album_id]
+        .track_ids
+        .retain(|&id| id != second_id);
+    let mut data = UserData::default();
+    set(&catalog, &mut data, "owner", &album, true, 1).unwrap();
+    observe(&catalog, &mut data, "owner", &first, 2, &[[0, 500]], None);
+    let saved = data.listen_later[0].tracks[0].clone();
+    data.listen_later[0]
+        .tracks
+        .extend((1..MAX_ENTRY_TRACKS).map(|id| TrackCoverage {
+            reference: format!("track:/old/removed-{id}.flac"),
+            ..saved.clone()
+        }));
+    catalog.releases[album_id].track_ids.push(second_id);
+
+    observe(
+        &catalog,
+        &mut data,
+        "owner",
+        &second,
+        3,
+        &[[0, 1000]],
+        Some(1000),
+    );
+    let coverage = &data.listen_later[0].tracks;
+    assert_eq!(coverage.len(), 2);
+    assert_eq!(coverage[0], saved);
+    assert_eq!(coverage[1].reference, second.to_token());
+    assert!(complete(&coverage[1]));
+    observe(
+        &catalog,
+        &mut data,
+        "owner",
+        &first,
+        4,
+        &[[500, 1000]],
+        Some(1000),
+    );
+    assert!(data.listen_later.is_empty());
+}
+
+#[test]
 fn projection_appends_entries_in_insertion_order_even_with_equal_timestamps() {
     let catalog = fixtures::collection_library();
     let mut refs: Vec<_> = catalog

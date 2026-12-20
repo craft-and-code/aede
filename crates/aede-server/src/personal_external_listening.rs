@@ -27,8 +27,7 @@ async fn record(
     let input: Update = json_body(request).await?;
     let now = clock::now_seconds();
     spawn_personal(state.inspection_slots.clone(), move || {
-        let _guard = StoreLock::try_acquire(&state.data_dir)
-            .map_err(|_| error(StatusCode::CONFLICT, "store_busy", "personal store is busy"))?;
+        let _guard = StoreLock::try_acquire(&state.data_dir).map_err(personal_lock_failure)?;
         owner.recheck(&state)?;
         let path = user::user_path(&state.data_dir);
         let mut data = user::load(&path)
@@ -40,7 +39,7 @@ async fn record(
                 )
             })?
             .unwrap_or_default();
-        user::external::record(
+        let changed = user::external::record_update(
             &mut data,
             user::ExternalListen {
                 owner: owner.id.clone(),
@@ -58,14 +57,16 @@ async fn record(
             now,
         )
         .map_err(|_| invalid_query("invalid or expired external listening evidence"))?;
-        owner.recheck(&state)?;
-        user::save(&data, &path).map_err(|_| {
-            error(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "store_error",
-                "external listening could not be saved",
-            )
-        })?;
+        if changed {
+            owner.recheck(&state)?;
+            user::save(&data, &path).map_err(|_| {
+                error(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "store_error",
+                    "external listening could not be saved",
+                )
+            })?;
+        }
         owner.admit(
             &state,
             Json(serde_json::json!({"accepted":true,"client_declared":true})),

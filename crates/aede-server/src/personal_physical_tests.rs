@@ -181,6 +181,50 @@ fn inventory_values_keep_currencies_separate_and_count_a_box_only_once() {
     );
 }
 #[test]
+fn physical_collection_search_matches_symbolic_names_and_preserves_normalized_text_search() {
+    use super::{Filter, view};
+    use aede_core::physical::Item;
+
+    let mut data = aede_core::user::UserData::default();
+    for (number, artist, title) in [(1, "!!!", "Louden Up Now"), (2, "Björk", "Homogenic")] {
+        aede_core::physical::put(
+            &mut data,
+            "example",
+            &format!("{number:064x}"),
+            0,
+            Item {
+                artist: artist.into(),
+                title: title.into(),
+                format: "cd".into(),
+                status: "owned".into(),
+                ..Default::default()
+            },
+            1,
+        )
+        .unwrap();
+    }
+    for (query, expected) in [
+        (" !!! ", Some("!!!")),
+        ("bjork", Some("Björk")),
+        ("???", None),
+    ] {
+        let page = view(
+            &data.physical_items,
+            &Filter {
+                q: query.into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(page["total"], usize::from(expected.is_some()), "{query}");
+        if let Some(artist) = expected {
+            assert_eq!(page["items"][0]["item"]["artist"], artist);
+        }
+        assert_eq!(page["statistics"]["copies"], 2);
+    }
+}
+
+#[test]
 fn physical_copies_are_private_revision_checked_and_kept_without_a_digital_release() {
     let runtime = test_runtime();
     let fixture = Fixture::new();

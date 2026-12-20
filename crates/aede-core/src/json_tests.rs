@@ -53,6 +53,20 @@ fn rejects_trailing_data() {
 }
 
 #[test]
+fn strict_objects_reject_repeated_fields_at_any_depth() {
+    let duplicate = r#"{"personal":[{"note":"First","no\u0074e":"Second"}]}"#;
+    let legacy = parse(duplicate).unwrap();
+    assert_eq!(
+        legacy.get("personal").unwrap().as_arr().unwrap()[0]
+            .field_str("note")
+            .as_deref(),
+        Some("Second")
+    );
+    assert!(parse_unique_keys(duplicate).is_err());
+    assert!(parse_unique_keys(r#"{"one":{"name":"A"},"two":{"name":"B"}}"#).is_ok());
+}
+
+#[test]
 fn pretty_output_is_reparsable() {
     let v = parse(r#"{"a":[1,2,{"b":"c"}],"d":{}}"#).unwrap();
     assert_eq!(parse(&v.to_string_pretty()).unwrap(), v);

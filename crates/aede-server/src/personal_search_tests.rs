@@ -4,6 +4,56 @@ use crate::test_support::{start_server, test_runtime};
 use serde_json::json;
 
 #[test]
+fn search_revision_distinguishes_reused_track_ordinals_at_the_same_scan_time() {
+    let fixture = Fixture::new();
+    let mut catalog = fixture.0.catalog.blocking_read().clone().unwrap();
+    let data = UserData::default();
+    let page = |catalog: &Catalog| {
+        let context = aede_core::query::Context::new(catalog, &data, "alice");
+        search_page(catalog, &context, &Expression::All, None, 0, 1).unwrap()
+    };
+    let before = page(&catalog);
+    catalog.files[0].path = "/music/another-track.flac".into();
+    let after = page(&catalog);
+    assert_eq!(before["scanned_at"], after["scanned_at"]);
+    assert_eq!(before["total"], after["total"]);
+    assert_ne!(
+        before["items"][0]["reference"],
+        after["items"][0]["reference"]
+    );
+    assert_ne!(before["result_revision"], after["result_revision"]);
+}
+
+#[test]
+fn private_search_routes_share_a_read_lock_and_still_refuse_an_active_writer() {
+    let runtime = test_runtime();
+    let fixture = Fixture::new();
+    let state = &fixture.0;
+    let (address, server) = runtime.block_on(start_server(state.clone()));
+    let alice = login(address, "alice");
+    let routes = [
+        "/api/me/v1/search?expression=title:Bells",
+        "/api/me/v1/global-search?q=Bells&kind=tracks",
+    ];
+    {
+        let _reader = StoreLock::try_read(&state.data_dir).unwrap();
+        for route in routes {
+            let (status, page, _) = http(address, "GET", route, Some(&alice), "");
+            assert_eq!(status, 200, "{route}: {page}");
+        }
+    }
+    {
+        let _writer = StoreLock::try_acquire(&state.data_dir).unwrap();
+        for route in routes {
+            let (status, reply, _) = http(address, "GET", route, Some(&alice), "");
+            assert_eq!(status, 409, "{route}: {reply}");
+            assert_eq!(reply["error"]["code"], "store_busy");
+        }
+    }
+    server.abort();
+}
+
+#[test]
 fn m2_continuity_audit_explicit_search_sorts_keep_catalogue_ties_after_reverse() {
     use aede_core::{model::ScannedFile, tags::RawTags};
 

@@ -1,6 +1,6 @@
 use crate::accounts_test_support::{Fixture, http, login};
 use crate::test_support::{encoded, start_server, test_runtime};
-use crate::{EntityKind, EntityRef};
+use crate::{EntityKind, EntityRef, StoreLock};
 
 #[test]
 fn m2_collections_audit_global_artist_pages_keep_local_names_and_complete_rules() {
@@ -230,6 +230,8 @@ fn global_search_is_literal_owner_scoped_paged_and_read_only() {
         "q=test&limit=51",
         "q=test&limit=0",
         "q=test&unexpected=1",
+        "q=test&kind=albums&music=true",
+        "q=test&kind=tracks&music=false",
     ] {
         assert_eq!(
             http(
@@ -445,5 +447,30 @@ fn collection_name_results_do_not_offer_unrelated_literal_music_rules() {
             .unwrap()
             .is_empty()
     );
+    let sources = aede_core::sources::sources_path(&fixture.0.data_dir);
+    let damaged = b"unreadable source claims";
+    {
+        let _writer = StoreLock::try_acquire(&fixture.0.data_dir).unwrap();
+        std::fs::write(&sources, damaged).unwrap();
+    }
+    let (status, collections, _) = http(
+        address,
+        "GET",
+        "/api/me/v1/global-search?q=Private&kind=collections",
+        Some(&alice),
+        "",
+    );
+    assert_eq!(status, 200, "{collections}");
+    assert_eq!(collections, reply);
+    let (status, all, _) = http(
+        address,
+        "GET",
+        "/api/me/v1/global-search?q=Private",
+        Some(&alice),
+        "",
+    );
+    assert_eq!(status, 500, "{all}");
+    assert_eq!(all["error"]["code"], "sources_unavailable");
+    assert_eq!(std::fs::read(&sources).unwrap(), damaged);
     server.abort();
 }

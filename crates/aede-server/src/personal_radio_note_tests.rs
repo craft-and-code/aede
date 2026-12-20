@@ -3,6 +3,48 @@ use crate::test_support::{start_server, test_runtime};
 use serde_json::json;
 
 #[test]
+fn a_retained_note_above_the_current_limit_can_be_shortened_with_an_exact_previous_value() {
+    use super::{MAX_CHARS, PREFIX};
+    use aede_core::user::{self, ClientPreference, UserData};
+
+    let runtime = test_runtime();
+    let fixture = Fixture::new();
+    let owner = fixture.accounts().find("alice").unwrap().id.clone();
+    let station = "ea1ece7a-183d-40ea-8530-b076060c35ef";
+    let previous = "é".repeat(MAX_CHARS + 1);
+    let data = UserData {
+        client_preferences: vec![ClientPreference {
+            owner,
+            key: format!("{PREFIX}{station}"),
+            value: json!(previous).to_string(),
+        }],
+        ..Default::default()
+    };
+    let path = user::user_path(&fixture.0.data_dir);
+    user::save(&data, &path).unwrap();
+    let before = std::fs::read(&path).unwrap();
+    let (address, server) = runtime.block_on(start_server(fixture.0.clone()));
+    let alice = login(address, "alice");
+    let route = format!("/api/me/v1/radio-note?station={station}");
+    let (status, retained, _) = http(address, "GET", &route, Some(&alice), "");
+    assert_eq!(status, 200, "{retained}");
+    assert_eq!(retained["note"], previous);
+
+    let stale = json!({"expected":format!("{previous}x"), "note":"Shorter note"});
+    let (status, reply, _) = http(address, "PUT", &route, Some(&alice), &stale.to_string());
+    assert_eq!(status, 409, "{reply}");
+    assert_eq!(reply["error"]["code"], "radio_note_changed");
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+
+    let edit = json!({"expected":previous, "note":"Shorter note"});
+    let (status, reply, _) = http(address, "PUT", &route, Some(&alice), &edit.to_string());
+    assert_eq!(status, 200, "{reply}");
+    assert_eq!(reply["note"], "Shorter note");
+    assert_eq!(http(address, "GET", &route, Some(&alice), "").1, reply);
+    server.abort();
+}
+
+#[test]
 fn notes_are_private_per_station_and_reject_stale_edits() {
     let runtime = test_runtime();
     let fixture = Fixture::new();

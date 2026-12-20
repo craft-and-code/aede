@@ -147,13 +147,22 @@ fn missing_routes_keep_owner_decisions_reversible_without_changing_sources() {
         fetched_at: 1,
         confidence: Confidence::Identified,
         facts: Facts::Artist(ArtistFacts {
-            discography: vec![KnownRelease {
-                mbid: "12345678-1234-1234-1234-123456789abc".into(),
-                title: "Unowned studio album".into(),
+            discography: [
+                (
+                    "12345678-1234-1234-1234-123456789abc",
+                    "Unowned studio album",
+                ),
+                ("legacy-group", "Legacy studio album"),
+            ]
+            .into_iter()
+            .map(|(mbid, title)| KnownRelease {
+                mbid: mbid.into(),
+                title: title.into(),
                 first_released: Some("2001-02".into()),
                 primary_type: Some("Album".into()),
                 secondary_types: vec![],
-            }],
+            })
+            .collect(),
             ..Default::default()
         }),
     });
@@ -176,7 +185,10 @@ fn missing_routes_keep_owner_decisions_reversible_without_changing_sources() {
     assert_eq!(status, 200, "{page}");
     assert_eq!(page["total"], 1);
     assert_eq!(page["items"][0]["year"], 2001);
-    assert_eq!(http(address, "GET", &cover_query, Some(&alice), "").0, 204);
+    {
+        let _reader = StoreLock::try_read(&fixture.0.data_dir).unwrap();
+        assert_eq!(http(address, "GET", &cover_query, Some(&alice), "").0, 204);
+    }
     assert_eq!(
         http(address, "POST", &cover_query, Some(&auditor), "").0,
         403

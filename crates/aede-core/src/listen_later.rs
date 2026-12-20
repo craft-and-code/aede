@@ -368,29 +368,51 @@ pub fn observe(
         let Ok(queued) = reference(&entry.reference) else {
             continue;
         };
-        // A saved range does not make a former member eligible after a rescan.
-        if queued.kind == EntityKind::Release
-            && (!included_in_album
-                || queued
-                    .resolve(catalog)
-                    .and_then(|release_id| catalog.release(release_id))
-                    .is_none_or(|release| !release.track_ids.contains(&track_id)))
-        {
-            continue;
-        }
-        // Editions follow current catalogue membership. A newly scanned placement must
-        // acquire its own coverage; other tracks' retained evidence is never copied.
-        if !entry
+        let edition = match queued.kind {
+            EntityKind::Release => {
+                let Some(release) = queued.resolve(catalog).and_then(|id| catalog.release(id))
+                else {
+                    continue;
+                };
+                // A saved range does not make a former member eligible after a rescan.
+                if !included_in_album || !release.track_ids.contains(&track_id) {
+                    continue;
+                }
+                Some(release)
+            }
+            EntityKind::Track if entry.reference == current.reference => None,
+            _ => continue,
+        };
+        let tracked = entry
             .tracks
             .iter()
-            .any(|saved| saved.reference == current.reference)
-            && remaining > 0
-            && entry.tracks.len() < MAX_ENTRY_TRACKS
+            .any(|saved| saved.reference == current.reference);
+        // Editions follow current catalogue membership. A newly scanned placement must
+        // acquire its own coverage; other tracks' retained evidence is never copied.
+        if !tracked
             && members(catalog, &queued, &selection)
                 .is_ok_and(|tracks| tracks.iter().any(|row| row.reference == current.reference))
         {
-            entry.tracks.push(current.clone());
-            remaining -= 1;
+            if (remaining == 0 || entry.tracks.len() == MAX_ENTRY_TRACKS)
+                && let Some(release) = edition
+                && let Some(current_members) = release
+                    .track_ids
+                    .iter()
+                    .map(|&id| EntityRef::of(catalog, EntityKind::Track, id).map(|r| r.to_token()))
+                    .collect::<Option<BTreeSet<_>>>()
+            {
+                // Reclaim only obsolete coverage when the current membership is fully known.
+                // Hidden members still belong to the edition and retain their coverage.
+                let before = entry.tracks.len();
+                entry
+                    .tracks
+                    .retain(|saved| current_members.contains(&saved.reference));
+                remaining += before - entry.tracks.len();
+            }
+            if remaining > 0 && entry.tracks.len() < MAX_ENTRY_TRACKS {
+                entry.tracks.push(current.clone());
+                remaining -= 1;
+            }
         }
         for saved in entry
             .tracks
@@ -501,9 +523,9 @@ pub(crate) fn project_with_label_totals(
         let current = target
             .as_ref()
             .and_then(|target| members(catalog, target, &selection).ok());
-        let title = title.filter(|_| !current.as_ref().is_some_and(Vec::is_empty));
-        let current = current.filter(|tracks| !tracks.is_empty());
-        let (completed, progress_limited) = current.as_ref().map_or((0, false), |tracks| {
+        let available =
+            title.is_some() && current.as_ref().is_some_and(|tracks| !tracks.is_empty());
+        let (completed, progress_limited) = current.as_ref().map_or((0, id.is_some()), |tracks| {
             let saved: BTreeMap<_, _> = entry
                 .tracks
                 .iter()
@@ -524,10 +546,10 @@ pub(crate) fn project_with_label_totals(
                     )
                 })
         });
-        if title.is_some() && target.is_some_and(|target| target.kind == EntityKind::Release) {
+        if target.is_some_and(|target| target.kind == EntityKind::Release) {
             selected_ids.extend(id);
         }
-        let mut item = json!({"reference":entry.reference,"title":title,"available":title.is_some(),"added_at":entry.added_at,"completed_tracks":completed,"track_count":current.as_ref().map_or(entry.tracks.len(),Vec::len),"progress_limited":progress_limited});
+        let mut item = json!({"reference":entry.reference,"title":title,"available":available,"added_at":entry.added_at,"completed_tracks":completed,"track_count":current.as_ref().map_or(entry.tracks.len(),Vec::len),"progress_limited":progress_limited});
         if let Some(release) = release {
             item["release"] = json!(release.to_token());
         }

@@ -1,6 +1,6 @@
 use super::*;
 use crate::accounts_test_support::{Fixture, http, login};
-use crate::test_support::encoded;
+use crate::test_support::{encoded, start_server, test_runtime};
 
 #[test]
 fn conflicting_imported_preferences_keep_the_choice_document_available_for_repair() {
@@ -116,6 +116,7 @@ async fn preferred_album_playback_is_private_and_never_replaces_exact_exports_or
         assert_eq!(status, 200, "{compared}");
         assert_eq!(compared["editions"][0]["reference"], refs[0]);
         assert_eq!(compared["editions"][1]["reference"], refs[1]);
+        assert_eq!(http(address, "GET", &pair, Some(&alice), "{}").0, 400);
         for rejected in [&refs[0], &refs[2]] {
             let path = format!("{compare}{}", encoded(rejected));
             assert_eq!(http(address, "GET", &path, Some(&alice), "").0, 400);
@@ -257,5 +258,66 @@ async fn preferred_album_playback_is_private_and_never_replaces_exact_exports_or
     })
     .await
     .unwrap();
+    server.abort();
+}
+
+#[test]
+fn preferred_covers_use_sqlite_without_hydrating_the_full_graph() {
+    let runtime = test_runtime();
+    let fixture = Fixture::new();
+    let state = &fixture.0;
+    let path = store::catalog_path(&state.data_dir);
+    let mut catalog = state.catalog.blocking_read().clone().unwrap();
+    let mut edition = catalog.releases[0].clone();
+    edition.id = 1;
+    edition.folder = "/music/edition-b".into();
+    edition.track_ids.clear();
+    catalog.releases.push(edition);
+    catalog.release_groups[0].release_ids.push(1);
+    let original = EntityRef::of(&catalog, EntityKind::Release, 0).unwrap();
+    let preferred = EntityRef::of(&catalog, EntityKind::Release, 1).unwrap();
+    let accounts = fixture.accounts();
+    let owner = &accounts.find("alice").unwrap().id;
+    let mut data = UserData::default();
+    preferred_editions::choose(&catalog, &mut data, owner, &original, Some(&preferred), 1).unwrap();
+    let mut publication;
+    {
+        let _writer = StoreLock::try_acquire(&state.data_dir).unwrap();
+        store::save_catalog_only(&catalog, &path).unwrap();
+        user::save(&data, &user::user_path(&state.data_dir)).unwrap();
+        publication = crate::runtime::storage_stamp(&path);
+        assert!(store::sqlite::migrate(&state.data_dir).unwrap());
+    }
+    runtime.block_on(crate::runtime::refresh_catalog(
+        &path,
+        state,
+        &mut publication,
+        &mut None,
+    ));
+    assert!(state.catalog.blocking_read().is_none());
+    let (address, server) = runtime.block_on(start_server(state.clone()));
+    let alice = login(address, "alice");
+    let bob = login(address, "bob");
+    let route = "/api/me/v1/preferred-edition-covers";
+    let (status, empty, _) = http(address, "GET", route, Some(&bob), "");
+    assert_eq!(status, 200, "{empty}");
+    assert_eq!(empty["items"], json!([]));
+    assert!(state.catalog.blocking_read().is_none());
+    let (status, covers, _) = http(address, "GET", route, Some(&alice), "");
+    assert_eq!(status, 200, "{covers}");
+    assert_eq!(
+        covers["items"],
+        json!([{"reference":original.to_token(),"preferred":preferred.to_token()}])
+    );
+    assert!(state.catalog.blocking_read().is_none());
+
+    let compare = format!(
+        "/api/me/v1/preferred-edition?ref={}",
+        encoded(&original.to_token())
+    );
+    let _reader = StoreLock::try_read(&state.data_dir).unwrap();
+    let (status, choice, _) = http(address, "GET", &compare, Some(&alice), "");
+    assert_eq!(status, 200, "{choice}");
+    assert_eq!(choice["preferred"], preferred.to_token());
     server.abort();
 }

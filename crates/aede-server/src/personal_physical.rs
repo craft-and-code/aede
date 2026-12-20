@@ -189,7 +189,7 @@ fn view(rows: &[Record], filter: &Filter) -> Result<serde_json::Value, ApiError>
     {
         return Err(invalid_query("invalid physical collection filter"));
     }
-    let q = text::normalize(&filter.q);
+    let query = text::SearchText::new(&filter.q);
     let mut selected: Vec<_> = rows
         .iter()
         .filter(|r| {
@@ -202,8 +202,8 @@ fn view(rows: &[Record], filter: &Filter) -> Result<serde_json::Value, ApiError>
                     .parent
                     .as_ref()
                     .is_none_or(|p| r.item.parent.as_deref() == Some(p))
-                && (q.is_empty()
-                    || text::normalize(&format!(
+                && query.as_ref().is_none_or(|query| {
+                    query.occurs_in(&format!(
                         "{} {} {} {} {}",
                         r.item.artist,
                         r.item.title,
@@ -211,7 +211,7 @@ fn view(rows: &[Record], filter: &Filter) -> Result<serde_json::Value, ApiError>
                         r.item.barcode,
                         r.item.tags.join(" ")
                     ))
-                    .contains(&q))
+                })
         })
         .collect();
     selected.sort_by(|a, b| {

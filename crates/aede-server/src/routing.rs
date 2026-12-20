@@ -107,10 +107,13 @@ fn router_with_policy(state: ApiState, policy: OriginPolicy) -> Router {
                 };
                 let principal = request.extensions().get::<auth::Principal>().cloned();
                 let path = request.uri().path();
+                let shared_m3u_detail = path
+                    .strip_prefix("/api/me/v1/m3u-files/")
+                    .is_some_and(|tail| !tail.is_empty() && !tail.contains('/'));
                 let private_read = matches!(
                     *request.method(),
                     axum::http::Method::GET | axum::http::Method::HEAD
-                ) && matches!(
+                ) && (matches!(
                     path,
                     "/api/me/v1/listen-later"
                         | "/api/me/v1/annotations"
@@ -129,10 +132,15 @@ fn router_with_policy(state: ApiState, policy: OriginPolicy) -> Router {
                         | "/api/admin/v1/history"
                         | "/api/me/v1/home-statistics"
                         | "/api/me/v1/album-listening"
-                );
+                        | "/api/me/v1/preferred-edition-covers"
+                        | "/api/me/v1/m3u"
+                        | "/api/me/v1/m3u-files"
+                ) || shared_m3u_detail);
                 // These routes never project catalogue contents. A catalogue refresh must
                 // not invalidate their replies or force a projection for supervised users.
-                let catalog_independent = refusal.is_some() || matches!(
+                let history_reset = request.method() == axum::http::Method::DELETE
+                    && matches!(path, "/api/me/v1/history" | "/api/admin/v1/history");
+                let catalog_independent = refusal.is_some() || history_reset || matches!(
                     path,
                     "/api/v1/status"
                         | "/api/me/v1/parental"
@@ -153,7 +161,7 @@ fn router_with_policy(state: ApiState, policy: OriginPolicy) -> Router {
                     "/api/me/v1/exports/plan" | "/api/me/v1/exports/original"
                 );
                 let defer_graph =
-                    private_read || catalog_independent || export || path == "/api/me/v1/playback"
+                    private_read || catalog_independent || export || matches!(path, "/api/me/v1/playback" | "/api/me/v1/folders/playback" | "/api/me/v1/reattachments" | "/api/v1/doctor")
                         // Listen-later updates load their own snapshot only for a selection.
                         || (request.method() == axum::http::Method::POST && path == "/api/me/v1/listen-later");
                 let api_read = request.uri().path().starts_with("/api/")
@@ -267,5 +275,6 @@ fn requires_graph(path: &str) -> bool {
                 | "/api/v1/label"
                 | "/api/v1/artwork"
                 | "/api/v1/artwork/missing"
+                | "/api/v1/analysis/report"
         )
 }

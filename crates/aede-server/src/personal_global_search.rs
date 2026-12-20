@@ -21,6 +21,9 @@ async fn search(
     empty_body(&body(request).await?)?;
     let input = parsed_query(input)?;
     let kind = input.kind.unwrap_or_else(|| "all".into());
+    if input.music.is_some() && kind != "all" {
+        return Err(invalid_query("music is supported only with kind=all"));
+    }
     let expression = if input.q.starts_with("browse-v1:") {
         Some(input.q.as_str())
     } else {
@@ -92,12 +95,21 @@ async fn search(
         return Err(invalid_query("search page exceeds its bounds"));
     }
     spawn_personal(state.inspection_slots.clone(), move || {
-        let (_guard, catalog, data) = locked_personal(&state)?;
+        let (_guard, catalog, data) = locked_personal_read(&state)?;
         owner.recheck(&state)?;
-        let sources = inspection::held_sources(&state)?;
+        let sources = if kind == "collections" {
+            Default::default()
+        } else {
+            inspection::held_sources(&state)?
+        };
         let context =
             aede_core::query::Context::new(&catalog, &data, &owner.id).with_sources(&sources);
-        let matches = if let Some(rule) = structured {
+        let matches = if kind == "collections" {
+            aede_core::search::Matches {
+                collections: aede_core::search::collections(&data, &owner.id, &input.q),
+                ..Default::default()
+            }
+        } else if let Some(rule) = structured {
             let tracks = aede_core::query::run(&rule, &context);
             let mut matches = aede_core::search::Matches::default();
             if kind == "albums" {

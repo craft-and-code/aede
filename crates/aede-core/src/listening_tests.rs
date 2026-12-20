@@ -1,5 +1,29 @@
 use super::*;
 use crate::user::{Play, Scrobble};
+
+#[test]
+fn album_completion_respects_first_retained_counter_and_preserves_play_evidence() {
+    let catalog = library();
+    let mut data = UserData::default();
+    for (index, track) in catalog.tracks.iter().enumerate() {
+        data.record_play(Play {
+            position_ms: None,
+            owner: "alice".into(),
+            track: EntityRef::of(&catalog, EntityKind::Track, track.id).unwrap(),
+            at: index as u64 + 1,
+            ms_played: 1000,
+            completed: index == 1,
+        });
+    }
+    let mut duplicate = data.counts[0].clone();
+    duplicate.completed_count = 1;
+    data.counts.push(duplicate);
+    let mut held = crate::user::from_json(&crate::user::to_json(&data)).unwrap();
+    assert!(completed_albums(&catalog, &held, "alice").is_empty());
+    held.plays[0].completed = true;
+    assert_eq!(completed_albums(&catalog, &held, "alice").len(), 1);
+}
+
 fn library() -> Catalog {
     let files = ["/music/Album/01.flac", "/music/Album/02.flac"]
         .iter()

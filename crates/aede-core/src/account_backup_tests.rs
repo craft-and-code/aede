@@ -331,6 +331,41 @@ fn foreign_owners_full_backups_and_extra_credential_fields_are_refused() {
 }
 
 #[test]
+fn account_replacement_refuses_rows_that_the_legacy_reader_would_drop() {
+    let archive = Archive {
+        personal: UserData::default(),
+        photos: Vec::new(),
+        made_at: 4,
+    };
+    let valid = to_json(&archive);
+    assert!(from_json(&valid).is_ok());
+    for (field, row) in [
+        (
+            "set_aside",
+            r#"{"owner":"backup","title":"Missing identity"}"#,
+        ),
+        (
+            "relation_annotations",
+            r#"{"owner":"backup","source":"artist:one","target":"artist:two","relation":"member","provenance":"local"}"#,
+        ),
+        (
+            "same_artist",
+            r#"{"owner":"backup","spelling":"Incomplete filing"}"#,
+        ),
+    ] {
+        let mut malformed = valid.clone();
+        let mut personal = malformed.get("personal").unwrap().clone();
+        personal.set(field, Json::Arr(vec![crate::json::parse(row).unwrap()]));
+        assert!(
+            user::from_json(&personal).is_ok(),
+            "the legacy document parser accepts {field}"
+        );
+        malformed.set("personal", personal);
+        assert!(from_json(&malformed).is_err(), "discarded {field} row");
+    }
+}
+
+#[test]
 fn physical_originals_are_scoped_and_missing_originals_refuse_the_snapshot() {
     let folder = Directory::new("private_account_photos");
     let mut personal = seed(folder.path());

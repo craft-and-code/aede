@@ -38,7 +38,11 @@ fn rows(
         .cloned()
         .collect();
     missing::absent(catalog, sources, &aside, true).into_iter()
-        .filter(|row| row.known.is_studio_album() && (include_aside || !row.set_aside))
+        .filter(|row| {
+            row.known.is_studio_album()
+                && crate::missing_cover_cache::valid_group(&row.known.mbid)
+                && (include_aside || !row.set_aside)
+        })
         .map(|row| {
             let artist = EntityRef::of(catalog, EntityKind::Artist, row.artist_id).ok_or_else(unavailable)?;
             let year = row.known.first_released.as_deref().and_then(|date| date.get(..4)).and_then(|year| year.parse::<u32>().ok());

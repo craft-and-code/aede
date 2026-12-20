@@ -1,6 +1,32 @@
 use super::*;
 
 #[test]
+fn mood_reads_refuse_criteria_sent_in_the_request_body() {
+    use crate::accounts_test_support::{Fixture, http, login};
+    use crate::test_support::{start_server, test_runtime};
+
+    let runtime = test_runtime();
+    let fixture = Fixture::new();
+    let (address, server) = runtime.block_on(start_server(fixture.0.clone()));
+    let token = login(address, "alice");
+    let route = "/api/me/v1/moods";
+    let (status, reply, _) = http(address, "GET", route, Some(&token), r#"{"mood":"calm"}"#);
+    assert_eq!(status, 400, "{reply}");
+    assert_eq!(reply["error"]["code"], "invalid_body");
+
+    let (status, reply, _) = http(
+        address,
+        "GET",
+        &format!("{route}?mood=calm"),
+        Some(&token),
+        "",
+    );
+    assert_eq!(status, 200, "{reply}");
+    assert!(reply["items"].is_array());
+    server.abort();
+}
+
+#[test]
 fn measured_recipe_ids_are_refused_by_mood_put_without_changing_any_owner() {
     use crate::accounts_test_support::{Fixture, http, login};
     use crate::test_support::{start_server, test_runtime};

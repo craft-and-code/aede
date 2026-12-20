@@ -39,6 +39,83 @@ fn expired_sessions_are_pruned_but_late_retries_cannot_replay_them() {
     assert_eq!(top(&data, "alice", "radio", 5)[0].duration_ms, 6000);
     assert_eq!(top(&data, "alice", "radio", 5)[0].listens, 2);
 }
+
+#[test]
+fn expired_sessions_from_inactive_owners_do_not_fill_the_shared_journal() {
+    let mut data = UserData::default();
+    record(&mut data, event("alice", "retired", 100, 5000), 106).unwrap();
+    data.external_listens.extend(
+        (0..8)
+            .flat_map(|owner| {
+                (0..4096)
+                    .map(move |id| event(&format!("old-owner-{owner}"), &id.to_string(), 100, 1000))
+            })
+            .take(32_766),
+    );
+    data.external_listens
+        .push(event("bob", "current", DAY + 100, 2000));
+    assert_eq!(data.external_listens.len(), 32_768);
+
+    record(
+        &mut data,
+        event("carol", "first", DAY + 101, 1000),
+        DAY + 102,
+    )
+    .unwrap();
+    assert_eq!(data.external_listens.len(), 2);
+    assert_eq!(data.external_listens[0].owner, "bob");
+    assert_eq!(data.external_listens[1].owner, "carol");
+    assert_eq!(top(&data, "alice", "radio", 5)[0].duration_ms, 5000);
+    assert_eq!(data.radio_history[0].event_id, "retired");
+    assert!(record(&mut data, event("alice", "retired", 100, 6000), DAY + 102).is_err());
+}
+
+#[test]
+fn late_labels_fill_only_missing_details_of_retained_visits() {
+    for kind in ["radio", "podcast", "video"] {
+        let mut data = UserData::default();
+        let mut incoming = event("alice", "one", 100, 4000);
+        incoming.kind = kind.into();
+        if kind == "video" {
+            incoming.key = "a".repeat(64);
+        }
+        assert!(record_update(&mut data, incoming.clone(), 103).unwrap());
+        incoming.duration_ms = 3000;
+        if kind == "video" {
+            incoming.artist = Some("Example artist".into());
+            incoming.album = Some("Example release".into());
+        } else {
+            incoming.broadcasts = vec!["Example programme".into()];
+        }
+        assert!(record_update(&mut data, incoming.clone(), 104).unwrap());
+        if kind == "video" {
+            incoming.artist = Some("Stale artist".into());
+        } else {
+            incoming.broadcasts = vec!["Stale programme".into()];
+        }
+        assert!(!record_update(&mut data, incoming.clone(), 105).unwrap());
+        let visit = match kind {
+            "radio" => &data.radio_history[0],
+            "podcast" => &data.podcast_history[0],
+            _ => &data.video_history[0],
+        };
+        assert_eq!(visit.duration_ms, 4000);
+        assert_eq!(visit.updated_at, 103);
+        if kind == "video" {
+            assert_eq!(visit.artist.as_deref(), Some("Example artist"));
+            assert_eq!(visit.album.as_deref(), Some("Example release"));
+        } else {
+            assert_eq!(visit.broadcasts, ["Example programme"]);
+            let total = &top(&data, "alice", kind, 5)[0];
+            assert_eq!(total.duration_ms, 4000);
+            assert_eq!(total.listens, 1);
+        }
+        assert_eq!(data.forget_history("alice").0, 1);
+        assert!(!record_update(&mut data, incoming, 106).unwrap());
+        assert_eq!(data.history_counts("alice").0, 0);
+    }
+}
+
 #[test]
 fn persistence_and_backup_merge_preserve_evidence_without_recounting_it() {
     let mut data = UserData::default();
@@ -77,6 +154,24 @@ fn radio_visit_keeps_broadcasts_after_journal_expiry_and_respects_reset() {
     record(&mut data, event("alice", "two", DAY + 101, 3000), DAY + 105).unwrap();
     assert_eq!(data.radio_history.len(), 1);
     assert_eq!(data.radio_history[0].owner, "bob");
+}
+
+#[test]
+fn importing_longer_radio_visits_retains_known_broadcast_labels_in_both_merge_orders() {
+    let mut labelled = UserData::default();
+    let mut longer = UserData::default();
+    let mut visit = event("alice", "one", 100, 4000);
+    visit.broadcasts = vec!["Artist — Track".into()];
+    record(&mut labelled, visit.clone(), 105).unwrap();
+    record(&mut longer, event("alice", "one", 100, 5000), 106).unwrap();
+
+    for (mut held, incoming) in [(labelled.clone(), longer.clone()), (longer, labelled)] {
+        super::super::merge(&mut held, incoming);
+        assert_eq!(held.radio_history.len(), 1);
+        assert_eq!(held.radio_history[0].broadcasts, visit.broadcasts);
+        assert_eq!(held.radio_history[0].duration_ms, 5000);
+        assert_eq!(top(&held, "alice", "radio", 5)[0].listens, 1);
+    }
 }
 
 #[test]

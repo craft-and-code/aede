@@ -279,6 +279,7 @@ async fn read(
     request: Request,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let owner = PersonalOwner::from_request(&state, &request)?;
+    empty_body(&body(request).await?)?;
     let query = parsed_query(input)?;
     if query.revision.as_ref().is_some_and(|value| {
         value.len() != 16
@@ -288,10 +289,10 @@ async fn read(
     }) {
         return Err(invalid_query("invalid atmosphere selection revision"));
     }
+    let (offset, limit) = page_bounds(query.offset.as_deref(), query.limit.as_deref())?;
     if query.audio {
         super::super::audio_features::warm(&state);
     }
-    let (offset, limit) = page_bounds(query.offset.as_deref(), query.limit.as_deref())?;
     runtime::ensure_graph(&state).await?;
     spawn_personal(state.inspection_slots.clone(), move || {
         inspect_personal(&state, |catalog, data| {
