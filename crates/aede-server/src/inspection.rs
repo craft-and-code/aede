@@ -472,14 +472,7 @@ struct StatisticsReport {
 
 impl StatisticsReport {
     fn build(catalog: &Catalog, held: &sources::Sources, publication: u64) -> Self {
-        let countries = aede_core::places::countries(catalog, held)
-            .into_iter()
-            .map(|place| stats::Bucket {
-                label: place.name,
-                count: place.artists.len(),
-                bytes: 0,
-            })
-            .collect::<Vec<_>>();
+        let countries = stats::country_buckets(catalog, held);
         // Country buckets also depend on source claims, which can change without a catalogue publication.
         let mut revision = DefaultHasher::new();
         publication.hash(&mut revision);

@@ -24,6 +24,7 @@ async fn list(State(state): State<ApiState>, request: Request) -> Result<Json<Va
     personal::empty_body(&personal::body(request).await?)?;
     inspection::inspect(state, move |state| {
         let held = held(state, &access)?;
+        let pending = aede_core::artist_merge::pending_scan(&held.catalog, &held.personal);
         let items = held
             .personal
             .same_artist
@@ -31,7 +32,7 @@ async fn list(State(state): State<ApiState>, request: Request) -> Result<Json<Va
             .filter(|row| row.owner == user::LOCAL_USER)
             .map(|rule| {
                 value!({"spelling":rule.spelling,"filed_as":rule.filed_as,
-                "pending_scan":held.catalog.artists.iter().any(|a|a.key==rule.spelling)})
+                "pending_scan":pending.contains(rule.spelling.as_str())})
             })
             .collect::<Vec<_>>();
         confirm(state, &access)?;

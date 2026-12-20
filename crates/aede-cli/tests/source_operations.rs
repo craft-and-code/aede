@@ -69,6 +69,25 @@ fn completed_source_imports_refuse_scalar_loss_and_preserve_every_store() {
 }
 
 #[test]
+fn a_malformed_selector_refuses_the_whole_source_import() {
+    let library = Library::new("source_selector_admission", false);
+    let path = sources::sources_path(&library.data);
+    let prior = std::fs::read(&path).unwrap();
+    let input = library.directory.join("import.json");
+    for selector in ["{}", r#"{"entity":7}"#, r#"{"entity":"miles davis"}"#] {
+        let document = format!(
+            r#"{{"format_version":2,"records":[{{"entity":"artist:miles davis","source":"musicbrainz","confidence":"identified","facts":{{"area":"Wrong replacement"}}}},{selector}]}}"#
+        );
+        std::fs::write(&input, &document).unwrap();
+        let output = library.run(&["sources", "--import", input.to_str().unwrap()]);
+        assert!(!output.status.success(), "accepted {selector}: {output:?}");
+        assert!(String::from_utf8_lossy(&output.stderr).contains("readable entity"));
+        assert_eq!(std::fs::read(&path).unwrap(), prior);
+        assert_eq!(std::fs::read_to_string(&input).unwrap(), document);
+    }
+}
+
+#[test]
 fn country_diagnostics_distinguish_untrusted_identity_from_a_missing_area() {
     use sources::{Confidence, Facts};
 
@@ -426,6 +445,70 @@ fn decisions_without_cached_records_can_be_exported_and_forgotten() {
 }
 
 #[test]
+fn stored_review_decisions_are_visible_and_filterable_without_cached_records() {
+    let library = Library::new("decision_listing", false);
+    let decisions = decisions_only(&library);
+    let path = sources::sources_path(&library.data);
+    let input = library.directory.join("decisions.json");
+    std::fs::rename(&path, &input).unwrap();
+    std::fs::remove_file(store::catalog_path(&library.data)).unwrap();
+
+    let argument = format!("--import={}", input.display());
+    let imported = library.run(&["sources", &argument]);
+    assert!(imported.status.success(), "{imported:?}");
+    assert!(String::from_utf8_lossy(&imported.stdout).contains("2 decisions imported"));
+    assert_eq!(sources::load_all(&path).unwrap().unwrap(), decisions);
+    let data_before = filesystem::snapshot(&library.data);
+    let audio_before = filesystem::snapshot(&library.music);
+
+    let summary = library.run(&["sources"]);
+    assert!(summary.status.success(), "{summary:?}");
+    let summary = String::from_utf8_lossy(&summary.stdout);
+    for label in ["musicbrainz", "Reviews", "Credit exclusions"] {
+        assert!(summary.contains(label), "{summary}");
+    }
+
+    let listed = library.run(&["sources", "--list", "--source=musicbrainz"]);
+    assert!(listed.status.success(), "{listed:?}");
+    let listed = String::from_utf8_lossy(&listed.stdout);
+    for detail in ["rejected", "Credit exclusions", "credit:performer"] {
+        assert!(listed.contains(detail), "{listed}");
+    }
+    let other = library.run(&["sources", "--list", "--source=another-provider"]);
+    assert!(other.status.success(), "{other:?}");
+    let other = String::from_utf8_lossy(&other.stdout);
+    assert!(other.contains("another-provider"), "{other}");
+    assert!(!other.contains("rejected") && !other.contains("Credit exclusions"));
+    assert_eq!(filesystem::snapshot(&library.data), data_before);
+    assert_eq!(filesystem::snapshot(&library.music), audio_before);
+}
+
+#[test]
+fn source_inspection_keeps_waiting_claims_readable_before_a_scan() {
+    let library = Library::new("sources_without_catalogue", false);
+    let catalogue = store::catalog_path(&library.data);
+    let analyses = aede_core::conclusions::conclusions_path(&library.data);
+    std::fs::write(&analyses, "damaged analysis document").unwrap();
+    let original = filesystem::snapshot(&library.data);
+    let listed = library.run(&["sources", "--list"]);
+    assert!(listed.status.success(), "{listed:?}");
+    assert!(String::from_utf8_lossy(&listed.stdout).contains("in the catalog"));
+    assert_eq!(filesystem::snapshot(&library.data), original);
+
+    std::fs::remove_file(catalogue).unwrap();
+    let remaining = filesystem::snapshot(&library.data);
+    for arguments in [vec!["sources"], vec!["sources", "--list"]] {
+        let output = library.run(&arguments);
+        assert!(output.status.success(), "{arguments:?}: {output:?}");
+        let output = String::from_utf8_lossy(&output.stdout);
+        assert!(output.contains("musicbrainz"), "{output}");
+        assert!(output.to_ascii_lowercase().contains("waiting"), "{output}");
+        assert!(!output.contains("in the catalog"), "{output}");
+        assert_eq!(filesystem::snapshot(&library.data), remaining);
+    }
+}
+
+#[test]
 fn conflicting_source_operations_and_unused_filters_are_refused() {
     let library = Library::new("options", false);
     let path = sources::sources_path(&library.data);
@@ -454,6 +537,23 @@ fn an_empty_review_still_checks_its_window_options() {
         let output = library.run(&arguments);
         assert!(!output.status.success(), "accepted {arguments:?}");
     }
+}
+
+#[test]
+fn a_symbolic_review_filter_does_not_open_an_unrelated_proposal() {
+    let library = Library::new("symbolic_review_filter", false);
+    let path = sources::sources_path(&library.data);
+    let mut held = sources::load_all(&path).unwrap().unwrap();
+    held.records[0].confidence = sources::Confidence::Matched(80);
+    sources::save(&held, &path).unwrap();
+    let output = library.run(&["review", "???"]);
+    assert!(output.status.success());
+    let displayed = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        displayed.contains("Nothing needing review matches"),
+        "{displayed}"
+    );
+    assert!(!displayed.contains("approximate match"), "{displayed}");
 }
 
 #[test]

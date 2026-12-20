@@ -215,9 +215,8 @@ const FLOOR: u8 = 70;
 /// Two rules, both taken from behaviour this codebase already has:
 ///
 /// - **An exact name match wins, and only widens when nothing matches
-///   exactly** — the rule `Catalog::find_releases` follows. The comparison is
-///   [`text::normalize`], the same function that decides two spellings are one
-///   name everywhere else.
+///   exactly** — the rule `Catalog::find_releases` follows, including literal
+///   matching when punctuation is the whole title.
 /// - **Several equally good answers are refused, not arbitrated.** Returning
 ///   the first of them is an arbitrary answer given without saying so, which
 ///   is the fault `find_releases` and `moved_to` were both fixed for.
@@ -235,12 +234,14 @@ pub fn best_match<F: Clone>(
     if candidates.is_empty() {
         return Err(NoMatch::Nothing);
     }
-    let wanted = text::normalize(wanted);
+    let wanted = text::SearchText::new(wanted);
+    let exact_name = |name: &str| {
+        wanted
+            .as_ref()
+            .is_some_and(|wanted| wanted.matches_exactly(name))
+    };
 
-    let exact: Vec<&Candidate<F>> = candidates
-        .iter()
-        .filter(|c| text::normalize(&c.name) == wanted)
-        .collect();
+    let exact: Vec<&Candidate<F>> = candidates.iter().filter(|c| exact_name(&c.name)).collect();
 
     let pool: Vec<&Candidate<F>> = match exact.is_empty() {
         false => exact,
@@ -259,27 +260,33 @@ pub fn best_match<F: Clone>(
 
     // An equal name cannot disambiguate two distinct people or release
     // groups. Only another spelling of the same identity is not a tie.
-    let tied: Vec<&&Candidate<F>> = pool
-        .iter()
-        .filter(|c| c.score == best.score && !same_id(&c.mbid, &best.mbid))
-        .collect();
-    if !tied.is_empty() {
-        let ambiguous: Vec<&Candidate<F>> = std::iter::once(*best)
-            .chain(tied.iter().map(|candidate| **candidate))
-            .collect();
-        let mut identities_by_name = std::collections::BTreeMap::new();
-        for candidate in &ambiguous {
-            identities_by_name
-                .entry(text::normalize(&candidate.name))
-                .or_insert_with(std::collections::BTreeSet::new)
-                .insert(candidate.mbid.as_str());
+    let mut identities = std::collections::BTreeMap::new();
+    for candidate in pool.iter().copied().filter(|c| c.score == best.score) {
+        let entry = identities
+            .entry(id_key(&candidate.mbid))
+            .or_insert(candidate);
+        if (&candidate.name, &candidate.mbid) < (&entry.name, &entry.mbid) {
+            *entry = candidate;
         }
-        let mut names: Vec<String> = ambiguous
-            .iter()
+    }
+    if identities.len() > 1 {
+        let name_key = |name: &str| {
+            text::SearchText::new(name)
+                .map(text::SearchText::into_key)
+                .unwrap_or_default()
+        };
+        let mut identities_by_name = std::collections::BTreeMap::new();
+        for candidate in identities.values() {
+            *identities_by_name
+                .entry(name_key(&candidate.name))
+                .or_insert(0) += 1;
+        }
+        let mut names: Vec<String> = identities
+            .into_values()
             .map(|candidate| {
                 if identities_by_name
-                    .get(&text::normalize(&candidate.name))
-                    .is_some_and(|identities| identities.len() > 1)
+                    .get(&name_key(&candidate.name))
+                    .is_some_and(|&count| count > 1)
                 {
                     format!("{} ({})", candidate.name, candidate.mbid)
                 } else {
@@ -294,7 +301,7 @@ pub fn best_match<F: Clone>(
     // The score MusicBrainz gives is about its index, not about us. A name
     // that matches exactly deserves more than one that merely ranked well, and
     // neither is ever a certainty.
-    let confidence = match text::normalize(&best.name) == wanted {
+    let confidence = match exact_name(&best.name) {
         true => Confidence::matched(best.score.min(95)),
         false => Confidence::matched(best.score.saturating_sub(25)),
     };
@@ -514,18 +521,13 @@ fn memberships(row: &Json) -> Vec<Membership> {
                 name: field(artist, "name").unwrap_or_default(),
                 credited_as: field(r, "target-credit").filter(|value| !value.is_empty()),
                 kind: field(r, "type").unwrap_or_default(),
-                side: match r.field_str("direction").as_deref() {
-                    Some("backward") => Side::Player,
-                    _ => Side::Group,
-                },
+                side: membership_side(r)?,
                 attributes: r
                     .get("attributes")
                     .and_then(Json::as_arr)
                     .map(|a| a.iter().filter_map(Json::as_string).collect())
                     .unwrap_or_default(),
-                // `begin` may be a year, `1979-11`, or a full date, and every
-                // one of those is answered by taking the first four characters
-                // where a year is wanted.
+                // Keep full and partial dates exactly as supplied.
                 began: field(r, "begin"),
                 ended: field(r, "end"),
                 // `ended: false` is an answer — "still in the band" — and it is
@@ -545,6 +547,14 @@ fn memberships(row: &Json) -> Vec<Membership> {
 /// musician` on Ozzy Osbourne — and a type nobody has checked does not belong
 /// on this list, however plausible its name.
 const MEMBER_RELATIONS: [&str; 2] = ["member of band", "instrumental supporting musician"];
+
+fn membership_side(relation: &Json) -> Option<Side> {
+    match relation.get("direction").and_then(Json::as_str) {
+        Some("backward") => Some(Side::Player),
+        Some("forward") => Some(Side::Group),
+        _ => None,
+    }
+}
 
 /// Names from a `genres` or `tags` list, most agreed first.
 ///
@@ -770,7 +780,8 @@ fn artist_relationship_rows(entity: &Json) -> Option<&[Json]> {
                 .is_some_and(|kind| MEMBER_RELATIONS.contains(&kind.as_str()))
                 || (relation.get("artist").is_some_and(|artist| {
                     has_nonblank_string(artist, "id") && readable_strings(artist, &["name"])
-                }) && readable_credit_fields(relation)
+                }) && membership_side(relation).is_some()
+                    && readable_credit_fields(relation)
                     && relationship_attribute_names(relation).is_some())
         })
         .then_some(rows)

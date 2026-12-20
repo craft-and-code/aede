@@ -265,6 +265,56 @@ fn a_name_that_is_already_one_name_here_is_refused_rather_than_stored() {
 }
 
 #[test]
+fn forgetting_an_artist_rule_requires_its_exact_spelling() {
+    let path = scratch("forget-exact-key");
+    let catalog = shelf(&[("O. Osbourne", None), ("O. Osbourne Jr.", None)]);
+    let mut data = UserData::default();
+    state(&catalog, &mut data, &path, "O. Osbourne", "Ozzy Osbourne").unwrap();
+    state(
+        &catalog,
+        &mut data,
+        &path,
+        "O. Osbourne Jr.",
+        "Ozzy Osbourne Jr.",
+    )
+    .unwrap();
+    let before = std::fs::read(&path).unwrap();
+    for selectors in [
+        vec!["merge", "--forget", "osbourne"],
+        vec!["merge", "--forget", "O. Osbourne", "O. Osbourne Jr."],
+    ] {
+        let args = Args::parse(selectors.into_iter().map(str::to_owned));
+        let _ = forget(&args, &mut data, &path);
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        assert_eq!(data.same_artist.len(), 2);
+    }
+
+    let args = Args::parse(["merge", "--forget", "O. Osbourne"].map(str::to_owned));
+    forget(&args, &mut data, &path).unwrap();
+    let retained = user::load(&path).unwrap().unwrap().same_artist;
+    assert_eq!(retained.len(), 1);
+    assert_eq!(retained[0].spelling, "o osbourne jr");
+}
+
+#[test]
+fn a_symbolic_artist_rule_survives_reload_and_can_be_removed() {
+    let path = scratch("symbolic-key");
+    let catalog = shelf(&[("!!!", None), ("Chk Chk Chk", None)]);
+    let mut data = UserData::default();
+    state(&catalog, &mut data, &path, "!!!", "Chk Chk Chk").unwrap();
+    let mut restored = user::load(&path).unwrap().unwrap();
+    assert_eq!(restored.same_artist[0].spelling, "!!!");
+    assert_eq!(chosen(&restored)[0].filed_as, "chk chk chk");
+
+    let args = Args::parse(["merge", "--forget", "???"].map(str::to_owned));
+    forget(&args, &mut restored, &path).unwrap();
+    assert_eq!(restored.same_artist.len(), 1);
+    let args = Args::parse(["merge", "--forget", "!!!"].map(str::to_owned));
+    forget(&args, &mut restored, &path).unwrap();
+    assert!(user::load(&path).unwrap().unwrap().same_artist.is_empty());
+}
+
+#[test]
 fn artist_filing_reads_and_forgets_only_the_local_owners_statements() {
     let path = scratch("owners");
     let local = SameArtist {

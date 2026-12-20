@@ -81,6 +81,64 @@ async fn list(
     .await
     .map_err(|_| unavailable())?
 }
+
+fn add_decisions(
+    state: &ApiState,
+    catalog: &Catalog,
+    data: &mut UserData,
+    owner: &str,
+    groups: &[String],
+) -> Result<(), ApiError> {
+    let owned: Vec<_> = data
+        .set_aside
+        .iter()
+        .filter(|row| row.owner == owner)
+        .collect();
+    let existing: BTreeSet<_> = owned
+        .iter()
+        .map(|row| musicbrainz::id_key(&row.release_group))
+        .collect();
+    let additions: Vec<_> = groups
+        .iter()
+        .filter(|group| !existing.contains(musicbrainz::id_key(group).as_ref()))
+        .collect();
+    if additions.is_empty() {
+        return Ok(());
+    }
+
+    let sources = crate::inspection::held_sources(state)?;
+    let known: BTreeMap<_, _> = missing::absent(catalog, &sources, &[], false)
+        .into_iter()
+        .map(|row| (musicbrainz::id_key(&row.known.mbid), &row.known.title))
+        .collect();
+    let now = clock::now_seconds();
+    let proposed = additions
+        .into_iter()
+        .map(|group| {
+            let title = known
+                .get(musicbrainz::id_key(group).as_ref())
+                .ok_or_else(|| {
+                    error(
+                        StatusCode::NOT_FOUND,
+                        "missing_not_found",
+                        "no missing studio album matches this identifier",
+                    )
+                })?;
+            Ok(user::SetAside {
+                owner: owner.to_owned(),
+                release_group: group.clone(),
+                title: (*title).clone(),
+                created_at: now,
+            })
+        })
+        .collect::<Result<Vec<_>, ApiError>>()?;
+    if owned.len() + proposed.len() > 4096 {
+        return Err(invalid_query("too many set-aside decisions"));
+    }
+    data.set_aside.extend(proposed);
+    Ok(())
+}
+
 async fn update(State(state): State<ApiState>, request: Request) -> Result<Json<Value>, ApiError> {
     no_query(&request)?;
     let owner = PersonalOwner::from_request(&state, &request)?;
@@ -114,65 +172,7 @@ async fn update(State(state): State<ApiState>, request: Request) -> Result<Json<
     spawn_personal(state.inspection_slots.clone(), move || {
         locked_update(&data_dir, &state, &owner, |catalog, data| {
             if input.set_aside {
-                let sources = crate::inspection::held_sources(&state)?;
-                let known = rows(catalog, &sources, data, &owner.id, true)?
-                    .into_iter()
-                    .map(|row| {
-                        Ok((
-                            musicbrainz::id_key(
-                                row["release_group"].as_str().ok_or_else(unavailable)?,
-                            )
-                            .into_owned(),
-                            row["title"].as_str().ok_or_else(unavailable)?.to_owned(),
-                        ))
-                    })
-                    .collect::<Result<BTreeMap<_, _>, ApiError>>()?;
-                if groups
-                    .iter()
-                    .any(|group| !known.contains_key(musicbrainz::id_key(group).as_ref()))
-                {
-                    return Err(error(
-                        StatusCode::NOT_FOUND,
-                        "missing_not_found",
-                        "no missing studio album matches this identifier",
-                    ));
-                }
-                let existing: BTreeSet<_> = data
-                    .set_aside
-                    .iter()
-                    .filter(|row| row.owner == owner.id)
-                    .map(|row| musicbrainz::id_key(&row.release_group))
-                    .collect();
-                let additions = groups
-                    .iter()
-                    .filter(|group| !existing.contains(&musicbrainz::id_key(group)))
-                    .count();
-                if data
-                    .set_aside
-                    .iter()
-                    .filter(|row| row.owner == owner.id)
-                    .count()
-                    + additions
-                    > 4096
-                {
-                    return Err(invalid_query("too many set-aside decisions"));
-                }
-                let additions: Vec<_> = groups
-                    .iter()
-                    .filter(|group| !existing.contains(&musicbrainz::id_key(group)))
-                    .collect();
-                let now = clock::now_seconds();
-                for group in additions {
-                    data.set_aside.push(user::SetAside {
-                        owner: owner.id.clone(),
-                        release_group: group.clone(),
-                        title: known
-                            .get(musicbrainz::id_key(group).as_ref())
-                            .ok_or_else(unavailable)?
-                            .clone(),
-                        created_at: now,
-                    });
-                }
+                add_decisions(&state, catalog, data, &owner.id, &groups)?;
             } else {
                 data.set_aside.retain(|row| {
                     row.owner != owner.id

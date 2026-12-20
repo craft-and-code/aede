@@ -62,6 +62,31 @@ pub fn show_work(args: &Args) -> Res {
         return Err(format!("{count} works match \"{query}\"; use its MusicBrainz ID").into());
     }
 
+    let parent = parent_only.into_values().next();
+    if found.is_empty()
+        && let Some(mbid) = sourced
+            .first()
+            .map(|work| work.mbid.as_str())
+            .or_else(|| parent.as_ref().map(|(mbid, _)| mbid.as_str()))
+    {
+        // A provider spelling (including a parent title) selects an identity.
+        // Open its complete page even when the local title is different.
+        found = catalog.find_works(mbid);
+        found.retain(|work| same_id(&work.mbid, mbid));
+        if found.len() > 1 {
+            return Err(
+                "this work ID matches several local catalogue rows; run aede scan to rebuild the catalogue"
+                    .into(),
+            );
+        }
+        if found.is_empty()
+            && let Some((parent_mbid, _)) = &parent
+        {
+            sourced = held.find_sourced_works(&catalog, parent_mbid);
+            sourced.retain(|work| same_id(&work.mbid, parent_mbid));
+        }
+    }
+
     if let Some(work) = found.first() {
         println!("{}", ui::section(&ui::literal(&work.title)));
         println!(
@@ -101,7 +126,7 @@ pub fn show_work(args: &Args) -> Res {
             })
             .collect();
         for link in &credits {
-            if !link.trusted {
+            if !link.trusted || link.excluded {
                 continue;
             }
             navigation.credit_artist(&catalog, &artists, &link.credit);
@@ -112,7 +137,7 @@ pub fn show_work(args: &Args) -> Res {
         return Ok(());
     }
 
-    if let Some((mbid, title)) = parent_only.into_values().next() {
+    if let Some((mbid, title)) = parent.filter(|_| sourced.is_empty()) {
         println!(
             "{}",
             ui::section(&ui::literal(if title.is_empty() { &mbid } else { &title }))
@@ -195,7 +220,7 @@ pub fn show_work(args: &Args) -> Res {
         })
         .collect();
     for link in &credits {
-        if link.trusted {
+        if link.trusted && !link.excluded {
             navigation.credit_artist(&catalog, &artists, &link.credit);
         }
     }

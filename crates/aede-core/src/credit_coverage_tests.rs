@@ -318,7 +318,15 @@ fn a_legacy_recording_fact_without_source_id_keeps_its_identity_and_explicit_dec
                     reviewed_at: 2,
                 });
             }
-            let loaded = crate::sources::from_json(&crate::sources::to_json(&held)).unwrap();
+            let mut document = crate::sources::to_json(&held);
+            let crate::json::Json::Obj(fields) = &mut document else {
+                panic!("source document object");
+            };
+            fields.remove("recording_review_ids_explicit");
+            let loaded = crate::sources::from_json(&document).unwrap();
+            if decision.is_some() {
+                assert_eq!(loaded.reviews[0].source_id.as_deref(), Some(claimed));
+            }
             let trusted = match decision {
                 Some(ReviewDecision::Accepted) => true,
                 Some(ReviewDecision::Rejected) => false,
@@ -442,6 +450,81 @@ fn edition_source(catalog: &Catalog, release_id: Id, facts: ReleaseFacts) -> Sou
         confidence: Confidence::Identified,
         facts: Facts::Release(facts),
     }
+}
+
+#[test]
+fn a_unique_former_disc_answer_remains_visible_and_current_evidence_takes_priority() {
+    let catalog = edition_catalog();
+    let current = EntityRef::of(&catalog, EntityKind::Release, 0).unwrap();
+    let facts = || ReleaseFacts {
+        edition_mbid: catalog.releases[0].mbid.clone(),
+        relationships_complete: true,
+        credits: vec![credit()],
+        ..Default::default()
+    };
+    let mut disc_one = edition_source(&catalog, 0, facts());
+    disc_one.key = format!("{}/CD 1", current.key);
+    let legacy = disc_one.entity();
+    assert_eq!(legacy.resolve(&catalog), Some(0));
+    let mut held = Sources::default();
+    held.set(disc_one);
+    assert_eq!(editions(&catalog, &held)[0].status, CreditStatus::Credited);
+    assert_eq!(
+        edition(&catalog, &held, 0).unwrap().status,
+        CreditStatus::Credited
+    );
+    assert_eq!(held.edition_credit_links_for(&catalog, &current).len(), 1);
+    assert_eq!(held.edition_credit_links_for(&catalog, &legacy).len(), 1);
+
+    let mut disc_two = edition_source(&catalog, 0, facts());
+    disc_two.key = format!("{}/CD 2", current.key);
+    held.set(disc_two);
+    assert_eq!(editions(&catalog, &held)[0].status, CreditStatus::Waiting);
+    assert!(held.edition_credit_links(&catalog).is_empty());
+
+    let record = edition_source(&catalog, 0, facts());
+    held.set_review(SourceReview {
+        entity: record.entity(),
+        source: record.source.clone(),
+        source_id: record.source_id.clone(),
+        decision: ReviewDecision::Rejected,
+        reviewed_at: 20,
+    });
+    held.set(record);
+    assert_eq!(
+        edition(&catalog, &held, 0).unwrap().status,
+        CreditStatus::Untrusted
+    );
+    let shown = held.edition_credit_links_for(&catalog, &current);
+    assert_eq!(shown.len(), 1);
+    assert!(!shown[0].trusted);
+}
+
+#[test]
+fn a_tagged_release_group_still_bounds_trust_without_a_group_row() {
+    let mut catalog = edition_catalog();
+    catalog.releases[0].release_group_mbid = Some("group-local".into());
+    catalog.releases[0].release_group_id = None;
+    let record = edition_source(
+        &catalog,
+        0,
+        ReleaseFacts {
+            edition_mbid: catalog.releases[0].mbid.clone(),
+            relationships_complete: true,
+            credits: vec![credit()],
+            ..Default::default()
+        },
+    );
+    let mut held = Sources::default();
+    held.set(record);
+    assert_eq!(editions(&catalog, &held)[0].status, CreditStatus::Untrusted);
+    assert!(!held.edition_credit_links(&catalog)[0].trusted);
+
+    catalog.releases[0].release_group_mbid = Some("group-1".into());
+    assert_eq!(
+        edition(&catalog, &held, 0).unwrap().status,
+        CreditStatus::Credited
+    );
 }
 
 #[test]

@@ -3,7 +3,7 @@ use super::{CollectionScope, Context};
 use crate::{
     model::{EntityKind, Id},
     text,
-    user::EntityRef,
+    user::{EntityRef, ReferenceIndex},
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -97,8 +97,12 @@ pub fn musical(context: &Context<'_>, value: &str, scope: CollectionScope) -> Ve
             }
         }
         CollectionScope::Recordings => {
+            let references = ReferenceIndex::new(catalog, BTreeSet::from([EntityKind::Recording]));
             for recording in &catalog.recordings {
-                if let Some(reference) = EntityRef::of(catalog, EntityKind::Recording, recording.id)
+                if let Some(reference) =
+                    EntityRef::recording_with(catalog, recording.id, |target| {
+                        references.resolve(target)
+                    })
                 {
                     let tracks = tracks_of(&BTreeSet::from([recording.id]));
                     let editions = editions_of(&tracks);

@@ -34,16 +34,15 @@
 //! Nobody wants to type "United Kingdom". The temptation is a table of
 //! synonyms — UK, GB, Great Britain, Royaume-Uni — and it is a slope with no
 //! bottom: whose vernacular, in which language, and who maintains it. So a
-//! country is resolved in four steps, and **each one is derived from the
+//! country is resolved using forms **derived from the
 //! source or from the name itself**, never from a list this program invented:
 //!
-//! 1. the **name**, exactly: `united kingdom`;
-//! 2. the **ISO code** the source states: `gb`, `fr`, `us`, across all places
-//!    with that code, including rows whose name falls back to the code;
-//! 3. the **initials** of a multi-word name: `uk`, `nz` — computed from the
+//! 1. the exact **name** or **ISO code**: `united kingdom`, `gb`, `fr`, `us`.
+//!    A code reaches all places with that code, including rows named after it;
+//! 2. the **initials** of a multi-word name: `uk`, `nz` — computed from the
 //!    name, so no country needs to be known about in advance, and offered only
 //!    where they name one place on this shelf — see `keep_usable_initials`;
-//! 4. any **substring** of the name: `kingdom`, `united`, which may reach
+//! 3. any **substring** of the name: `kingdom`, `united`, which may reach
 //!    several and says so.
 //!
 //! `USA` and `Royaume-Uni` are therefore refused, and that is the intended
@@ -55,12 +54,15 @@
 //! An unmatched value is an error naming the listing — the same contract
 //! `--genre`, `--label` and `--role` already have.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use crate::model::{Catalog, EntityKind, Id, TitleMatch};
-use crate::sources::{Facts, Sources};
+use std::cmp::Reverse;
+
+use crate::model::{Artist, Catalog, EntityKind, Id, TitleMatch};
+use crate::musicbrainz::same_id;
+use crate::sources::{ArtistFacts, Facts, MUSICBRAINZ, SourceRecord, Sources};
 use crate::text;
-use crate::user::EntityRef;
+use crate::user::{EntityRef, ReferenceIndex};
 
 /// The country an artist is from, as the layer holds it.
 ///
@@ -69,29 +71,159 @@ use crate::user::EntityRef;
 /// tell them apart read the record itself. What they share is that this
 /// program cannot say where the artist is from, which is what a filter needs.
 pub fn country_of(catalog: &Catalog, held: &Sources, artist: Id) -> Option<String> {
-    said_about(catalog, held, artist).0
+    let entity = EntityRef::of(catalog, EntityKind::Artist, artist)?;
+    let record = musicbrainz_artist_claim(catalog, held, &entity)?;
+    said_about(catalog, held, record).0
+}
+
+/// Normalize a country facet key or a previously saved selection.
+/// Two-letter codes use uppercase; area names retain their spelling.
+pub fn normalize_browse_key(value: &str) -> Option<String> {
+    let value = value.trim();
+    if value.is_empty() || !browse_key_is_readable(value) {
+        return None;
+    }
+    if value.len() == 2 && value.bytes().all(|byte| byte.is_ascii_alphabetic()) {
+        return Some(value.to_ascii_uppercase());
+    }
+    Some(value.to_owned())
+}
+
+/// Shape shared by emitted origin keys and country filter inputs.
+pub fn browse_key_is_readable(value: &str) -> bool {
+    value.len() <= 256 && !value.chars().any(char::is_control)
+}
+
+/// Read the area and code from an artist claim. The caller establishes trust.
+pub fn artist_origin(facts: &ArtistFacts) -> (Option<&str>, Option<String>) {
+    let area = facts
+        .area
+        .as_deref()
+        .map(str::trim)
+        .filter(|area| !area.is_empty());
+    let code = facts.country_code.as_deref().and_then(normalize_browse_key);
+    (area, code)
+}
+
+pub(crate) fn browse_key(facts: &ArtistFacts) -> Option<String> {
+    let (area, code) = artist_origin(facts);
+    code.or_else(|| area.and_then(normalize_browse_key))
+}
+
+fn is_musicbrainz_artist(record: &SourceRecord) -> bool {
+    record.source == MUSICBRAINZ && matches!(&record.facts, Facts::Artist(_))
+}
+
+fn compatible_legacy_claim(artist: &Artist, record: &SourceRecord) -> bool {
+    let Some(mbid) = artist.mbid.as_deref() else {
+        return false;
+    };
+    record
+        .key
+        .strip_prefix("mbid:")
+        .is_some_and(|alias| same_id(mbid, alias))
+        && (record.matches_source_id(mbid)
+            || record
+                .musicbrainz_lookup_alias()
+                .is_some_and(|alias| same_id(mbid, alias)))
+}
+
+/// Pick the current MusicBrainz artist claim, using a proven legacy
+/// reference only if no current claim exists. Callers still establish trust.
+/// The catalogue must contain all artists that may share a legacy identity.
+pub fn musicbrainz_artist_claim<'a>(
+    catalog: &Catalog,
+    held: &'a Sources,
+    requested: &EntityRef,
+) -> Option<&'a SourceRecord> {
+    if requested.kind != EntityKind::Artist {
+        return None;
+    }
+    let id = requested.resolve(catalog)?;
+    let current = EntityRef::of(catalog, EntityKind::Artist, id)?;
+    if let Some(record) = held.get(&current, MUSICBRAINZ) {
+        return Some(record);
+    }
+    let artist = catalog.artist(id)?;
+    artist.mbid.as_ref()?;
+    held.records
+        .iter()
+        .filter(|record| {
+            is_musicbrainz_artist(record)
+                && compatible_legacy_claim(artist, record)
+                && record.entity().resolve(catalog) == Some(id)
+        })
+        .min_by_key(|record| (Reverse(record.fetched_at), record.key.as_str()))
+}
+
+/// Index the same chosen claims when a caller needs more than one artist.
+pub fn musicbrainz_artist_claims<'a>(
+    catalog: &Catalog,
+    held: &'a Sources,
+) -> BTreeMap<Id, &'a SourceRecord> {
+    let index = ReferenceIndex::new(catalog, BTreeSet::from([EntityKind::Artist]));
+    musicbrainz_artist_claims_with(catalog, held, |key| {
+        index.resolve(&EntityRef::new(EntityKind::Artist, key))
+    })
+}
+
+pub(crate) fn musicbrainz_artist_claims_with<'a>(
+    catalog: &Catalog,
+    held: &'a Sources,
+    resolve_legacy: impl Fn(&str) -> Option<Id>,
+) -> BTreeMap<Id, &'a SourceRecord> {
+    let keys: BTreeMap<_, _> = catalog
+        .artists
+        .iter()
+        .map(|artist| (artist.key.as_str(), artist.id))
+        .collect();
+    let mut claims = BTreeMap::new();
+    for record in held
+        .records
+        .iter()
+        .filter(|record| is_musicbrainz_artist(record))
+    {
+        let current = keys.get(record.key.as_str()).copied();
+        let id = current.or_else(|| {
+            record.key.strip_prefix("mbid:")?;
+            let id = resolve_legacy(&record.key)?;
+            let artist = catalog.artist(id)?;
+            compatible_legacy_claim(artist, record).then_some(id)
+        });
+        if let Some(id) = id {
+            let priority = (
+                current.is_none(),
+                Reverse(record.fetched_at),
+                record.key.as_str(),
+            );
+            if claims
+                .get(&id)
+                .is_none_or(|(previous, _)| priority < *previous)
+            {
+                claims.insert(id, (priority, record));
+            }
+        }
+    }
+    claims
+        .into_iter()
+        .map(|(id, (_, record))| (id, record))
+        .collect()
 }
 
 /// The country and its code, as the layer holds them for one artist.
-fn said_about(catalog: &Catalog, held: &Sources, artist: Id) -> (Option<String>, Option<String>) {
-    let Some(entity) = EntityRef::of(catalog, EntityKind::Artist, artist) else {
-        return (None, None);
-    };
-    let Some(record) = held.get(&entity, crate::sources::MUSICBRAINZ) else {
-        return (None, None);
-    };
+fn said_about(
+    catalog: &Catalog,
+    held: &Sources,
+    record: &SourceRecord,
+) -> (Option<String>, Option<String>) {
     if !held.is_trusted(catalog, record) {
         return (None, None);
     }
     match &record.facts {
         Facts::Artist(facts) => {
-            let keep = |value: &Option<String>| {
-                value
-                    .clone()
-                    .map(|v| v.trim().to_string())
-                    .filter(|v| !v.is_empty())
-            };
-            (keep(&facts.area), keep(&facts.country_code))
+            let (area, code) = artist_origin(facts);
+            let name = area.map(str::to_owned).or_else(|| code.clone());
+            (name, code)
         }
         _ => (None, None),
     }
@@ -164,33 +296,46 @@ impl Place {
 /// same order — a listing that shuffles itself between runs cannot be diffed,
 /// and this one is meant to be read twice.
 pub fn countries(catalog: &Catalog, held: &Sources) -> Vec<Place> {
-    let mut by_name: BTreeMap<String, Place> = BTreeMap::new();
-    for artist in &catalog.artists {
-        let (Some(name), code) = said_about(catalog, held, artist.id) else {
+    let mut by_name: BTreeMap<String, Vec<_>> = BTreeMap::new();
+    for (id, record) in musicbrainz_artist_claims(catalog, held) {
+        let (Some(name), code) = said_about(catalog, held, record) else {
             continue;
         };
-        let place = by_name.entry(name.clone()).or_insert_with(|| Place {
-            key: text::normalize(&name),
-            name,
-            code: None,
-            initials: None,
-            artists: Vec::new(),
-        });
-        // One artist fetched since the code was kept is enough to give the
-        // whole country its code: the code is a property of the place, not of
-        // whoever happened to be asked about first.
-        if place.code.is_none() {
-            place.code = code.map(|c| c.to_ascii_lowercase());
-        }
-        place.artists.push(artist.id);
+        by_name.entry(name).or_default().push((id, code));
     }
-    let mut out: Vec<Place> = by_name.into_values().collect();
+
+    let mut out = Vec::new();
+    for (name, artists) in by_name {
+        let mut codes = artists.iter().filter_map(|(_, code)| code.as_ref());
+        // A legacy name-only claim can join a coded area if that name has
+        // exactly one observed code. It stays separate for homonymous areas.
+        let sole_code = codes
+            .next()
+            .filter(|first| codes.all(|code| code == *first))
+            .cloned();
+        let mut by_code = BTreeMap::<_, Vec<Id>>::new();
+        for (artist, code) in artists {
+            by_code
+                .entry(code.or_else(|| sole_code.clone()))
+                .or_default()
+                .push(artist);
+        }
+        let key = text::normalize(&name);
+        out.extend(by_code.into_iter().map(|(code, artists)| Place {
+            key: key.clone(),
+            name: name.clone(),
+            code: code.map(|code| code.to_ascii_lowercase()),
+            initials: None,
+            artists,
+        }));
+    }
     keep_usable_initials(&mut out);
     out.sort_by(|a, b| {
         b.artists
             .len()
             .cmp(&a.artists.len())
             .then(a.name.cmp(&b.name))
+            .then(a.code.cmp(&b.code))
     });
     out
 }
@@ -208,6 +353,7 @@ pub fn countries(catalog: &Catalog, held: &Sources) -> Vec<Place> {
 /// So initials are dropped when they would answer for anything else:
 ///
 /// - when **two places** derive the same ones — neither may claim them;
+/// - when they match a **full place name**, already an exact selector;
 /// - when they are **some other place's ISO code** — the code was assigned by
 ///   an authority and the initials by this function, and a tie between the two
 ///   is not a tie;
@@ -223,8 +369,8 @@ pub fn countries(catalog: &Catalog, held: &Sources) -> Vec<Place> {
 /// which is correct there and would be wrong to forbid on the strength of a
 /// world atlas this program does not hold.
 fn keep_usable_initials(places: &mut [Place]) {
-    let codes: std::collections::BTreeSet<String> =
-        places.iter().filter_map(|p| p.code.clone()).collect();
+    let codes: BTreeSet<_> = places.iter().filter_map(|p| p.code.clone()).collect();
+    let names: BTreeSet<_> = places.iter().map(|p| p.key.clone()).collect();
     let mut derived: BTreeMap<String, usize> = BTreeMap::new();
     for place in places.iter() {
         if let Some(letters) = derive_initials(&place.key) {
@@ -236,9 +382,7 @@ fn keep_usable_initials(places: &mut [Place]) {
             continue;
         };
         let shared = derived.get(&letters).is_some_and(|&n| n > 1);
-        let its_own_code = place.code.as_deref() == Some(letters.as_str());
-        let someone_elses_code = codes.contains(&letters) && !its_own_code;
-        if !shared && !someone_elses_code && !its_own_code {
+        if !shared && !codes.contains(&letters) && !names.contains(&letters) {
             place.initials = Some(letters);
         }
     }
@@ -264,15 +408,17 @@ pub fn find(places: &[Place], name: &str) -> (Vec<Place>, TitleMatch) {
     if key.is_empty() {
         return (Vec::new(), TitleMatch::Exact);
     }
-    for by in [
-        |p: &Place, key: &str| p.key == key && p.code.as_deref() != Some(key),
-        |p: &Place, key: &str| p.code.as_deref() == Some(key),
-        |p: &Place, key: &str| p.initials.as_deref() == Some(key),
-    ] {
-        let found: Vec<Place> = places.iter().filter(|p| by(p, &key)).cloned().collect();
-        if !found.is_empty() {
-            return (found, TitleMatch::Exact);
-        }
+    let exact: Vec<_> = places
+        .iter()
+        .filter(|p| {
+            p.key == key
+                || p.code.as_deref() == Some(key.as_str())
+                || p.initials.as_deref() == Some(key.as_str())
+        })
+        .cloned()
+        .collect();
+    if !exact.is_empty() {
+        return (exact, TitleMatch::Exact);
     }
     (
         places
@@ -291,15 +437,7 @@ pub fn find(places: &[Place], name: &str) -> (Vec<Place>, TitleMatch) {
 /// not, and a reader shown the same sentence for both learns nothing —
 /// the same distinction the cover pass had to be taught four times over.
 pub fn asked_about(catalog: &Catalog, held: &Sources) -> usize {
-    catalog
-        .artists
-        .iter()
-        .filter(|artist| {
-            EntityRef::of(catalog, EntityKind::Artist, artist.id)
-                .and_then(|entity| held.get(&entity, crate::sources::MUSICBRAINZ).cloned())
-                .is_some()
-        })
-        .count()
+    musicbrainz_artist_claims(catalog, held).len()
 }
 
 #[cfg(test)]

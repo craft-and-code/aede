@@ -896,6 +896,75 @@ fn credits_share_scope_exclusion_and_revision_guards_without_changing_tags() {
 }
 
 #[test]
+fn credit_lists_use_the_same_edition_selector_and_find_source_only_work_uuid_variants() {
+    use aede_core::sources::{Confidence, Facts, SourceRecord, TrackFacts, WorkLink};
+
+    let edition = "abcdabcd-cdef-4abc-8def-abcdefabcdef";
+    let work = "bcdebcde-cdef-4abc-8def-abcdefabcdef";
+    let recording = "cdefcdef-cdef-4abc-8def-abcdefabcdef";
+    test_runtime().block_on(async {
+        let fixture = Fixture::new();
+        let expected = {
+            let mut catalog = fixture.0.catalog.write().await;
+            let catalog = catalog.as_mut().unwrap();
+            catalog.releases[0].mbid = Some(edition.into());
+            catalog.recordings[0].mbid = Some(recording.into());
+            store::save_catalog_only(catalog, &store::catalog_path(&fixture.0.data_dir)).unwrap();
+            let track = EntityRef::of(catalog, EntityKind::Track, 0).unwrap();
+            let mut held = Sources::default();
+            held.set(SourceRecord {
+                key: track.key,
+                source: sources::MUSICBRAINZ.into(),
+                source_id: Some(recording.into()),
+                fetched_at: 1,
+                confidence: Confidence::Identified,
+                facts: Facts::Track(TrackFacts {
+                    recording: Some(recording.into()),
+                    works: vec![WorkLink {
+                        mbid: work.into(),
+                        title: "A sourced-only composition".into(),
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                }),
+            });
+            let expected = [
+                ("release", edition, "Producer", "producer"),
+                ("work", work, "Composer", "composer"),
+            ]
+            .map(|(kind, id, artist, role)| {
+                let saved = aede_core::credit_edit::add(
+                    catalog,
+                    &mut held,
+                    &format!("{kind}:{id}"),
+                    artist,
+                    "",
+                    role,
+                    None,
+                )
+                .unwrap();
+                (kind, id, saved)
+            });
+            sources::save(&held, &sources::sources_path(&fixture.0.data_dir)).unwrap();
+            expected
+        };
+        let (address, server) = start_server(fixture.0.clone()).await;
+        let admin = login(address, "operator");
+        for (kind, id, saved) in expected {
+            for spelling in [id.to_owned(), id.to_ascii_uppercase()] {
+                let reference = format!("{kind}:{spelling}");
+                let url = format!("{ROOT}/credits?ref={}", encoded(&reference));
+                let (status, page, _) = http(address, "GET", &url, Some(&admin), "");
+                assert_eq!(status, 200, "{page}");
+                assert_eq!(page["total"], 1, "{reference}: {page}");
+                assert_eq!(page["items"][0]["id"], saved);
+            }
+        }
+        server.abort();
+    });
+}
+
+#[test]
 fn artist_filing_rules_are_shared_installation_choices_and_take_effect_only_after_scan() {
     test_runtime().block_on(async{
     let fixture=Fixture::new();let(address,server)=start_server(fixture.0.clone()).await;let admin=login(address,"operator");

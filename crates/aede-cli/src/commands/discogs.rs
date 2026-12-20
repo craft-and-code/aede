@@ -9,7 +9,7 @@ use aede_core::json::Json;
 use aede_core::model::{Catalog, EntityKind, Id};
 use aede_core::sources::{self, Facts, LabelFacts, SourceRecord, Sources};
 use aede_core::user::EntityRef;
-use aede_core::{clock, discogs, musicbrainz, text};
+use aede_core::{clock, discogs, musicbrainz};
 
 use super::Res;
 
@@ -63,7 +63,12 @@ pub(super) fn run(
                     || !held.get(&entity, discogs::SOURCE).is_some_and(|r| {
                         discogs::fresh(r.fetched_at, clock::now_seconds())
                             && !held.contradicts_linked_identity(catalog, r)
-                            && matches!(&r.facts,Facts::Label(f) if f.summary.is_some())
+                            && (held.is_trusted(catalog, r)
+                                || held.review_for(r).is_some_and(|review| {
+                                    review.decision == sources::ReviewDecision::Rejected
+                                }))
+                            && matches!(&r.facts, Facts::Label(f)
+                                if f.summary.as_ref().is_some_and(|p| !p.text.trim().is_empty()))
                     }))
         })
         .collect();
@@ -210,11 +215,11 @@ fn refresh(
             "review this label's MusicBrainz identity before fetching its Discogs profile".into(),
         );
     }
-    let mut link = previous.as_ref().and_then(|row| match &row.facts {
-        Facts::Label(facts) => facts.discogs.clone(),
+    let mut discogs_id = previous.as_ref().and_then(|row| match &row.facts {
+        Facts::Label(facts) => facts.discogs.as_deref().and_then(discogs::label_id),
         _ => None,
     });
-    if link.is_none() {
+    if discogs_id.is_none() {
         let mbid = previous
             .as_ref()
             .and_then(|row| super::fetch::lookup_selector(catalog, row).map(str::to_string))
@@ -231,11 +236,13 @@ fn refresh(
             .filter(|candidate| {
                 // A valid merged ID still identifies the reviewed label.
                 musicbrainz::valid_id(&candidate.mbid)
-                    && text::normalize(&candidate.name) == text::normalize(&label.name)
+                    && discogs::same_label_name(&label.name, &candidate.name)
             })
             .ok_or("MusicBrainz did not confirm this label's identity")?;
-        link = candidate.facts.discogs;
-        if let Some(url) = &link {
+        if let Some(url) = candidate.facts.discogs {
+            discogs_id = Some(
+                discogs::label_id(&url).ok_or("MusicBrainz gave an unusable Discogs label link")?,
+            );
             let review =
                 super::fetch::continued_lookup_review(held, &entity, &candidate.mbid, Some(&mbid));
             let mut record = previous.unwrap_or(SourceRecord {
@@ -247,7 +254,7 @@ fn refresh(
                 facts: Facts::Label(LabelFacts::default()),
             });
             if let Facts::Label(facts) = &mut record.facts {
-                facts.discogs = Some(url.clone());
+                facts.discogs = Some(url);
                 facts.lookup_mbid = (musicbrainz::valid_id(&mbid)
                     && !musicbrainz::same_id(&mbid, &candidate.mbid))
                 .then_some(mbid)
@@ -271,8 +278,7 @@ fn refresh(
             "review this label's MusicBrainz identity before fetching its Discogs profile".into(),
         );
     }
-    let url = link.ok_or("MusicBrainz has no Discogs link for this label")?;
-    let id = discogs::label_id(&url).ok_or("MusicBrainz gave an unusable Discogs label link")?;
+    let id = discogs_id.ok_or("MusicBrainz has no Discogs link for this label")?;
     let source_id = id.to_string();
     let answer = ask_discogs(&discogs::api_url(id)).map_err(|why| format!("Discogs: {why}"))?;
     let mut prose = discogs::profile(&answer, id, &label.name)
@@ -287,13 +293,15 @@ fn refresh(
             (!label_ids.is_empty() || !artist_ids.is_empty())
                 && record.source_id.as_deref() == Some(source_id.as_str())
                 && discogs::fresh(record.fetched_at, now)
+                && held.is_trusted(catalog, record)
         })
         .and_then(|record| {
             let Facts::Label(facts) = &record.facts else {
                 return None;
             };
             let summary = facts.summary.as_ref()?;
-            (facts.summary_markup.as_deref() == Some(markup.as_str())
+            (!summary.text.trim().is_empty()
+                && facts.summary_markup.as_deref() == Some(markup.as_str())
                 && discogs::referenced_labels(&summary.text).is_empty()
                 && discogs::referenced_artists(&summary.text).is_empty())
             .then(|| (summary.text.clone(), record.fetched_at))
@@ -325,6 +333,9 @@ fn refresh(
         }
         (discogs::render_profile(&markup, &labels, &artists), now)
     };
+    if text.trim().is_empty() {
+        return Err("Discogs returned a profile with no readable text".into());
+    }
     prose.text = text;
     held.set(SourceRecord {
         key: entity.key,

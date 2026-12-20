@@ -1,6 +1,137 @@
 use super::*;
 
 #[test]
+fn undo_removes_an_automatic_claim_from_the_interactive_window() {
+    let catalogue = Catalog::default();
+    let mut held = Sources::default();
+    for (name, confidence) in [
+        ("automatic identity", sources::Confidence::Identified),
+        ("pending proposal", sources::Confidence::Matched(85)),
+    ] {
+        let record = SourceRecord {
+            key: name.into(),
+            source: sources::MUSICBRAINZ.into(),
+            source_id: None,
+            fetched_at: 4,
+            confidence,
+            facts: Facts::Artist(Default::default()),
+        };
+        if confidence == sources::Confidence::Identified {
+            held.set_review(sources::SourceReview {
+                entity: record.entity(),
+                source: record.source.clone(),
+                source_id: None,
+                decision: ReviewDecision::Rejected,
+                reviewed_at: 5,
+            });
+        }
+        held.set(record);
+    }
+    let directory = std::env::temp_dir().join(format!("aede-review-undo-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).unwrap();
+    let path = sources::sources_path(&directory);
+    let items = held.review_items(&catalogue);
+    let mut output = Vec::new();
+    interactive_review(
+        &catalogue,
+        &mut held,
+        &path,
+        items,
+        std::io::Cursor::new(b"u\np\na\n"),
+        &mut output,
+    )
+    .unwrap();
+    let saved = sources::load_all(&path).unwrap().unwrap();
+    assert_eq!(saved.reviews.len(), 1);
+    assert_eq!(saved.reviews[0].entity.key, "pending proposal");
+    assert_eq!(saved.reviews[0].decision, ReviewDecision::Accepted);
+    let displayed = String::from_utf8(output).unwrap();
+    assert!(displayed.contains("1 decision removed from this review window"));
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn a_review_card_can_open_the_recording_retained_in_legacy_facts() {
+    let catalogue = Catalog::default();
+    let id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    let mut held = Sources::default();
+    held.set(SourceRecord {
+        key: "/music/legacy.flac".into(),
+        source: sources::MUSICBRAINZ.into(),
+        source_id: None,
+        fetched_at: 3,
+        confidence: sources::Confidence::Matched(85),
+        facts: Facts::Track(sources::TrackFacts {
+            recording: Some(id.into()),
+            ..Default::default()
+        }),
+    });
+    let item = held.review_items(&catalogue).pop().unwrap();
+    let record = record_for(&held, &item).unwrap();
+    let mut output = Vec::new();
+    render_card(&mut output, &catalogue, record, &item, 1, 1).unwrap();
+    let rendered = String::from_utf8(output).unwrap();
+    assert!(
+        rendered.contains(&format!("https://musicbrainz.org/recording/{id}")),
+        "{rendered}"
+    );
+}
+
+#[test]
+fn album_review_cards_compare_the_matching_local_musicbrainz_namespace() {
+    use aede_core::{model::Release, user::EntityRef};
+
+    let local_edition = "11111111-1111-4111-8111-111111111111";
+    let local_group = "22222222-2222-4222-8222-222222222222";
+    let proposed = "33333333-3333-4333-8333-333333333333";
+    let catalog = Catalog {
+        releases: vec![Release {
+            id: 0,
+            title: "Reviewed Album".into(),
+            folder: "/music/reviewed".into(),
+            mbid: Some(local_edition.into()),
+            release_group_mbid: Some(local_group.into()),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    for (edition, label, expected, other) in [
+        (None, "Release group ID", local_group, local_edition),
+        (Some(proposed), "Edition ID", local_edition, local_group),
+    ] {
+        let record = SourceRecord {
+            key: EntityRef::of(&catalog, EntityKind::Release, 0).unwrap().key,
+            source: sources::MUSICBRAINZ.into(),
+            source_id: Some(proposed.into()),
+            fetched_at: 4,
+            confidence: sources::Confidence::Matched(85),
+            facts: Facts::Release(sources::ReleaseFacts {
+                edition_mbid: edition.map(str::to_string),
+                ..Default::default()
+            }),
+        };
+        let mut held = Sources::default();
+        held.set(record.clone());
+        let item = held.review_items(&catalog).pop().unwrap();
+        let mut output = Vec::new();
+        render_card(&mut output, &catalog, &record, &item, 1, 1).unwrap();
+        let rendered = String::from_utf8(output).unwrap();
+        let local = rendered
+            .split_once("Your library")
+            .unwrap()
+            .1
+            .split_once("Source proposal")
+            .unwrap()
+            .0;
+        assert!(
+            local.contains(label) && local.contains(expected),
+            "{rendered}"
+        );
+        assert!(!local.contains(other), "{rendered}");
+    }
+}
+
+#[test]
 fn review_cards_link_to_the_source_identity_not_a_different_musicbrainz_entity() {
     const EDITION: &str = "11111111-1111-1111-1111-111111111111";
     const GROUP: &str = "22222222-2222-2222-2222-222222222222";

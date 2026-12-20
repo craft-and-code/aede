@@ -12,6 +12,7 @@ use aede_server::{
     PORTRAIT_PROGRESS_PREFIX,
 };
 
+use super::super::fetch::REQUIRE_DELEGATED_IDENTIFICATION;
 use super::super::secret_output::{redact, secret_variants};
 
 #[path = "server_job_decode.rs"]
@@ -160,8 +161,8 @@ pub(super) fn run(
     request: JobRequest,
     cancellation: Arc<AtomicBool>,
 ) -> Result<JobOutput, String> {
-    run_sequence(request, &cancellation, |step| {
-        run_one(data_dir, step, cancellation.clone())
+    run_sequence(request, &cancellation, |step, require_identification| {
+        run_one(data_dir, step, cancellation.clone(), require_identification)
     })
 }
 
@@ -169,7 +170,7 @@ pub(super) fn run(
 fn run_sequence(
     request: JobRequest,
     cancellation: &AtomicBool,
-    mut execute_step: impl FnMut(JobRequest) -> Result<JobOutput, String>,
+    mut execute_step: impl FnMut(JobRequest, bool) -> Result<JobOutput, String>,
 ) -> Result<JobOutput, String> {
     let enrichment = match &request {
         JobRequest::Fetch(fetch) if fetch.reference.is_none() => {
@@ -189,7 +190,7 @@ fn run_sequence(
     }
     let generation = matches!(&request, JobRequest::Generate(_));
     let mut steps = Vec::new();
-    if let JobRequest::Fetch(fetch) = &request
+    let identify_first = if let JobRequest::Fetch(fetch) = &request
         && fetch.musicbrainz
         && [
             fetch.summaries,
@@ -216,7 +217,10 @@ fn run_sequence(
             yes: fetch.yes,
             ..Default::default()
         }));
-    }
+        true
+    } else {
+        false
+    };
     if let JobRequest::Generate(plan) = request {
         for step in plan.steps {
             steps.push(JobRequest::Generate(aede_server::GenerationRequest {
@@ -241,7 +245,7 @@ fn run_sequence(
             output.exit_code = 130;
             return Ok(output);
         }
-        let next = execute_step(step)?;
+        let next = execute_step(step, identify_first && index == 0)?;
         if let Some(progress) = &enrichment {
             progress.report(index + 1, total, usize::from(next.exit_code != 0));
         }
@@ -272,6 +276,7 @@ fn run_one(
     data_dir: &Path,
     request: JobRequest,
     cancellation: Arc<AtomicBool>,
+    require_identification: bool,
 ) -> Result<JobOutput, String> {
     if let JobRequest::Generate(plan) = &request
         && (plan.steps.len() != 1 || plan.roots.is_empty())
@@ -284,7 +289,11 @@ fn run_one(
     let mut command = Command::new(exe);
     command
         .env_remove("AEDE_DESKTOP_LEASE")
-        .env_remove("AEDE_UNAVAILABLE_ROOTS");
+        .env_remove("AEDE_UNAVAILABLE_ROOTS")
+        .env_remove(REQUIRE_DELEGATED_IDENTIFICATION);
+    if require_identification {
+        command.env(REQUIRE_DELEGATED_IDENTIFICATION, "1");
+    }
     if let JobRequest::Scan(scan) = &request {
         let value = aede_core::json::Json::Arr(
             scan.unavailable_folders

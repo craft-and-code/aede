@@ -6,7 +6,10 @@ use aede_core::credit_coverage::{
     self, CreditCounts, CreditStatus, EditionCreditCoverage, RecordingCreditCoverage,
 };
 use aede_core::json::Json;
-use aede_core::model::{Catalog, Id, Release};
+use aede_core::model::{Catalog, EntityKind, Id, Release};
+use aede_core::musicbrainz::same_id;
+use aede_core::text::SearchText;
+use aede_core::user::EntityRef;
 
 use super::{Res, announce_window, load, navigation::shell_arg, sources_held};
 use crate::args::{Args, Window};
@@ -79,6 +82,45 @@ fn file_for_recording<'a>(
         .map(|file| file.path.as_str())
 }
 
+fn matching_albums<'a>(
+    catalog: &'a Catalog,
+    query: &str,
+    wanted: &SearchText<'_>,
+) -> Vec<&'a Release> {
+    let query = query.trim();
+    if let Some(reference) = EntityRef::parse_token(query).filter(|r| r.kind == EntityKind::Release)
+        && let Some(release) = reference
+            .resolve(catalog)
+            .and_then(|id| catalog.release(id))
+    {
+        return vec![release];
+    }
+
+    let by_id: Vec<_> = catalog
+        .releases
+        .iter()
+        .filter(|release| release.mbid.as_deref().is_some_and(|id| same_id(id, query)))
+        .collect();
+    if !by_id.is_empty() {
+        return by_id;
+    }
+
+    let canonical_path = super::canonical(Path::new(query));
+    let by_folder: Vec<_> = catalog
+        .releases
+        .iter()
+        .filter(|release| Path::new(&release.folder) == canonical_path)
+        .collect();
+    if !by_folder.is_empty() {
+        return by_folder;
+    }
+    catalog
+        .releases
+        .iter()
+        .filter(|release| wanted.occurs_in(&release.title))
+        .collect()
+}
+
 /// Summarize the whole catalog, or inspect separate scopes in matching albums.
 pub fn show_credits(args: &Args) -> Res {
     let catalog = load(args)?;
@@ -86,23 +128,10 @@ pub fn show_credits(args: &Args) -> Res {
     let coverage = credit_coverage::recordings(&catalog, &sources);
     let editions = credit_coverage::editions(&catalog, &sources);
     let query = args.positionals.join(" ");
-    if !query.is_empty() {
-        let wanted = aede_core::text::normalize(&query);
-        let canonical_path = super::canonical(Path::new(&query));
-        let albums: Vec<_> = catalog
-            .releases
-            .iter()
-            .filter(|release| {
-                release
-                    .mbid
-                    .as_deref()
-                    .is_some_and(|id| aede_core::musicbrainz::same_id(id, &query))
-                    || aede_core::text::normalize(&release.title).contains(&wanted)
-                    || Path::new(&release.folder) == canonical_path
-            })
-            .collect();
+    if let Some(wanted) = SearchText::new(&query) {
+        let albums = matching_albums(&catalog, &query, &wanted);
         if albums.is_empty() {
-            return Err(format!("no album matches \"{query}\"").into());
+            return Err(format!("no album matches \"{}\"", ui::literal(&query)).into());
         }
         let window = args.window(usize::MAX)?;
         if args.has("json") {
@@ -192,7 +221,7 @@ pub fn show_credits(args: &Args) -> Res {
         );
         let edition = editions.get(release.id as usize);
         table.push(vec![
-            release.title.clone(),
+            ui::literal(&release.title),
             tally.total.to_string(),
             tally.credited.to_string(),
             tally.empty.to_string(),
@@ -222,7 +251,7 @@ fn show_album(
     let rows: Vec<_> = credit_coverage::recordings_on_release(catalog, release, coverage).collect();
     let tally = counts(rows.iter().map(|row| row.status));
     let edition = editions.get(release.id as usize);
-    println!("{}", ui::section(&release.title));
+    println!("{}", ui::section(&ui::literal(&release.title)));
     println!("  {}", ui::dim(&ui::literal(&release.folder)));
     println!(
         "  {} recordings · {} credited · {} queried empty · {} waiting · {} untrusted · {} without ID",
@@ -250,7 +279,7 @@ fn show_album(
             .recording(row.recording_id)
             .map_or("—", |r| r.title.as_str());
         table.push(vec![
-            title.to_string(),
+            ui::literal(title),
             row.status.as_str().to_string(),
             row.recording_credits.to_string(),
             row.work_credits.to_string(),
@@ -264,12 +293,14 @@ fn show_album(
     }
     print!("{}", table.render());
     announce_window(window, rows.len(), "recording");
-    if tally.waiting > 0 || edition.is_some_and(|row| row.status == CreditStatus::Waiting) {
+    if (tally.waiting > 0 || edition.is_some_and(|row| row.status == CreditStatus::Waiting))
+        && let Some(reference) = EntityRef::of(catalog, EntityKind::Release, release.id)
+    {
         println!(
             "  {}",
             ui::dim(&format!(
-                "Fetch waiting recording or edition credits: aede fetch --credits {}",
-                ui::literal(&shell_arg(&release.folder))
+                "Fetch waiting recording or edition credits: aede fetch --credits --credit-ref {}",
+                ui::literal(&shell_arg(&reference.to_token()))
             ))
         );
     }

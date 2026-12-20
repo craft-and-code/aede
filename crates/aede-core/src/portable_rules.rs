@@ -64,9 +64,22 @@ pub fn parse(root: &Json) -> Result<(UserData, Sources), String> {
 }
 /// Merge attributed source records and preserve their explicit review/exclusion decisions.
 pub fn merge_sources(held: &mut Sources, incoming: Sources) -> (usize, usize, usize) {
+    use crate::sources::{Confidence, Facts};
+
     let (mut added, mut updated) = (0, 0);
     let decisions = incoming.reviews.len() + incoming.credit_exclusions.len();
     for record in incoming.records {
+        // An untouched template row has no observation to add or replace.
+        let empty_template_row = record.source_id.is_none()
+            && record.confidence == Confidence::Identified
+            && match &record.facts {
+                Facts::Artist(facts) => *facts == Default::default(),
+                Facts::Release(facts) => *facts == Default::default(),
+                _ => false,
+            };
+        if empty_template_row {
+            continue;
+        }
         if held.set(record) {
             updated += 1;
         } else {
@@ -131,10 +144,12 @@ pub fn source_template(
         sources::{Confidence, Facts, SourceRecord},
         user::EntityRef,
     };
-    let matches = |name: &str| {
-        let key = crate::text::normalize(name);
-        wanted.is_empty() || wanted.iter().any(|w| key.contains(w.as_str()))
-    };
+    let queries: Vec<_> = wanted
+        .iter()
+        .filter_map(|name| crate::text::SearchText::new(name))
+        .collect();
+    let matches =
+        |name: &str| wanted.is_empty() || queries.iter().any(|query| query.occurs_in(name));
     let mut out = Sources::default();
     let now = crate::clock::now_seconds();
     for (kind, id, name) in catalog

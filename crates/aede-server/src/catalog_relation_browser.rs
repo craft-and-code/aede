@@ -158,12 +158,17 @@ fn membership_detail<'a>(
     attributes: impl Iterator<Item = &'a str>,
     began: Option<&str>,
     ended: Option<&str>,
+    over: Option<bool>,
 ) -> String {
-    let dates = began
-        .into_iter()
-        .chain(ended)
-        .collect::<Vec<_>>()
-        .join(" – ");
+    let dates = match (began, ended, over) {
+        (Some(start), Some(end), _) => format!("{start} – {end}"),
+        (Some(start), None, Some(false)) => format!("{start} –"),
+        (Some(start), None, Some(true)) => format!("{start} – ?"),
+        (Some(date), None, None) | (None, Some(date), _) => date.to_owned(),
+        (None, None, Some(false)) => "ongoing".into(),
+        (None, None, Some(true)) => "ended (date unknown)".into(),
+        (None, None, None) => String::new(),
+    };
     let credit = std::iter::once(role)
         .chain(attributes)
         .filter(|value| !value.is_empty())
@@ -336,6 +341,7 @@ fn artist_links(catalog: &Catalog, sources: &Sources, id: Id, links: &mut Links)
                 .filter_map(Value::as_str),
             row["began"].as_str(),
             row["ended"].as_str(),
+            row["over"].as_bool(),
         );
         links.add(
             &json!({"reference":reference,"title":row["name"]}),
@@ -391,38 +397,36 @@ fn sourced_artist_links(catalog: &Catalog, sources: &Sources, mbid: &str, links:
         }
     }
 
-    let bands: BTreeSet<_> = sources
+    let memberships: BTreeSet<_> = sources
         .membership_links(catalog)
         .into_iter()
         .filter(|link| {
             link.trusted
                 && link.source == sources::MUSICBRAINZ
-                && link.membership.side == sources::Side::Player
                 && aede_core::musicbrainz::same_id(&link.membership.mbid, mbid)
         })
         .map(|link| {
             let row = link.membership;
             (
                 link.artist_id,
+                match row.side {
+                    sources::Side::Player => "bands",
+                    sources::Side::Group => "members",
+                },
                 membership_detail(
                     &row.kind,
                     row.attributes.iter().map(String::as_str),
                     row.began.as_deref(),
                     row.ended.as_deref(),
+                    row.over,
                 ),
             )
         })
         .collect();
-    links.truncated |= bands.len() > GROUP_LIMIT;
-    for (id, detail) in bands.into_iter().take(GROUP_LIMIT) {
+    links.truncated |= memberships.len() > GROUP_LIMIT;
+    for (id, reason, detail) in memberships.into_iter().take(GROUP_LIMIT) {
         if let Some(row) = named(catalog, EntityKind::Artist, id) {
-            links.add(
-                &row,
-                "bands",
-                Some(&detail),
-                Some(sources::MUSICBRAINZ),
-                &[],
-            );
+            links.add(&row, reason, Some(&detail), Some(sources::MUSICBRAINZ), &[]);
         }
     }
 }

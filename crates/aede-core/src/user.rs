@@ -57,6 +57,7 @@ pub use listening_buckets::{
 };
 #[path = "user_identity.rs"]
 mod identity;
+pub(crate) use identity::{ReferenceIndex, legacy_release_parent_key};
 #[path = "user_preferences.rs"]
 mod preferences;
 pub use preferences::{ClientPreference, valid_preference};
@@ -222,25 +223,7 @@ impl EntityRef {
             }
             EntityKind::Artist => catalog.artist(id).map(|a| a.key.clone())?,
             EntityKind::Recording => {
-                let recording = catalog.recording(id)?;
-                recording
-                    .mbid
-                    .clone()
-                    .filter(|mbid| {
-                        EntityRef::new(EntityKind::Recording, mbid.clone()).resolve(catalog)
-                            == Some(id)
-                    })
-                    .or_else(|| {
-                        recording
-                            .track_ids
-                            .first()
-                            .and_then(|track| catalog.track(*track))
-                            .and_then(|track| {
-                                catalog
-                                    .file(track.file_id)
-                                    .map(|file| format!("local:{}", track.source_key(&file.path)))
-                            })
-                    })?
+                return Self::recording_with(catalog, id, |reference| reference.resolve(catalog));
             }
             EntityKind::Work => catalog.work(id).map(|w| w.mbid.clone())?,
             EntityKind::ReleaseGroup => catalog.release_group(id).map(|g| g.mbid.clone())?,
@@ -248,6 +231,29 @@ impl EntityRef {
             EntityKind::Genre => catalog.genre(id)?.key.clone(),
         };
         Some(EntityRef { kind, key })
+    }
+
+    pub(crate) fn recording_with(
+        catalog: &Catalog,
+        id: Id,
+        resolve: impl Fn(&Self) -> Option<Id>,
+    ) -> Option<Self> {
+        let recording = catalog.recording(id)?;
+        let identified = recording
+            .mbid
+            .as_ref()
+            .map(|mbid| Self::new(EntityKind::Recording, mbid.clone()));
+        identified
+            .into_iter()
+            .chain(recording.track_ids.iter().filter_map(|&track| {
+                let track = catalog.track(track)?;
+                let file = catalog.file(track.file_id)?;
+                Some(Self::new(
+                    EntityKind::Recording,
+                    format!("local:{}", track.source_key(&file.path)),
+                ))
+            }))
+            .find(|reference| resolve(reference) == Some(id))
     }
 
     /// The entity a reference names in this catalog, if it holds one.
@@ -278,24 +284,11 @@ impl EntityRef {
                             .then_some(artist.id)
                     }))
                 }),
-            EntityKind::Recording => {
-                unique_reference(catalog.recordings.iter().filter_map(|recording| {
-                    (recording
-                        .mbid
-                        .as_deref()
-                        .is_some_and(|id| crate::musicbrainz::same_id(id, &self.key))
-                        || self.key.strip_prefix("local:").is_some_and(|path| {
-                            recording.track_ids.iter().any(|track| {
-                                catalog.track(*track).is_some_and(|track| {
-                                    catalog.file(track.file_id).is_some_and(|file| {
-                                        track.matches_source_key(&file.path, path)
-                                    })
-                                })
-                            })
-                        }))
-                    .then_some(recording.id)
-                }))
-            }
+            EntityKind::Recording => unique_reference(
+                catalog
+                    .exact_recordings(&self.key)
+                    .map(|recording| recording.id),
+            ),
             EntityKind::Work => unique_reference(catalog.works.iter().filter_map(|work| {
                 crate::musicbrainz::same_id(&work.mbid, &self.key).then_some(work.id)
             })),
@@ -602,7 +595,7 @@ pub struct SetAside {
 /// Neil Young — so the program asks instead of guessing, and keeps the answer
 /// here, with everything else that was said rather than derived.
 ///
-/// **Both keys are normalised**, because that is the form the merge is decided
+/// **Both keys use catalogue spelling rules**, because that is how a merge is decided
 /// on everywhere else in the program: a statement about `Ozzy  Osbourne` must
 /// still be about `ozzy osbourne` on the next scan. They are readable as they
 /// stand — unlike a [`SetAside`], whose key is an identifier and which
@@ -614,9 +607,9 @@ pub struct SetAside {
 pub struct SameArtist {
     /// Whose statement it is.
     pub owner: UserRef,
-    /// The spelling that gives way, normalised.
+    /// The spelling that gives way, folded or literal like the catalogue key.
     pub spelling: String,
-    /// The spelling it is filed under, normalised.
+    /// The spelling it is filed under, folded or literal like the catalogue key.
     pub filed_as: String,
     /// When it was said.
     pub created_at: u64,
@@ -1848,6 +1841,7 @@ fn read_document(value: &crate::json::Json) -> Result<UserData, crate::store::St
             created_at: read_filing_date(row)?,
         });
     }
+    let mut filing_keys = BTreeSet::new();
     for row in value
         .get("same_artist")
         .and_then(crate::json::Json::as_arr)
@@ -1871,15 +1865,27 @@ fn read_document(value: &crate::json::Json) -> Result<UserData, crate::store::St
         // Normalised on the way in as well as on the way out. A file edited by
         // hand — which is a thing this format invites, being readable — must
         // not be able to state a merge the program can never match.
-        let (spelling, filed_as) = (text::normalize(&spelling), text::normalize(&filed_as));
-        if spelling.is_empty() || filed_as.is_empty() || spelling == filed_as {
+        let (Some(spelling), Some(filed_as)) = (
+            crate::artist_merge::filing_key(&spelling),
+            crate::artist_merge::filing_key(&filed_as),
+        ) else {
+            continue;
+        };
+        if spelling == filed_as {
+            continue;
+        }
+        let owner = read_owner(row)?;
+        let created_at = read_filing_date(row)?;
+        // The first valid decision wins, as when merging imported rules into
+        // existing data. A second destination must not join both artists.
+        if !filing_keys.insert((owner.clone(), spelling.clone())) {
             continue;
         }
         data.same_artist.push(SameArtist {
-            owner: read_owner(row)?,
+            owner,
             spelling,
             filed_as,
-            created_at: read_filing_date(row)?,
+            created_at,
         });
     }
     // Older writers stored arrival order. Normalize in memory so readers and

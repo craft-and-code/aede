@@ -9,6 +9,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::model::{self, Catalog, Id};
+use crate::sources::EditionSources;
 use crate::text;
 
 /// How much a problem hurts, from the most serious to the least.
@@ -245,7 +246,9 @@ pub fn diagnose(catalog: &Catalog, sources: &crate::sources::Sources) -> Vec<Iss
     check_integrity(catalog, &mut issues);
     check_imported_analyses(catalog, &mut issues);
     check_source_quality(catalog, sources, &mut issues);
-    check_sources(catalog, sources, &mut issues);
+    let edition_sources = sources.edition_sources(catalog);
+    check_source_disagreements(catalog, sources, &edition_sources, &mut issues);
+    check_sources(catalog, sources, &edition_sources, &mut issues);
     check_duplicate_albums(catalog, &mut issues);
     check_other_editions(catalog, &mut issues);
     check_duplicates(catalog, &mut issues);
@@ -530,8 +533,6 @@ fn check_source_quality(
             files: incomplete_files,
         });
     }
-
-    check_source_disagreements(catalog, sources, issues);
 }
 
 fn files_for_entity(catalog: &Catalog, entity: &crate::user::EntityRef) -> Vec<String> {
@@ -560,18 +561,37 @@ fn files_for_entity(catalog: &Catalog, entity: &crate::user::EntityRef) -> Vec<S
 fn check_source_disagreements(
     catalog: &Catalog,
     sources: &crate::sources::Sources,
+    edition_sources: &EditionSources<'_>,
     issues: &mut Vec<Issue>,
 ) {
     use crate::sources::Facts;
-    use crate::user::EntityRef;
+    use crate::user::{EntityRef, ReferenceIndex};
 
     let mut by_entity = BTreeMap::<_, Vec<_>>::new();
-    for record in sources
-        .records
-        .iter()
-        .filter(|record| sources.is_trusted(catalog, record))
-    {
+    for (id, record) in edition_sources.iter() {
+        if sources.is_trusted(catalog, record)
+            && let Some(entity) = EntityRef::of(catalog, model::EntityKind::Release, id)
+        {
+            by_entity.entry(entity).or_default().push(record);
+        }
+    }
+
+    let mut release_references = None;
+    for record in &sources.records {
         let mut entity = record.entity();
+        if entity.kind == model::EntityKind::Release {
+            let references = release_references.get_or_insert_with(|| {
+                ReferenceIndex::new(catalog, BTreeSet::from([model::EntityKind::Release]))
+            });
+            // Resolved editions already use the selected provider snapshots.
+            // Detached answers still disagree on their original reference.
+            if references.resolve(&entity).is_some() {
+                continue;
+            }
+        }
+        if !sources.is_trusted(catalog, record) {
+            continue;
+        }
         // A provider can retain the MBID spelling for an artist already filed by name.
         if entity.kind == model::EntityKind::Artist
             && entity.key.starts_with("mbid:")
@@ -657,14 +677,15 @@ fn check_source_disagreements(
                 compare("label", a.label.as_deref(), b.label.as_deref(), verdict);
             }
             (Facts::Track(a), Facts::Track(b)) => {
-                compare(
-                    "recording",
-                    a.recording.as_deref(),
-                    b.recording.as_deref(),
-                    verdict,
-                );
                 compare("title", a.title.as_deref(), b.title.as_deref(), verdict);
                 compare("album", a.album.as_deref(), b.album.as_deref(), verdict);
+                if let (Some(a), Some(b)) = (a.recording.as_deref(), b.recording.as_deref())
+                    && !a.trim().is_empty()
+                    && !b.trim().is_empty()
+                    && !crate::musicbrainz::same_id(a, b)
+                {
+                    out.push(("recording", a.to_string(), b.to_string()));
+                }
                 if let Verdict::Differs { theirs, yours } =
                     crate::sources::verdict_artist_credits(&a.artists, &b.artists)
                 {
@@ -677,21 +698,21 @@ fn check_source_disagreements(
     }
 }
 
-fn check_sources(catalog: &Catalog, sources: &crate::sources::Sources, issues: &mut Vec<Issue>) {
+fn check_sources(
+    catalog: &Catalog,
+    sources: &crate::sources::Sources,
+    edition_sources: &EditionSources<'_>,
+    issues: &mut Vec<Issue>,
+) {
     use crate::sources::{self, Facts, Verdict};
-    use crate::user::EntityRef;
 
-    for record in &sources.records {
+    for (id, record) in edition_sources.iter() {
+        let (Some(release), Facts::Release(facts)) = (catalog.release(id), &record.facts) else {
+            continue;
+        };
         if !sources.is_trusted(catalog, record) {
             continue;
         }
-        let Facts::Release(facts) = &record.facts else {
-            continue;
-        };
-        let entity: EntityRef = record.entity();
-        let Some(release) = entity.resolve(catalog).and_then(|id| catalog.release(id)) else {
-            continue;
-        };
 
         let comparisons = [
             (
@@ -1402,10 +1423,9 @@ fn check_same_person(catalog: &Catalog, issues: &mut Vec<Issue>) {
 
     for (at, one) in named.iter().enumerate() {
         for other in named.iter().skip(at + 1) {
-            // Two identifiers are two people. Two rows sharing one would
-            // already be one row, so this only ever excludes real pairs.
+            // A current scan merges equivalent UUIDs before creating the rows.
             if let (Some(a), Some(b)) = (&one.mbid, &other.mbid)
-                && a != b
+                && !crate::musicbrainz::same_id(a, b)
             {
                 continue;
             }

@@ -17,7 +17,7 @@ pub fn show_stats(args: &Args) -> Res {
     // `sources_held` answers that with an empty store rather than an error,
     // so a library that has never fetched simply shows no countries at all,
     // the same way `by_decade` shows nothing for an untagged library.
-    let countries = country_buckets(&catalog, &super::sources_held(args)?);
+    let countries = stats::country_buckets(&catalog, &super::sources_held(args)?);
 
     if args.has("json") {
         println!(
@@ -234,23 +234,6 @@ fn catalogue_weight(dir: &std::path::Path) -> u64 {
         })
         .map(|metadata| metadata.len())
         .fold(0, u64::saturating_add)
-}
-
-/// Artists grouped by where MusicBrainz says they are from, most first.
-///
-/// A [`stats::Bucket`] rather than a table of its own: it is one more
-/// breakdown of the same shape as `by_codec` or `by_decade`, and reusing
-/// [`print_buckets`] is what keeps it looking like one instead of like a
-/// feature bolted on afterward.
-fn country_buckets(catalog: &Catalog, held: &aede_core::sources::Sources) -> Vec<stats::Bucket> {
-    aede_core::places::countries(catalog, held)
-        .into_iter()
-        .map(|place| stats::Bucket {
-            label: place.name,
-            count: place.artists.len(),
-            bytes: 0,
-        })
-        .collect()
 }
 
 fn print_buckets(

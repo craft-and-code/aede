@@ -52,12 +52,24 @@ async fn list(State(state): State<ApiState>, request: Request) -> Result<Json<Va
         let held = held(state, &access)?;
         // Graph credit targets use EntityRef::of. Resolve the requested alias once,
         // rather than resolving every graph endpoint against the whole catalogue.
-        let canonical = target.resolve(&held.catalog)
+        let resolved = if target.kind == EntityKind::Release {
+            credit_edit::resolve_edition(&held.catalog, &target.key).map_err(refused)?
+        } else {
+            target.resolve(&held.catalog)
+        };
+        let canonical = resolved
             .and_then(|id| EntityRef::of(&held.catalog, target.kind, id))
             .unwrap_or_else(|| target.clone());
         let edges: Vec<_> = graph::edges(&held.catalog, &held.sources).into_iter()
-            .filter(|edge| edge.reference.kind.starts_with("credit:")
-                && (edge.reference.target == target || edge.reference.target == canonical))
+            .filter(|edge| {
+                let endpoint = &edge.reference.target;
+                edge.reference.kind.starts_with("credit:")
+                    && (endpoint == &target
+                        || endpoint == &canonical
+                        || (target.kind == EntityKind::Work
+                            && endpoint.kind == EntityKind::Work
+                            && aede_core::musicbrainz::same_id(&target.key, &endpoint.key)))
+            })
             .collect();
         let items = edges.iter().skip(selection.offset).take(200).map(|edge| {
             value!({"id":edge.reference.id(),"artist":edge.source_name,

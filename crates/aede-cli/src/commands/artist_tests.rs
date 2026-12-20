@@ -143,6 +143,11 @@ fn m1_audit_named_manual_credits_reach_the_same_local_artist_in_role_pages() {
                 ["artist", "Example Musician", "--role=producer", "--json"].map(str::to_string),
             );
             admitted.push(print_tracks_in_role(&catalog, &held, 0, "producer", &args).is_ok());
+            aede_core::credit_edit::exclude(&catalog, &mut held, &id, true).unwrap();
+            assert!(
+                print_tracks_in_role(&catalog, &held, 0, "producer", &args).is_err(),
+                "an excluded {kind:?} credit cannot provide a role selection"
+            );
         }
     }
     assert_eq!(

@@ -108,37 +108,49 @@ pub(in crate::subsonic) fn dispatch(
     } else {
         json!({})
     };
+    let valid_id = |id: &&str| aede_core::musicbrainz::valid_id(id);
     let local = if artist {
-        index.artists[id as usize].entity.mbid.as_deref()
+        index.artists[id as usize]
+            .entity
+            .mbid
+            .as_deref()
+            .filter(valid_id)
     } else {
         let row = index.albums[id as usize].entity;
-        row.mbid.as_deref().or(row.release_group_mbid.as_deref())
+        row.mbid
+            .as_deref()
+            .filter(valid_id)
+            .or_else(|| row.release_group_mbid.as_deref().filter(valid_id))
+            .or_else(|| {
+                row.release_group_id
+                    .and_then(|id| index.catalog.release_group(id))
+                    .map(|group| group.mbid.as_str())
+                    .filter(valid_id)
+            })
     };
-    let mbid = local
-        .filter(|id| aede_core::musicbrainz::valid_id(id))
-        .or_else(|| {
-            sources
-                .about(&entity)
-                .filter(|record| sources.is_trusted(index.catalog, record))
-                .find_map(|record| {
-                    if record.source != aede_core::sources::MUSICBRAINZ {
-                        return None;
-                    }
-                    if artist {
-                        record.source_id.as_deref()
-                    } else {
-                        record
-                            .musicbrainz_release_identity()
-                            .map(|identity| match identity {
-                                aede_core::sources::MusicBrainzReleaseIdentity::Edition(id)
-                                | aede_core::sources::MusicBrainzReleaseIdentity::ReleaseGroup(
-                                    id,
-                                ) => id,
-                            })
-                    }
-                    .filter(|id| aede_core::musicbrainz::valid_id(id))
-                })
-        });
+    let mbid = local.or_else(|| {
+        sources
+            .about(&entity)
+            .filter(|record| sources.is_trusted(index.catalog, record))
+            .find_map(|record| {
+                if record.source != aede_core::sources::MUSICBRAINZ {
+                    return None;
+                }
+                if artist {
+                    record.source_id.as_deref()
+                } else {
+                    record
+                        .musicbrainz_release_identity()
+                        .map(|identity| match identity {
+                            aede_core::sources::MusicBrainzReleaseIdentity::Edition(id)
+                            | aede_core::sources::MusicBrainzReleaseIdentity::ReleaseGroup(id) => {
+                                id
+                            }
+                        })
+                }
+                .filter(|id| aede_core::musicbrainz::valid_id(id))
+            })
+    });
     if let Some(mbid) = mbid {
         value["musicBrainzId"] = json!(mbid);
     }

@@ -32,6 +32,16 @@ fn a_label_profile_keeps_its_source_and_refuses_another_identity() {
 }
 
 #[test]
+fn symbolic_label_names_keep_their_literal_identity() {
+    let response =
+        crate::json::parse(r#"{"id":33088,"name":"!!!","profile":"An independent label."}"#)
+            .unwrap();
+    assert!(profile(&response, 33088, "!!!").is_some());
+    assert!(profile(&response, 33088, "???").is_none());
+    assert!(profile(&response, 33088, " ").is_none());
+}
+
+#[test]
 fn a_cached_profile_expires_before_six_hours() {
     let fetched = 100_000;
     assert!(fresh(fetched, fetched + MAX_AGE_SECONDS - 1));

@@ -139,7 +139,7 @@ fn contradictory_biography_imports_cannot_erase_the_retained_prose_or_its_review
 
 #[test]
 fn unreadable_facts_imports_preserve_existing_snapshots_and_all_other_stores() {
-    use aede_core::json::{self, Json};
+    use aede_core::json::Json;
     use aede_core::sources::{LabelFacts, TrackFacts};
 
     let dir = sandbox("facts_container_import");
@@ -247,10 +247,15 @@ fn unreadable_facts_imports_preserve_existing_snapshots_and_all_other_stores() {
         let restored = sources::load_all(&sources::sources_path(&dir))
             .unwrap()
             .unwrap();
-        assert_eq!(
-            restored,
-            sources::from_json(&json::parse(&empty.to_string_pretty()).unwrap()).unwrap()
-        );
+        let mut expected = held.clone();
+        for record in sources::from_json(&empty).unwrap().records {
+            // The template only generates artist and release rows. Explicitly
+            // empty track and label snapshots remain valid updates.
+            if matches!(record.facts, Facts::Track(_) | Facts::Label(_)) {
+                expected.set(record);
+            }
+        }
+        assert_eq!(restored, expected);
         let after = snapshot();
         for index in [0, 2, 3] {
             assert_eq!(after[index], before[index]);
@@ -633,19 +638,23 @@ fn a_template_carries_the_keys_and_an_import_takes_them_back() {
     assert!(text.contains("\"entity\": \"release:"), "{text}");
     assert!(text.contains("\"primary_type\": null"), "{text}");
 
+    let source_path = sources::sources_path(&dir);
+    let input = format!("--import={}", written.display());
+    import(&args(&dir, &[&input]), &source_path).unwrap();
+    assert!(
+        !source_path.exists(),
+        "unfilled rows do not create an observation"
+    );
+
     // Filled in and taken back, it lands under the source it names.
     std::fs::write(
         &written,
         text.replace("\"primary_type\": null", "\"primary_type\": \"Album\""),
     )
     .unwrap();
-    import(
-        &args(&dir, &[&format!("--import={}", written.display())]),
-        &sources::sources_path(&dir),
-    )
-    .expect("an import");
+    import(&args(&dir, &[&input]), &source_path).expect("an import");
 
-    let held = sources::load(&sources::sources_path(&dir))
+    let held = sources::load(&source_path)
         .expect("readable")
         .expect("a layer");
     assert_eq!(held.records.len(), 1);
@@ -680,6 +689,74 @@ fn naming_something_the_catalog_does_not_hold_is_refused() {
             .contains("nothing in this catalog matches")
     );
     assert!(!target.exists(), "and no file was written");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_symbolic_template_term_selects_only_the_named_entity() {
+    let mut catalog = catalog_with("Jazz", "Columbia");
+    catalog.artists[0].name = "!!!".into();
+    let dir = saved("symbolic_template", &catalog);
+    let target = dir.join("template.json");
+    let output = format!("--output={}", target.display());
+    template(&args(&dir, &["--template", &output, "!!!"])).unwrap();
+    let text = std::fs::read_to_string(&target).unwrap();
+    let document = sources::from_json(&aede_core::json::parse(&text).unwrap()).unwrap();
+    assert_eq!(document.records.len(), 1);
+    assert_eq!(document.records[0].entity(), artist_of(&catalog));
+    assert_eq!(document.records[0].source, sources::MUSICBRAINZ);
+    for query in ["???", "   "] {
+        assert!(template(&args(&dir, &["--template", &output, query])).is_err());
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), text);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn reimporting_blank_template_rows_preserves_existing_facts_and_reviews() {
+    let catalog = catalog_with("Jazz", "Columbia");
+    let dir = saved("blank_template_collision", &catalog);
+    let input = dir.join("template.json");
+    let path = sources::sources_path(&dir);
+    let record = SourceRecord {
+        key: artist_of(&catalog).key,
+        source: sources::MUSICBRAINZ.into(),
+        source_id: Some("561d854a-6a28-4aa7-8c99-323e6ce46c2a".into()),
+        fetched_at: 4,
+        confidence: Confidence::Matched(85),
+        facts: Facts::Artist(sources::ArtistFacts {
+            area: Some("New York".into()),
+            ..Default::default()
+        }),
+    };
+    let mut held = Sources::default();
+    held.set_review(sources::SourceReview {
+        entity: record.entity(),
+        source: record.source.clone(),
+        source_id: record.source_id.clone(),
+        decision: sources::ReviewDecision::Accepted,
+        reviewed_at: 5,
+    });
+    held.set(record);
+    sources::save(&held, &path).unwrap();
+    template(&args(
+        &dir,
+        &[
+            "--template",
+            "--source=musicbrainz",
+            &format!("--output={}", input.display()),
+            "Miles Davis",
+        ],
+    ))
+    .unwrap();
+    let prior = std::fs::read(&path).unwrap();
+    import(
+        &args(&dir, &[&format!("--import={}", input.display())]),
+        &path,
+    )
+    .unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), prior);
+    assert_eq!(sources::load_all(&path).unwrap().unwrap(), held);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -1236,6 +1313,68 @@ fn source_lists_mark_biographies_without_exposing_unattributed_extracts() {
             );
         }
     }
+}
+
+#[test]
+fn rejected_pending_or_obsolete_artist_biographies_keep_only_their_notice() {
+    let catalog = catalog_with("Jazz", "Columbia");
+    let artist = artist_of(&catalog);
+    let prose = sources::Prose {
+        text: "Stored artist biography".into(),
+        url: "https://en.wikipedia.org/wiki/Miles_Davis".into(),
+        lang: "en".into(),
+        licence: "CC BY-SA 4.0".into(),
+    };
+    let mut record = SourceRecord {
+        key: artist.key.clone(),
+        source: aede_core::wikipedia::SOURCE.into(),
+        source_id: Some("Q123".into()),
+        fetched_at: 1,
+        confidence: Confidence::matched(90),
+        facts: Facts::Artist(ArtistFacts {
+            summary: Some(prose.clone()),
+            ..Default::default()
+        }),
+    };
+    let mut held = Sources::default();
+    held.set(record.clone());
+    let notice = biography_notice(&catalog, &held, &record, &prose).unwrap();
+    assert!(notice.contains("pending review"));
+    assert!(notice.contains(&prose.credit()));
+    assert!(!notice.contains(&prose.text));
+    let review = |decision| sources::SourceReview {
+        entity: artist.clone(),
+        source: record.source.clone(),
+        source_id: record.source_id.clone(),
+        decision,
+        reviewed_at: 1,
+    };
+    held.set_review(review(sources::ReviewDecision::Rejected));
+    assert!(
+        biography_notice(&catalog, &held, &record, &prose)
+            .unwrap()
+            .contains("rejected")
+    );
+    held.set_review(review(sources::ReviewDecision::Accepted));
+    assert!(biography_notice(&catalog, &held, &record, &prose).is_none());
+    held.reviews.clear();
+    record.confidence = Confidence::Identified;
+    held.set(SourceRecord {
+        key: artist.key.clone(),
+        source: sources::MUSICBRAINZ.into(),
+        source_id: Some("11111111-1111-4111-8111-111111111111".into()),
+        fetched_at: 2,
+        confidence: Confidence::Identified,
+        facts: Facts::Artist(ArtistFacts {
+            wikidata: Some("https://www.wikidata.org/wiki/Q456".into()),
+            ..Default::default()
+        }),
+    });
+    assert!(
+        biography_notice(&catalog, &held, &record, &prose)
+            .unwrap()
+            .contains("linked identity changed")
+    );
 }
 
 #[test]

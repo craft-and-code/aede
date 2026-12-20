@@ -1516,6 +1516,198 @@ fn a_previous_artists_biography_is_not_shown_as_the_new_validated_identity() {
     assert_eq!(held, before);
 }
 
+fn legacy_artist_biography(mbid: &str) -> aede_core::sources::SourceRecord {
+    aede_core::sources::SourceRecord {
+        key: format!("mbid:{}", mbid.to_ascii_uppercase()),
+        source: aede_core::wikipedia::SOURCE.into(),
+        source_id: Some("Q111".into()),
+        fetched_at: 1,
+        confidence: aede_core::sources::Confidence::Identified,
+        facts: Facts::Artist(aede_core::sources::ArtistFacts {
+            summary: Some(aede_core::sources::Prose {
+                text: "Retained artist biography.".into(),
+                url: "https://fr.wikipedia.org/wiki/Artiste".into(),
+                lang: "fr".into(),
+                licence: aede_core::wikipedia::LICENCE.into(),
+            }),
+            ..Default::default()
+        }),
+    }
+}
+
+#[test]
+fn legacy_artist_biography_keeps_its_credit_and_respects_the_current_identity() {
+    use aede_core::sources::{
+        ArtistFacts, Confidence, MUSICBRAINZ, ReviewDecision, SourceRecord, SourceReview,
+    };
+
+    let state = sample_state();
+    let mut catalog = state.catalog.blocking_read().as_ref().unwrap().clone();
+    let mbid = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    let other_mbid = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    catalog.artists[0].mbid = Some(mbid.into());
+    let artist = &catalog.artists[0];
+    let biography = legacy_artist_biography(mbid);
+    let mut held = Sources::default();
+    held.set(biography.clone());
+    let row = |held: &Sources| artist_row(&catalog, held, &state.data_dir, artist).unwrap();
+    let initial = row(&held);
+    assert_eq!(initial["biography"], "Retained artist biography.");
+    assert_eq!(
+        initial["biography_credit"],
+        json!({
+            "url":"https://fr.wikipedia.org/wiki/Artiste",
+            "lang":"fr",
+            "licence":aede_core::wikipedia::LICENCE,
+        })
+    );
+
+    for (current_id, wikidata, lookup_mbid, visible) in [
+        (
+            mbid,
+            Some("https://www.wikidata.org/wiki/Q222"),
+            None,
+            false,
+        ),
+        (other_mbid, None, None, false),
+        (other_mbid, None, Some(mbid), true),
+        (mbid, Some("https://www.wikidata.org/wiki/Q111"), None, true),
+    ] {
+        let current = SourceRecord {
+            key: artist.key.clone(),
+            source: MUSICBRAINZ.into(),
+            source_id: Some(current_id.into()),
+            fetched_at: 2,
+            confidence: Confidence::Identified,
+            facts: Facts::Artist(ArtistFacts {
+                wikidata: wikidata.map(str::to_owned),
+                lookup_mbid: lookup_mbid.map(str::to_owned),
+                ..Default::default()
+            }),
+        };
+        let mut refreshed = held.clone();
+        refreshed.set(current.clone());
+        if current_id != mbid && lookup_mbid.is_none() {
+            refreshed.set_review(SourceReview {
+                entity: current.entity(),
+                source: current.source.clone(),
+                source_id: current.source_id.clone(),
+                decision: ReviewDecision::Accepted,
+                reviewed_at: 2,
+            });
+        }
+        assert!(refreshed.is_trusted(&catalog, &current));
+        let actual = row(&refreshed);
+        assert_eq!(
+            actual["biography"],
+            if visible {
+                "Retained artist biography."
+            } else {
+                ""
+            }
+        );
+        assert_eq!(actual["biography_credit"].is_object(), visible);
+    }
+
+    let mut current = biography;
+    current.key = artist.key.clone();
+    let mut rejected = held.clone();
+    rejected.set(current.clone());
+    rejected.set_review(SourceReview {
+        entity: current.entity(),
+        source: current.source.clone(),
+        source_id: current.source_id.clone(),
+        decision: ReviewDecision::Rejected,
+        reviewed_at: 2,
+    });
+    assert_eq!(row(&rejected)["biography"], "");
+    assert!(row(&rejected)["biography_credit"].is_null());
+
+    current.facts = Facts::Artist(ArtistFacts {
+        summary_languages: vec!["fr".into()],
+        ..Default::default()
+    });
+    held.set(current);
+    assert_eq!(row(&held)["biography"], "");
+    assert!(row(&held)["biography_credit"].is_null());
+}
+
+#[test]
+fn indexed_legacy_artist_evidence_requires_a_unique_uuid_beyond_the_page() {
+    use aede_core::sources::{ArtistFacts, Confidence, MUSICBRAINZ, SourceRecord};
+
+    let fixture = crate::accounts_test_support::Fixture::new();
+    let state = &fixture.0;
+    let mut catalog = state.catalog.blocking_read().as_ref().unwrap().clone();
+    let mbid = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    catalog.artists[0].mbid = Some(mbid.into());
+    let mut held = Sources::default();
+    let legacy = legacy_artist_biography(mbid);
+    let alias = legacy.key.clone();
+    held.set(SourceRecord {
+        key: alias.clone(),
+        source: MUSICBRAINZ.into(),
+        source_id: Some(mbid.into()),
+        fetched_at: 1,
+        confidence: Confidence::Identified,
+        facts: Facts::Artist(ArtistFacts {
+            country_code: Some("AU".into()),
+            active: Some(true),
+            wikidata: Some("https://www.wikidata.org/wiki/Q111".into()),
+            ..Default::default()
+        }),
+    });
+    held.set(legacy);
+    for ambiguous in [false, true] {
+        if ambiguous {
+            catalog.artists.push(aede_core::model::Artist {
+                id: 1,
+                key: "second artist".into(),
+                name: "Second artist".into(),
+                mbid: Some(mbid.into()),
+                ..Default::default()
+            });
+        }
+        {
+            let _lock = StoreLock::acquire(&state.data_dir).unwrap();
+            store::save_catalog_only(&catalog, &store::catalog_path(&state.data_dir)).unwrap();
+            if !ambiguous {
+                assert!(store::sqlite::migrate(&state.data_dir).unwrap());
+            }
+        }
+        let reader = store::sqlite::browse::Reader::open(&store::catalog_path(&state.data_dir))
+            .unwrap()
+            .unwrap();
+        assert_eq!(reader.artist_id(&alias).unwrap(), (!ambiguous).then_some(0));
+        let page = reader.artists(0, 1).unwrap();
+        let artist = page.catalog.artist(0).unwrap();
+        assert!(page.catalog.artist(1).is_none());
+        let claims = reader
+            .artist_musicbrainz_claims(&page.catalog, &held)
+            .unwrap();
+        let row = artist_row_with_claim(
+            &page.catalog,
+            &held,
+            &state.data_dir,
+            artist,
+            claims.get(&artist.id).copied(),
+            Some(&reader),
+        )
+        .unwrap();
+        if ambiguous {
+            assert_eq!(row["biography"], "");
+            assert!(row["biography_credit"].is_null());
+            assert!(row["country"].is_null());
+            assert!(row["activity"].is_null());
+        } else {
+            assert_eq!(row["biography"], "Retained artist biography.");
+            assert_eq!(row["biography_credit"]["lang"], "fr");
+            assert_eq!(row["country"], "AU");
+            assert_eq!(row["activity"]["active"], true);
+        }
+    }
+}
+
 #[test]
 fn album_presentation_retains_distinct_source_formats_without_filling_unknown_precision() {
     let state = sample_state();

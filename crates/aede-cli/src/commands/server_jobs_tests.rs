@@ -13,8 +13,10 @@ fn enrichment_identifies_before_secondary_passes_and_keeps_one_task_result() {
         ..Default::default()
     });
     let mut requests = Vec::new();
-    let output = run_sequence(request, &AtomicBool::new(false), |request| {
+    let mut identification_policy = Vec::new();
+    let output = run_sequence(request, &AtomicBool::new(false), |request, required| {
         requests.push(arguments(&request));
+        identification_policy.push(required);
         Ok(JobOutput {
             stdout: format!("stage {}\n", requests.len()),
             ..Default::default()
@@ -22,6 +24,7 @@ fn enrichment_identifies_before_secondary_passes_and_keeps_one_task_result() {
     })
     .unwrap();
     assert_eq!(requests.len(), 2);
+    assert_eq!(identification_policy, [true, false]);
     let base = Args::parse(requests[0].clone());
     assert!(base.has("yes"));
     assert!(!base.has("covers"));
@@ -45,8 +48,9 @@ fn failed_or_cancelled_identification_does_not_start_secondary_work() {
                 ..Default::default()
             }),
             &cancellation,
-            |_| {
+            |_, required| {
                 calls += 1;
+                assert!(required);
                 if cancel {
                     cancellation.store(true, Ordering::Release);
                 }
@@ -83,7 +87,7 @@ fn m2_jobs_audit_cancelled_enrichment_retains_completed_output_without_another_s
                 ..Default::default()
             }),
             &cancellation,
-            |request| {
+            |request, _| {
                 calls += 1;
                 let parsed = Args::parse(arguments(&request));
                 assert!(!parsed.has("summaries"), "only identification may begin");
@@ -398,7 +402,7 @@ fn combined_stage_output_stays_bounded_at_utf8_boundaries_and_plain_fetch_runs_o
             ..Default::default()
         }),
         &AtomicBool::new(false),
-        |_| {
+        |_, _| {
             calls += 1;
             Ok(JobOutput {
                 stdout: if calls == 1 {
@@ -421,8 +425,12 @@ fn combined_stage_output_stays_bounded_at_utf8_boundaries_and_plain_fetch_runs_o
             ..Default::default()
         }),
         &AtomicBool::new(false),
-        |_| {
+        |_, required| {
             calls += 1;
+            assert!(
+                !required,
+                "a standalone identification keeps its CLI policy"
+            );
             Ok(JobOutput::default())
         },
     )
@@ -448,7 +456,7 @@ fn generation_keeps_order_and_bounded_workers_and_reports_partial_stage_failure(
             roots: vec!["/music".into()],
         }),
         &AtomicBool::new(false),
-        |request| {
+        |request, _| {
             calls.push(arguments(&request));
             Ok(JobOutput::default())
         },
@@ -475,7 +483,7 @@ fn generation_keeps_order_and_bounded_workers_and_reports_partial_stage_failure(
             roots: vec!["/music".into()],
         }),
         &AtomicBool::new(false),
-        |_| {
+        |_, _| {
             visited += 1;
             Ok(JobOutput {
                 exit_code: 1,
@@ -501,7 +509,7 @@ fn cancelling_a_generation_never_launches_the_next_stage() {
             roots: vec!["/music".into()],
         }),
         &cancellation,
-        |_| {
+        |_, _| {
             visited += 1;
             cancellation.store(true, Ordering::Release);
             Ok(JobOutput::default())
@@ -710,7 +718,7 @@ fn captured_spectrogram_style_reaches_only_the_spectrum_worker() {
             roots: vec!["/music".into()],
         }),
         &AtomicBool::new(false),
-        |request| {
+        |request, _| {
             calls.push(arguments(&request));
             Ok(JobOutput::default())
         },
@@ -759,7 +767,7 @@ fn generation_keeps_the_selected_playlist_scope_only_on_its_m3u_stage() {
                 ],
             }),
             &AtomicBool::new(false),
-            |request| {
+            |request, _| {
                 calls.push(arguments(&request));
                 Ok(JobOutput::default())
             },

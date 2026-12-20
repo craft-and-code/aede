@@ -162,12 +162,10 @@ fn edition_rows(
     sources: &Sources,
     releases: &[Release],
 ) -> Vec<EditionCreditCoverage> {
-    let records: BTreeMap<_, _> = sources
-        .records
-        .iter()
-        .filter(|record| matches!(&record.facts, Facts::Release(_)))
-        .map(|record| ((record.key.as_str(), record.source.as_str()), record))
-        .collect();
+    let records = match releases {
+        [release] => sources.edition_sources_for(catalog, release.id),
+        _ => sources.edition_sources(catalog),
+    };
     let reviews = reviews_by_claim(sources, EntityKind::Release);
     releases
         .iter()
@@ -183,11 +181,8 @@ fn edition_rows(
                 edition_credits: 0,
                 manual_credits: 0,
             };
-            let Some(entity) = EntityRef::of(catalog, EntityKind::Release, release.id) else {
-                return coverage;
-            };
             for source in [MUSICBRAINZ, "manual"] {
-                let Some(record) = records.get(&(entity.key.as_str(), source)) else {
+                let Some(record) = records.get(release.id, source) else {
                     continue;
                 };
                 let Facts::Release(facts) = &record.facts else {
@@ -355,7 +350,7 @@ fn recording_rows<'a>(
                     .get(&(
                         record.key.as_str(),
                         record.source.as_str(),
-                        source_id_key(&record.source, record.source_id.as_deref()),
+                        source_id_key(&record.source, record.review_source_id()),
                     ))
                     .copied();
                 if !trusted_with_identity(record, local_id, review) {

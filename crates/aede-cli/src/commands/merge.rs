@@ -27,7 +27,6 @@
 //! program knows better than the person typing.
 
 use aede_core::model::Catalog;
-use aede_core::text;
 use aede_core::user::{self, SameArtist, UserData};
 
 use super::{Res, data_dir, load};
@@ -107,25 +106,36 @@ fn state(
     spelling: &str,
     filed_as: &str,
 ) -> Res {
-    let change = aede_core::artist_merge::set(catalog, data, spelling, filed_as)?;
+    let change = aede_core::artist_merge::set(catalog, data, spelling, filed_as)
+        .map_err(|message| ui::literal(&message))?;
     let (from, to) = (&change.from, &change.to);
     println!("{}", ui::section("Merge"));
     if !change.changed {
-        println!("  {}", ui::dim(&format!("{from} → {to} was already said")));
+        println!(
+            "  {}",
+            ui::dim(&ui::literal(&format!("{from} → {to} was already said")))
+        );
         return Ok(());
     }
     user::save(data, path)?;
-    println!("  {} {from} → {to}", ui::green("→"));
+    println!(
+        "  {} {}",
+        ui::green("→"),
+        ui::literal(&format!("{from} → {to}"))
+    );
     if let Some(was) = change.previous {
-        println!("  {}", ui::dim(&format!("it used to be filed under {was}")));
+        println!(
+            "  {}",
+            ui::dim(&ui::literal(&format!("it used to be filed under {was}")))
+        );
     } else {
         for (key, typed) in [(from, spelling), (to, filed_as)] {
             if change.missing.contains(key) {
                 println!(
                     "  {}",
-                    ui::yellow(&format!(
+                    ui::yellow(&ui::literal(&format!(
                         "no artist called {key} on the shelf — \"{typed}\" may be a typo, or a folder that has not been scanned yet"
-                    ))
+                    )))
                 );
             }
         }
@@ -145,9 +155,8 @@ const RESCAN: &str = "run aede scan to rebuild the shelf around it";
 /// Each row says whether it is **in effect**. A merge is applied when the graph
 /// is built, so one stated after the last scan is a statement the shelf has not
 /// heard yet — and a listing that showed it as done would be a listing nobody
-/// could trust. The test for it is exact and costs nothing: if the catalog still
-/// holds an artist under the spelling that was to give way, the scan has not
-/// happened.
+/// could trust. Check the stored destination against the current graph,
+/// including retargeted spellings that are already aliases.
 fn listed(args: &Args, data: &UserData, catalog: Option<Catalog>) -> Res {
     println!("{}", ui::section("Merged artists"));
     let statements = data
@@ -171,8 +180,8 @@ fn listed(args: &Args, data: &UserData, catalog: Option<Catalog>) -> Res {
     let wanted: Vec<String> = args
         .positionals
         .iter()
-        .map(|n| text::normalize(n))
-        .filter(|n| !n.is_empty())
+        .filter(|n| !n.trim().is_empty())
+        .cloned()
         .collect();
     let rows: Vec<&SameArtist> = statements
         .iter()
@@ -182,31 +191,30 @@ fn listed(args: &Args, data: &UserData, catalog: Option<Catalog>) -> Res {
     if rows.is_empty() {
         println!(
             "  {}",
-            ui::dim(&format!(
+            ui::dim(&ui::literal(&format!(
                 "no merge matches {} — {} in all",
                 wanted.join(", "),
                 ui::plural(statements.len(), "statement")
-            ))
+            )))
         );
         return Ok(());
     }
 
-    let waiting = |row: &SameArtist| {
-        catalog
-            .as_ref()
-            .is_some_and(|c| c.artists.iter().any(|a| a.key == row.spelling))
-    };
+    let pending = catalog
+        .as_ref()
+        .map(|catalog| aede_core::artist_merge::pending_scan(catalog, data));
     let mut table = Table::new(&["Spelling", "Filed as", "Said", "State"]).align(2, Align::Right);
     for row in &rows {
         table.push(vec![
-            row.spelling.clone(),
-            row.filed_as.clone(),
+            ui::literal(&row.spelling),
+            ui::literal(&row.filed_as),
             ui::since(row.created_at),
-            match (catalog.is_some(), waiting(row)) {
-                (false, _) => "not checked".to_string(),
-                (true, true) => "waiting for a scan".to_string(),
-                (true, false) => "in effect".to_string(),
-            },
+            match &pending {
+                None => "not checked",
+                Some(keys) if keys.contains(row.spelling.as_str()) => "waiting for a scan",
+                Some(_) => "in effect",
+            }
+            .into(),
         ]);
     }
     println!("{}", table.render());
@@ -215,7 +223,9 @@ fn listed(args: &Args, data: &UserData, catalog: Option<Catalog>) -> Res {
             "  {}",
             ui::yellow("catalogue unavailable; run aede scan to check these statements")
         );
-    } else if rows.iter().any(|row| waiting(row)) {
+    } else if pending
+        .is_some_and(|keys| rows.iter().any(|row| keys.contains(row.spelling.as_str())))
+    {
         println!("  {}", ui::yellow(RESCAN));
     }
     println!(
@@ -231,36 +241,24 @@ fn listed(args: &Args, data: &UserData, catalog: Option<Catalog>) -> Res {
 /// unambiguously: several spellings may be filed under one artist, so naming
 /// the destination would be naming a group rather than a statement.
 fn forget(args: &Args, data: &mut UserData, path: &std::path::Path) -> Res {
-    let wanted: Vec<String> = args
-        .positionals
-        .iter()
-        .map(|n| text::normalize(n))
-        .filter(|n| !n.is_empty())
-        .collect();
-    if wanted.is_empty() {
-        return Err("name the spelling to unmerge: aede merge --forget \"O. Osbourne\"".into());
+    let [spelling] = args.positionals.as_slice() else {
+        return Err(
+            "name one exact spelling to unmerge: aede merge --forget \"O. Osbourne\"".into(),
+        );
+    };
+    if spelling.trim().is_empty() {
+        return Err(
+            "name one exact spelling to unmerge: aede merge --forget \"O. Osbourne\"".into(),
+        );
     }
 
-    let matched = |m: &SameArtist| {
-        m.owner == user::LOCAL_USER && wanted.iter().any(|w| m.spelling.contains(w.as_str()))
-    };
-    let taken: Vec<String> = data
-        .same_artist
-        .iter()
-        .filter(|m| matched(m))
-        .map(|m| format!("{} → {}", m.spelling, m.filed_as))
-        .collect();
-
     println!("{}", ui::section("Merged artists"));
-    if taken.is_empty() {
+    if !aede_core::artist_merge::remove(data, spelling) {
         println!("  {}", ui::dim("no merge answers to that"));
         return Ok(());
     }
-    data.same_artist.retain(|m| !matched(m));
     user::save(data, path)?;
-    for row in &taken {
-        println!("  {} {row}", ui::green("→"));
-    }
+    println!("  {} {}", ui::green("→"), ui::literal(spelling));
     println!("  {}", ui::dim("taken back"));
     println!("  {}", ui::dim(RESCAN));
     Ok(())

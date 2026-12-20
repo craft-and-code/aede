@@ -384,15 +384,22 @@ fn contributor_portrait_progress_accepts_large_batches_and_rejects_regressions()
                 panic!("expected a portrait fetch");
             };
             assert!(fetch.portraits);
+            fetch.credit_progress.report(0, 2, 0);
+            fetch.credit_progress.report(1, 2, 0);
             fetch.credit_progress.report_portraits(0, 20_000, 0);
             fetch.credit_progress.report_portraits(19_999, 20_000, 2);
             fetch.credit_progress.report_portraits(19_998, 20_000, 2);
             fetch.credit_progress.report_portraits(20_001, 20_000, 2);
+            fetch.credit_progress.report(2, 2, 0);
             Ok(JobOutput::default())
         });
         let response = fetch_route(
             State(state.clone()),
-            request("POST", "/api/admin/v1/fetch", r#"{"portraits":true}"#),
+            request(
+                "POST",
+                "/api/admin/v1/fetch",
+                r#"{"musicbrainz":true,"portraits":true}"#,
+            ),
         )
         .await
         .unwrap_or_else(|_| panic!("accepted portrait fetch"));

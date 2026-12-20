@@ -993,6 +993,50 @@ fn source_selection_recognizes_uuid_case_variants_as_one_search_candidate() {
 }
 
 #[test]
+fn punctuation_only_release_titles_keep_their_literal_spelling() {
+    let response = parse(
+        r#"{"release-groups":[{"id":"other","score":100,"title":"???"},{"id":"wanted","score":81,"title":"!!!"}]}"#,
+    );
+    let (selected, confidence) = best_match(&release_groups(&response), " !!! ").unwrap();
+    assert_eq!(selected.mbid, "wanted");
+    assert_eq!(confidence, Confidence::matched(81));
+    let (selected, confidence) = best_match(&release_groups(&response), "...").unwrap();
+    assert_eq!(selected.mbid, "other");
+    assert_eq!(confidence, Confidence::matched(75));
+}
+
+#[test]
+fn ambiguous_release_search_lists_each_identity_once() {
+    let response = parse(
+        r#"{"release-groups":[
+          {"id":"abcdefab-cdef-4abc-8abc-abcdefabcdef","score":100,"title":"Shared title"},
+          {"id":"ABCDEFAB-CDEF-4ABC-8ABC-ABCDEFABCDEF","score":100,"title":"Shared title"},
+          {"id":"44444444-4444-4444-8444-444444444444","score":100,"title":"Shared title"}
+        ]}"#,
+    );
+    let mut candidates = release_groups(&response);
+    let forward = best_match(&candidates, "Shared title").unwrap_err();
+    candidates.reverse();
+    assert_eq!(
+        best_match(&candidates, "Shared title").unwrap_err(),
+        forward
+    );
+    let NoMatch::Ambiguous(names) = forward else {
+        panic!("different editions of this search name remain ambiguous");
+    };
+    assert_eq!(names.len(), 2);
+    assert!(
+        names
+            .iter()
+            .any(|name| name.contains("44444444-4444-4444-8444-444444444444"))
+    );
+    assert!(names.iter().any(|name| {
+        name.to_ascii_lowercase()
+            .contains("abcdefab-cdef-4abc-8abc-abcdefabcdef")
+    }));
+}
+
+#[test]
 fn an_exact_name_wins_over_a_higher_ranked_one() {
     // The rule `find_releases` already follows: an exact match ends the
     // search, and only its absence widens it. MusicBrainz ranking a
@@ -1389,6 +1433,7 @@ fn m1_audit_unreadable_recognized_memberships_cannot_become_completed_absences_o
         ("artist", "{}"),
         ("artist", r#"{"id":17,"name":"A player"}"#),
         ("artist", r#"{"id":" ","name":"A player"}"#),
+        ("direction", "null"),
         ("direction", "17"),
         ("direction", r#""sideways""#),
         ("attributes", r#""guitar""#),
@@ -1414,6 +1459,25 @@ fn m1_audit_unreadable_recognized_memberships_cannot_become_completed_absences_o
 }
 
 #[test]
+fn a_membership_requires_an_explicit_direction() {
+    let response = |direction: &str| {
+        parse(&format!(
+            r#"{{"id":"artist-id","name":"An artist","relations":[{{"type":"member of band","artist":{{"id":"related-id"}}{direction}}}]}}"#
+        ))
+    };
+    assert!(artist(&response("")).is_none());
+    for (direction, expected) in [
+        (r#","direction":"forward""#, Side::Group),
+        (r#","direction":"backward""#, Side::Player),
+    ] {
+        assert_eq!(
+            artist(&response(direction)).unwrap().facts.members[0].side,
+            expected
+        );
+    }
+}
+
+#[test]
 fn m1_audit_optional_attributes_and_unconsumed_relationships_remain_compatible() {
     for attributes in [
         "",
@@ -1427,7 +1491,7 @@ fn m1_audit_optional_attributes_and_unconsumed_relationships_remain_compatible()
         assert!(recording(&response).unwrap().facts.relationships_complete);
         assert!(release(&response).unwrap().facts.relationships_complete);
         let response = parse(&format!(
-            r#"{{"id":"group-id","name":"A group","relations":[{{"type":"member of band","artist":{{"id":"artist-id"}}{attributes}}}]}}"#
+            r#"{{"id":"group-id","name":"A group","relations":[{{"type":"member of band","direction":"backward","artist":{{"id":"artist-id"}}{attributes}}}]}}"#
         ));
         let found = artist(&response).unwrap();
         assert!(found.facts.relationships_complete);
@@ -1530,7 +1594,7 @@ fn m1_audit_unreadable_consumed_relationship_metadata_cannot_complete_credits_or
     ] {
         for scope in ["recording", "work"] {
             let mut relation = parse(
-                r#"{"target-type":"artist","type":"instrument","artist":{"id":"artist-id","name":"A player"}}"#,
+                r#"{"target-type":"artist","type":"instrument","direction":"backward","artist":{"id":"artist-id","name":"A player"}}"#,
             );
             relation.set(key, parse(malformed));
             let response = m1_audit_recording_with_relationship(scope, relation.clone());
@@ -1562,7 +1626,7 @@ fn m1_audit_unreadable_consumed_relationship_metadata_cannot_complete_credits_or
         }
     }
     let response = parse(
-        r#"{"id":"group-id","name":"A group","relations":[{"type":"member of band","id":null,"type-id":null,"direction":null,"target-credit":null,"begin":null,"end":null,"ended":null,"artist":{"id":"artist-id","name":null}}]}"#,
+        r#"{"id":"group-id","name":"A group","relations":[{"type":"member of band","id":null,"type-id":null,"direction":"backward","target-credit":null,"begin":null,"end":null,"ended":null,"artist":{"id":"artist-id","name":null}}]}"#,
     );
     assert_eq!(artist(&response).unwrap().facts.members.len(), 1);
 }

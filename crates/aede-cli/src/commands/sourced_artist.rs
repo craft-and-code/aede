@@ -22,14 +22,18 @@ pub fn show(args: &Args, catalog: &Catalog, sources: &Sources, artist: &SourcedC
         .credit_links(catalog)
         .into_iter()
         .filter(|link| {
-            link.trusted && aede_core::musicbrainz::same_id(&link.credit.artist_mbid, &artist.mbid)
+            link.trusted
+                && !link.excluded
+                && aede_core::musicbrainz::same_id(&link.credit.artist_mbid, &artist.mbid)
         })
         .collect();
     let mut edition_links: Vec<_> = sources
         .edition_credit_links(catalog)
         .into_iter()
         .filter(|link| {
-            link.trusted && aede_core::musicbrainz::same_id(&link.credit.artist_mbid, &artist.mbid)
+            link.trusted
+                && !link.excluded
+                && aede_core::musicbrainz::same_id(&link.credit.artist_mbid, &artist.mbid)
         })
         .collect();
     if let Some(role) = args.value("role") {

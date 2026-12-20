@@ -284,7 +284,7 @@ fn print_edge(edge: &GraphEdge, annotation: Option<&RelationAnnotation>) {
     if edge.weight > 1 {
         println!("  Weight      {}", edge.weight);
     }
-    if let Some(source_id) = &edge.reference.source_id {
+    if let Some(source_id) = edge.reference.provider_source_id() {
         println!("  Source ID   {}", ui::literal(source_id));
     }
     if let Some(type_id) = &edge.relationship_type_id {

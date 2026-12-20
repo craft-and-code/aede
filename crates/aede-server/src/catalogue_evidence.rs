@@ -230,10 +230,17 @@ pub(super) fn acoustic(
         let Facts::Track(facts) = &record.facts else {
             return None;
         };
+        let stale = match (fingerprint, facts.acoustid_query.as_deref()) {
+            (None, _) => true,
+            (Some(current), Some(query)) => {
+                query != aede_core::acoustid::query_key(&current.data, current.seconds)
+            }
+            (Some(_), None) => file.mtime > record.fetched_at,
+        };
         Some(json!({
             "recording": facts.recording, "score": facts.score, "title": facts.title,
             "artists": facts.artists, "album": facts.album, "fetched_at": record.fetched_at,
-            "stale": fingerprint.is_none() || file.mtime > record.fetched_at,
+            "stale": stale,
         }))
     });
     (fingerprint.is_some() || acoustid.is_some()).then(|| json!({

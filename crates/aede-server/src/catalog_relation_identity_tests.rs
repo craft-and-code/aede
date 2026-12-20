@@ -75,3 +75,160 @@ fn m1_audit_membership_reverse_links_share_uuid_identity_without_folding_legacy_
         "the exact opaque membership stays readable"
     );
 }
+
+#[test]
+fn a_sourced_band_links_back_to_its_local_musician_and_distinguishes_open_periods() {
+    let catalog = fixture::library();
+    let mut held = fixture::membership(&catalog, PERSON);
+    let sources::Facts::Artist(facts) = &mut held.records[0].facts else {
+        unreachable!();
+    };
+    let group = &mut facts.members[0];
+    group.side = sources::Side::Group;
+    group.name = "External Band".into();
+    group.began = Some("2000".into());
+    facts.members.push(sources::Membership {
+        over: Some(true),
+        ..facts.members[0].clone()
+    });
+
+    let local = EntityRef::of(&catalog, EntityKind::Artist, 0).unwrap();
+    let external = EntityRef::new(EntityKind::Artist, format!("mbid:{PERSON}"));
+    let local_page = project(&catalog, &held, &local).unwrap();
+    assert!(
+        local_page["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| { row["reason"] == "bands" && row["reference"] == external.to_token() })
+    );
+
+    let page = project(&catalog, &held, &external).unwrap();
+    assert_eq!(page["title"], "External Band");
+    let details = page["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| {
+            assert_eq!(row["reason"], "members");
+            assert_eq!(row["reference"], local.to_token());
+            row["detail"].as_str().unwrap()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        details,
+        ["member of band · 2000 –", "member of band · 2000 – ?"]
+    );
+}
+
+#[test]
+fn a_membership_can_be_read_from_a_musicians_local_page() {
+    let mut catalog = fixture::library();
+    let mut held = fixture::membership(&catalog, PERSON);
+    catalog.artists.push(aede_core::model::Artist {
+        id: 1,
+        name: "Local Person".into(),
+        key: "local person".into(),
+        ..Default::default()
+    });
+    let person = EntityRef::of(&catalog, EntityKind::Artist, 1).unwrap();
+    let band = EntityRef::of(&catalog, EntityKind::Artist, 0).unwrap();
+    let band_id = catalog.artists[0].mbid.clone().unwrap();
+    let sources::Facts::Artist(facts) = &mut held.records[0].facts else {
+        unreachable!();
+    };
+    facts.members[0].attributes = vec!["guitar".into(), "voice".into()];
+    let reciprocal = sources::Membership {
+        mbid: band_id,
+        side: sources::Side::Group,
+        name: "Band".into(),
+        attributes: vec!["voice".into(), "guitar".into()],
+        credited_as: Some("The Band".into()),
+        ..facts.members[0].clone()
+    };
+    held.set(sources::SourceRecord {
+        key: person.key.clone(),
+        source: sources::MUSICBRAINZ.into(),
+        source_id: Some(WORK.into()),
+        confidence: sources::Confidence::Identified,
+        fetched_at: 2,
+        facts: sources::Facts::Artist(sources::ArtistFacts {
+            lookup_mbid: Some(PERSON.into()),
+            ..Default::default()
+        }),
+    });
+    let alias = EntityRef::new(
+        EntityKind::Artist,
+        format!("mbid:{}", PERSON.to_ascii_uppercase()),
+    );
+    for selected in [&person, &alias] {
+        let value = project(&catalog, &held, selected).unwrap();
+        let links = value["items"].as_array().unwrap();
+        assert_eq!(links.len(), 1);
+        assert_eq!(links[0]["reason"], "bands");
+        assert_eq!(links[0]["reference"], band.to_token());
+    }
+
+    let detail = crate::catalog_commands::music_links::memberships(&catalog, &held, 1);
+    assert_eq!(detail["total"], 1);
+    assert_eq!(detail["items"][0]["reference"], band.to_token());
+
+    let mut unconfirmed = held.clone();
+    let mut person_observation = unconfirmed
+        .get(&person, sources::MUSICBRAINZ)
+        .unwrap()
+        .clone();
+    person_observation.confidence = sources::Confidence::Matched(90);
+    unconfirmed.set(person_observation);
+    let hidden = project(&catalog, &unconfirmed, &person).unwrap();
+    assert!(hidden["items"].as_array().unwrap().is_empty());
+
+    let mut rejected = held.clone();
+    rejected.set_review(sources::SourceReview {
+        entity: band.clone(),
+        source: sources::MUSICBRAINZ.into(),
+        source_id: catalog.artists[0].mbid.clone(),
+        decision: sources::ReviewDecision::Rejected,
+        reviewed_at: 3,
+    });
+    let hidden = project(&catalog, &rejected, &person).unwrap();
+    assert!(hidden["items"].as_array().unwrap().is_empty());
+
+    let mut person_observation = held.get(&person, sources::MUSICBRAINZ).unwrap().clone();
+    let sources::Facts::Artist(facts) = &mut person_observation.facts else {
+        unreachable!();
+    };
+    facts.members.push(reciprocal);
+    held.set(person_observation);
+    let detail = crate::catalog_commands::music_links::memberships(&catalog, &held, 1);
+    assert_eq!(detail["total"], 1);
+    assert_eq!(detail["items"][0]["credited_as"], "The Band");
+}
+
+#[test]
+fn undated_memberships_keep_ongoing_and_finished_periods_distinct() {
+    let catalog = fixture::library();
+    let mut held = fixture::membership(&catalog, PERSON);
+    let sources::Facts::Artist(facts) = &mut held.records[0].facts else {
+        unreachable!();
+    };
+    facts.members.push(sources::Membership {
+        over: Some(true),
+        ..facts.members[0].clone()
+    });
+    let external = EntityRef::new(EntityKind::Artist, format!("mbid:{PERSON}"));
+    let page = project(&catalog, &held, &external).unwrap();
+    let details: BTreeSet<_> = page["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|row| row["detail"].as_str())
+        .collect();
+    assert_eq!(
+        details,
+        BTreeSet::from([
+            "member of band · ongoing",
+            "member of band · ended (date unknown)"
+        ])
+    );
+}

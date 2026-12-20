@@ -464,6 +464,18 @@ pub(super) fn artist_origin(
     requested: &EntityRef,
     sources: &Sources,
 ) -> ArtistOrigin {
+    artist_origin_from_record(
+        catalog,
+        sources,
+        aede_core::places::musicbrainz_artist_claim(catalog, sources, requested),
+    )
+}
+
+pub(super) fn artist_origin_from_record(
+    catalog: &Catalog,
+    sources: &Sources,
+    record: Option<&aede_core::sources::SourceRecord>,
+) -> ArtistOrigin {
     let mut origin = ArtistOrigin {
         status: "unknown",
         country_code: None,
@@ -473,7 +485,7 @@ pub(super) fn artist_origin(
         ),
         attribution: None,
     };
-    let Some(record) = sources.get(requested, sources::MUSICBRAINZ) else {
+    let Some(record) = record else {
         return origin;
     };
     let trusted = sources.is_trusted(catalog, record);
@@ -498,11 +510,9 @@ pub(super) fn artist_origin(
         return origin;
     }
     if let Facts::Artist(facts) = &record.facts {
-        origin.area = facts.area.clone().filter(|area| !area.trim().is_empty());
-        origin.country_code = facts
-            .country_code
-            .clone()
-            .filter(|code| !code.trim().is_empty());
+        let (area, code) = aede_core::places::artist_origin(facts);
+        origin.area = area.map(str::to_owned);
+        origin.country_code = code;
     }
     if origin.area.is_some() || origin.country_code.is_some() {
         origin.status = "known";
@@ -520,7 +530,16 @@ pub(super) fn artist_activity(
     requested: &EntityRef,
     sources: &Sources,
 ) -> Option<serde_json::Value> {
-    let record = sources.get(requested, sources::MUSICBRAINZ)?;
+    let record = aede_core::places::musicbrainz_artist_claim(catalog, sources, requested);
+    artist_activity_from_record(catalog, sources, record)
+}
+
+pub(super) fn artist_activity_from_record(
+    catalog: &Catalog,
+    sources: &Sources,
+    record: Option<&aede_core::sources::SourceRecord>,
+) -> Option<serde_json::Value> {
+    let record = record?;
     if !sources.is_trusted(catalog, record) {
         return None;
     }

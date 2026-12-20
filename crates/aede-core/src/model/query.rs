@@ -115,6 +115,21 @@ impl Catalog {
         by_id(&self.release_groups, id, |row| row.id)
     }
 
+    /// Local release-group identity from the edition or its catalogue group.
+    pub(crate) fn local_release_group_mbid<'a>(&'a self, release: &'a Release) -> Option<&'a str> {
+        release
+            .release_group_mbid
+            .as_deref()
+            .filter(|id| !id.trim().is_empty())
+            .or_else(|| {
+                release
+                    .release_group_id
+                    .and_then(|id| self.release_group(id))
+                    .map(|group| group.mbid.as_str())
+                    .filter(|id| !id.trim().is_empty())
+            })
+    }
+
     /// The track an id designates, or `None` when the id is out of range.
     pub fn track(&self, id: Id) -> Option<&Track> {
         by_id(&self.tracks, id, |row| row.id)
@@ -153,30 +168,18 @@ impl Catalog {
             .unwrap_or_default()
     }
 
-    /// Recordings matching an exact MusicBrainz ID, a local source reference, or a title.
-    pub fn find_recordings(&self, query: &str) -> Vec<&Recording> {
-        // A local recording can share its title with many other takes. Its
-        // first placement's path is the stable fallback identity printed by
-        // navigation when no MusicBrainz recording ID exists.
-        if let Some(path) = query.strip_prefix("local:") {
-            // Legacy identifiers and ordinary titles can also begin with `local:`.
-            let identified: Vec<_> = self
-                .recordings
-                .iter()
-                .filter(|recording| {
-                    recording
-                        .mbid
-                        .as_deref()
-                        .is_some_and(|id| crate::musicbrainz::same_id(id, query))
-                })
-                .collect();
-            if !identified.is_empty() {
-                return identified;
-            }
-            let by_path: Vec<_> = self
-                .recordings
-                .iter()
-                .filter(|recording| {
+    /// Recordings whose external identifier or local placement matches exactly.
+    pub(crate) fn exact_recordings<'a>(
+        &'a self,
+        query: &str,
+    ) -> impl Iterator<Item = &'a Recording> {
+        let path = query.strip_prefix("local:");
+        self.recordings.iter().filter(move |recording| {
+            recording
+                .mbid
+                .as_deref()
+                .is_some_and(|id| crate::musicbrainz::same_id(id, query))
+                || path.is_some_and(|path| {
                     recording.track_ids.iter().any(|&track_id| {
                         self.track(track_id).is_some_and(|track| {
                             self.file(track.file_id)
@@ -184,9 +187,16 @@ impl Catalog {
                         })
                     })
                 })
-                .collect();
-            if !by_path.is_empty() {
-                return by_path;
+        })
+    }
+
+    /// Recordings matching an exact MusicBrainz ID, a local source reference, or a title.
+    pub fn find_recordings(&self, query: &str) -> Vec<&Recording> {
+        if query.starts_with("local:") {
+            // Legacy identifiers and titles can also begin with `local:`.
+            let exact = self.exact_recordings(query).collect::<Vec<_>>();
+            if !exact.is_empty() {
+                return exact;
             }
         }
         graph_named(

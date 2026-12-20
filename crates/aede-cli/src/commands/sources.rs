@@ -20,6 +20,7 @@ use aede_core::model::{Catalog, EntityKind, Id};
 use aede_core::sources::Confidence;
 use aede_core::sources::{self, Facts, LabelFacts, SourceRecord, Sources, Verdict};
 use aede_core::user::EntityRef;
+use std::collections::BTreeMap;
 
 use super::{Res, data_dir, load};
 use crate::args::Args;
@@ -73,7 +74,12 @@ pub fn sources(args: &Args) -> Res {
     }
 
     let held = sources::load(&path)?.unwrap_or_default();
-    if held.records.is_empty() {
+    let only = args.value("source");
+    if only.is_none()
+        && held.records.is_empty()
+        && held.reviews.is_empty()
+        && held.credit_exclusions.is_empty()
+    {
         println!("{}", ui::section("Sources"));
         println!("  {}", ui::dim("nothing has been fetched yet"));
         // The store being empty is not the same as the feature being absent,
@@ -85,55 +91,81 @@ pub fn sources(args: &Args) -> Res {
         return Ok(());
     }
 
-    let catalog = load(args)?;
+    // Independent decisions do not need a catalogue. Source attachments can
+    // wait for a scan and never depend on the separate analysis store.
+    let catalog = if held
+        .records
+        .iter()
+        .any(|r| only.is_none_or(|s| r.source == s))
+    {
+        let catalogue_path = aede_core::store::catalog_path(&dir);
+        aede_core::store::load_catalog_only(&catalogue_path)?.unwrap_or_default()
+    } else {
+        Catalog::default()
+    };
     match args.has("list") {
-        true => list(&held, &catalog, args),
+        true => list(&held, &catalog, only),
         false => summary(&held, &catalog),
     }
+}
+
+#[derive(Default)]
+struct SourceSummary {
+    records: usize,
+    attached: usize,
+    reviews: usize,
+    exclusions: usize,
+    last_fetch: Option<u64>,
 }
 
 /// One line per source: how much it said, and how much of it lands.
 fn summary(held: &Sources, catalog: &Catalog) -> Res {
     println!("{}", ui::section("Sources"));
 
-    let mut names: Vec<&str> = held.records.iter().map(|r| r.source.as_str()).collect();
-    names.sort_unstable();
-    names.dedup();
+    let mut counts = BTreeMap::<&str, SourceSummary>::new();
+    for record in &held.records {
+        let source = counts.entry(&record.source).or_default();
+        source.records += 1;
+        source.attached += usize::from(record.entity().resolve(catalog).is_some());
+        source.last_fetch = source.last_fetch.max(Some(record.fetched_at));
+    }
+    for review in &held.reviews {
+        counts.entry(&review.source).or_default().reviews += 1;
+    }
+    for exclusion in &held.credit_exclusions {
+        counts
+            .entry(&exclusion.relation.provenance)
+            .or_default()
+            .exclusions += 1;
+    }
 
-    let mut table = Table::new(&["Source", "Records", "Attached", "Waiting", "Last fetch"])
-        .align(1, Align::Right)
-        .align(2, Align::Right)
-        .align(3, Align::Right);
+    let mut table = Table::new(&[
+        "Source",
+        "Records",
+        "Attached",
+        "Waiting",
+        "Reviews",
+        "Credit exclusions",
+        "Last fetch",
+    ])
+    .align(1, Align::Right)
+    .align(2, Align::Right)
+    .align(3, Align::Right)
+    .align(4, Align::Right)
+    .align(5, Align::Right);
 
-    for name in &names {
-        let mine = Sources {
-            records: held
-                .records
-                .iter()
-                .filter(|r| r.source == *name)
-                .cloned()
-                .collect(),
-            reviews: held
-                .reviews
-                .iter()
-                .filter(|review| review.source == *name)
-                .cloned()
-                .collect(),
-            credit_exclusions: held
-                .credit_exclusions
-                .iter()
-                .filter(|decision| decision.relation.provenance == *name)
-                .cloned()
-                .collect(),
-        };
-        let reach = sources::attachment(&mine, catalog);
-        let last = mine.records.iter().map(|r| r.fetched_at).max().unwrap_or(0);
+    let mut waiting = 0;
+    for (name, source) in counts {
+        let waiting_here = source.records - source.attached;
+        waiting += waiting_here;
         table.push(vec![
-            (*name).to_string(),
-            mine.records.len().to_string(),
-            reach.attached.to_string(),
-            reach.waiting.to_string(),
-            ui::since(last),
+            ui::literal(name),
+            source.records.to_string(),
+            source.attached.to_string(),
+            waiting_here.to_string(),
+            source.reviews.to_string(),
+            source.exclusions.to_string(),
+            source.last_fetch.map_or_else(|| "—".to_owned(), ui::since),
         ]);
     }
     println!("{}", table.render());
@@ -141,11 +173,10 @@ fn summary(held: &Sources, catalog: &Catalog) -> Res {
     // A count of what is waiting means nothing without the reason, and the
     // reason is always the same one: the catalog does not hold that entity
     // yet. Saying so here is what stops it reading as a failure.
-    let all = sources::attachment(held, catalog);
-    if all.waiting > 0 {
+    if waiting > 0 {
         // Both verbs agree with the count, because `ui::plural` puts the count
         // in the sentence and the rest of the sentence has to follow it.
-        let (name, kept) = match all.waiting {
+        let (name, kept) = match waiting {
             1 => ("names", "is"),
             _ => ("name", "are"),
         };
@@ -153,57 +184,103 @@ fn summary(held: &Sources, catalog: &Catalog) -> Res {
             "  {}",
             ui::dim(&format!(
                 "{} {name} nothing this catalog holds yet, and {kept} kept until it does",
-                ui::plural(all.waiting, "record")
+                ui::plural(waiting, "record")
             ))
         );
     }
     Ok(())
 }
 
-/// Every record, with what it says and whether the catalog can place it.
-fn list(held: &Sources, catalog: &Catalog, args: &Args) -> Res {
-    let only = args.value("source");
+/// Saved evidence and decisions, including decisions for a currently absent claim.
+fn list(held: &Sources, catalog: &Catalog, only: Option<&str>) -> Res {
+    let selected = |source: &str| only.is_none_or(|wanted| wanted == source);
     let rows: Vec<&SourceRecord> = held
         .records
         .iter()
-        .filter(|r| only.is_none_or(|s| r.source == s))
+        .filter(|r| selected(&r.source))
         .collect();
-
-    if rows.is_empty() {
+    let reviews: Vec<_> = held
+        .reviews
+        .iter()
+        .filter(|r| selected(&r.source))
+        .collect();
+    let exclusions: Vec<_> = held
+        .credit_exclusions
+        .iter()
+        .filter(|r| selected(&r.relation.provenance))
+        .collect();
+    if rows.is_empty() && reviews.is_empty() && exclusions.is_empty() {
         println!("{}", ui::section("Sources"));
         println!(
             "  {}",
             ui::dim(&ui::literal(&match only {
-                Some(name) => format!("nothing was fetched from \"{name}\""),
-                None => "nothing has been fetched yet".to_string(),
+                Some(name) => format!("nothing is stored from \"{name}\""),
+                None => "no source records or decisions are stored".to_string(),
             }))
         );
         return Ok(());
     }
 
-    println!("{}", ui::section("What sources say"));
-    let mut table = Table::new(&["Entity", "Source", "Confidence", "Says", "Where"])
-        .limit(0, 42)
-        .limit(3, 46);
-    for record in &rows {
-        let entity = record.entity();
-        table.push(vec![
-            format!("{} {}", entity.kind.as_str(), entity.key),
-            record.source.clone(),
-            super::source_status(
-                record.confidence,
-                held.review_for(record).map(|review| review.decision),
-                held.is_trusted(catalog, record),
-            ),
-            says(&record.facts),
-            match entity.resolve(catalog).is_some() {
-                true => "in the catalog".to_string(),
-                false => "waiting".to_string(),
-            },
-        ]);
+    if !rows.is_empty() {
+        println!("{}", ui::section("What sources say"));
+        let mut table = Table::new(&["Entity", "Source", "Confidence", "Says", "Where"])
+            .limit(0, 42)
+            .limit(3, 46);
+        for record in &rows {
+            let entity = record.entity();
+            table.push(vec![
+                ui::literal(&format!("{} {}", entity.kind.as_str(), entity.key)),
+                ui::literal(&record.source),
+                super::source_status(
+                    record.confidence,
+                    held.review_for(record).map(|review| review.decision),
+                    held.is_trusted(catalog, record),
+                ),
+                ui::literal(&says(&record.facts)),
+                if entity.resolve(catalog).is_some() {
+                    "in the catalog"
+                } else {
+                    "waiting"
+                }
+                .into(),
+            ]);
+        }
+        println!("{}", table.render());
+        println!("  {}", ui::dim(&ui::plural(rows.len(), "record")));
     }
-    println!("{}", table.render());
-    println!("  {}", ui::dim(&ui::plural(rows.len(), "record")));
+    if !reviews.is_empty() {
+        println!("{}", ui::section("Source reviews"));
+        let mut table = Table::new(&["Entity", "Source", "Source ID", "Decision"]).limit(0, 42);
+        for review in reviews {
+            table.push(vec![
+                ui::literal(&review.entity.to_token()),
+                ui::literal(&review.source),
+                ui::literal(review.source_id.as_deref().unwrap_or("—")),
+                match review.decision {
+                    sources::ReviewDecision::Accepted => "accepted".into(),
+                    sources::ReviewDecision::Rejected => "rejected".into(),
+                },
+            ]);
+        }
+        println!("{}", table.render());
+    }
+    if !exclusions.is_empty() {
+        println!("{}", ui::section("Credit exclusions"));
+        let mut table = Table::new(&["Artist", "Role", "Target", "Source", "Relationship ID"])
+            .limit(0, 36)
+            .limit(2, 42);
+        for exclusion in exclusions {
+            let relation = &exclusion.relation;
+            table.push(vec![
+                ui::literal(&relation.source.to_token()),
+                ui::literal(&relation.kind),
+                ui::literal(&relation.target.to_token()),
+                ui::literal(&relation.provenance),
+                ui::literal(relation.provider_source_id().unwrap_or("—")),
+            ]);
+        }
+        println!("{}", table.render());
+    }
     Ok(())
 }
 
@@ -359,8 +436,11 @@ fn import(args: &Args, path: &std::path::Path) -> Res {
     let incoming = sources::from_json(&value)?;
 
     let mut held = sources::load_all(path)?.unwrap_or_default();
-    let (added, updated, _) = aede_core::portable_rules::merge_sources(&mut held, incoming);
-    sources::save(&held, path)?;
+    let (added, updated, decisions) = aede_core::portable_rules::merge_sources(&mut held, incoming);
+    let changed = added != 0 || updated != 0 || decisions != 0;
+    if changed {
+        sources::save(&held, path)?;
+    }
 
     println!("{}", ui::section("Imported"));
     println!(
@@ -370,9 +450,12 @@ fn import(args: &Args, path: &std::path::Path) -> Res {
         updated,
         held.records.len()
     );
-    // Naming the file it wrote, for the same reason `import --forget` does: a
-    // command that changed a store the user cannot see should say which one.
-    println!("  {}", ui::dim(&ui::literal(&path.display().to_string())));
+    if decisions != 0 {
+        println!("  {} imported", ui::plural(decisions, "decision"));
+    }
+    if changed {
+        println!("  {}", ui::dim(&ui::literal(&path.display().to_string())));
+    }
     Ok(())
 }
 
@@ -411,13 +494,8 @@ fn export(args: &Args, path: &std::path::Path) -> Res {
 fn template(args: &Args) -> Res {
     let catalog = load(args)?;
     let source = args.value("source").unwrap_or(sources::MUSICBRAINZ);
-    let wanted: Vec<String> = args
-        .positionals
-        .iter()
-        .map(|name| aede_core::text::normalize(name))
-        .filter(|name| !name.is_empty())
-        .collect();
-    let out = aede_core::portable_rules::source_template(&catalog, source, &wanted);
+    let wanted = &args.positionals;
+    let out = aede_core::portable_rules::source_template(&catalog, source, wanted);
     if out.records.is_empty() {
         return Err(match wanted.is_empty() {
             true => "this catalog holds nothing to write a template for".to_string(),
@@ -532,6 +610,31 @@ pub fn panel_for(args: &Args, catalog: &Catalog, kind: EntityKind, id: Id) {
     panel_for_held(catalog, kind, id, &held, false);
 }
 
+fn biography_notice(
+    catalog: &Catalog,
+    held: &Sources,
+    record: &SourceRecord,
+    prose: &sources::Prose,
+) -> Option<String> {
+    let reviewed_provider = record.source == aede_core::wikipedia::SOURCE
+        || (record.source == aede_core::discogs::SOURCE
+            && matches!(&record.facts, Facts::Label(_)));
+    if !reviewed_provider || held.is_trusted(catalog, record) {
+        return None;
+    }
+    let review = held.review_for(record).map(|review| review.decision);
+    let status = if review.is_none() && held.contradicts_linked_identity(catalog, record) {
+        "linked identity changed".to_owned()
+    } else {
+        super::source_status(record.confidence, review, false)
+    };
+    Some(format!(
+        "{} biography retained ({status}) · {}",
+        record.source,
+        prose.credit(),
+    ))
+}
+
 /// The label page may deliberately show its retained Discogs profile when
 /// offline or when a refresh failed. Other pages use the filtered loader.
 pub fn panel_for_held(
@@ -561,6 +664,10 @@ pub fn panel_for_held(
             _ => None,
         };
         if let Some(prose) = prose {
+            if let Some(notice) = biography_notice(catalog, held, record, prose) {
+                println!("  {}", ui::dim(&ui::literal(&notice)));
+                continue;
+            }
             if record.source == aede_core::discogs::SOURCE
                 && (refresh_failed
                     || !aede_core::discogs::fresh(

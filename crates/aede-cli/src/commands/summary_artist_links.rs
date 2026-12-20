@@ -21,17 +21,15 @@ pub(super) fn complete(
                 return None;
             };
             let id = super::super::fetch::lookup_selector(catalog, record)?;
+            let needs_link = match facts.wikidata.as_deref() {
+                Some(url) => wikipedia::entity_id(url).is_none(),
+                None => !facts.relationships_complete || asked.again,
+            };
             (record.source == sources::MUSICBRAINZ
                 && musicbrainz::valid_id(id)
                 && held.is_trusted(catalog, record)
-                && asked.scope.has_artist(&record.key)
-                && super::super::fetch::reaches(asked.names, &[&record.key])
-                && facts
-                    .wikidata
-                    .as_deref()
-                    .and_then(wikipedia::entity_id)
-                    .is_none()
-                && (!facts.relationships_complete || asked.again))
+                && artist_in_scope(catalog, &record.entity(), asked.names, asked.scope)
+                && needs_link)
                 .then(|| (index, id.to_string(), record.key.clone()))
         })
         .collect();
@@ -62,9 +60,14 @@ pub(super) fn complete(
                 continue;
             }
         };
-        let Some(found) =
-            musicbrainz::artist(&answer).filter(|candidate| musicbrainz::valid_id(&candidate.mbid))
-        else {
+        let Some(found) = musicbrainz::artist(&answer).filter(|candidate| {
+            musicbrainz::valid_id(&candidate.mbid)
+                && candidate
+                    .facts
+                    .wikidata
+                    .as_deref()
+                    .is_none_or(|url| wikipedia::entity_id(url).is_some())
+        }) else {
             super::super::fetch::report_failed(
                 &name,
                 &"MusicBrainz artist details are unreadable; existing claims retained",

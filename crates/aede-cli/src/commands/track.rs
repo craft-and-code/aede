@@ -308,11 +308,9 @@ fn print_graph_links(
             credit.artist_id,
         );
     }
-    for link in held
-        .credit_links(catalog)
-        .into_iter()
-        .filter(|link| link.trusted && link.applicable_recording_ids.contains(&recording.id))
-    {
+    for link in held.credit_links(catalog).into_iter().filter(|link| {
+        link.trusted && !link.excluded && link.applicable_recording_ids.contains(&recording.id)
+    }) {
         navigation.credit_artist(catalog, artists, &link.credit);
     }
     if let Some(release_id) = track.release_id {
@@ -329,7 +327,7 @@ fn print_graph_links(
         for link in held
             .edition_credit_links(catalog)
             .into_iter()
-            .filter(|link| link.trusted && link.release_id == release_id)
+            .filter(|link| link.trusted && !link.excluded && link.release_id == release_id)
         {
             navigation.credit_artist(catalog, artists, &link.credit);
         }

@@ -1081,13 +1081,8 @@ fn untrusted_origins(
     catalog: &aede_core::model::Catalog,
     held: &aede_core::sources::Sources,
 ) -> usize {
-    catalog
-        .artists
-        .iter()
-        .filter_map(|artist| {
-            aede_core::user::EntityRef::of(catalog, aede_core::model::EntityKind::Artist, artist.id)
-        })
-        .filter_map(|entity| held.get(&entity, aede_core::sources::MUSICBRAINZ))
+    aede_core::places::musicbrainz_artist_claims(catalog, held)
+        .into_values()
         .filter(|record| !held.is_trusted(catalog, record))
         .count()
 }

@@ -149,7 +149,7 @@ async fn list(
         let catalog = state.catalog.blocking_read();
         let catalog = catalog.as_ref().ok_or_else(unavailable)?;
         let held = load(&sources::sources_path(&state.data_dir))?;
-        let wanted = text::normalize(&params.q);
+        let wanted = text::SearchText::new(&params.q);
         let rows: Vec<_> = held
             .review_items(catalog)
             .into_iter()
@@ -157,8 +157,9 @@ async fn list(
                 supported_claim(item)
                     && item.entity.resolve(catalog).is_some()
                     && (params.all || item.decision.is_none())
-                    && (wanted.is_empty()
-                        || text::normalize(&item.entity.display_name(catalog)).contains(&wanted))
+                    && wanted
+                        .as_ref()
+                        .is_none_or(|name| name.occurs_in(&item.entity.display_name(catalog)))
             })
             .collect();
         let total = rows.len();
@@ -220,7 +221,7 @@ async fn decide(State(state): State<ApiState>, request: Request) -> Result<Json<
             .review_items(&catalog)
             .into_iter()
             .find(|item| {
-                item.id == input.id
+                item.id.eq_ignore_ascii_case(&input.id)
                     && supported_claim(item)
                     && item.entity.resolve(&catalog).is_some()
             })
@@ -231,7 +232,10 @@ async fn decide(State(state): State<ApiState>, request: Request) -> Result<Json<
                     "source claim changed; refresh the review list",
                 )
             })?;
-        if view(&catalog, &held, &item)?.revision != input.revision {
+        if !view(&catalog, &held, &item)?
+            .revision
+            .eq_ignore_ascii_case(&input.revision)
+        {
             return Err(error(
                 StatusCode::CONFLICT,
                 "review_changed",

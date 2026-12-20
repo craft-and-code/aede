@@ -1205,6 +1205,37 @@ fn artist_mbid_reference_aliases_retain_canonical_origin_attribution() {
 }
 
 #[test]
+fn artist_detail_and_from_reuse_an_identity_compatible_legacy_claim() {
+    runtime().block_on(async {
+        let state = fixture().await;
+        let dir = state.data_dir.clone();
+        let mut held = Sources::default();
+        held.set(SourceRecord {
+            key: "mbid:artist-1".into(),
+            source: sources::MUSICBRAINZ.into(),
+            source_id: Some("artist-1".into()),
+            fetched_at: 123,
+            confidence: Confidence::Identified,
+            facts: Facts::Artist(ArtistFacts {
+                country_code: Some("AU".into()),
+                active: Some(true),
+                ..Default::default()
+            }),
+        });
+        sources::save(&held, &sources::sources_path(&dir)).unwrap();
+        let (address, server) = start(state).await;
+        let artist = json_response(address, "/api/v1/artist?name=AC%2FDC");
+        let origin = json_response(address, "/api/v1/from?name=AC%2FDC");
+        assert_eq!(artist["origin"], origin["origin"]);
+        assert_eq!(artist["origin"]["country_code"], "AU");
+        assert_eq!(artist["origin"]["attribution"]["fetched_at"], 123);
+        assert_eq!(artist["activity"]["active"], true);
+        server.abort();
+        std::fs::remove_dir_all(dir).unwrap();
+    });
+}
+
+#[test]
 fn artist_origin_is_explicit_attributed_local_and_never_guessed() {
     runtime().block_on(async {
         let state = fixture().await;
@@ -1243,8 +1274,8 @@ fn artist_origin_is_explicit_attributed_local_and_never_guessed() {
                 .contains("supplied no country")
         );
         held.records[0].facts = Facts::Artist(ArtistFacts {
-            area: Some("Australia".into()),
-            country_code: Some("AU".into()),
+            area: Some(" Australia ".into()),
+            country_code: Some(" au ".into()),
             ..Default::default()
         });
         sources::save(&held, &sources::sources_path(&dir)).unwrap();

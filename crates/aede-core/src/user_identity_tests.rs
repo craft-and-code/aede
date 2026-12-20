@@ -161,6 +161,80 @@ fn artist_mbid_aliases_reconcile_without_crossing_owners_or_ambiguous_identities
 }
 
 #[test]
+fn recording_reconciliation_preserves_annotations_after_a_uuid_case_change() {
+    let mut catalog = super::super::test_support::library(&["/m/Legion/01.flac"]);
+    let uuid = "abcdefab-cdef-4abc-8def-abcdefabcdef";
+    catalog.recordings[0].mbid = Some(uuid.into());
+    let previous = EntityRef::new(EntityKind::Recording, uuid.to_ascii_uppercase());
+    let current = EntityRef::of(&catalog, EntityKind::Recording, 0).unwrap();
+    let mut data = UserData::default();
+    data.entry("first", &previous, 1).rating = Some(5);
+    let report = reconcile(&mut data, &catalog);
+    assert_eq!(report.moved, 1);
+    assert_eq!(report.waiting, 0);
+    assert_eq!(data.find("first", &current).unwrap().rating, Some(5));
+}
+
+#[test]
+fn a_local_recording_key_shared_by_an_opaque_identifier_stays_ambiguous() {
+    let shared = "local:/music/first.flac";
+    let catalog = Catalog {
+        files: ["first", "reissue", "other"]
+            .into_iter()
+            .enumerate()
+            .map(|(id, name)| crate::model::AudioFile {
+                id: id as Id,
+                path: format!("/music/{name}.flac"),
+                ..Default::default()
+            })
+            .collect(),
+        tracks: (0..3)
+            .map(|id| crate::model::Track {
+                id,
+                file_id: id,
+                recording_id: u32::from(id == 2),
+                ..Default::default()
+            })
+            .collect(),
+        recordings: vec![
+            crate::model::Recording {
+                id: 0,
+                track_ids: vec![0, 1],
+                ..Default::default()
+            },
+            crate::model::Recording {
+                id: 1,
+                mbid: Some(shared.into()),
+                track_ids: vec![2],
+                ..Default::default()
+            },
+        ],
+        ..Default::default()
+    };
+    let alias = EntityRef::new(EntityKind::Recording, shared);
+    let index = ReferenceIndex::new(&catalog, [EntityKind::Recording].into_iter().collect());
+    assert_eq!(alias.resolve(&catalog), None);
+    assert_eq!(index.resolve(&alias), None);
+    assert_eq!(
+        catalog
+            .find_recordings(shared)
+            .iter()
+            .map(|recording| recording.id)
+            .collect::<Vec<_>>(),
+        [0, 1]
+    );
+    for (id, key) in ["local:/music/reissue.flac", "local:/music/other.flac"]
+        .into_iter()
+        .enumerate()
+    {
+        let current = EntityRef::of(&catalog, EntityKind::Recording, id as Id).unwrap();
+        assert_eq!(current.key, key);
+        assert_eq!(current.resolve(&catalog), Some(id as Id));
+        assert_eq!(index.resolve(&current), Some(id as Id));
+    }
+}
+
+#[test]
 fn indexed_resolution_keeps_canonical_and_legacy_reference_behaviour() {
     let mut catalog = super::super::test_support::library(&["/m/Legion/Disc 2/02.flac"]);
     catalog.recordings[0].mbid = Some("recording-id".into());

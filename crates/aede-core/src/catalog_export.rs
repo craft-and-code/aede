@@ -414,9 +414,8 @@ pub fn edge_json(edge: &GraphEdge, annotation: Option<&RelationAnnotation>) -> J
     row.set(
         "source_id",
         edge.reference
-            .source_id
-            .clone()
-            .map(Json::Str)
+            .provider_source_id()
+            .map(Json::from)
             .unwrap_or(Json::Null),
     );
     row.set("weight", edge.weight.into());

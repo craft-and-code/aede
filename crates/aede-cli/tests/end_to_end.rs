@@ -3401,7 +3401,7 @@ fn m1_audit_label_source_panels_show_each_profile_and_provenance_once() {
 
     let mut observed = Vec::new();
     let mut expected = Vec::new();
-    for mode in ["fresh", "expired", "other-sources-only"] {
+    for mode in ["fresh", "expired", "old-identity", "other-sources-only"] {
         let sandbox = Sandbox::new(&format!("label_source_panel_{mode}"));
         let root = library();
         let audio_path = root.join("track.flac");
@@ -3441,11 +3441,13 @@ fn m1_audit_label_source_panels_show_each_profile_and_provenance_once() {
             }),
         });
         let has_discogs = mode != "other-sources-only";
+        let discogs_id = if mode == "old-identity" { 456 } else { 123 };
+        let shows_discogs = has_discogs && mode != "old-identity";
         if has_discogs {
             held.set(SourceRecord {
                 key: "columbia".into(),
                 source: "discogs".into(),
-                source_id: Some("123".into()),
+                source_id: Some(discogs_id.to_string()),
                 fetched_at: aede_core::clock::now_seconds()
                     - if mode == "expired" {
                         aede_core::discogs::MAX_AGE_SECONDS
@@ -3456,7 +3458,7 @@ fn m1_audit_label_source_panels_show_each_profile_and_provenance_once() {
                 facts: Facts::Label(LabelFacts {
                     summary: Some(Prose {
                         text: "A distinct Discogs label profile.\r\n\r\nLabel Code: LC 1234".into(),
-                        url: aede_core::discogs::label_url(123),
+                        url: aede_core::discogs::label_url(discogs_id),
                         lang: "und".into(),
                         licence: "CC0".into(),
                     }),
@@ -3479,19 +3481,26 @@ fn m1_audit_label_source_panels_show_each_profile_and_provenance_once() {
             ("wikipedia: https://www.wikidata.org/wiki/Q123".into(), 1),
             (
                 "A distinct Discogs label profile.".into(),
+                usize::from(shows_discogs),
+            ),
+            (
+                "Data provided by Discogs.".into(),
+                usize::from(shows_discogs),
+            ),
+            (
+                format!("discogs: https://www.discogs.com/label/{discogs_id}"),
                 usize::from(has_discogs),
             ),
-            ("Data provided by Discogs.".into(), usize::from(has_discogs)),
             (
-                "discogs: https://www.discogs.com/label/123".into(),
-                usize::from(has_discogs),
+                "discogs biography retained".into(),
+                usize::from(mode == "old-identity"),
             ),
             ("update needed".into(), usize::from(mode == "expired")),
         ] {
             observed.push((mode, marker.clone(), out.matches(&marker).count()));
             expected.push((mode, marker, count));
         }
-        if has_discogs {
+        if shows_discogs {
             assert!(
                 out.contains("  A distinct Discogs label profile.\n\n  Label Code: LC 1234"),
                 "{mode}: {out}"
@@ -7627,30 +7636,24 @@ fn nothing_is_offered_when_there_is_no_link_to_follow() {
     );
 }
 
-/// Scans the reference library and files a blank answer for every entity in it.
+/// Scans the reference library and installs saved provider answers for it.
 ///
-/// `sources --template` writes exactly those keys, which is why it is used
-/// rather than a document typed out here: a release key embeds the folder the
-/// album sits in, and that folder is a temporary directory whose name differs
-/// on every machine and every run.
-///
-/// The state it produces is the one under test: a library with nothing left to
-/// ask about, which is what `fetch` finds on every run after the first.
+/// Blank templates do not record completed lookups. Seed the same source store
+/// a completed fetch would leave so these CLI tests never contact MusicBrainz.
 #[cfg(feature = "fetch")]
 fn answered(sandbox: &Sandbox) {
     let (out, _, ok) = sandbox.run(&["scan", library().to_str().unwrap()]);
     assert!(ok, "output: {out}");
 
-    let template = sandbox.dir.join("template.json");
-    let (out, err, ok) = sandbox.run(&[
-        "sources",
-        "--template",
-        "--output",
-        template.to_str().unwrap(),
-    ]);
-    assert!(ok, "stdout: {out}\nstderr: {err}");
-    let (out, err, ok) = sandbox.run(&["sources", "--import", template.to_str().unwrap()]);
-    assert!(ok, "stdout: {out}\nstderr: {err}");
+    let catalog = aede_core::store::load(&aede_core::store::catalog_path(&sandbox.dir))
+        .unwrap()
+        .unwrap();
+    let mut held =
+        aede_core::portable_rules::source_template(&catalog, aede_core::sources::MUSICBRAINZ, &[]);
+    for record in &mut held.records {
+        record.fetched_at = 1_756_600_000;
+    }
+    aede_core::sources::save(&held, &aede_core::sources::sources_path(&sandbox.dir)).unwrap();
 }
 
 /// `aede missing` derives its answer and fetches nothing.
@@ -7845,7 +7848,19 @@ fn a_country_comes_from_the_layer_and_says_so_when_there_is_none() {
         ok,
         "the template is how a value is loaded without a network"
     );
-    let filled = template.replacen("\"area\": null", "\"area\": \"United States\"", 1);
+    let mut answered =
+        aede_core::sources::from_json(&aede_core::json::parse(&template).unwrap()).unwrap();
+    let mut area_supplied = false;
+    for record in &mut answered.records {
+        if let aede_core::sources::Facts::Artist(facts) = &mut record.facts {
+            facts.kind = Some("Person".into());
+            if !area_supplied {
+                facts.area = Some("United States".into());
+                area_supplied = true;
+            }
+        }
+    }
+    let filled = aede_core::sources::to_json(&answered).to_string_pretty();
     let path = sandbox.dir.join("filled.json");
     std::fs::write(&path, filled).expect("written");
     let (_, err, ok) = sandbox.run(&["sources", "--import", path.to_str().unwrap()]);
@@ -7854,10 +7869,8 @@ fn a_country_comes_from_the_layer_and_says_so_when_there_is_none() {
     let (out, _, ok) = sandbox.run(&["countries"]);
     assert!(ok);
     assert!(out.contains("United States"), "{out}");
-    // What is *not* in the count is said under it. The template asked about
-    // every artist, so the line that applies is the second of the two —
-    // "asked, and there was no area" — which is precisely the state a single
-    // sentence for both would have hidden.
+    // The other artist answers have facts without an area, so the count
+    // distinguishes them from the artists that have never been looked up.
     assert!(out.contains("with no area on record"), "{out}");
 
     // The filter now matches, and the heading counts the rows rather than the

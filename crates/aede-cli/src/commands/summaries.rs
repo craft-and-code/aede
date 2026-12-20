@@ -6,11 +6,9 @@
 //! searching Wikipedia by name would put "Manson" in front of a reader and
 //! call it a description.
 //!
-//! **Two requests per entity, on top of one.** The Wikidata entity holds a
-//! page *title* per language; the title then has to be turned into a summary.
-//! For six hundred artists that is twenty minutes added to ten, which is why
-//! it is asked for rather than assumed — and why this pass, like the first,
-//! saves after every answer.
+//! The Wikidata entity holds a page *title* per language. The pass reads the
+//! corresponding summaries in preference order until it finds usable prose.
+//! Like the first pass, it saves after each completed entity.
 //!
 //! What is decided here is only the walk. Which article, in which language,
 //! and what may be stored from it are [`aede_core::wikipedia`]'s, and are
@@ -27,7 +25,7 @@ use aede_core::{clock, wikipedia};
 use crate::ui;
 
 use super::Res;
-use super::fetch::{Ask, ask_with_backoff, defer, queue};
+use super::fetch::{Ask, Refusal, ask_with_backoff, defer, queue};
 #[path = "summary_artist_links.rs"]
 mod artist_links;
 
@@ -85,12 +83,12 @@ pub fn run(
         return Ok(());
     }
 
-    // Two requests each, at the same polite rate, so the estimate is as
-    // honest as the one `fetch` prints — and it has to be, because this is
-    // the pass a reader did not have to run.
-    let total_ms = targets.len() as u64 * 2 * wikipedia::REQUEST_INTERVAL.as_millis() as u64;
+    let requests_per_entity = 1 + langs.len();
+    let total_ms = targets.len() as u64
+        * requests_per_entity as u64
+        * wikipedia::REQUEST_INTERVAL.as_millis() as u64;
     println!(
-        "  {} with a wikidata link, two requests each, about {}",
+        "  {} with a wikidata link, up to {requests_per_entity} requests each before retries, about {}",
         ui::plural(targets.len(), "entity"),
         ui::long_duration(total_ms)
     );
@@ -115,7 +113,7 @@ pub fn run(
     let mut pending = queue(&targets);
     let mut done = 0usize;
     let total = targets.len();
-    while let Some((target, retried)) = pending.pop_front() {
+    'targets: while let Some((target, retried)) = pending.pop_front() {
         print!("\r  asking: {}/{}", done + 1, total);
         let _ = std::io::Write::flush(&mut std::io::stdout());
 
@@ -139,58 +137,32 @@ pub fn run(
             super::fetch::report_failed(&target.name, &why);
             continue;
         }
-        let Some(article) = wikipedia::article(&entity_doc, &target.id, &langs) else {
-            // An entity with no article in any language asked for is a real
-            // answer, and recording it is what stops the next run asking again.
-            empty += 1;
-            store(held, target, None, requested_languages);
-            sources::save(held, path)?;
-            done += 1;
-            continue;
-        };
-
-        let summary_doc =
-            match ask_with_backoff(transport, &wikipedia::summary_url(&article), backoff) {
-                Ok(doc) => doc,
+        let mut prose = None;
+        for article in wikipedia::articles(&entity_doc, &target.id, &langs) {
+            match article_prose(transport, backoff, &article) {
+                Ok(Some(summary)) => {
+                    prose = Some(summary);
+                    break;
+                }
+                Ok(None) => {}
                 Err(why) if why.must_stop() => return Err(why.into()),
                 Err(why) if defer(&mut pending, target, retried, &why) => {
-                    continue;
+                    continue 'targets;
                 }
                 Err(why) => {
                     failed += 1;
                     done += 1;
                     super::fetch::report_failed(&target.name, &why);
-                    continue;
+                    continue 'targets;
                 }
-            };
-        if let Err(why) = wikipedia::validate_summary(&summary_doc) {
-            failed += 1;
-            done += 1;
-            super::fetch::report_failed(&target.name, &why);
-            continue;
-        }
-        if summary_doc
-            .get("lang")
-            .is_some_and(|language| language.as_str() != Some(article.lang.as_str()))
-        {
-            failed += 1;
-            done += 1;
-            super::fetch::report_failed(
-                &target.name,
-                &"Wikipedia returned a different article language; existing biography retained",
-            );
-            continue;
-        }
-        match wikipedia::prose(&summary_doc, &article) {
-            Some(prose) => {
-                stored += 1;
-                store(held, target, Some(prose), requested_languages);
-            }
-            None => {
-                empty += 1;
-                store(held, target, None, requested_languages);
             }
         }
+        if prose.is_some() {
+            stored += 1;
+        } else {
+            empty += 1;
+        }
+        store(held, target, prose, requested_languages);
         sources::save(held, path)?;
         done += 1;
     }
@@ -209,6 +181,27 @@ pub fn run(
         ))
     );
     Ok(())
+}
+
+fn article_prose(
+    transport: &mut dyn Ask,
+    backoff: &[std::time::Duration],
+    article: &wikipedia::Article,
+) -> Result<Option<sources::Prose>, Refusal> {
+    let doc = match ask_with_backoff(transport, &wikipedia::summary_url(article), backoff) {
+        Err(Refusal::Missing) => return Ok(None),
+        result => result?,
+    };
+    wikipedia::validate_summary(&doc).map_err(|why| Refusal::Failed(why.into()))?;
+    if doc
+        .get("lang")
+        .is_some_and(|language| language.as_str() != Some(article.lang.as_str()))
+    {
+        return Err(Refusal::Failed(
+            "Wikipedia returned a different article language; existing biography retained".into(),
+        ));
+    }
+    Ok(wikipedia::prose(&doc, article))
 }
 
 /// Files what Wikipedia said, including when that was nothing.
@@ -264,6 +257,23 @@ pub fn waiting(
     targets(held, &[], &super::fetch::EVERYTHING, false, catalog, langs).len()
 }
 
+fn artist_in_scope(
+    catalog: &aede_core::model::Catalog,
+    entity: &EntityRef,
+    wanted: &[String],
+    scope: &super::fetch::Scope,
+) -> bool {
+    let artist = entity.resolve(catalog).and_then(|id| catalog.artist(id));
+    if let Some(artist) = artist {
+        // Use the canonical key for the folder restriction but keep the
+        // original reference for its provider data and review.
+        scope.has_artist(&artist.key)
+            && super::fetch::reaches(wanted, &[&artist.name, &artist.key, &entity.key])
+    } else {
+        scope.has_artist(&entity.key) && super::fetch::reaches(wanted, &[&entity.key])
+    }
+}
+
 /// Who to ask about: artists and labels MusicBrainz gave a Wikidata link for.
 ///
 /// Reads the layer rather than the catalog, because the link is the input and
@@ -285,23 +295,22 @@ fn targets(
         if record.source != sources::MUSICBRAINZ || !held.is_trusted(catalog, record) {
             continue;
         }
-        // The key is the artist's normalised name, and it is the only name
-        // this pass has: it never reads the catalog.
-        if !super::fetch::reaches(wanted, &[record.key.as_str()]) {
-            continue;
-        }
-        // Which is also why a folder arrives here already turned into a set of
-        // those same keys: the walk that answers "who is on that shelf" needs
-        // the catalog, and it was done once, in `fetch`, before any pass ran.
+        let entity = record.entity();
         let wikidata = match &record.facts {
-            Facts::Artist(artist) if scope.has_artist(&record.key) => artist.wikidata.as_deref(),
-            Facts::Label(label) if scope.has_label(&record.key) => label.wikidata.as_deref(),
+            Facts::Artist(artist) if artist_in_scope(catalog, &entity, wanted, scope) => {
+                artist.wikidata.as_deref()
+            }
+            Facts::Label(label)
+                if scope.has_label(&record.key)
+                    && super::fetch::reaches(wanted, &[&record.key]) =>
+            {
+                label.wikidata.as_deref()
+            }
             _ => None,
         };
         let Some(id) = wikidata.and_then(wikipedia::entity_id) else {
             continue;
         };
-        let entity = record.entity();
         if !again
             && held
                 .review_for_identity(&entity, wikipedia::SOURCE, Some(&id))
@@ -311,7 +320,9 @@ fn targets(
         }
         if !again
             && held.get(&entity, wikipedia::SOURCE).is_some_and(|cached| {
-                if cached.source_id.as_deref() != Some(id.as_str()) {
+                if cached.source_id.as_deref() != Some(id.as_str())
+                    || !held.is_trusted(catalog, cached)
+                {
                     return false;
                 }
                 let (summary, completed) = match &cached.facts {
@@ -330,8 +341,6 @@ fn targets(
             continue;
         }
         targets.push(Target {
-            // The key is the artist's normalised name, which is also the only
-            // name this pass has: it never reads the catalog.
             name: entity.key.clone(),
             entity,
             id,
@@ -344,9 +353,8 @@ fn targets(
 ///
 /// Taken from the environment rather than from an option: a French reader
 /// wants the French article, and asking them to say so on every run is a way
-/// of making sure they get the English one. `fr_FR.UTF-8` and `fr` both mean
-/// French; anything unrecognisable is ignored rather than sent out as a
-/// hostname that does not exist.
+/// of making sure they get the English one. `fr_FR.UTF-8`, `fr-CA` and `fr`
+/// all select French. Unknown locale shapes fall back to English.
 ///
 /// English is always last, because for a great many artists it is the only
 /// article there is — and it is only *last*, so it never displaces a reader's
@@ -354,7 +362,12 @@ fn targets(
 pub fn preferred_langs(locale: Option<&str>) -> Vec<String> {
     let mut langs: Vec<String> = Vec::new();
     if let Some(code) = locale
-        .map(|l| l.split(['_', '.', '@']).next().unwrap_or("").to_lowercase())
+        .map(|l| {
+            l.split(['_', '-', '.', '@'])
+                .next()
+                .unwrap_or("")
+                .to_lowercase()
+        })
         .filter(|c| c.len() == 2 && c.bytes().all(|b| b.is_ascii_lowercase()))
     {
         langs.push(code);

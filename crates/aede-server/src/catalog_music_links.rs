@@ -1,6 +1,6 @@
 //! Bounded navigation over retained catalogue relationships; no provider reads.
 use super::*;
-use aede_core::musicbrainz::id_key;
+use aede_core::musicbrainz::{id_key, valid_id};
 use aede_core::sources::Side;
 use serde_json::{Value, json};
 
@@ -16,46 +16,100 @@ pub(super) fn memberships_limited(
     artist: Id,
     limit: usize,
 ) -> Value {
-    let artists = super::credit_artists::CreditArtists::new(catalog, sources);
     let mut rows = BTreeMap::new();
+    let mut direct_periods = BTreeSet::new();
+    let mut reciprocal_rows = BTreeMap::new();
     for link in sources
         .membership_links(catalog)
         .into_iter()
-        .filter(|link| link.trusted && link.artist_id == artist)
+        .filter(|link| link.trusted)
     {
         let row = link.membership;
-        let side = match row.side {
-            Side::Player => "member",
-            Side::Group => "group",
+        let direct = link.artist_id == artist;
+        let (related, name, mbid, credited_as) = if direct {
+            (
+                link.related_artist_id.filter(|_| valid_id(&row.mbid)),
+                row.name.as_str(),
+                row.mbid.as_str(),
+                row.credited_as.as_deref(),
+            )
+        } else {
+            if link.source != sources::MUSICBRAINZ
+                || !valid_id(&row.mbid)
+                || link.related_artist_id != Some(artist)
+            {
+                continue;
+            }
+            let Some(host) = catalog.artist(link.artist_id) else {
+                continue;
+            };
+            let mbid = host.mbid.as_deref().or_else(|| {
+                let entity = EntityRef::of(catalog, EntityKind::Artist, host.id)?;
+                sources.get(&entity, &link.source)?.source_id.as_deref()
+            });
+            // A reciprocal observation credits the selected artist's name, not the host's.
+            (
+                Some(host.id),
+                host.name.as_str(),
+                mbid.unwrap_or_default(),
+                None,
+            )
         };
-        let key = (
+        let side = match (row.side, direct) {
+            (Side::Player, true) | (Side::Group, false) => "member",
+            (Side::Group, true) | (Side::Player, false) => "group",
+        };
+        let local = related.and_then(|id| reference(catalog, EntityKind::Artist, id));
+        let contributor =
+            (local.is_none() && link.source == sources::MUSICBRAINZ && valid_id(mbid))
+                .then(|| format!("artist:mbid:{mbid}"));
+        let mut attributes = row.attributes.clone();
+        attributes.sort_unstable();
+        attributes.dedup();
+        let period = (
             side,
-            row.name.clone(),
+            related,
+            related.is_none().then(|| id_key(mbid).into_owned()),
+            (related.is_none() && mbid.is_empty()).then(|| name.to_owned()),
             row.began.clone(),
-            row.mbid.clone(),
             row.ended.clone(),
             row.kind.clone(),
-            row.attributes.clone(),
+            attributes,
             row.over,
-            row.credited_as.clone(),
         );
-        let local = artists
-            .exact(&row.mbid)
-            .and_then(|id| reference(catalog, EntityKind::Artist, id));
-        let contributor = (local.is_none()
-            && link.source == sources::MUSICBRAINZ
-            && aede_core::musicbrainz::valid_id(&row.mbid))
-        .then(|| json!({"reference": format!("artist:mbid:{}", row.mbid)}));
         let value = json!({
-            "reference": local, "contributor": contributor,
-            "name": row.name, "artist_mbid": row.mbid, "credited_as": row.credited_as,
+            "reference": local,
+            "contributor": contributor.map(|reference| json!({"reference": reference})),
+            "name": name, "artist_mbid": mbid, "credited_as": credited_as,
             "side": side, "role": row.kind, "attributes": row.attributes,
             "began": row.began, "ended": row.ended, "over": row.over, "source": link.source,
         });
-        rows.entry(key).or_insert(value);
+        if direct {
+            direct_periods.insert(period.clone());
+            rows.entry((period, name.to_owned(), credited_as.map(str::to_owned)))
+                .or_insert(value);
+        } else {
+            reciprocal_rows.entry(period).or_insert(value);
+        }
     }
-    let total = rows.len();
-    json!({"items": rows.into_values().take(limit).collect::<Vec<_>>(), "total": total})
+    let mut items: Vec<_> = rows
+        .into_values()
+        .chain(
+            reciprocal_rows
+                .into_iter()
+                .filter_map(|(period, row)| (!direct_periods.contains(&period)).then_some(row)),
+        )
+        .collect();
+    let total = items.len();
+    items.sort_by(|left, right| {
+        let field = |key: &str| left[key].as_str().cmp(&right[key].as_str());
+        field("side")
+            .then_with(|| field("name"))
+            .then_with(|| field("began"))
+            .then_with(|| field("artist_mbid"))
+    });
+    items.truncate(limit);
+    json!({"items": items, "total": total})
 }
 
 type Roles = BTreeMap<Id, BTreeSet<String>>;

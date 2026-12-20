@@ -446,7 +446,7 @@ pub fn show_artist(args: &Args) -> Res {
         );
     }
     for link in &source_credits {
-        if !link.trusted {
+        if !link.trusted || link.excluded {
             continue;
         }
         for &recording_id in link.applicable_recording_ids.iter() {
@@ -474,7 +474,10 @@ pub fn show_artist(args: &Args) -> Res {
         .into_iter()
         .filter(|link| artists.credit(&link.credit) == Some(artist.id))
         .collect();
-    for link in edition_credits.iter().filter(|link| link.trusted) {
+    for link in edition_credits
+        .iter()
+        .filter(|link| link.trusted && !link.excluded)
+    {
         navigation.entity(
             &catalog,
             "Credited edition",
@@ -786,12 +789,16 @@ fn print_tracks_in_role(
     let links: Vec<_> = sources
         .credit_links(catalog)
         .into_iter()
-        .filter(|link| link.trusted && artists.credit(&link.credit) == Some(artist_id))
+        .filter(|link| {
+            link.trusted && !link.excluded && artists.credit(&link.credit) == Some(artist_id)
+        })
         .collect();
     let editions: Vec<_> = sources
         .edition_credit_links(catalog)
         .into_iter()
-        .filter(|link| link.trusted && artists.credit(&link.credit) == Some(artist_id))
+        .filter(|link| {
+            link.trusted && !link.excluded && artists.credit(&link.credit) == Some(artist_id)
+        })
         .collect();
     let source_roles: Vec<_> = links
         .iter()

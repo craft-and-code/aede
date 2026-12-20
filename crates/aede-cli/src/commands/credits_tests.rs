@@ -4,6 +4,74 @@ use super::*;
 use aede_core::model::{Recording, Track};
 
 #[test]
+fn exact_edition_and_folder_selectors_win_over_similar_album_titles() {
+    let mbid = "abcdefab-cdef-4abc-8def-abcdefabcdef";
+    let catalog = Catalog {
+        releases: vec![
+            Release {
+                id: 0,
+                title: "Edition".into(),
+                folder: "/music/edition".into(),
+                mbid: Some(mbid.into()),
+                ..Default::default()
+            },
+            Release {
+                id: 1,
+                title: format!("{mbid} /music/edition"),
+                folder: "/music/other".into(),
+                ..Default::default()
+            },
+        ],
+        ..Default::default()
+    };
+    let reference = EntityRef::of(&catalog, EntityKind::Release, 0)
+        .unwrap()
+        .to_token();
+    for selector in [
+        mbid.to_ascii_uppercase(),
+        "/music/edition".into(),
+        reference,
+    ] {
+        let wanted = SearchText::new(&selector).unwrap();
+        let rows = matching_albums(&catalog, &selector, &wanted);
+        assert_eq!(
+            rows.iter().map(|row| row.id).collect::<Vec<_>>(),
+            [0],
+            "{selector}"
+        );
+    }
+}
+
+#[test]
+fn punctuation_only_search_does_not_match_unrelated_album_titles() {
+    let catalog = Catalog {
+        releases: vec![Release {
+            id: 0,
+            title: "A quiet album…".into(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let scratch = aede_core::copy::TemporaryOutput::new(
+        &std::env::temp_dir().join("credit-coverage-punctuation"),
+    )
+    .unwrap();
+    let directory = scratch.path().parent().unwrap();
+    aede_core::store::save_catalog_only(&catalog, &aede_core::store::catalog_path(directory))
+        .unwrap();
+    let arguments = |title: &str| {
+        Args::parse([
+            "credits".into(),
+            title.into(),
+            format!("--data={}", directory.display()),
+        ])
+    };
+    assert!(show_credits(&arguments("…")).is_ok());
+    let error = show_credits(&arguments("!!!")).unwrap_err();
+    assert_eq!(error.to_string(), "no album matches \"!!!\"");
+}
+
+#[test]
 fn an_album_counts_a_repeated_recording_only_once() {
     let catalog = Catalog {
         tracks: vec![

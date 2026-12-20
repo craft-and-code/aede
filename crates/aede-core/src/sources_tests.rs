@@ -1636,8 +1636,10 @@ fn an_unreadable_discography_does_not_cache_its_readable_subset() {
 }
 
 #[test]
-fn unreadable_cached_discography_classification_reopens_the_browse_without_losing_artist_facts() {
+fn unreadable_cached_discography_fields_reopen_the_browse_without_losing_artist_facts() {
     for (field, invalid) in [
+        ("title", "[]"),
+        ("first_released", "1970"),
         ("primary_type", "false"),
         ("primary_type", "[]"),
         ("secondary_types", "null"),
@@ -2515,6 +2517,38 @@ fn version_one_sources_migrate_with_no_invented_reviews() {
 }
 
 #[test]
+fn legacy_source_version_cannot_silently_discard_supplied_decisions() {
+    let legacy = crate::json::parse(
+        r#"{"format_version":1,"records":[
+          {"entity":"artist:test","source":"musicbrainz",
+           "confidence":"matched","score":90,"facts":{}}
+        ]}"#,
+    )
+    .unwrap();
+    for (table, row) in [
+        (
+            "reviews",
+            r#"{"entity":"artist:test","source":"musicbrainz","decision":"accepted"}"#,
+        ),
+        (
+            "credit_exclusions",
+            r#"{"source":"artist:test","relation":"credit:performer",
+                "target":"recording:music","provenance":"musicbrainz"}"#,
+        ),
+    ] {
+        let mut document = legacy.clone();
+        document.set(table, Json::Arr(Vec::new()));
+        assert_eq!(from_json(&document).unwrap().records.len(), 1);
+        document.set(table, Json::Arr(vec![crate::json::parse(row).unwrap()]));
+        assert!(from_json(&document).is_err(), "{table} would be lost");
+
+        document.set("format_version", SOURCES_FORMAT_VERSION.into());
+        let current = from_json(&document).unwrap();
+        assert_eq!(current.reviews.len() + current.credit_exclusions.len(), 1);
+    }
+}
+
+#[test]
 fn a_summary_without_its_attribution_is_not_read_back() {
     // The type makes it impossible to hold the words without the credit; a
     // document written by another build, or edited by hand, can still try.
@@ -2756,12 +2790,11 @@ fn a_document_of_another_version_is_refused() {
 }
 
 #[test]
-fn a_row_this_build_cannot_read_is_skipped_and_the_rest_survives() {
-    // The layer is additional by nature: one unreadable fetched fact must
-    // not stop the program from starting.
+fn unknown_entity_kinds_are_skipped_and_the_rest_survives() {
+    // Future entity kinds do not prevent this version from reading known rows.
     let text = format!(
         r#"{{"format_version":{SOURCES_FORMAT_VERSION},"records":[
-             {{"entity":"nonsense","source":"x","facts":{{}}}},
+             {{"entity":"future:one","source":"x","facts":{{}}}},
              {{"entity":"genre:jazz","source":"x","facts":{{}}}},
              {{"entity":"artist:miles davis","source":"musicbrainz",
                "confidence":"identified","fetched_at":1,
@@ -2849,7 +2882,8 @@ fn supported_source_snapshots_require_a_facts_object_without_requiring_fields() 
             );
             assert_eq!(held.records[0].entity().to_token(), entity);
         }
-        for entity in ["nonsense", "genre:jazz", "recording:one", "work:one"] {
+        assert!(from_json(&document("nonsense", Some(Json::obj()), version)).is_err());
+        for entity in ["future:one", "genre:jazz", "recording:one", "work:one"] {
             let held = from_json(&document(entity, Some(Json::Null), version)).unwrap();
             assert!(held.records.is_empty(), "unsupported rows remain ignored");
         }
@@ -2945,6 +2979,168 @@ fn uuid_casing_cannot_bypass_drop_or_duplicate_a_musicbrainz_review() {
 }
 
 #[test]
+fn legacy_recording_reviews_stay_with_their_recording_across_case_and_header_changes() {
+    let catalogue = crate::model::Catalog::default();
+    let first = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    let second = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    let legacy = crate::json::parse(&format!(
+        r#"{{"format_version":2,"records":[{{"entity":"track:/music/legacy.flac",
+         "source":"musicbrainz","source_id":null,"confidence":"matched","score":90,
+         "facts":{{"recording":"{first}"}}}}],
+         "reviews":[{{"entity":"track:/music/legacy.flac","source":"musicbrainz",
+         "source_id":null,"decision":"accepted","reviewed_at":7}}]}}"#
+    ))
+    .unwrap();
+    let held = from_json(&legacy).unwrap();
+    let item = held.review_items(&catalogue).pop().unwrap();
+    assert_eq!(item.source_id.as_deref(), Some(first));
+    assert_eq!(item.decision, Some(ReviewDecision::Accepted));
+    assert_eq!(held.reviews[0].source_id.as_deref(), Some(first));
+    assert!(held.records[0].source_id.is_none());
+
+    let document = to_json(&held);
+    assert_eq!(document.field_u32("format_version"), Some(2));
+    let saved_record = &document.get("records").unwrap().as_arr().unwrap()[0];
+    let saved_review = &document.get("reviews").unwrap().as_arr().unwrap()[0];
+    // Older v2 readers only compare the headers, even when the facts contain
+    // the same recording identifier.
+    assert_eq!(saved_record.field_str("source_id").as_deref(), Some(first));
+    assert_eq!(
+        saved_record.field_str("source_id"),
+        saved_review.field_str("source_id")
+    );
+    assert!(held.records[0].source_id.is_none());
+    let reloaded = from_json(&document).unwrap();
+    assert_eq!(reloaded.records[0].source_id.as_deref(), Some(first));
+    assert_eq!(reloaded.review_items(&catalogue)[0].decision, item.decision);
+
+    for header in [None, Some(first.to_ascii_uppercase())] {
+        let mut held = held.clone();
+        let mut refreshed = held.records[0].clone();
+        refreshed.source_id = header;
+        let Facts::Track(facts) = &mut refreshed.facts else {
+            panic!("recording facts");
+        };
+        facts.recording = Some(first.to_ascii_uppercase());
+        held.set(refreshed);
+        let refreshed = held.review_items(&catalogue).pop().unwrap();
+        assert_eq!(refreshed.id, item.id);
+        assert_eq!(refreshed.decision, item.decision);
+
+        let mut replacement = held.records[0].clone();
+        replacement.source_id = None;
+        let Facts::Track(facts) = &mut replacement.facts else {
+            panic!("recording facts");
+        };
+        facts.recording = Some(second.into());
+        held.set(replacement);
+        let replaced = held.review_items(&catalogue).pop().unwrap();
+        assert_eq!(replaced.source_id.as_deref(), Some(second));
+        assert_ne!(replaced.id, item.id);
+        assert_eq!(replaced.decision, None);
+        assert!(held.reviews.is_empty());
+        assert!(!held.is_trusted(&catalogue, &held.records[0]));
+    }
+}
+
+#[test]
+fn an_exact_recording_decision_wins_over_the_legacy_snapshot_decision() {
+    let catalogue = crate::model::Catalog::default();
+    let id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    let legacy = crate::json::parse(&format!(
+        r#"{{"format_version":2,"records":[{{"entity":"track:/music/legacy.flac",
+         "source":"musicbrainz","confidence":"matched","score":90,
+         "facts":{{"recording":"{id}"}}}}],
+         "reviews":[{{"entity":"track:/music/legacy.flac","source":"musicbrainz",
+         "source_id":null,"decision":"accepted"}},
+         {{"entity":"track:/music/legacy.flac","source":"musicbrainz",
+         "source_id":"{}","decision":"rejected"}}]}}"#,
+        id.to_ascii_uppercase(),
+    ))
+    .unwrap();
+    let mut held = from_json(&legacy).unwrap();
+    let review = held.review_items(&catalogue).pop().unwrap();
+    assert_eq!(review.decision, Some(ReviewDecision::Rejected));
+    assert_eq!(held.reviews.len(), 1);
+    let document = to_json(&held);
+    let saved_record = &document.get("records").unwrap().as_arr().unwrap()[0];
+    let saved_review = &document.get("reviews").unwrap().as_arr().unwrap()[0];
+    assert_eq!(
+        saved_record.field_str("source_id"),
+        Some(id.to_ascii_uppercase())
+    );
+    assert_eq!(
+        saved_record.field_str("source_id"),
+        saved_review.field_str("source_id"),
+        "the old reader can find the exact rejection without migrating"
+    );
+
+    let mut present_header = held.clone();
+    present_header.records[0].source_id = Some(id.into());
+    let reloaded = from_json(&to_json(&present_header)).unwrap();
+    assert_eq!(reloaded.records[0].source_id.as_deref(), Some(id));
+    assert_eq!(
+        reloaded.review_items(&catalogue)[0].decision,
+        Some(ReviewDecision::Rejected)
+    );
+
+    held.clear_review(&catalogue, &review.id).unwrap();
+    let reloaded = from_json(&to_json(&held)).unwrap();
+    assert_eq!(reloaded.review_items(&catalogue)[0].decision, None);
+    assert!(reloaded.records[0].source_id.is_none());
+    assert!(!reloaded.is_trusted(&catalogue, &reloaded.records[0]));
+}
+
+#[test]
+fn detached_legacy_reviews_cannot_gain_an_identity_when_a_snapshot_is_saved() {
+    let catalogue = crate::model::Catalog::default();
+    let id = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    let detached = crate::json::parse(
+        r#"{"format_version":2,"records":[],
+          "reviews":[{"entity":"track:/music/legacy.flac","source":"musicbrainz",
+          "source_id":null,"decision":"accepted"}]}"#,
+    )
+    .unwrap();
+    let mut held = from_json(&detached).unwrap();
+    let existing = held.reviews[0].clone();
+    let mut incoming = Sources::default();
+    incoming.set(SourceRecord {
+        key: existing.entity.key.clone(),
+        source: existing.source.clone(),
+        source_id: None,
+        fetched_at: 4,
+        confidence: Confidence::Matched(90),
+        facts: Facts::Track(TrackFacts {
+            recording: Some(id.into()),
+            ..Default::default()
+        }),
+    });
+    let incoming = from_json(&to_json(&incoming)).unwrap();
+    crate::portable_rules::merge_sources(&mut held, incoming);
+    let document = to_json(&held);
+    let mut reloaded = from_json(&document).unwrap();
+    assert_eq!(reloaded.reviews, std::slice::from_ref(&existing));
+    assert!(reloaded.records[0].source_id.is_none());
+    let review = reloaded.review_items(&catalogue).pop().unwrap();
+    assert_eq!(review.decision, None);
+    assert_eq!(review.source_id.as_deref(), Some(id));
+    let accepted = reloaded
+        .decide(&catalogue, &review.id, ReviewDecision::Accepted, 8)
+        .unwrap();
+    assert!(reloaded.is_trusted(&catalogue, &reloaded.records[0]));
+    reloaded.clear_review(&catalogue, &accepted.id).unwrap();
+    let reloaded = from_json(&to_json(&reloaded)).unwrap();
+    assert_eq!(reloaded.reviews, [existing]);
+    assert!(!reloaded.is_trusted(&catalogue, &reloaded.records[0]));
+
+    for invalid in [Json::Null, Json::Str("true".into()), 1u32.into()] {
+        let mut malformed = document.clone();
+        malformed.set("recording_review_ids_explicit", invalid);
+        assert!(from_json(&malformed).is_err());
+    }
+}
+
+#[test]
 fn duplicate_exact_review_keys_are_refused_without_collapsing_decisions() {
     let claim = record(
         "someone",
@@ -3020,9 +3216,45 @@ fn duplicate_exact_review_keys_are_refused_without_collapsing_decisions() {
     assert_eq!(from_json(&to_json(&distinct)).unwrap(), distinct);
     let mut legacy = to_json(&original);
     legacy.set("format_version", 1u32.into());
+    legacy.set("reviews", Json::Arr(Vec::new()));
     let migrated = from_json(&legacy).unwrap();
     assert_eq!(migrated.records, original.records);
     assert!(migrated.reviews.is_empty());
+}
+
+#[test]
+fn retained_musicbrainz_release_types_do_not_turn_unreadable_values_into_an_album() {
+    let document = |version, facts| {
+        crate::json::parse(&format!(
+            r#"{{"format_version":{version},"records":[{{
+                "entity":"release:artist|album|folder","source":"musicbrainz",
+                "source_id":"11111111-1111-4111-8111-111111111111",
+                "confidence":"identified","facts":{facts}
+            }}]}}"#
+        ))
+        .unwrap()
+    };
+    for version in [1, SOURCES_FORMAT_VERSION] {
+        for facts in [
+            r#"{"primary_type":false,"secondary_types":["Live"]}"#,
+            r#"{"primary_type":"Album","secondary_types":"Live"}"#,
+            r#"{"primary_type":"Album","secondary_types":[false]}"#,
+            r#"{"primary_type":"Album","secondary_types":["Live",null]}"#,
+            r#"{"primary_type":"Album","secondary_types":[" "]}"#,
+        ] {
+            assert!(from_json(&document(version, facts)).is_err(), "{facts}");
+        }
+
+        for facts in [
+            "{}",
+            r#"{"primary_type":null,"secondary_types":null}"#,
+            r#"{"primary_type":"Album","secondary_types":[]}"#,
+            r#"{"primary_type":"Album","secondary_types":["Live","Future type"]}"#,
+        ] {
+            let held = from_json(&document(version, facts)).unwrap();
+            assert_eq!(from_json(&to_json(&held)).unwrap(), held);
+        }
+    }
 }
 
 #[test]
@@ -3312,6 +3544,40 @@ fn a_year_is_covered_only_where_the_source_dates_say_so() {
 }
 
 #[test]
+fn malformed_membership_dates_do_not_put_musicians_on_an_album() {
+    let rows = [
+        played("Bad start", Some("1968unknown"), None, Some(false)),
+        played("Bad month", Some("1968"), Some("1979-13"), Some(false)),
+        played("Bad day", Some("1968"), Some("1979-02-29"), Some(true)),
+        played("Reversed", Some("1970"), Some("1968"), Some(true)),
+        played(
+            "Reversed same year",
+            Some("1970-03"),
+            Some("1970-02"),
+            Some(true),
+        ),
+    ];
+    for row in &rows {
+        assert_eq!(row.covers(1970), None, "{}", row.name);
+    }
+
+    let mut facts = ArtistFacts {
+        members: rows.into(),
+        ..Default::default()
+    };
+    facts.members.push(played(
+        "Readable partial date",
+        Some("1968-02-29"),
+        Some("1970"),
+        Some(true),
+    ));
+    let (placed, undated) = facts.line_up_in(1970);
+    assert_eq!(placed.len(), 1);
+    assert_eq!(placed[0].name, "Readable partial date");
+    assert_eq!(undated, 5);
+}
+
+#[test]
 fn the_line_up_of_a_year_counts_who_it_cannot_place() {
     // The cross that makes the dates worth fetching — and the filter is
     // counted rather than applied in silence, because a reader who knows
@@ -3335,6 +3601,40 @@ fn the_line_up_of_a_year_counts_who_it_cannot_place() {
     let (later, _) = facts.line_up_in(1980);
     let named: Vec<&str> = later.iter().map(|m| m.name.as_str()).collect();
     assert_eq!(named, vec!["Tony Iommi", "Ronnie James Dio"]);
+}
+
+#[test]
+fn a_line_up_counts_musicians_once_even_with_several_membership_rows() {
+    let player = "abcdefab-cdef-4abc-8def-abcdefabcdef";
+    let facts = ArtistFacts {
+        members: vec![
+            Membership {
+                mbid: player.into(),
+                ..played("Pat", None, None, None)
+            },
+            Membership {
+                mbid: player.to_ascii_uppercase(),
+                ..played("Pat", Some("1968"), None, Some(false))
+            },
+            Membership {
+                mbid: player.into(),
+                ..played("P. Player", Some("1969"), Some("1971"), Some(true))
+            },
+            Membership {
+                mbid: "11111111-1111-4111-8111-111111111111".into(),
+                ..played("Pat", Some("1969"), None, Some(false))
+            },
+            played("Unknown", None, None, None),
+            played("Unknown", Some("1968"), None, Some(true)),
+        ],
+        ..Default::default()
+    };
+    let (placed, undated) = facts.line_up_in(1970);
+    assert_eq!(placed.len(), 2, "the two musicians share a name");
+    assert!(crate::musicbrainz::same_id(&placed[0].mbid, player));
+    assert_eq!(placed[1].mbid, "11111111-1111-4111-8111-111111111111");
+    assert_eq!(undated, 1, "only the musician without any dated period");
+    assert_eq!(facts.line_up().count(), 6, "keep each detailed observation");
 }
 
 #[test]

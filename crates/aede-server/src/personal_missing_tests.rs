@@ -115,6 +115,18 @@ fn m2_transitions_audit_missing_decisions_share_uuid_identity_without_rewriting_
         user::load(&user_path).unwrap().unwrap().set_aside,
         saved.set_aside
     );
+
+    // A provider refresh can remove a group after the first request succeeded.
+    // Repeating that decision still acknowledges it, but a new group must exist.
+    aede_core::sources::save(&Sources::default(), &sources_path).unwrap();
+    assert_eq!(decide(json!([group]), true).0, 200);
+    let unknown = "11111111-1111-4111-8111-111111111111";
+    assert_eq!(decide(json!([group, unknown]), true).0, 404);
+    assert_eq!(
+        user::load(&user_path).unwrap().unwrap().set_aside,
+        saved.set_aside
+    );
+    std::fs::write(&sources_path, &sources_before).unwrap();
     assert_eq!(std::fs::read(catalog_path).unwrap(), catalog_before);
     assert_eq!(std::fs::read(sources_path).unwrap(), sources_before);
     server.abort();

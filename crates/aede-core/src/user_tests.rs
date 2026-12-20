@@ -1178,6 +1178,29 @@ fn malformed_filing_metadata_cannot_be_replaced_with_defaults() {
 }
 
 #[test]
+fn duplicated_artist_filing_keys_do_not_join_two_destinations_after_load() {
+    let mut data = UserData::default();
+    for (owner, spelling, filed_as) in [
+        (LOCAL_USER, "O. Osbourne", "Ozzy Osbourne"),
+        (LOCAL_USER, "o osbourne", "Another Artist"),
+        ("other-listener", "O. Osbourne", "Private Artist"),
+    ] {
+        data.same_artist.push(SameArtist {
+            owner: owner.into(),
+            spelling: spelling.into(),
+            filed_as: filed_as.into(),
+            created_at: 1,
+        });
+    }
+    let loaded = from_json(&to_json(&data)).unwrap();
+    assert_eq!(loaded.same_artist.len(), 2);
+    assert_eq!(loaded.same_artist[0].spelling, "o osbourne");
+    assert_eq!(loaded.same_artist[0].filed_as, "ozzy osbourne");
+    assert_eq!(loaded.same_artist[1].owner, "other-listener");
+    assert_eq!(loaded.same_artist[1].filed_as, "private artist");
+}
+
+#[test]
 fn a_set_aside_row_without_an_identifier_is_not_read_back() {
     // The title alone cannot say which record was meant, and a wish list
     // quietly shortened by one is worse than one item too long.

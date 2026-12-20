@@ -1,7 +1,8 @@
 //! Paged client projections retain identities, provenance and contributions.
 use super::*;
 use aede_core::coverart::Kind;
-use aede_core::sources::{Facts, Sources};
+use aede_core::sources::{Facts, Prose, SourceRecord, Sources};
+use aede_core::{musicbrainz, wikipedia};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 #[path = "analysis_coverage.rs"]
@@ -166,9 +167,12 @@ impl CataloguePaging {
         }
         let countries: Vec<Option<String>> = facet_list(self.countries.as_deref())?;
         let genres: Vec<String> = facet_list(self.genres.as_deref())?;
-        if countries.iter().flatten().chain(&genres).any(|name| {
-            name.trim().is_empty() || name.len() > 256 || name.chars().any(char::is_control)
-        }) {
+        if countries
+            .iter()
+            .flatten()
+            .chain(&genres)
+            .any(|name| name.trim().is_empty() || !aede_core::places::browse_key_is_readable(name))
+        {
             return Err(invalid());
         }
         let composers = (self.view.as_deref() == Some("composers"))
@@ -190,7 +194,14 @@ impl CataloguePaging {
             })
             .transpose()?;
         Ok(FacetFilters {
-            countries,
+            countries: countries
+                .into_iter()
+                .map(|country| {
+                    country
+                        .as_deref()
+                        .and_then(aede_core::places::normalize_browse_key)
+                })
+                .collect(),
             genres,
             composers,
         })
@@ -444,6 +455,80 @@ fn related_releases(catalog: &Catalog, id: Id) -> Vec<Id> {
     );
     releases.into_iter().collect()
 }
+
+fn artist_biography<'a>(
+    catalog: &Catalog,
+    sources: &'a Sources,
+    entity: &'a EntityRef,
+    artist: &aede_core::model::Artist,
+    musicbrainz_claim: Option<&SourceRecord>,
+    reader: Option<&store::sqlite::browse::Reader>,
+) -> Result<Option<&'a Prose>, ApiError> {
+    let summary = |record: &'a SourceRecord| match &record.facts {
+        Facts::Artist(facts) => facts.summary.as_ref(),
+        _ => None,
+    };
+    let current = sources
+        .about(entity)
+        .filter(|record| sources.is_trusted(catalog, record))
+        .find_map(summary);
+    if current.is_some() || sources.get(entity, wikipedia::SOURCE).is_some() {
+        return Ok(current);
+    }
+
+    let Some(mbid) = artist
+        .mbid
+        .as_deref()
+        .filter(|id| musicbrainz::valid_id(id))
+    else {
+        return Ok(None);
+    };
+    let current_identity = musicbrainz_claim.filter(|record| sources.is_trusted(catalog, record));
+    if current_identity.is_some_and(|record| {
+        record.source_id.as_deref().is_some_and(|id| {
+            !musicbrainz::same_id(id, mbid)
+                && !record
+                    .musicbrainz_lookup_alias()
+                    .is_some_and(|alias| musicbrainz::same_id(alias, mbid))
+        })
+    }) {
+        return Ok(None);
+    }
+    let wikidata = current_identity.and_then(|record| match &record.facts {
+        Facts::Artist(facts) => facts.wikidata.as_deref().and_then(wikipedia::entity_id),
+        _ => None,
+    });
+
+    let mut legacy = None;
+    for record in &sources.records {
+        if record.source != wikipedia::SOURCE
+            || !record
+                .key
+                .strip_prefix("mbid:")
+                .is_some_and(|id| musicbrainz::same_id(id, mbid))
+            || wikidata
+                .as_deref()
+                .is_some_and(|id| record.source_id.as_deref() != Some(id))
+        {
+            continue;
+        }
+        let Some(prose) = summary(record).filter(|_| sources.is_trusted(catalog, record)) else {
+            continue;
+        };
+        // The SQLite page's partial graph cannot establish global UUID uniqueness.
+        let resolved = match reader {
+            Some(reader) => reader
+                .artist_id(&record.key)
+                .map_err(runtime::sqlite_read_failed)?,
+            None => record.entity().resolve(catalog),
+        };
+        if resolved == Some(artist.id) && legacy.replace(prose).is_some() {
+            return Ok(None);
+        }
+    }
+    Ok(legacy)
+}
+
 fn artist_row(
     catalog: &Catalog,
     sources: &Sources,
@@ -451,8 +536,27 @@ fn artist_row(
     artist: &aede_core::model::Artist,
 ) -> Result<Value, ApiError> {
     let entity = EntityRef::of(catalog, EntityKind::Artist, artist.id).ok_or_else(unavailable)?;
-    let origin = crate::catalog_commands::artist_origin(catalog, &entity, sources);
-    let activity = crate::catalog_commands::artist_activity(catalog, &entity, sources);
+    let claim = aede_core::places::musicbrainz_artist_claim(catalog, sources, &entity);
+    artist_row_with_claim(catalog, sources, data_dir, artist, claim, None)
+}
+
+fn artist_row_with_claim(
+    catalog: &Catalog,
+    sources: &Sources,
+    data_dir: &Path,
+    artist: &aede_core::model::Artist,
+    claim: Option<&SourceRecord>,
+    reader: Option<&store::sqlite::browse::Reader>,
+) -> Result<Value, ApiError> {
+    let entity = EntityRef::of(catalog, EntityKind::Artist, artist.id).ok_or_else(unavailable)?;
+    let origin = crate::catalog_commands::artist_origin_from_record(catalog, sources, claim);
+    let country = origin.country_code.clone().or_else(|| {
+        origin
+            .area
+            .as_deref()
+            .and_then(aede_core::places::normalize_browse_key)
+    });
+    let activity = crate::catalog_commands::artist_activity_from_record(catalog, sources, claim);
     let display = crate::catalogue_evidence::artist_display(artist, &entity, sources);
     let releases = related_releases(catalog, artist.id);
     let principal_release_count = releases
@@ -465,16 +569,7 @@ fn artist_row(
         .flat_map(|id| catalog.genres_of(EntityKind::Release, *id))
         .map(|genre| genre.name.clone())
         .collect();
-    let biography = sources
-        .about(&entity)
-        .filter(|record| sources.is_trusted(catalog, record))
-        .find_map(|record| {
-            if let Facts::Artist(facts) = &record.facts {
-                facts.summary.as_ref()
-            } else {
-                None
-            }
-        });
+    let biography = artist_biography(catalog, sources, &entity, artist, claim, reader)?;
     let folders = crate::artwork::artist_folders(catalog, sources, artist.id, data_dir);
     let media = |kind| {
         (matches!(kind, Kind::Logo)
@@ -486,7 +581,7 @@ fn artist_row(
     };
     let relations:Vec<_>=catalog.neighbours_of_artist(artist.id).into_iter().map(|(other,weight,kind)|json!({"reference":reference(catalog,EntityKind::Artist,other.id),"name":other.name,"weight":weight,"kind":kind,"source":"tags"})).collect();
     Ok(
-        json!({"reference":entity.to_token(),"name":artist.name,"sort_name":display.sort_name,"genre":genres.iter().cloned().collect::<Vec<_>>().join(" · "),"genres":genres,"country":origin.country_code.as_ref().or(origin.area.as_ref()),"country_code":origin.country_code,"origin":origin,"activity":activity,"biography":biography.map(|prose|prose.text.as_str()).unwrap_or(""),"biography_credit":biography.map(|prose|json!({"url":prose.url,"lang":prose.lang,"licence":prose.licence})),"artwork":false,"media":{"banner":media(Kind::Banner),"background":media(Kind::Background),"portrait":media(Kind::Artist),"logo":media(Kind::Logo)},"release_refs":releases.into_iter().map(|id|reference_of(catalog,EntityKind::Release,id)).collect::<Result<Vec<_>,_>>()?,"principal_release_count":principal_release_count,"search_fields":[display.sort_name,artist.mbid.as_deref().unwrap_or(""),display.aliases.join(" ")],"relations":relations}),
+        json!({"reference":entity.to_token(),"name":artist.name,"sort_name":display.sort_name,"genre":genres.iter().cloned().collect::<Vec<_>>().join(" · "),"genres":genres,"country":country,"country_code":origin.country_code,"origin":origin,"activity":activity,"biography":biography.map(|prose|prose.text.as_str()).unwrap_or(""),"biography_credit":biography.map(|prose|json!({"url":prose.url,"lang":prose.lang,"licence":prose.licence})),"artwork":false,"media":{"banner":media(Kind::Banner),"background":media(Kind::Background),"portrait":media(Kind::Artist),"logo":media(Kind::Logo)},"release_refs":releases.into_iter().map(|id|reference_of(catalog,EntityKind::Release,id)).collect::<Result<Vec<_>,_>>()?,"principal_release_count":principal_release_count,"search_fields":[display.sort_name,artist.mbid.as_deref().unwrap_or(""),display.aliases.join(" ")],"relations":relations}),
     )
 }
 fn source_format(
@@ -613,12 +708,22 @@ async fn artists(
             let window = reader
                 .select_artists(offset, limit, &selection)
                 .map_err(runtime::sqlite_read_failed)?;
+            let claims = reader
+                .artist_musicbrainz_claims(&window.catalog, &sources)
+                .map_err(runtime::sqlite_read_failed)?;
             let items = window
                 .ids
                 .iter()
                 .map(|&id| {
                     let artist = window.catalog.artist(id).ok_or_else(unavailable)?;
-                    let mut row = artist_row(&window.catalog, &sources, &state.data_dir, artist)?;
+                    let mut row = artist_row_with_claim(
+                        &window.catalog,
+                        &sources,
+                        &state.data_dir,
+                        artist,
+                        claims.get(&id).copied(),
+                        Some(reader),
+                    )?;
                     if selection.principal && row["media"]["portrait"] != true {
                         let cover = related_releases(&window.catalog, id)
                             .into_iter()

@@ -1,6 +1,7 @@
 //! Publication types for owned editions; never inferred from a title, duration or track count.
 use crate::model::{Catalog, EntityKind, Id, Release};
-use crate::sources::{Facts, Sources};
+use crate::musicbrainz::id_key;
+use crate::sources::{Facts, MUSICBRAINZ, Sources};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// A derived browsing category, distinct from the original retained type tags and claims.
@@ -74,27 +75,33 @@ pub(crate) fn type_tokens(value: &str) -> impl Iterator<Item = &str> {
         .filter(|token| !token.is_empty())
 }
 
-fn classify<'a>(values: impl IntoIterator<Item = &'a str>, compilation: bool) -> ReleaseCategory {
+fn classify<'a>(
+    values: impl IntoIterator<Item = &'a str>,
+    compilation: bool,
+) -> Option<ReleaseCategory> {
     use ReleaseCategory::*;
     let tokens: BTreeSet<_> = values
         .into_iter()
         .flat_map(type_tokens)
         .map(str::to_ascii_lowercase)
         .collect();
+    if tokens.is_empty() && !compilation {
+        return None;
+    }
     let primary: Vec<_> = ["album", "ep", "single", "broadcast", "other"]
         .into_iter()
         .filter(|value| tokens.contains(*value))
         .collect();
     if primary.len() > 1 {
-        return Unknown;
+        return Some(Unknown);
     }
     for (name, category) in [("ep", Ep), ("single", Single)] {
         if tokens.contains(name) {
-            return category;
+            return Some(category);
         }
     }
     if compilation || tokens.contains("compilation") {
-        return Compilation;
+        return Some(Compilation);
     }
     for (name, category) in [
         ("live", Live),
@@ -106,10 +113,10 @@ fn classify<'a>(values: impl IntoIterator<Item = &'a str>, compilation: bool) ->
         ("other", Other),
     ] {
         if tokens.contains(name) {
-            return category;
+            return Some(category);
         }
     }
-    Unknown
+    Some(Unknown)
 }
 
 pub(crate) fn local_type_tags<'a>(
@@ -153,7 +160,7 @@ pub(crate) fn local_type_tags<'a>(
 }
 
 type Claims = BTreeMap<Id, (u64, BTreeSet<ReleaseCategory>)>;
-fn claim(claims: &mut Claims, id: Id, fetched: u64, category: ReleaseCategory) {
+fn claim(claims: &mut Claims, id: Id, fetched: u64, category: Option<ReleaseCategory>) {
     let entry = claims
         .entry(id)
         .or_insert_with(|| (fetched, BTreeSet::new()));
@@ -161,7 +168,7 @@ fn claim(claims: &mut Claims, id: Id, fetched: u64, category: ReleaseCategory) {
         *entry = (fetched, BTreeSet::new());
     }
     if fetched == entry.0 {
-        entry.1.insert(category);
+        entry.1.extend(category);
     }
 }
 /// Index selected owned edition categories once, using local tags before trusted cached source evidence.
@@ -182,10 +189,15 @@ pub fn categories_for_releases(
     let mut groups = Claims::new();
     let mut editions = BTreeMap::<_, Vec<_>>::new();
     for release in &releases {
-        if let Some(group) = release.release_group_mbid.as_deref() {
-            editions.entry(group).or_default().push(release);
+        if let Some(group) = catalog.local_release_group_mbid(release) {
+            editions.entry(id_key(group)).or_default().push(release);
         }
     }
+    let discographies = if editions.is_empty() {
+        BTreeMap::new()
+    } else {
+        crate::missing::discographies(catalog, sources, |id| artists.contains(&id))
+    };
     for record in &sources.records {
         if !matches!(&record.facts, Facts::Release(_) | Facts::Artist(_)) {
             continue;
@@ -213,19 +225,31 @@ pub fn categories_for_releases(
                 }
             }
             Facts::Artist(facts) if entity.kind == EntityKind::Artist => {
+                if editions.is_empty() {
+                    continue;
+                }
                 let Some(artist) = entity.resolve(catalog).filter(|id| artists.contains(id)) else {
                     continue;
                 };
-                if editions.is_empty() || !sources.is_trusted(catalog, record) {
+                let trusted = if record.source == MUSICBRAINZ {
+                    discographies
+                        .get(&artist)
+                        .is_some_and(|selected| std::ptr::eq(*selected, record))
+                } else {
+                    sources.is_trusted(catalog, record)
+                };
+                if !trusted {
                     continue;
                 }
+                let fetched_at = facts.discography_fetched_at.unwrap_or(record.fetched_at);
                 for known in &facts.discography {
-                    for release in editions.get(known.mbid.as_str()).into_iter().flatten() {
+                    let group = id_key(&known.mbid);
+                    for release in editions.get(group.as_ref()).into_iter().flatten() {
                         if release.album_artist_id == Some(artist) {
                             claim(
                                 &mut groups,
                                 release.id,
-                                record.fetched_at,
+                                fetched_at,
                                 classify(
                                     known
                                         .primary_type
@@ -249,10 +273,13 @@ pub fn categories_for_releases(
                 .map(|(value, _)| value)
                 .peekable();
             let category = if local.peek().is_some() || release.is_compilation {
-                classify(local, release.is_compilation)
+                classify(local, release.is_compilation).unwrap_or(ReleaseCategory::Unknown)
             } else {
                 direct
                     .get(&release.id)
+                    // A current answer without type fields retires any older
+                    // direct type and leaves independently sourced group types usable.
+                    .filter(|(_, categories)| !categories.is_empty())
                     .or_else(|| groups.get(&release.id))
                     .filter(|(_, categories)| categories.len() == 1)
                     .and_then(|(_, categories)| categories.first().copied())

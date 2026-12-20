@@ -844,7 +844,12 @@ fn m1_provenance_edition_refresh_does_not_rebind_a_former_cover_to_another_ident
             failed: 0,
         };
         edition_credits(
-            vec![(entity.clone(), "Example album", queried)],
+            vec![EditionLookup {
+                entity: entity.clone(),
+                prior: None,
+                title: "Example album",
+                mbid: queried,
+            }],
             &mut transport,
             &NO_WAIT,
             &mut held,
@@ -2223,6 +2228,68 @@ fn a_second_timeout_on_the_same_artist_is_reported() {
 }
 
 #[test]
+fn chained_identification_reports_exhausted_requests_after_saving_answers() {
+    let dir = sandbox("chained-identification-failure");
+    let timeout = Err(Refusal::Unreachable("timeout: global".to_owned()));
+    let mut transport = Canned {
+        answers: vec![Ok(ONE_ARTIST.to_owned()), timeout.clone(), timeout],
+        asked: Vec::new(),
+    };
+
+    let error = run_with_identification_policy(&args(&dir, &[]), &mut transport, &NO_WAIT, true)
+        .expect_err("a failed album lookup stops later enrichment");
+
+    assert!(error.to_string().contains("1 MusicBrainz identification"));
+    assert_eq!(transport.asked.len(), 3, "retry the album once");
+    assert_eq!(transport.asked[1], transport.asked[2]);
+    let held = sources::load(&sources::sources_path(&dir))
+        .unwrap()
+        .unwrap();
+    assert_eq!(held.records.len(), 1, "retain the successful artist lookup");
+    assert!(matches!(&held.records[0].facts, Facts::Artist(_)));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn chained_identification_permits_genuine_misses_and_cache_hits() {
+    for (name, answers) in [
+        (
+            "empty-search",
+            vec![Ok(r#"{"artists":[]}"#.to_owned()), Ok(NO_ALBUM.to_owned())],
+        ),
+        (
+            "missing",
+            vec![Err(Refusal::Missing), Err(Refusal::Missing)],
+        ),
+    ] {
+        let dir = sandbox(name);
+        let mut transport = Canned {
+            answers,
+            asked: Vec::new(),
+        };
+        run_with_identification_policy(&args(&dir, &[]), &mut transport, &NO_WAIT, true)
+            .expect("a provider answer without a match is not a request failure");
+        assert_eq!(transport.asked.len(), 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    let dir = sandbox("cached");
+    let mut initial = Canned {
+        answers: vec![Ok(ONE_ARTIST.to_owned()), Ok(ONE_ALBUM.to_owned())],
+        asked: Vec::new(),
+    };
+    run_with(&args(&dir, &[]), &mut initial, &NO_WAIT).unwrap();
+    let mut cached = Canned {
+        answers: Vec::new(),
+        asked: Vec::new(),
+    };
+    run_with_identification_policy(&args(&dir, &[]), &mut cached, &NO_WAIT, true)
+        .expect("cached identities are available for later enrichment");
+    assert!(cached.asked.is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn being_told_to_slow_down_stops_the_run_and_keeps_what_was_stored() {
     // The one failure that must not be retried: MusicBrainz answers 503 to
     // *everything* once the rate is exceeded, so carrying on would turn a
@@ -2791,7 +2858,17 @@ fn redirected_recording_lookups_keep_trusted_credits_and_explicit_reviews() {
                 });
             }
             let path = sources::sources_path(&dir);
-            sources::save(&held, &path).unwrap();
+            if legacy {
+                // Old files did not mark recording reviews as already bound.
+                let mut document = sources::to_json(&held);
+                let aede_core::json::Json::Obj(fields) = &mut document else {
+                    panic!("the serialized sources document is an object");
+                };
+                fields.remove("recording_review_ids_explicit");
+                std::fs::write(&path, document.to_string_pretty()).unwrap();
+            } else {
+                sources::save(&held, &path).unwrap();
+            }
             let response = |id| {
                 format!(
                     r#"{{"id":"{id}","title":"Example Song","relations":[
@@ -3465,6 +3542,88 @@ fn credits_fetches_recording_and_work_relationships_in_one_request() {
 }
 
 #[test]
+fn edition_credit_refresh_keeps_a_rejection_from_its_former_disc_folder() {
+    let edition = "22222222-2222-4222-8222-222222222222";
+    let dir = sandbox("former-disc-edition-rejection");
+    let mut tags = RawTags::default();
+    for (key, value) in [
+        ("artist", "Band"),
+        ("albumartist", "Band"),
+        ("album", "Album"),
+        ("title", "Song"),
+        ("musicbrainz_albumid", edition),
+    ] {
+        tags.insert(key, value);
+    }
+    let catalog = build(
+        vec![ScannedFile {
+            path: dir.join("music/01.flac").to_string_lossy().into_owned(),
+            size: 1,
+            mtime: 1,
+            tags,
+            folder_cover: None,
+            sidecar: None,
+            integrity: None,
+            fingerprint: None,
+        }],
+        vec![dir.join("music").to_string_lossy().into_owned()],
+        1,
+        &[],
+    );
+    aede_core::store::save(&catalog, &aede_core::store::catalog_path(&dir)).unwrap();
+    let edition_ref = EntityRef::of(&catalog, EntityKind::Release, 0).unwrap();
+    let mut held = sources::Sources::default();
+    let old = SourceRecord {
+        key: format!("{}/CD 1", edition_ref.key),
+        source: sources::MUSICBRAINZ.into(),
+        source_id: Some(edition.into()),
+        fetched_at: 1,
+        confidence: sources::Confidence::Identified,
+        facts: Facts::Release(sources::ReleaseFacts {
+            edition_mbid: Some(edition.into()),
+            relationships_complete: true,
+            ..Default::default()
+        }),
+    };
+    assert_eq!(old.entity().resolve(&catalog), Some(0));
+    held.set_review(sources::SourceReview {
+        entity: old.entity(),
+        source: old.source.clone(),
+        source_id: old.source_id.clone(),
+        decision: sources::ReviewDecision::Rejected,
+        reviewed_at: 2,
+    });
+    held.set(old.clone());
+    let path = sources::sources_path(&dir);
+    sources::save(&held, &path).unwrap();
+
+    let mut transport = Canned {
+        answers: vec![],
+        asked: vec![],
+    };
+    run_with(&args(&dir, &["--credits"]), &mut transport, &NO_WAIT).unwrap();
+    assert!(transport.asked.is_empty());
+    transport
+        .answers
+        .push(Ok(format!(r#"{{"id":"{edition}","relations":[]}}"#)));
+    run_with(
+        &args(&dir, &["--credits", "--full"]),
+        &mut transport,
+        &NO_WAIT,
+    )
+    .unwrap();
+    assert_eq!(transport.asked.len(), 1);
+    let saved = sources::load_all(&path).unwrap().unwrap();
+    let fresh = saved.get(&edition_ref, sources::MUSICBRAINZ).unwrap();
+    assert_eq!(
+        saved.review_for(fresh).unwrap().decision,
+        sources::ReviewDecision::Rejected
+    );
+    assert!(!saved.is_trusted(&catalog, fresh));
+    assert_eq!(saved.get(&old.entity(), sources::MUSICBRAINZ), Some(&old));
+}
+
+#[test]
 fn merged_edition_lookups_keep_the_queried_scope_and_complete_only_that_edition() {
     use aede_core::credit_coverage::{self, CreditStatus};
     let queried = "11111111-1111-4111-8111-111111111111";
@@ -4000,6 +4159,30 @@ fn a_positional_that_names_a_folder_is_read_as_one_rather_than_as_a_name() {
         names,
         vec!["portishead".to_string()],
         "a word that is not on the disk is still a name"
+    );
+}
+
+#[test]
+fn punctuation_only_names_narrow_an_album_fetch() {
+    let args = Args::parse(["fetch".into(), "!!!".into()]);
+    let (folders, names) = folders_and_names(&args);
+    assert!(folders.is_empty());
+    assert_eq!(names, ["!!!"]);
+    assert!(reaches(&names, &["!!!"]));
+    assert!(!reaches(&names, &["???", "Portishead"]));
+
+    let (mut catalog, _) = two_shelves("literal-fetch-name");
+    catalog.releases[0].title = "!!!".into();
+    let found = super::super::releases::targets(
+        &catalog,
+        &sources::Sources::default(),
+        &names,
+        &EVERYTHING,
+        false,
+    );
+    assert_eq!(
+        super::super::releases::names(&found).collect::<Vec<_>>(),
+        ["!!!"]
     );
 }
 

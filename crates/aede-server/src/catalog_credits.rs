@@ -148,7 +148,8 @@ pub(super) fn for_edition(
     let release = catalog.release(id).ok_or_else(unavailable)?;
     let reference = EntityRef::of(catalog, EntityKind::Release, id).ok_or_else(unavailable)?;
     let first_release = sources
-        .get(&reference, sources::MUSICBRAINZ)
+        .edition_sources_for(catalog, id)
+        .get(id, sources::MUSICBRAINZ)
         .filter(|record| sources.is_trusted(catalog, record))
         .and_then(|record| match &record.facts {
             Facts::Release(facts) => facts

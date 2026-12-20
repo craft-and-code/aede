@@ -1673,6 +1673,41 @@ fn two_identifiers_are_never_suggested_however_alike_the_names() {
 }
 
 #[test]
+fn existing_artist_rows_compare_uuid_casing_but_keep_opaque_ids_literal() {
+    let mut catalog = shelf(&[
+        ("/m/a/1.flac", "A. Young", "A. Young", "First release", None),
+        (
+            "/m/b/1.flac",
+            "Angus Young",
+            "Angus Young",
+            "Second release",
+            None,
+        ),
+    ]);
+    assert_eq!(catalog.artists.len(), 2);
+    for (short, full, expected) in [
+        (
+            "acdd7f1e-cb5e-44cf-ac24-9745f65c8882",
+            "ACDD7F1E-CB5E-44CF-AC24-9745F65C8882",
+            1,
+        ),
+        ("opaque-artist-id", "OPAQUE-ARTIST-ID", 0),
+    ] {
+        // Old snapshots can retain two rows that a current scan would merge.
+        for artist in &mut catalog.artists {
+            let id = if artist.name == "A. Young" {
+                short
+            } else {
+                full
+            };
+            artist.mbid = Some(id.into());
+        }
+        let found = suggestions(&catalog);
+        assert_eq!(found.len(), expected, "{found:?}");
+    }
+}
+
+#[test]
 fn a_dropped_first_name_is_only_suggested_when_an_album_says_so() {
     // Whole words, never a substring — a substring match merges `Young` into
     // everybody — and even then far too loose to report on its own. The

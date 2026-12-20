@@ -30,7 +30,9 @@
 use aede_core::model::Catalog;
 use aede_core::sources::{self, ArtistFacts, Facts, KnownRelease, SourceRecord};
 use aede_core::user::EntityRef;
-use aede_core::{clock, musicbrainz, text};
+use aede_core::{clock, musicbrainz};
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::ui;
 
@@ -157,12 +159,22 @@ fn browse(
     let mut all: Vec<KnownRelease> = Vec::new();
     let mut seen = std::collections::BTreeSet::new();
     let mut expected_total = None;
-    for page in 0..MAX_PAGES {
-        let url = musicbrainz::discography_url(mbid, page * musicbrainz::BROWSE_LIMIT);
+    for _ in 0..MAX_PAGES {
+        // Advance by observed rows so a short reply leaves no gap.
+        let offset = all.len();
+        let url = musicbrainz::discography_url(mbid, offset);
         let answer = ask_with_backoff(transport, &url, backoff)?;
         let (rows, total) = musicbrainz::discography_page(&answer).ok_or_else(|| {
             Refusal::Failed("MusicBrainz returned an unreadable discography page".into())
         })?;
+        if answer
+            .get("release-group-offset")
+            .is_some_and(|value| value.as_u32().map(|value| value as usize) != Some(offset))
+        {
+            return Err(Refusal::Failed(
+                "MusicBrainz returned an unexpected discography page offset; the earlier answer was kept".into(),
+            ));
+        }
         if *expected_total.get_or_insert(total) != total {
             return Err(Refusal::Failed(
                 "MusicBrainz changed the discography total between pages; the earlier answer was kept".into(),
@@ -201,25 +213,23 @@ fn browse(
 /// the same artist is not a second opinion but a lost one: `set` would replace
 /// the first, and the area, the dates and the links would vanish.
 fn store(held: &mut sources::Sources, target: &Target, known: Vec<KnownRelease>) {
-    let mut facts = match held.get(&target.entity, sources::MUSICBRAINZ) {
+    let now = clock::now_seconds();
+    let (mut facts, confidence, fetched_at) = match held.get(&target.entity, sources::MUSICBRAINZ) {
         Some(SourceRecord {
             facts: Facts::Artist(existing),
+            confidence,
+            fetched_at,
             ..
-        }) => existing.clone(),
-        _ => ArtistFacts::default(),
+        }) => (existing.clone(), *confidence, *fetched_at),
+        _ => (ArtistFacts::default(), sources::Confidence::Identified, now),
     };
-    let now = clock::now_seconds();
     facts.discography = known;
     facts.discography_fetched_at = Some(now);
-    let confidence = held
-        .get(&target.entity, sources::MUSICBRAINZ)
-        .map(|record| record.confidence)
-        .unwrap_or(sources::Confidence::Identified);
     held.set(SourceRecord {
         key: target.entity.key.clone(),
         source: sources::MUSICBRAINZ.to_string(),
         source_id: Some(target.mbid.clone()),
-        fetched_at: now,
+        fetched_at,
         // Browsed by identifier: nothing here was matched by name.
         confidence,
         facts: Facts::Artist(facts),
@@ -241,65 +251,69 @@ fn targets(
     scope: &super::fetch::Scope,
     again: bool,
 ) -> Vec<Target> {
-    let mut targets = Vec::new();
+    let principal_artists: BTreeSet<_> = catalog
+        .releases
+        .iter()
+        .filter(|release| scope.has_release(release.id))
+        .filter_map(|release| release.album_artist_id)
+        .collect();
+    let mut selected = BTreeMap::new();
     for record in &held.records {
-        if record.source != sources::MUSICBRAINZ || !held.is_trusted(catalog, record) {
-            continue;
-        }
-        if !super::fetch::reaches(wanted, &[record.key.as_str()]) {
-            continue;
-        }
-        // A record's key *is* the artist's catalog key, which is what makes a
-        // folder answerable here at all: this pass reads the attributed layer
-        // and never the catalog, so the folder was turned into a set of keys
-        // once, in `fetch`, before any pass ran.
-        if !scope.has_artist(&record.key) {
-            continue;
-        }
-        let Facts::Artist(artist) = &record.facts else {
+        let Facts::Artist(facts) = &record.facts else {
             continue;
         };
+        if record.source != sources::MUSICBRAINZ {
+            continue;
+        }
         let Some(mbid) = record
             .source_id
-            .clone()
+            .as_deref()
             .filter(|id| musicbrainz::valid_id(id))
         else {
             continue;
         };
-        if !again && artist.discography_is_cached() {
-            continue;
-        }
         let entity = record.entity();
-        if !has_shelf(catalog, &entity) {
+        let Some(artist) = entity
+            .resolve(catalog)
+            .filter(|id| principal_artists.contains(id))
+            .and_then(|id| catalog.artist(id))
+        else {
+            continue;
+        };
+        if !super::fetch::reaches(wanted, &[&artist.name, &artist.key, &record.key])
+            || !held.is_trusted(catalog, record)
+        {
             continue;
         }
-        targets.push(Target {
-            entity,
-            name: record.key.clone(),
-            mbid,
-        });
+        // Write back to the chosen claim so its original scope and review survive.
+        // Choose before filtering cached answers so an old alias cannot reopen a
+        // completed browse on the artist's current key.
+        let priority = (
+            record.key != artist.key,
+            Reverse(record.fetched_at),
+            record.key.as_str(),
+        );
+        if selected
+            .get(&artist.id)
+            .is_none_or(|(current, _, _)| priority < *current)
+        {
+            let target = Target {
+                entity,
+                name: artist.name.clone(),
+                mbid: mbid.to_owned(),
+            };
+            selected.insert(artist.id, (priority, target, facts.discography_is_cached()));
+        }
     }
-    targets
+    selected
+        .into_values()
+        .filter_map(|(_, target, cached)| (again || !cached).then_some(target))
+        .collect()
 }
 
 /// How many artists a `--discography` pass would browse, if it ran now.
 pub fn waiting(catalog: &Catalog, held: &sources::Sources) -> usize {
     targets(catalog, held, &[], &super::fetch::EVERYTHING, false).len()
-}
-
-/// `true` when this artist is the album artist of something in the library.
-///
-/// The one question both halves of this module have to answer the same way:
-/// who has a shelf here. Being in the catalog is not it — a name credited on
-/// one track of a compilation is in the catalog and has no place of its own.
-fn has_shelf(catalog: &Catalog, entity: &EntityRef) -> bool {
-    let Some(id) = entity.resolve(catalog) else {
-        return false;
-    };
-    catalog
-        .releases
-        .iter()
-        .any(|release| release.album_artist_id == Some(id))
 }
 
 // --------------------------------------------------------------------------
@@ -338,11 +352,14 @@ pub fn missing(args: &crate::args::Args) -> Res {
         )
         .into());
     }
-    let catalog = super::load(args)?;
-    let held = super::sources_held(args)?;
     let user_path = aede_core::user::user_path(&super::data_dir(args));
     let mut user = aede_core::user::load(&user_path)?.unwrap_or_default();
+    if args.has("remove") {
+        return restore_aside(args, &mut user, &user_path);
+    }
 
+    let catalog = super::load(args)?;
+    let held = super::sources_held(args)?;
     if args.has("forget") {
         return set_aside(args, &catalog, &held, &mut user, &user_path);
     }
@@ -360,12 +377,7 @@ pub fn missing(args: &crate::args::Args) -> Res {
     let everything = args.has("all");
     let window = args.window(50)?;
 
-    let browsed = held.records.iter().any(|r| {
-        r.source == sources::MUSICBRAINZ
-            && held.is_trusted(&catalog, r)
-            && matches!(&r.facts, Facts::Artist(a) if a.discography_is_cached())
-    });
-    if !browsed {
+    if !aede_core::missing::has_browsed_discography(&catalog, &held) {
         println!("{}", ui::section("Missing"));
         // Nothing browsed is not an empty shelf, and a reader who cannot tell
         // which will conclude the wrong one — the same distinction `sources`
@@ -373,7 +385,7 @@ pub fn missing(args: &crate::args::Args) -> Res {
         println!(
             "  {}",
             ui::dim(
-                "no discography has been fetched, so nothing can be missing yet: \
+                "no discography has been fetched for an artist with a local album: \
                  aede fetch --discography asks for one"
             )
         );
@@ -420,12 +432,12 @@ pub fn missing(args: &crate::args::Args) -> Res {
     let total = rows.len();
     for row in rows.iter().skip(window.offset).take(window.limit) {
         let mut cells = vec![
-            row.artist.clone(),
-            row.known.title.clone(),
-            row.known.year().unwrap_or("").to_string(),
+            ui::literal(&row.artist),
+            ui::literal(&row.known.title),
+            ui::literal(row.known.year().unwrap_or("")),
         ];
         if everything {
-            cells.push(row.held_back.clone().unwrap_or_default());
+            cells.push(ui::literal(row.held_back.as_deref().unwrap_or("")));
         }
         table.push(cells);
     }
@@ -447,12 +459,7 @@ pub fn missing(args: &crate::args::Args) -> Res {
 
 /// `true` when a row answers to one of the words the reader typed.
 fn matches(row: &Absent, wanted: &[String]) -> bool {
-    let artist = text::normalize(&row.artist);
-    let title = text::normalize(&row.known.title);
-    wanted.is_empty()
-        || wanted
-            .iter()
-            .any(|w| artist.contains(w.as_str()) || title.contains(w.as_str()))
+    super::fetch::reaches(wanted, &[&row.artist, &row.known.title])
 }
 
 /// Says what this run held back, how much of it, and how to see it.
@@ -551,7 +558,66 @@ fn whose(catalog: &Catalog, held: &sources::Sources, release_group: &str) -> Str
     artists.into_iter().collect::<Vec<_>>().join(", ")
 }
 
-/// `aede missing --forget <text>`: take a record off the report, or put it back.
+fn matches_decision(wanted: &[String], group: &str, names: &[&str]) -> bool {
+    match wanted {
+        [id] if musicbrainz::valid_id(id.trim()) => musicbrainz::same_id(group, id.trim()),
+        _ => super::fetch::reaches(wanted, names),
+    }
+}
+
+/// Restore the saved decision even when its album is no longer in the report.
+fn restore_aside(
+    args: &crate::args::Args,
+    user: &mut aede_core::user::UserData,
+    path: &std::path::Path,
+) -> Res {
+    let wanted = &args.positionals;
+    if wanted.iter().all(|name| name.trim().is_empty()) {
+        return Err("name the album to restore: aede missing --forget --remove \"<title>\"".into());
+    }
+    let found: std::collections::BTreeMap<_, _> = user
+        .set_aside
+        .iter()
+        .filter(|aside| aside.owner == aede_core::user::LOCAL_USER)
+        .filter(|aside| matches_decision(wanted, &aside.release_group, &[&aside.title]))
+        .map(|aside| (musicbrainz::id_key(&aside.release_group), aside))
+        .collect();
+    let Some((_, decision)) = found.first_key_value() else {
+        println!("{}", ui::section("Missing"));
+        println!("  {}", ui::dim("nothing set aside answers to that"));
+        return Ok(());
+    };
+    if found.len() > 1 {
+        let choices: Vec<_> = found
+            .values()
+            .map(|aside| {
+                format!(
+                    "{} ({})",
+                    ui::literal(&aside.title),
+                    ui::literal(&aside.release_group)
+                )
+            })
+            .collect();
+        return Err(format!(
+            "several set-aside albums match; give one MusicBrainz release-group UUID:\n  {}",
+            choices.join("\n  ")
+        )
+        .into());
+    }
+    let group = decision.release_group.clone();
+    let title = decision.title.clone();
+    user.set_aside.retain(|aside| {
+        aside.owner != aede_core::user::LOCAL_USER
+            || !musicbrainz::same_id(&aside.release_group, &group)
+    });
+    aede_core::user::save(user, path)?;
+    println!("{}", ui::section("Missing"));
+    println!("  {} {}", ui::green("→"), ui::literal(&title));
+    println!("  {}", ui::dim("set-aside decision removed"));
+    Ok(())
+}
+
+/// `aede missing --forget <text>`: take a record off the report.
 fn set_aside(
     args: &crate::args::Args,
     catalog: &Catalog,
@@ -559,53 +625,16 @@ fn set_aside(
     user: &mut aede_core::user::UserData,
     path: &std::path::Path,
 ) -> Res {
-    let wanted: Vec<String> = args
-        .positionals
-        .iter()
-        .map(|name| text::normalize(name))
-        .filter(|name| !name.is_empty())
-        .collect();
-    if wanted.is_empty() {
+    let wanted = &args.positionals;
+    if wanted.iter().all(|name| name.trim().is_empty()) {
         return Err("name the album to set aside: aede missing --forget \"<title>\"".into());
     }
-
-    // Putting one back is answered from the list of decisions, not from the
-    // report: a record that has been set aside is by definition absent from the
-    // report, so looking there would find nothing and say so.
-    if args.has("remove") {
-        let before = user.set_aside.len();
-        let matched = |aside: &aede_core::user::SetAside| {
-            aside.owner == aede_core::user::LOCAL_USER
-                && wanted
-                    .iter()
-                    .any(|wanted| text::normalize(&aside.title).contains(wanted))
-        };
-        let put_back: Vec<String> = user
-            .set_aside
-            .iter()
-            .filter(|aside| matched(aside))
-            .map(|a| a.title.clone())
-            .collect();
-        user.set_aside.retain(|aside| !matched(aside));
-        println!("{}", ui::section("Missing"));
-        if user.set_aside.len() == before {
-            println!("  {}", ui::dim("nothing set aside answers to that"));
-            return Ok(());
-        }
-        aede_core::user::save(user, path)?;
-        for title in &put_back {
-            println!("  {} {}", ui::green("→"), ui::literal(title));
-        }
-        println!("  {}", ui::dim("back on the list"));
-        return Ok(());
-    }
-
     let aside = local_asides(user);
     let all = absent(catalog, held, &aside, false);
     let mut groups = std::collections::BTreeSet::new();
     let found: Vec<&Absent> = all
         .iter()
-        .filter(|a| matches(a, &wanted))
+        .filter(|row| matches_decision(wanted, &row.known.mbid, &[&row.artist, &row.known.title]))
         .filter(|a| groups.insert(musicbrainz::id_key(&a.known.mbid)))
         .collect();
     match found.len() {
@@ -616,10 +645,17 @@ fn set_aside(
         n if n > 1 => {
             let names: Vec<String> = found
                 .iter()
-                .map(|a| format!("{} — {}", a.artist, a.known.title))
+                .map(|row| {
+                    format!(
+                        "{} — {} ({})",
+                        ui::literal(&row.artist),
+                        ui::literal(&row.known.title),
+                        ui::literal(&row.known.mbid)
+                    )
+                })
                 .collect();
             Err(format!(
-                "several records answer to that, so none was set aside:\n  {}",
+                "several records answer to that, so none was set aside; give one MusicBrainz release-group UUID:\n  {}",
                 names.join("\n  ")
             )
             .into())
@@ -658,7 +694,7 @@ fn set_aside(
 /// listed every decision on file and said nothing about the word. The fourth
 /// time a command in this program has quietly dropped its argument, and the
 /// reason it keeps happening is that each listing wrote its own matching. This
-/// one calls [`super::fetch::reaches`], which is where that decision lives.
+/// one uses the same selector as the set-aside action.
 ///
 /// Split out of [`listed`] so the narrowing can be tested without reading what
 /// was printed: a filter is a claim about which rows survive, and that is the
@@ -673,7 +709,9 @@ fn aside_rows<'a>(
         .iter()
         .filter(|aside| aside.owner == aede_core::user::LOCAL_USER)
         .map(|aside| (aside, whose(catalog, held, &aside.release_group)))
-        .filter(|(aside, artist)| super::fetch::reaches(wanted, &[&aside.title, artist]))
+        .filter(|(aside, artist)| {
+            matches_decision(wanted, &aside.release_group, &[&aside.title, artist])
+        })
         .collect()
 }
 
@@ -699,11 +737,11 @@ fn listed(
     if rows.is_empty() {
         println!(
             "  {}",
-            ui::dim(&format!(
+            ui::dim(&ui::literal(&format!(
                 "nothing set aside matches {} — {} in all",
                 wanted.join(", "),
                 ui::plural(total, "record")
-            ))
+            )))
         );
         return Ok(());
     }
@@ -715,22 +753,24 @@ fn listed(
     // that named it, the way everything else here is derived rather than kept.
     let mut table = crate::ui::Table::new(&["Artist", "Album", "Identifier"]).limit(1, 40);
     for (aside, artist) in &rows {
-        table.push(vec![
-            artist.clone(),
-            aside.title.clone(),
+        let identifier = if musicbrainz::valid_id(&aside.release_group) {
             format!(
                 "https://musicbrainz.org/release-group/{}",
                 aside.release_group
-            ),
+            )
+        } else {
+            ui::literal(&aside.release_group)
+        };
+        table.push(vec![
+            ui::literal(artist),
+            ui::literal(&aside.title),
+            identifier,
         ]);
     }
     print!("{}", table.render());
     println!(
         "  {}",
-        ui::dim(
-            "aede missing --forget --remove \"<title>\" puts one back; the address \
-             is where its type is corrected for everybody"
-        )
+        ui::dim("aede missing --forget --remove \"<title or UUID>\" removes a decision")
     );
     Ok(())
 }

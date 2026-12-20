@@ -1,7 +1,7 @@
 //! Catalogue-wide facet associations derived from the same local graph.
 use super::*;
-use crate::sources::{Facts, MUSICBRAINZ, Sources};
-use std::collections::BTreeMap;
+use crate::sources::{Facts, MUSICBRAINZ, SourceRecord, Sources};
+use std::collections::{BTreeMap, BTreeSet};
 
 #[cfg(test)]
 #[path = "store_sqlite_facets_tests.rs"]
@@ -92,6 +92,37 @@ pub(super) const FACET_INDEXES: &str = "
 ";
 
 impl Reader {
+    /// Resolve any legacy artist claims against the whole catalogue before loading
+    /// their values into an artist window. A partial graph can hide ambiguities.
+    pub fn artist_musicbrainz_claims<'a>(
+        &self,
+        catalog: &Catalog,
+        sources: &'a Sources,
+    ) -> Result<BTreeMap<Id, &'a SourceRecord>, StoreError> {
+        let local: BTreeSet<_> = catalog
+            .artists
+            .iter()
+            .filter_map(|artist| artist.mbid.as_deref())
+            .map(crate::musicbrainz::id_key)
+            .collect();
+        let mut legacy = BTreeMap::new();
+        for record in sources.records.iter().filter(|record| {
+            record.source == MUSICBRAINZ && matches!(record.facts, Facts::Artist(_))
+        }) {
+            if let Some(mbid) = record.key.strip_prefix("mbid:")
+                && local.contains(crate::musicbrainz::id_key(mbid).as_ref())
+                && let Some(id) = self.artist_id(&record.key)?
+            {
+                legacy.insert(record.key.as_str(), id);
+            }
+        }
+        Ok(crate::places::musicbrainz_artist_claims_with(
+            catalog,
+            sources,
+            |key| legacy.get(key).copied(),
+        ))
+    }
+
     /// Complete principal artist groups, including artists without a trusted origin.
     pub fn origin_groups(
         &self,
@@ -106,29 +137,17 @@ impl Reader {
             [],
         )?;
         let catalog = self.graph(tables)?;
-        let claims: BTreeMap<_, _> = sources
-            .records
-            .iter()
-            .filter(|record| {
-                record.source == MUSICBRAINZ && matches!(record.facts, Facts::Artist(_))
-            })
-            .map(|record| (record.key.as_str(), record))
-            .collect();
+        let claims = self.artist_musicbrainz_claims(&catalog, sources)?;
         let mut groups: BTreeMap<Option<String>, Vec<Id>> = BTreeMap::new();
         for artist in &catalog.artists {
             let country = claims
-                .get(artist.key.as_str())
+                .get(&artist.id)
                 .filter(|record| sources.is_trusted(&catalog, record))
                 .and_then(|record| {
                     let Facts::Artist(facts) = &record.facts else {
                         return None;
                     };
-                    facts
-                        .country_code
-                        .iter()
-                        .chain(&facts.area)
-                        .find(|value| !value.trim().is_empty())
-                        .cloned()
+                    crate::places::browse_key(facts)
                 });
             groups.entry(country).or_default().push(artist.id);
         }

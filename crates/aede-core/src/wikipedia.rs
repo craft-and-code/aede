@@ -5,7 +5,7 @@
 //! for. The sentence exists on Wikipedia — and the way from one to the other
 //! is the `wikidata` relationship MusicBrainz already returns.
 //!
-//! **Two requests, not one.** A Wikidata entity is the hub: it holds a
+//! **At least two requests to obtain prose.** A Wikidata entity is the hub: it holds a
 //! *sitelink* per language, and a sitelink is a page title rather than a
 //! summary. So reaching a paragraph is
 //!
@@ -101,11 +101,12 @@ pub fn entity_id(url: &str) -> Option<String> {
     // An entity id is `Q` and at least one digit, all digits. Checking the
     // shape is what stops `.../wiki/Special:EntityData` or a property `P31`
     // from being sent out as a lookup that cannot succeed.
-    let digits = last.strip_prefix('Q')?;
-    match !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) {
-        true => Some(last.to_string()),
-        false => None,
-    }
+    valid_entity_id(last).then(|| last.to_string())
+}
+
+fn valid_entity_id(id: &str) -> bool {
+    id.strip_prefix('Q')
+        .is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// Where to ask Wikidata about an entity.
@@ -130,17 +131,37 @@ pub fn entity_data_url(id: &str) -> String {
 /// explicit non-values and blank filenames are skipped. Ties retain source
 /// order. `None` means the entity supplied no usable image statement.
 pub fn portrait_file(response: &Json, id: &str) -> Option<String> {
-    image_claim(response, id, "P18")
+    portrait_file_matching(response, id, |_| true)
+}
+
+pub(crate) fn portrait_file_matching(
+    response: &Json,
+    id: &str,
+    supported: impl Fn(&str) -> bool,
+) -> Option<String> {
+    image_claim(response, id, "P18", supported)
 }
 
 /// A label's declared logo, distinct from its generic P18 image.
 pub fn logo_file(response: &Json, id: &str) -> Option<String> {
-    image_claim(response, id, "P154")
+    logo_file_matching(response, id, |_| true)
 }
 
-fn image_claim(response: &Json, id: &str, property: &str) -> Option<String> {
-    let entities = response.get("entities")?;
-    let entity = entities.get(id).or_else(|| only_value(entities))?;
+pub(crate) fn logo_file_matching(
+    response: &Json,
+    id: &str,
+    supported: impl Fn(&str) -> bool,
+) -> Option<String> {
+    image_claim(response, id, "P154", supported)
+}
+
+fn image_claim(
+    response: &Json,
+    id: &str,
+    property: &str,
+    supported: impl Fn(&str) -> bool,
+) -> Option<String> {
+    let entity = entity(response, id)?;
     let statements = entity.get("claims")?.get(property)?.as_arr()?;
     for rank in ["preferred", "normal"] {
         for statement in statements {
@@ -167,7 +188,7 @@ fn image_claim(response: &Json, id: &str, property: &str) -> Option<String> {
                 .and_then(|value| value.get("value"))
                 .and_then(Json::as_str)
                 .map(str::trim)
-                .filter(|name| !name.is_empty())
+                .filter(|name| !name.is_empty() && supported(name))
             {
                 return Some(filename.to_string());
             }
@@ -190,11 +211,7 @@ pub fn validate_logo(response: &Json, id: &str) -> Result<(), &'static str> {
 }
 
 fn validate_image_claim(response: &Json, id: &str, property: &str) -> Result<(), &'static str> {
-    let entity = response
-        .get("entities")
-        .and_then(|entities| entities.get(id).or_else(|| only_value(entities)))
-        .filter(|entity| matches!(entity, Json::Obj(_)))
-        .ok_or("Wikidata returned no unambiguous image entity")?;
+    let entity = entity(response, id).ok_or("Wikidata returned no valid image identity")?;
     let Some(claims) = entity.get("claims") else {
         return Ok(());
     };
@@ -291,30 +308,39 @@ pub struct Article {
 /// document does carry is used. Guessing between several would be a coin toss,
 /// so several is `None`.
 pub fn article(response: &Json, id: &str, preferred: &[&str]) -> Option<Article> {
-    let entities = response.get("entities")?;
-    let entity = match entities.get(id) {
-        Some(entity) => entity,
-        // A redirect answers under the target's id. One entity means there is
-        // no ambiguity about which that is.
-        None => only_value(entities)?,
+    articles(response, id, preferred).into_iter().next()
+}
+
+/// Candidate Wikipedia articles in preference order. A linked page may have
+/// no usable extract, in which case the caller can try the next language.
+pub fn articles(response: &Json, id: &str, preferred: &[&str]) -> Vec<Article> {
+    let Some(sitelinks) = entity(response, id).and_then(|entity| entity.get("sitelinks")) else {
+        return Vec::new();
     };
-    let sitelinks = entity.get("sitelinks")?;
-    for lang in preferred {
-        // Wikidata names the site, not the language: the English Wikipedia is
-        // `enwiki`, and `enwikiquote` or `enwikisource` are different projects
-        // that would answer with something other than an encyclopaedia entry.
-        let title = sitelinks
-            .get(&format!("{lang}wiki"))
-            .and_then(|s| s.field_str("title"))
-            .filter(|t| !t.trim().is_empty());
-        if let Some(title) = title {
-            return Some(Article {
+    preferred
+        .iter()
+        .filter_map(|lang| {
+            // `enwikiquote` and `enwikisource` are separate projects.
+            let site = format!("{lang}wiki");
+            let title = sitelink_title(sitelinks.get(&site)?, &site)?;
+            Some(Article {
                 lang: (*lang).to_string(),
-                title,
-            });
-        }
+                title: title.to_owned(),
+            })
+        })
+        .collect()
+}
+
+fn sitelink_title<'a>(link: &'a Json, site: &str) -> Option<&'a str> {
+    if link
+        .get("site")
+        .is_some_and(|declared| declared.as_str() != Some(site))
+    {
+        return None;
     }
-    None
+    link.get("title")?
+        .as_str()
+        .filter(|title| !title.trim().is_empty())
 }
 
 /// Checks the entity response before a fetch records a completed absence.
@@ -323,18 +349,14 @@ pub fn article(response: &Json, id: &str, preferred: &[&str]) -> Option<Article>
 /// malformed table is a failed response, not evidence that no article exists.
 /// As in [`article`], a single redirected entity is accepted.
 pub fn validate_entity(response: &Json, id: &str) -> Result<(), &'static str> {
-    let entity = response
-        .get("entities")
-        .and_then(|entities| entities.get(id).or_else(|| only_value(entities)))
-        .ok_or("Wikidata returned no unambiguous entity")?;
+    let entity = entity(response, id).ok_or("Wikidata returned no valid entity identity")?;
     let Some(Json::Obj(sitelinks)) = entity.get("sitelinks") else {
         return Err("Wikidata returned no valid sitelinks table");
     };
-    if sitelinks.values().any(|link| {
-        link.get("title")
-            .and_then(Json::as_str)
-            .is_none_or(|title| title.trim().is_empty())
-    }) {
+    if sitelinks
+        .iter()
+        .any(|(site, link)| sitelink_title(link, site).is_none())
+    {
         return Err("Wikidata returned an unreadable sitelink");
     }
     Ok(())
@@ -403,8 +425,8 @@ fn encode_title(title: &str) -> String {
 /// to one, a stub that is only an infobox — which is not an error: it is the
 /// same "asked, and there is nothing" the rest of the layer records.
 ///
-/// The URL stored is the article's own canonical address when the response
-/// gives one, and the address that was asked otherwise. It is never left out:
+/// The URL stored is a canonical article address on the requested Wikipedia
+/// edition, or the queried article address. It is never left out:
 /// a `Prose` cannot be built without it, which is the point of the type.
 pub fn prose(response: &Json, asked: &Article) -> Option<Prose> {
     // Disambiguation and other non-article pages can still carry an extract;
@@ -424,38 +446,48 @@ pub fn prose(response: &Json, asked: &Article) -> Option<Prose> {
     // preferred over the address that was asked because a title may have been
     // followed through a redirect, and a credit has to point at the article a
     // reader will actually find.
+    let page_prefix = format!("https://{}.wikipedia.org/wiki/", asked.lang);
     let canonical = response
         .get("content_urls")
         .and_then(|c| c.get("desktop"))
         .and_then(|d| d.field_str("page"))
-        .filter(|u| !u.trim().is_empty());
+        .filter(|url| {
+            url.strip_prefix(page_prefix.as_str()).is_some_and(|title| {
+                !title.is_empty() && !title.chars().any(|c| c.is_whitespace() || c.is_control())
+            })
+        });
     let lang = response
         .field_str("lang")
         .filter(|l| !l.is_empty())
         .unwrap_or_else(|| asked.lang.clone());
     Some(Prose {
         text,
-        url: canonical.unwrap_or_else(|| article_url(asked)),
+        url: canonical.unwrap_or_else(|| format!("{page_prefix}{}", encode_title(&asked.title))),
         lang,
         licence: LICENCE.to_string(),
     })
 }
 
-/// A readable address for an article, for when the response gives none.
-fn article_url(article: &Article) -> String {
-    format!(
-        "https://{}.wikipedia.org/wiki/{}",
-        article.lang,
-        encode_title(&article.title)
-    )
-}
-
-/// The only value in an object, when there is exactly one.
-fn only_value(value: &Json) -> Option<&Json> {
-    match value {
-        Json::Obj(fields) if fields.len() == 1 => fields.values().next(),
-        _ => None,
+fn entity<'a>(response: &'a Json, id: &str) -> Option<&'a Json> {
+    let Json::Obj(entities) = response.get("entities")? else {
+        return None;
+    };
+    if !valid_entity_id(id) {
+        return None;
     }
+    // A redirect can answer under its canonical ID. Any declared ID must
+    // still identify the entry that contains the sitelinks or claims.
+    let (key, value) = match entities.get_key_value(id) {
+        Some(entry) => entry,
+        None if entities.len() == 1 => entities.first_key_value()?,
+        None => return None,
+    };
+    (valid_entity_id(key)
+        && matches!(value, Json::Obj(_))
+        && value
+            .get("id")
+            .is_none_or(|declared| declared.as_str() == Some(key.as_str())))
+    .then_some(value)
 }
 
 #[cfg(test)]

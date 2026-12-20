@@ -7,14 +7,14 @@
 //! [`GraphEdge`] is that projection: it keeps provenance and trust while
 //! giving the relationship a stable [`RelationRef`].
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use crate::model::{Catalog, CreditAttribute, EntityKind};
+use crate::model::{Catalog, CreditAttribute, EntityKind, Id};
 use crate::sources::{
     Confidence, CreditLink, ReviewDecision, Side, SourcedCreditLink, SourcedEditionCreditLink,
     Sources,
 };
-use crate::user::EntityRef;
+use crate::user::{EntityRef, ReferenceIndex};
 
 /// Stable identity of one directed relationship.
 ///
@@ -31,11 +31,20 @@ pub struct RelationRef {
     pub target: EntityRef,
     /// Who asserted or derived it: `tags`, `musicbrainz`, `manual`…
     pub provenance: String,
-    /// Stable relationship-row identifier supplied by the source, when any.
+    /// Stable row key, supplied by the source or derived for an unnumbered membership.
     pub source_id: Option<String>,
 }
 
+const MEMBERSHIP_PERIOD_PREFIX: &str = "aede:membership:";
+
 impl RelationRef {
+    /// The provider's own row identifier, when present.
+    pub fn provider_source_id(&self) -> Option<&str> {
+        self.source_id.as_deref().filter(|id| {
+            !(self.kind.starts_with("membership:") && id.starts_with(MEMBERSHIP_PERIOD_PREFIX))
+        })
+    }
+
     /// Compact stable selector used by the CLI.
     ///
     /// FNV-1a is only a stable display hash, never security or identity. The
@@ -103,10 +112,13 @@ pub struct GraphEdge {
 /// Its display snapshot prefers trusted evidence, then the latest fetch; the
 /// original source claims remain available in [`Sources`].
 pub fn edges(catalog: &Catalog, sources: &Sources) -> Vec<GraphEdge> {
-    let mut edges = local_edges(catalog);
-    edges.extend(work_edges(catalog, sources));
+    let recordings = ReferenceIndex::new(catalog, BTreeSet::from([EntityKind::Recording]));
+    let recording =
+        |id| EntityRef::recording_with(catalog, id, |reference| recordings.resolve(reference));
+    let mut edges = local_edges(catalog, &recording);
+    edges.extend(work_edges(catalog, sources, &recording));
     edges.extend(work_parent_edges(catalog, sources));
-    edges.extend(credit_edges(catalog, sources));
+    edges.extend(credit_edges(catalog, sources, &recording));
     edges.extend(edition_credit_edges(catalog, sources));
     edges.extend(membership_edges(catalog, sources));
     let mut by_reference: BTreeMap<RelationRef, GraphEdge> = BTreeMap::new();
@@ -164,16 +176,27 @@ fn relation_key(reference: &RelationRef) -> RelationRef {
     key
 }
 
-fn local_edges(catalog: &Catalog) -> Vec<GraphEdge> {
+fn local_edges(catalog: &Catalog, recording: &impl Fn(Id) -> Option<EntityRef>) -> Vec<GraphEdge> {
+    let reference = |kind, id| match kind {
+        EntityKind::Recording => recording(id),
+        _ => EntityRef::of(catalog, kind, id),
+    };
+    let label = |reference: &EntityRef, id| match reference.kind {
+        EntityKind::Recording => catalog
+            .recording(id)
+            .map(|row| row.title.clone())
+            .unwrap_or_else(|| reference.key.clone()),
+        _ => reference.display_name(catalog),
+    };
     catalog
         .relations
         .iter()
         .filter_map(|relation| {
-            let source = EntityRef::of(catalog, relation.source_kind, relation.source_id)?;
-            let target = EntityRef::of(catalog, relation.target_kind, relation.target_id)?;
+            let source = reference(relation.source_kind, relation.source_id)?;
+            let target = reference(relation.target_kind, relation.target_id)?;
             Some(GraphEdge {
-                source_name: source.display_name(catalog),
-                target_name: target.display_name(catalog),
+                source_name: label(&source, relation.source_id),
+                target_name: label(&target, relation.target_id),
                 reference: RelationRef {
                     source,
                     kind: relation.kind.clone(),
@@ -200,13 +223,17 @@ fn local_edges(catalog: &Catalog) -> Vec<GraphEdge> {
         .collect()
 }
 
-fn work_edges(catalog: &Catalog, sources: &Sources) -> Vec<GraphEdge> {
+fn work_edges(
+    catalog: &Catalog,
+    sources: &Sources,
+    recording: &impl Fn(Id) -> Option<EntityRef>,
+) -> Vec<GraphEdge> {
     sources
         .work_links(catalog)
         .into_iter()
         .filter_map(|link| {
-            let source = EntityRef::of(catalog, EntityKind::Recording, link.recording_id)?;
-            let source_name = source.display_name(catalog);
+            let source = recording(link.recording_id)?;
+            let source_name = catalog.recording(link.recording_id)?.title.clone();
             let target = EntityRef::new(EntityKind::Work, link.work.mbid.clone());
             let target_name = if link.work.title.is_empty() {
                 link.work.mbid.clone()
@@ -278,7 +305,11 @@ fn work_parent_edges(catalog: &Catalog, sources: &Sources) -> Vec<GraphEdge> {
         .collect()
 }
 
-fn credit_edges(catalog: &Catalog, sources: &Sources) -> Vec<GraphEdge> {
+fn credit_edges(
+    catalog: &Catalog,
+    sources: &Sources,
+    recording: &impl Fn(Id) -> Option<EntityRef>,
+) -> Vec<GraphEdge> {
     sources
         .credit_links(catalog)
         .into_iter()
@@ -295,8 +326,8 @@ fn credit_edges(catalog: &Catalog, sources: &Sources) -> Vec<GraphEdge> {
                     },
                 ),
                 None => {
-                    let target = EntityRef::of(catalog, EntityKind::Recording, link.recording_id)?;
-                    let name = target.display_name(catalog);
+                    let target = recording(link.recording_id)?;
+                    let name = catalog.recording(link.recording_id)?.title.clone();
                     (target, name)
                 }
             };
@@ -368,8 +399,11 @@ fn edition_credit_edges(catalog: &Catalog, sources: &Sources) -> Vec<GraphEdge> 
 }
 
 fn membership_edges(catalog: &Catalog, sources: &Sources) -> Vec<GraphEdge> {
-    sources
-        .membership_links(catalog)
+    let mut links = sources.membership_links(catalog);
+    // At equal trust and fetch time, prefer the observation from the member,
+    // the source endpoint of the projected edge. Keep its original metadata.
+    links.sort_by_key(|link| link.membership.side != Side::Group);
+    let mut edges: Vec<_> = links
         .into_iter()
         .filter_map(|link| {
             let local = EntityRef::of(catalog, EntityKind::Artist, link.artist_id)?;
@@ -394,13 +428,36 @@ fn membership_edges(catalog: &Catalog, sources: &Sources) -> Vec<GraphEdge> {
                 Side::Player => (related, related_name, local, local_name),
                 Side::Group => (local, local_name, related, related_name),
             };
+            let member = &link.membership;
+            let source_id = member
+                .relation_id
+                .clone()
+                .filter(|id| !id.trim().is_empty())
+                .or_else(|| {
+                    if member.began.is_none()
+                        && member.ended.is_none()
+                        && member.attributes.is_empty()
+                    {
+                        return None;
+                    }
+                    // Opposite views of the same spell share endpoints, dates and
+                    // attributes. Keep a stable key even when there is no provider ID.
+                    let attributes: std::collections::BTreeSet<_> =
+                        member.attributes.iter().collect();
+                    let period = serde_json::json!([
+                        member.began.as_deref(),
+                        member.ended.as_deref(),
+                        attributes
+                    ]);
+                    Some(format!("{MEMBERSHIP_PERIOD_PREFIX}{period}"))
+                });
             Some(GraphEdge {
                 reference: RelationRef {
                     source,
                     kind: format!("membership:{}", link.membership.kind),
                     target,
                     provenance: link.source,
-                    source_id: link.membership.relation_id.clone(),
+                    source_id,
                 },
                 source_name,
                 target_name,
@@ -430,7 +487,37 @@ fn membership_edges(catalog: &Catalog, sources: &Sources) -> Vec<GraphEdge> {
                 order: None,
             })
         })
-        .collect()
+        .collect();
+    // Keep the original selector for an unambiguous period. When its two
+    // explicit ended states disagree, split them without guessing which
+    // state an observation with no flag described.
+    let mut states = BTreeMap::new();
+    for (edge, over) in edges.iter().filter_map(|edge| {
+        edge.over
+            .filter(|_| edge.reference.provider_source_id().is_none())
+            .map(|over| (edge, over))
+    }) {
+        states
+            .entry(relation_key(&edge.reference))
+            .and_modify(|(first, conflicts)| *conflicts |= *first != over)
+            .or_insert((over, false));
+    }
+    for edge in &mut edges {
+        if let Some(over) = edge.over
+            && edge.reference.provider_source_id().is_none()
+            && states
+                .get(&relation_key(&edge.reference))
+                .is_some_and(|(_, conflicts)| *conflicts)
+        {
+            let key = edge
+                .reference
+                .source_id
+                .as_deref()
+                .unwrap_or(MEMBERSHIP_PERIOD_PREFIX);
+            edge.reference.source_id = Some(format!("{key}:over:{over}"));
+        }
+    }
+    edges
 }
 
 /// Stable selector for a recording/work credit, shared with exclusions.
@@ -515,21 +602,27 @@ pub fn credit_artist_reference(catalog: &Catalog, credit: &CreditLink) -> Entity
     artist_endpoint(catalog, &credit.artist_mbid, &credit.artist_name).0
 }
 
+pub(crate) fn credit_artist_name_key(name: &str) -> String {
+    crate::text::SearchText::new(name)
+        .map(crate::text::SearchText::into_key)
+        .unwrap_or_default()
+}
+
 fn artist_endpoint(catalog: &Catalog, mbid: &str, name: &str) -> (EntityRef, String) {
     if mbid.is_empty() {
-        if let Some(artist) = catalog
+        let key = credit_artist_name_key(name);
+        let mut matches = catalog
             .artists
             .iter()
-            .find(|artist| artist.key == crate::text::normalize(name))
+            .filter(|artist| !key.is_empty() && artist.key == key);
+        if let Some(artist) = matches.next()
+            && matches.next().is_none()
             && let Some(reference) = EntityRef::of(catalog, EntityKind::Artist, artist.id)
         {
             return (reference, artist.name.clone());
         }
         return (
-            EntityRef::new(
-                EntityKind::Artist,
-                format!("manual:{}", crate::text::normalize(name)),
-            ),
+            EntityRef::new(EntityKind::Artist, format!("manual:{key}")),
             name.to_string(),
         );
     }

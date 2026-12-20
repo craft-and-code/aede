@@ -65,11 +65,14 @@ pub(super) fn bind(state: &ApiState, id: u64, default_phase: &'static str) -> Cr
         if task.status != Status::Running
             || task.reference.is_some() != exact
             || task.progress.as_ref().is_some_and(|old| {
-                old.phase == phase
-                    && (old.total != total
-                        || old.done > done
-                        || old.failed > failed
-                        || old.analyzed > done - failed)
+                // Keep the actionable item counts when the outer worker reports
+                // completion of the enrichment stage that contained them.
+                (old.phase == "portraits" && phase == "enrichment")
+                    || (old.phase == phase
+                        && (old.total != total
+                            || old.done > done
+                            || old.failed > failed
+                            || old.analyzed > done - failed))
             })
         {
             return;

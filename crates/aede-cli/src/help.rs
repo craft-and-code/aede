@@ -162,7 +162,7 @@ pub(crate) fn command_page(command: &str) -> CommandPage {
             summary: "Write artwork already embedded in audio files beside the music.",
         },
         "fingerprint" => CommandPage {
-            usage: "aede fingerprint [--missing | --full] [folder…]",
+            usage: "aede fingerprint [--list | [--missing | --full] [--dry-run]] [folder…]",
             summary: "Compute acoustic fingerprints without using the network.",
         },
         "query" => CommandPage {
@@ -475,8 +475,9 @@ pub fn print_index() {
                        --forget <title> sets a record aside and stops listing
                        it, --list shows what you set aside — narrowed by a
                        name, like the report itself — and --forget --remove
-                       <title> puts it back. What the source said is
-                       never altered: only what you are shown
+                       <title> puts one album back. If several titles match,
+                       give its MusicBrainz release-group UUID. Your choice
+                       only changes which albums appear in the report.
   merge <a> <b>        Say that two spellings are one musician: the first
                        gives way to the second. Files tagged by Picard need
                        none of this — a shared MUSICBRAINZ_ARTISTID already

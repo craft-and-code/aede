@@ -167,6 +167,81 @@ fn malformed_retained_artist_identifiers_do_not_start_a_discography_browse() {
     assert_eq!(aede_core::sources::to_json(&sources), before);
 }
 
+#[test]
+fn a_discography_browses_the_preferred_artist_claim_once() {
+    let mut catalog = shelf();
+    let mut held = held();
+    let id = held.records[0].source_id.clone().unwrap();
+    catalog.artists[0].mbid = Some(id.clone());
+    let mut legacy = held.records[0].clone();
+    legacy.key = format!("mbid:{id}");
+    legacy.fetched_at = 30;
+    let Facts::Artist(current) = &mut held.records[0].facts else {
+        panic!("artist facts");
+    };
+    current.discography_fetched_at = Some(20);
+    held.set(legacy);
+
+    assert_eq!(waiting(&catalog, &held), 0);
+    let full = targets(&catalog, &held, &[], &super::super::fetch::EVERYTHING, true);
+    assert_eq!(full.len(), 1);
+    assert_eq!(full[0].entity.key, catalog.artists[0].key);
+}
+
+#[test]
+fn a_folder_browses_principal_artists_even_when_their_claim_uses_a_legacy_key() {
+    use super::super::fetch::Scope;
+
+    let dir = super::super::canonical(&sandbox("scoped_discography"));
+    let albums = dir.join("Albums");
+    let compilations = dir.join("Compilations");
+    std::fs::create_dir_all(&albums).unwrap();
+    std::fs::create_dir_all(&compilations).unwrap();
+    let file = |dir: &std::path::Path, title: &str, album_artist: &str| {
+        let mut tags = RawTags::default();
+        tags.insert("artist", "Miles Davis");
+        tags.insert("albumartist", album_artist);
+        tags.insert("album", title);
+        tags.insert("title", "A track");
+        ScannedFile {
+            path: dir.join("01.flac").to_string_lossy().into_owned(),
+            size: 1,
+            mtime: 1,
+            tags,
+            folder_cover: None,
+            sidecar: None,
+            integrity: None,
+            fingerprint: None,
+        }
+    };
+    let mut catalog = build(
+        vec![
+            file(&albums, "Kind of Blue", "Miles Davis"),
+            file(&compilations, "Jazz Classics", "Various Artists"),
+        ],
+        vec![dir.to_string_lossy().into_owned()],
+        1,
+        &[],
+    );
+    let mut legacy = held();
+    let id = legacy.records[0].source_id.clone().unwrap();
+    catalog
+        .artists
+        .iter_mut()
+        .find(|artist| artist.name == "Miles Davis")
+        .unwrap()
+        .mbid = Some(id.clone());
+    legacy.records[0].key = format!("mbid:{id}");
+    let scope = Scope::of(&catalog, &[albums.to_string_lossy().into_owned()]).unwrap();
+    let filtered = targets(&catalog, &legacy, &["Miles Davis".into()], &scope, false);
+    assert_eq!(filtered.len(), 1);
+    assert_eq!(filtered[0].entity.key, legacy.records[0].key);
+
+    let guest_only = Scope::of(&catalog, &[compilations.to_string_lossy().into_owned()]).unwrap();
+    assert!(targets(&catalog, &held(), &[], &guest_only, false).is_empty());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 /// A library holding the albums named, all credited to Miles Davis.
 fn library(albums: &[(&str, Option<&str>)]) -> Catalog {
     let files: Vec<ScannedFile> = albums
@@ -212,6 +287,38 @@ const PAGE_TWO: &str = r#"{"release-group-count":3,"release-groups":[
      "primary-type":"Album","secondary-types":["Live"]}]}"#;
 
 const PAGE_EMPTY: &str = r#"{"release-group-count":0,"release-groups":[]}"#;
+
+#[test]
+fn a_discography_browse_preserves_the_observation_date_of_artist_facts() {
+    let dir = sandbox("artist_observation_date");
+    let path = sources::sources_path(&dir);
+    let mut layer = held();
+    let before = layer.records[0].clone();
+    let mut transport = Canned {
+        answers: vec![Ok(PAGE_ONE.into()), Ok(PAGE_TWO.into())],
+        asked: Vec::new(),
+    };
+    run(
+        &shelf(),
+        &mut transport,
+        &[],
+        &mut layer,
+        &path,
+        &asked(false),
+    )
+    .unwrap();
+    assert_eq!(transport.asked.len(), 2);
+    let retained = sources::load_all(&path).unwrap().unwrap();
+    let mut artist_profile = retained.records[0].clone();
+    let Facts::Artist(facts) = &mut artist_profile.facts else {
+        panic!("artist facts");
+    };
+    assert_eq!(facts.discography.len(), 3);
+    assert!(facts.discography_fetched_at.take().is_some());
+    facts.discography.clear();
+    assert_eq!(artist_profile, before);
+    std::fs::remove_dir_all(dir).unwrap();
+}
 
 #[test]
 fn unreadable_album_types_preserve_the_discography_review_and_retry() {
@@ -621,7 +728,7 @@ fn a_failed_discography_page_preserves_the_last_complete_answer() {
 }
 
 #[test]
-fn a_discography_longer_than_a_page_is_asked_for_in_pages() {
+fn a_discography_continues_after_the_rows_actually_returned() {
     let dir = sandbox("paged");
     let path = sources::sources_path(&dir);
     let mut layer = held();
@@ -646,11 +753,54 @@ fn a_discography_longer_than_a_page_is_asked_for_in_pages() {
         transport.asked
     );
     assert!(
-        transport.asked[1].contains("offset=100"),
-        "the second page asks for the second page: {:?}",
+        transport.asked[1].ends_with("offset=2"),
+        "a short page must not skip the next release: {:?}",
         transport.asked
     );
     assert_eq!(discography_of(&layer).len(), 3, "both pages were kept");
+}
+
+#[test]
+fn an_unexpected_discography_offset_preserves_the_previous_answer() {
+    let dir = sandbox("wrong_offset");
+    let path = sources::sources_path(&dir);
+    let catalog = shelf();
+    let mut layer = browsed();
+    sources::save(&layer, &path).unwrap();
+    let before = layer.clone();
+    let bytes = std::fs::read(&path).unwrap();
+    for offset in ["0", "100", "null", r#""2""#] {
+        let second = format!(
+            r#"{{"release-group-count":3,"release-group-offset":{offset},"release-groups":[{{"id":"other-group","title":"Different album","primary-type":"Album"}}]}}"#
+        );
+        let mut transport = Canned {
+            answers: vec![Ok(PAGE_ONE.into()), Ok(second)],
+            asked: Vec::new(),
+        };
+        run(
+            &catalog,
+            &mut transport,
+            &[],
+            &mut layer,
+            &path,
+            &asked(true),
+        )
+        .unwrap();
+        assert_eq!(transport.asked.len(), 2);
+        assert_eq!(layer, before, "offset={offset}");
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    }
+    let mut retry = Canned {
+        answers: vec![
+            Ok(PAGE_ONE.into()),
+            Ok(r#"{"release-group-count":3,"release-group-offset":2,"release-groups":[{"id":"other-group","title":"Different album","primary-type":"Album"}]}"#.into()),
+        ],
+        asked: Vec::new(),
+    };
+    run(&catalog, &mut retry, &[], &mut layer, &path, &asked(true)).unwrap();
+    assert_eq!(discography_of(&layer)[2].mbid, "other-group");
+    assert_eq!(sources::load_all(&path).unwrap().unwrap(), layer);
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
@@ -1134,7 +1284,7 @@ fn set_aside_listing_removal_and_insertion_keep_other_owners_independent() {
     let args = crate::args::Args::parse(
         ["missing", "--forget", "--remove", "Bitches Brew"].map(str::to_string),
     );
-    set_aside(&args, &catalog, &layer, &mut user, &path).unwrap();
+    restore_aside(&args, &mut user, &path).unwrap();
     let restored = aede_core::user::load(&path).unwrap().unwrap();
     assert_eq!(
         (listed_owners, restored.set_aside),
@@ -1146,7 +1296,7 @@ fn set_aside_listing_removal_and_insertion_keep_other_owners_independent() {
     );
     assert!(aside_rows(&catalog, &layer, &user, &[]).is_empty());
     let before = std::fs::read(&path).unwrap();
-    set_aside(&args, &catalog, &layer, &mut user, &path).unwrap();
+    restore_aside(&args, &mut user, &path).unwrap();
     assert_eq!(std::fs::read(&path).unwrap(), before);
 
     let args =
@@ -1159,6 +1309,90 @@ fn set_aside_listing_removal_and_insertion_keep_other_owners_independent() {
     assert_eq!(restored.set_aside[1].owner, aede_core::user::LOCAL_USER);
     assert_eq!(restored.set_aside[1].release_group, "g2");
     assert_eq!(sources::to_json(&layer), source_before);
+}
+
+#[test]
+fn putting_an_album_back_requires_one_group_when_titles_are_ambiguous() {
+    let first = "abcdef01-2345-4678-9abc-abcdef012345";
+    let second = "abcdef01-2345-4678-9abc-abcdef012346";
+    let dir = sandbox("ambiguous_restore");
+    let path = aede_core::user::user_path(&dir);
+    let mut user = aede_core::user::UserData::default();
+    for (owner, group) in [
+        (aede_core::user::LOCAL_USER, first),
+        (aede_core::user::LOCAL_USER, second),
+        ("other-listener", first),
+    ] {
+        user.set_aside.push(aede_core::user::SetAside {
+            owner: owner.into(),
+            release_group: group.into(),
+            title: "Shared Album Title".into(),
+            created_at: 1,
+        });
+    }
+    aede_core::user::save(&user, &path).unwrap();
+    let before = std::fs::read(&path).unwrap();
+    let restore = |value: &str| {
+        crate::args::Args::parse(["missing", "--forget", "--remove", value].map(str::to_string))
+    };
+    let ambiguous = restore_aside(&restore("Shared Album Title"), &mut user, &path)
+        .unwrap_err()
+        .to_string();
+    assert!(ambiguous.contains(first) && ambiguous.contains(second));
+    assert_eq!(user.set_aside.len(), 3);
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+
+    restore_aside(&restore(&first.to_ascii_uppercase()), &mut user, &path).unwrap();
+    assert_eq!(user.set_aside.len(), 2);
+    assert_eq!(user.set_aside[0].release_group, second);
+    assert_eq!(user.set_aside[1].owner, "other-listener");
+    restore_aside(&restore("Shared Album"), &mut user, &path).unwrap();
+    assert_eq!(user.set_aside.len(), 1);
+    assert_eq!(user.set_aside[0].owner, "other-listener");
+    assert_eq!(user.set_aside[0].release_group, first);
+    assert_eq!(
+        aede_core::user::load(&path).unwrap().unwrap().set_aside,
+        user.set_aside
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn symbolic_titles_can_be_set_aside_and_restored_without_catalogue_data() {
+    let (catalog, mut held) = joint_album_discographies(false);
+    let group = "11111111-1111-4111-8111-111111111111";
+    for record in &mut held.records {
+        if let Facts::Artist(facts) = &mut record.facts
+            && facts.discography[0].mbid == group
+        {
+            facts.discography[0].title = "!!!".into();
+        }
+    }
+    let dir = sandbox("symbolic_set_aside");
+    let path = aede_core::user::user_path(&dir);
+    let source_path = sources::sources_path(&dir);
+    std::fs::write(&source_path, "{").unwrap();
+    let mut user = aede_core::user::UserData::default();
+    let select = crate::args::Args::parse(["missing", "--forget", "!!!"].map(str::to_string));
+    set_aside(&select, &catalog, &held, &mut user, &path).unwrap();
+    assert_eq!(user.set_aside[0].release_group, group);
+    let restore = crate::args::Args::parse([
+        "missing".to_string(),
+        "--forget".into(),
+        "--remove".into(),
+        format!("--data={}", dir.display()),
+        "!!!".into(),
+    ]);
+    missing(&restore).unwrap();
+    assert!(
+        aede_core::user::load(&path)
+            .unwrap()
+            .unwrap()
+            .set_aside
+            .is_empty()
+    );
+    assert_eq!(std::fs::read_to_string(source_path).unwrap(), "{");
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
@@ -1261,8 +1495,21 @@ fn m1_strict_audit_joint_album_is_one_set_aside_candidate_without_collapsing_nam
                 user.set_aside
             );
         } else {
+            let first = "11111111-1111-4111-8111-111111111111";
+            let second = "22222222-2222-4222-8222-222222222222";
+            let error = result.unwrap_err().to_string();
+            assert!(error.contains(first) && error.contains(second));
             assert!(user.set_aside.is_empty());
             assert_eq!(std::fs::read(&path).unwrap(), before);
+            let args =
+                crate::args::Args::parse(["missing".to_string(), "--forget".into(), second.into()]);
+            set_aside(&args, &catalog, &held, &mut user, &path).unwrap();
+            assert_eq!(user.set_aside[0].release_group, second);
+            assert!(aside_rows(&catalog, &held, &user, &[first.into()]).is_empty());
+            assert_eq!(
+                aside_rows(&catalog, &held, &user, &[second.into()]).len(),
+                1
+            );
         }
         assert_eq!(sources::to_json(&held), source_before);
         std::fs::remove_dir_all(dir).unwrap();
@@ -1283,7 +1530,12 @@ fn m1_strict_audit_joint_album_set_aside_listing_reaches_every_credited_artist()
         ..Default::default()
     };
     for artist in ["First Artist", "Second Artist"] {
-        let rows = aside_rows(&catalog, &held, &user, &[text::normalize(artist)]);
+        let rows = aside_rows(
+            &catalog,
+            &held,
+            &user,
+            &[aede_core::text::normalize(artist)],
+        );
         assert_eq!(
             rows.len(),
             1,

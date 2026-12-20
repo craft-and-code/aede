@@ -88,6 +88,16 @@ fn m1_audit_source_work_titles_keep_the_same_recording_union_as_the_selected_ide
     };
     let mut held = Sources::default();
     held.set(observation(1, WORK));
+    let mut child = observation(2, OTHER_WORK);
+    if let Facts::Track(facts) = &mut child.facts {
+        facts.works[0].title = "Movement spelling".into();
+        facts.works[0].parents = vec![sources::WorkParentLink {
+            mbid: WORK.into(),
+            title: "Containing Programme Spelling".into(),
+            ..Default::default()
+        }];
+    }
+    held.set(child);
     sources::save(&held, &sources::sources_path(&library.data)).unwrap();
     let music_before = filesystem::snapshot(&library.music);
     let open = |selector: &str, success: bool| {
@@ -102,8 +112,17 @@ fn m1_audit_source_work_titles_keep_the_same_recording_union_as_the_selected_ide
             String::from_utf8_lossy(&output.stderr)
         )
     };
-    for selector in [WORK, "Canonical Composition", "Source Spelling"] {
+    for selector in [
+        WORK,
+        "Canonical Composition",
+        "Source Spelling",
+        "Containing Programme Spelling",
+    ] {
         let shown = open(selector, true);
+        assert!(
+            shown.contains("Canonical Composition"),
+            "{selector}: {shown}"
+        );
         for (index, title) in titles.iter().enumerate() {
             assert_eq!(shown.contains(title), index < 2, "{selector}: {shown}");
         }

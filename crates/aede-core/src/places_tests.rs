@@ -113,6 +113,76 @@ fn an_empty_area_is_a_silence_and_not_a_country() {
 }
 
 #[test]
+fn browse_origin_keys_respect_the_country_filter_input_bounds() {
+    let oversized = "é".repeat(129);
+    for rejected in ["County\nAntrim", oversized.as_str()] {
+        let facts = ArtistFacts {
+            area: Some(rejected.into()),
+            ..Default::default()
+        };
+        assert_eq!(browse_key(&facts), None);
+    }
+    let facts = ArtistFacts {
+        country_code: Some(" C\nA ".into()),
+        area: Some(" County Antrim ".into()),
+        ..Default::default()
+    };
+    assert_eq!(browse_key(&facts).as_deref(), Some("County Antrim"));
+}
+
+#[test]
+fn a_legacy_origin_requires_a_proven_local_identity_and_yields_to_the_current_key() {
+    let mbid = "abcdefab-cdef-4abc-8def-abcdefabcdef";
+    let canonical = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    let mut catalog = library(&["Air", "Miles Davis"]);
+    let artist = catalog
+        .artists
+        .iter_mut()
+        .find(|artist| artist.name == "Air")
+        .unwrap();
+    artist.mbid = Some(mbid.into());
+    let id = artist.id;
+    let mut held = Sources::default();
+    says(&mut held, &catalog, "Air", Some("France"));
+    let mut legacy = held.records.pop().unwrap();
+    legacy.key = format!("mbid:{}", mbid.to_ascii_uppercase());
+    legacy.source_id = Some(canonical.into());
+    held.set(legacy.clone());
+    held.set_review(crate::sources::SourceReview {
+        entity: legacy.entity(),
+        source: legacy.source.clone(),
+        source_id: legacy.source_id.clone(),
+        decision: crate::sources::ReviewDecision::Accepted,
+        reviewed_at: 2,
+    });
+    assert_eq!(country_of(&catalog, &held, id), None);
+
+    let Facts::Artist(facts) = &mut legacy.facts else {
+        unreachable!();
+    };
+    facts.lookup_mbid = Some(mbid.into());
+    held.set(legacy);
+    assert_eq!(country_of(&catalog, &held, id).as_deref(), Some("France"));
+    assert_eq!(asked_about(&catalog, &held), 1);
+    assert_eq!(countries(&catalog, &held)[0].artists, [id]);
+
+    let mut ambiguous = catalog.clone();
+    ambiguous
+        .artists
+        .iter_mut()
+        .find(|artist| artist.id != id)
+        .unwrap()
+        .mbid = Some(mbid.into());
+    assert_eq!(country_of(&ambiguous, &held, id), None);
+    assert_eq!(asked_about(&ambiguous, &held), 0);
+
+    says(&mut held, &catalog, "Air", None);
+    assert_eq!(country_of(&catalog, &held, id), None);
+    assert_eq!(asked_about(&catalog, &held), 1);
+    assert!(countries(&catalog, &held).is_empty());
+}
+
+#[test]
 fn the_listing_is_ranked_and_ties_are_broken_the_same_way_twice() {
     // A listing that shuffles itself between two runs over an unchanged
     // library cannot be diffed, and this one is meant to be read twice.
@@ -289,10 +359,11 @@ fn a_code_and_a_set_of_initials_are_identifiers_and_not_guesses() {
 
 #[test]
 fn a_code_only_origin_does_not_hide_named_places_with_the_same_code() {
-    let catalog = library(&["Air", "Portishead", "The Beatles"]);
+    let catalog = library(&["Air", "Legacy", "Portishead", "The Beatles"]);
     let mut held = Sources::default();
     says_with_code(&mut held, &catalog, "Air", Some("France"), Some("FR"));
-    says_with_code(&mut held, &catalog, "Portishead", Some("GB"), Some("GB"));
+    says(&mut held, &catalog, "Legacy", Some("GB"));
+    says_with_code(&mut held, &catalog, "Portishead", None, Some(" gb "));
     says_with_code(
         &mut held,
         &catalog,
@@ -306,7 +377,88 @@ fn a_code_only_origin_does_not_hide_named_places_with_the_same_code() {
     assert_eq!(how, TitleMatch::Exact);
     let names: Vec<_> = found.iter().map(|place| place.name.as_str()).collect();
     assert_eq!(names, ["GB", "United Kingdom"]);
+    assert_eq!(found[0].artists.len(), 2);
     assert_eq!(find(&all, "United Kingdom").0, [found[1].clone()]);
+
+    // Older cache files put the code only in the area field. Such a row
+    // must still match alongside another area with the explicit code.
+    let mut legacy_only = held.clone();
+    let portishead = catalog
+        .artists
+        .iter()
+        .find(|artist| artist.name == "Portishead")
+        .unwrap();
+    legacy_only
+        .records
+        .retain(|record| record.key != portishead.key);
+    let (found, how) = find(&countries(&catalog, &legacy_only), "GB");
+    assert_eq!(how, TitleMatch::Exact);
+    assert_eq!(found.len(), 2);
+}
+
+#[test]
+fn homonymous_areas_keep_their_own_codes_and_leave_ambiguous_origins_uncoded() {
+    let catalog = library(&["US Artist", "CA Artist", "Legacy Artist"]);
+    let mut held = Sources::default();
+    says_with_code(
+        &mut held,
+        &catalog,
+        "US Artist",
+        Some("Springfield"),
+        Some("US"),
+    );
+    says_with_code(
+        &mut held,
+        &catalog,
+        "CA Artist",
+        Some("Springfield"),
+        Some("CA"),
+    );
+    says(&mut held, &catalog, "Legacy Artist", Some("Springfield"));
+
+    let all = countries(&catalog, &held);
+    let (named, how) = find(&all, "Springfield");
+    assert_eq!(how, TitleMatch::Exact);
+    assert_eq!(named.len(), 3);
+    assert_eq!(named[0].code, None);
+    for (selector, artist) in [("US", "US Artist"), ("CA", "CA Artist")] {
+        let (found, how) = find(&all, selector);
+        assert_eq!(how, TitleMatch::Exact);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].artists.len(), 1);
+        assert_eq!(catalog.artist(found[0].artists[0]).unwrap().name, artist);
+    }
+    let stats = crate::stats::country_buckets(&catalog, &held);
+    let rows: Vec<_> = stats
+        .iter()
+        .map(|bucket| (bucket.label.as_str(), bucket.count))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ("Springfield", 1),
+            ("Springfield (CA)", 1),
+            ("Springfield (US)", 1)
+        ]
+    );
+}
+
+#[test]
+fn initials_cannot_override_a_full_area_name() {
+    let catalog = library(&["Legacy Artist", "Snow Patrol"]);
+    let mut held = Sources::default();
+    says(&mut held, &catalog, "Legacy Artist", Some("CA"));
+    says(&mut held, &catalog, "Snow Patrol", Some("County Antrim"));
+    let all = countries(&catalog, &held);
+    let antrim = all
+        .iter()
+        .find(|place| place.name == "County Antrim")
+        .unwrap();
+    assert!(antrim.initials.is_none());
+    let (found, how) = find(&all, "CA");
+    assert_eq!(how, TitleMatch::Exact);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].name, "CA");
 }
 
 #[test]

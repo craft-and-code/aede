@@ -386,17 +386,31 @@ impl ArtistFacts {
     /// musician on a record they may not be on, which is the one mistake here
     /// that matters; dropping it in silence would be a filter the reader
     /// cannot see.
+    /// Musicians already placed by one period are counted once even when other
+    /// periods are uncertain or overlap the same year.
     pub fn line_up_in(&self, year: u32) -> (Vec<&Membership>, usize) {
         let mut placed = Vec::new();
-        let mut undated = 0;
+        let mut placed_ids = BTreeSet::new();
+        let mut undated = BTreeSet::new();
         for member in self.line_up() {
+            let key = if member.mbid.is_empty() {
+                (false, Cow::Borrowed(member.name.as_str()))
+            } else {
+                (true, crate::musicbrainz::id_key(&member.mbid))
+            };
             match member.covers(year) {
-                Some(true) => placed.push(member),
+                Some(true) => {
+                    if placed_ids.insert(key) {
+                        placed.push(member);
+                    }
+                }
                 Some(false) => {}
-                None => undated += 1,
+                None => {
+                    undated.insert(key);
+                }
             }
         }
-        (placed, undated)
+        (placed, undated.difference(&placed_ids).count())
     }
 }
 
@@ -481,11 +495,23 @@ impl Membership {
     /// to decide what to do about them rather than being handed a `false` that
     /// looks like knowledge.
     pub fn covers(&self, year: u32) -> Option<bool> {
-        let started = self.year(self.began.as_deref())?;
+        let began = self.began.as_deref()?;
+        let started = Self::year(began)?;
+        let stopped = if let Some(ended) = self.ended.as_deref() {
+            let stopped = Self::year(ended)?;
+            // Partial dates only contradict one another at their shared precision.
+            let precision = began.len().min(ended.len());
+            if ended[..precision] < began[..precision] {
+                return None;
+            }
+            Some(stopped)
+        } else {
+            None
+        };
         if started > year {
             return Some(false);
         }
-        match (self.year(self.ended.as_deref()), self.over) {
+        match (stopped, self.over) {
             (Some(stopped), _) => Some(stopped >= year),
             // Still in the band, said so by the source.
             (None, Some(false)) => Some(true),
@@ -494,9 +520,31 @@ impl Membership {
         }
     }
 
-    /// The year out of a MusicBrainz date, which is `1968` or `1968-02-13`.
-    fn year(&self, date: Option<&str>) -> Option<u32> {
-        date?.get(..4)?.parse().ok()
+    /// The year of a readable full or partial MusicBrainz date.
+    fn year(date: &str) -> Option<u32> {
+        let digits = date.get(..4)?;
+        if !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+            return None;
+        }
+        let year = digits.parse::<u32>().ok()?;
+        let valid = match date.as_bytes() {
+            [_, _, _, _] => true,
+            [_, _, _, _, b'-', b'0', b'1'..=b'9'] | [_, _, _, _, b'-', b'1', b'0'..=b'2'] => true,
+            [
+                _,
+                _,
+                _,
+                _,
+                b'-',
+                b'0'..=b'9',
+                b'0'..=b'9',
+                b'-',
+                b'0'..=b'9',
+                b'0'..=b'9',
+            ] => date.parse::<jiff::civil::Date>().is_ok(),
+            _ => false,
+        };
+        (valid && year != 0).then_some(year)
     }
 
     /// The years as a reader recognises them: `1968–1979`, `1968–` for a
@@ -915,6 +963,13 @@ pub struct SourcedWorkLink {
     pub fetched_at: u64,
 }
 
+impl SourcedWorkLink {
+    /// Whether this evidence asserts that the recording performs the work.
+    pub fn asserts_performance(&self) -> bool {
+        recording_work_asserted(&self.source, &self.work)
+    }
+}
+
 /// A sourced child → parent work assertion attached to a local recording.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SourcedWorkParentLink {
@@ -1174,10 +1229,21 @@ impl MusicBrainzReleaseIdentity<'_> {
     ) -> Option<&'a str> {
         match self {
             Self::Edition(_) => release.mbid.as_deref(),
-            Self::ReleaseGroup(_) => release
-                .release_group_id
-                .and_then(|group| catalog.release_group(group))
-                .map(|group| group.mbid.as_str()),
+            Self::ReleaseGroup(sourced) => {
+                let local = catalog.local_release_group_mbid(release);
+                if !crate::musicbrainz::valid_id(sourced)
+                    || local.is_some_and(crate::musicbrainz::valid_id)
+                {
+                    return local;
+                }
+                // A malformed tag alone cannot contradict a provider UUID.
+                // An established catalogue group still identifies a local grouping.
+                release
+                    .release_group_id
+                    .and_then(|id| catalog.release_group(id))
+                    .map(|group| group.mbid.as_str())
+                    .filter(|id| !id.trim().is_empty())
+            }
         }
     }
 }
@@ -1186,6 +1252,13 @@ impl SourceRecord {
     /// Whether this record captures the same selector in its provider's namespace.
     pub fn matches_source_id(&self, id: &str) -> bool {
         same_source_id(&self.source, self.source_id.as_deref(), Some(id))
+    }
+
+    /// The reviewed claim's identifier, including a legacy recording kept only in the facts.
+    pub fn review_source_id(&self) -> Option<&str> {
+        self.source_id
+            .as_deref()
+            .or_else(|| self.musicbrainz_recording_identity())
     }
 
     /// Retained MusicBrainz recording identity when its two stored selectors agree.
@@ -1348,6 +1421,58 @@ pub struct Sources {
     pub credit_exclusions: Vec<CreditExclusion>,
 }
 
+/// One retained answer per edition and provider, resolving former disc folders.
+#[derive(Default)]
+pub struct EditionSources<'a> {
+    records: BTreeMap<Id, BTreeMap<&'a str, EditionAnswer<'a>>>,
+}
+
+struct EditionAnswer<'a> {
+    exact: bool,
+    record: Option<&'a SourceRecord>,
+}
+
+impl<'a> EditionSources<'a> {
+    fn add(&mut self, id: Id, record: &'a SourceRecord, exact: bool) {
+        use std::collections::btree_map::Entry;
+        match self
+            .records
+            .entry(id)
+            .or_default()
+            .entry(record.source.as_str())
+        {
+            Entry::Vacant(slot) => {
+                slot.insert(EditionAnswer {
+                    exact,
+                    record: Some(record),
+                });
+            }
+            Entry::Occupied(mut slot) if !slot.get().exact => {
+                // A canonical snapshot wins. Two legacy snapshots alone cannot
+                // decide which former disc's answer or review should apply.
+                slot.insert(EditionAnswer {
+                    exact,
+                    record: exact.then_some(record),
+                });
+            }
+            Entry::Occupied(_) => {}
+        }
+    }
+
+    /// The canonical answer, or the sole eligible legacy answer for this edition.
+    pub fn get(&self, edition: Id, source: &str) -> Option<&'a SourceRecord> {
+        self.records.get(&edition)?.get(source)?.record
+    }
+
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (Id, &'a SourceRecord)> + '_ {
+        self.records.iter().flat_map(|(&id, answers)| {
+            answers
+                .values()
+                .filter_map(move |answer| answer.record.map(|record| (id, record)))
+        })
+    }
+}
+
 pub(crate) fn display_names(record: &SourceRecord) -> Option<(&str, &[String])> {
     if record.source != ARTIST_DISPLAY {
         return None;
@@ -1437,11 +1562,7 @@ impl Sources {
 
     /// The current decision for this exact source claim.
     pub fn review_for(&self, record: &SourceRecord) -> Option<&SourceReview> {
-        self.review_for_identity(
-            &record.entity(),
-            &record.source,
-            record.source_id.as_deref(),
-        )
+        self.review_for_identity(&record.entity(), &record.source, record.review_source_id())
     }
 
     /// A retained decision for an exact provider identity, even without a cached snapshot.
@@ -1557,7 +1678,7 @@ impl Sources {
                 id: review_id(record),
                 entity: record.entity(),
                 source: record.source.clone(),
-                source_id: record.source_id.clone(),
+                source_id: record.review_source_id().map(str::to_owned),
                 reason,
                 decision: review.map(|review| review.decision),
                 reviewed_at: review.map(|review| review.reviewed_at),
@@ -1598,7 +1719,8 @@ impl Sources {
         Ok(decided)
     }
 
-    /// Removes one explicit decision, returning the item to pending state.
+    /// Removes one explicit decision. Approximate or conflicting claims return
+    /// to the pending list; a claim listed solely for its decision leaves it.
     pub fn clear_review(
         &mut self,
         catalog: &crate::model::Catalog,
@@ -1664,8 +1786,8 @@ impl Sources {
             Some(i) => {
                 if !same_source_id(
                     &record.source,
-                    self.records[i].source_id.as_deref(),
-                    record.source_id.as_deref(),
+                    self.records[i].review_source_id(),
+                    record.review_source_id(),
                 ) {
                     let previous = &self.records[i];
                     let old = previous.entity();
@@ -1677,7 +1799,7 @@ impl Sources {
                             && same_source_id(
                                 &record.source,
                                 review.source_id.as_deref(),
-                                previous.source_id.as_deref(),
+                                previous.review_source_id(),
                             ))
                     });
                 }
@@ -1700,11 +1822,13 @@ impl Sources {
     pub fn work_links(&self, catalog: &crate::model::Catalog) -> Vec<SourcedWorkLink> {
         self.observed_work_links(catalog)
             .into_iter()
-            .filter(|link| recording_work_asserted(&link.source, &link.work))
+            .filter(SourcedWorkLink::asserts_performance)
             .collect()
     }
 
-    fn observed_work_links(&self, catalog: &crate::model::Catalog) -> Vec<SourcedWorkLink> {
+    /// Composition evidence with its observation host, including credits without
+    /// any performance claim. Use `work_links` to navigate from a recording.
+    pub fn observed_work_links(&self, catalog: &crate::model::Catalog) -> Vec<SourcedWorkLink> {
         if !self
             .records
             .iter()
@@ -1752,7 +1876,7 @@ impl Sources {
             catalog,
             links
                 .iter()
-                .filter(|link| link.trusted && recording_work_asserted(&link.source, &link.work))
+                .filter(|link| link.trusted && link.asserts_performance())
                 .map(|link| (link.recording_id, link.work.mbid.as_str())),
         );
         links
@@ -1762,7 +1886,7 @@ impl Sources {
                     .get(crate::musicbrainz::id_key(&link.work.mbid).as_ref())
                 {
                     Some(recordings) if link.trusted => Arc::clone(recordings),
-                    _ if !recording_work_asserted(&link.source, &link.work) => Arc::default(),
+                    _ if !link.asserts_performance() => Arc::default(),
                     _ => vec![link.recording_id].into(),
                 };
                 link.work
@@ -1890,35 +2014,89 @@ impl Sources {
         links
     }
 
+    /// Index the retained edition answers for batch operations.
+    pub fn edition_sources(&self, catalog: &crate::model::Catalog) -> EditionSources<'_> {
+        let mut selected = EditionSources::default();
+        let mut records = self
+            .records
+            .iter()
+            .filter(|record| matches!(&record.facts, Facts::Release(_)))
+            .peekable();
+        if records.peek().is_none() {
+            return selected;
+        }
+        let references =
+            crate::user::ReferenceIndex::new(catalog, BTreeSet::from([EntityKind::Release]));
+        for record in records {
+            let Some(id) = references.resolve(&record.entity()) else {
+                continue;
+            };
+            let exact = EntityRef::of(catalog, EntityKind::Release, id)
+                .is_some_and(|current| current.key == record.key);
+            selected.add(id, record, exact);
+        }
+        selected
+    }
+
+    /// The same selection for one edition, without indexing unrelated albums.
+    pub fn edition_sources_for(
+        &self,
+        catalog: &crate::model::Catalog,
+        id: Id,
+    ) -> EditionSources<'_> {
+        let mut selected = EditionSources::default();
+        let Some(current) = EntityRef::of(catalog, EntityKind::Release, id) else {
+            return selected;
+        };
+        for record in self
+            .records
+            .iter()
+            .filter(|record| matches!(&record.facts, Facts::Release(_)))
+        {
+            let exact = record.key == current.key;
+            if exact
+                || (crate::user::legacy_release_parent_key(&record.key).as_deref()
+                    == Some(current.key.as_str())
+                    && record.entity().resolve(catalog) == Some(id))
+            {
+                selected.add(id, record, exact);
+            }
+        }
+        selected
+    }
+
     /// Credits anchored to an exact fetched edition or an explicit local
     /// manual correction. A release-group-only answer cannot supply these.
     pub fn edition_credit_links(
         &self,
         catalog: &crate::model::Catalog,
     ) -> Vec<SourcedEditionCreditLink> {
-        self.project_edition_credits(catalog, self.records.iter())
+        self.project_edition_credits(catalog, self.edition_sources(catalog).iter())
     }
 
-    /// Project the current edition's own retained evidence without walking other editions.
+    /// Project the selected edition's canonical or unambiguous legacy evidence.
     pub fn edition_credit_links_for(
         &self,
         catalog: &crate::model::Catalog,
         edition: &EntityRef,
     ) -> Vec<SourcedEditionCreditLink> {
-        self.project_edition_credits(catalog, self.about(edition))
+        let Some(id) = edition
+            .resolve(catalog)
+            .filter(|_| edition.kind == EntityKind::Release)
+        else {
+            return Vec::new();
+        };
+        self.project_edition_credits(catalog, self.edition_sources_for(catalog, id).iter())
     }
 
     fn project_edition_credits<'a>(
         &self,
         catalog: &crate::model::Catalog,
-        records: impl Iterator<Item = &'a SourceRecord>,
+        records: impl Iterator<Item = (Id, &'a SourceRecord)>,
     ) -> Vec<SourcedEditionCreditLink> {
         let mut links = Vec::new();
-        for record in records {
+        for (release_id, record) in records {
             let Facts::Release(facts) = &record.facts else {
-                continue;
-            };
-            let Some(release_id) = record.entity().resolve(catalog) else {
                 continue;
             };
             let Some(release) = catalog.release(release_id) else {
@@ -1935,7 +2113,10 @@ impl Sources {
                 continue;
             }
             let review = self.review_for(record).map(|review| review.decision);
-            let trusted = self.is_trusted(catalog, record);
+            let local = record
+                .musicbrainz_release_identity()
+                .and_then(|identity| identity.local_id(catalog, release));
+            let trusted = trusted_with_identity(record, local, review);
             for credit in &facts.credits {
                 links.push(SourcedEditionCreditLink {
                     release_id,
@@ -2020,6 +2201,7 @@ impl Sources {
     /// artist is not part of the local catalog.
     pub fn membership_links(&self, catalog: &crate::model::Catalog) -> Vec<SourcedMembershipLink> {
         let mut links = Vec::new();
+        let mut artist_identities = None;
         for record in &self.records {
             let Facts::Artist(facts) = &record.facts else {
                 continue;
@@ -2030,18 +2212,20 @@ impl Sources {
             let review = self.review_for(record).map(|review| review.decision);
             let trusted = self.is_trusted(catalog, record);
             for membership in &facts.members {
-                let mut related_artists = catalog
-                    .artists
-                    .iter()
-                    .filter(|artist| {
-                        artist
-                            .mbid
-                            .as_deref()
-                            .is_some_and(|id| crate::musicbrainz::same_id(id, &membership.mbid))
-                    })
-                    .map(|artist| artist.id);
-                let first = related_artists.next();
-                let related_artist_id = related_artists.next().is_none().then_some(first).flatten();
+                let related_artist_id = if crate::musicbrainz::valid_id(&membership.mbid) {
+                    artist_identities
+                        .get_or_insert_with(|| {
+                            crate::credit_artists::CreditArtists::new(catalog, self)
+                        })
+                        .exact(&membership.mbid)
+                } else {
+                    let mut matches = catalog
+                        .artists
+                        .iter()
+                        .filter(|artist| artist.mbid.as_deref() == Some(membership.mbid.as_str()));
+                    let first = matches.next().map(|artist| artist.id);
+                    first.filter(|_| matches.next().is_none())
+                };
                 links.push(SourcedMembershipLink {
                     artist_id,
                     related_artist_id,
@@ -2098,7 +2282,7 @@ impl Sources {
         // recording of that work still belongs to the selected identity.
         for link in links
             .into_iter()
-            .filter(|link| link.trusted && recording_work_asserted(&link.source, &link.work))
+            .filter(|link| link.trusted && link.asserts_performance())
         {
             let id = crate::musicbrainz::id_key(&link.work.mbid);
             if let Some(entry) = grouped.get_mut(id.as_ref())
@@ -2370,7 +2554,7 @@ fn review_id(record: &SourceRecord) -> String {
     // FNV-1a is used only as a stable compact selector, never as identity or
     // security. The command still rejects an ambiguous prefix.
     let mut hash = 0xcbf29ce484222325u64;
-    let identity = source_id_key(&record.source, record.source_id.as_deref());
+    let identity = source_id_key(&record.source, record.review_source_id());
     for part in [
         record.facts.kind().as_str(),
         record.key.as_str(),
@@ -2767,6 +2951,13 @@ fn readable_discography_rows(facts: &Json) -> Option<&[Json]> {
             row.get("mbid").and_then(Json::as_str).is_some_and(|id| {
                 !id.trim().is_empty() && groups.insert(crate::musicbrainz::id_key(id))
             }) && KnownRelease::readable_types(row.get("primary_type"), row.get("secondary_types"))
+                && crate::store::stored_fields(
+                    row,
+                    &["title", "first_released"],
+                    |value| value.as_str().is_some(),
+                    "invalid stored discography text",
+                )
+                .is_ok()
         })
         .then_some(rows)
 }
@@ -3004,6 +3195,21 @@ fn readable_credit_snapshot(facts: &Json, kind: EntityKind) -> bool {
 pub fn to_json(sources: &Sources) -> Json {
     let mut root = Json::obj();
     root.set("format_version", SOURCES_FORMAT_VERSION.into());
+    // A null review saved now is unscoped. An unrelated snapshot added later
+    // must not give it authority during the legacy migration.
+    root.set("recording_review_ids_explicit", true.into());
+    let recording_review_ids: BTreeMap<_, _> = sources
+        .reviews
+        .iter()
+        .filter(|review| review.entity.kind == EntityKind::Track && review.source == MUSICBRAINZ)
+        .filter_map(|review| {
+            let id = review.source_id.as_deref()?;
+            Some((
+                (review.entity.key.as_str(), crate::musicbrainz::id_key(id)),
+                id,
+            ))
+        })
+        .collect();
 
     let records: Vec<Json> = sources
         .records
@@ -3012,7 +3218,16 @@ pub fn to_json(sources: &Sources) -> Json {
             let mut o = Json::obj();
             o.set("entity", r.entity().to_token().into());
             o.set("source", r.source.clone().into());
-            o.set("source_id", opt_str(&r.source_id));
+            // Older v2 readers match decisions against the record header.
+            // Give a reviewed legacy recording its decision's exact spelling
+            // without materializing unrelated or unreviewed identities.
+            let source_id = r.source_id.as_deref().or_else(|| {
+                let id = r.musicbrainz_recording_identity()?;
+                recording_review_ids
+                    .get(&(r.key.as_str(), crate::musicbrainz::id_key(id)))
+                    .copied()
+            });
+            o.set("source_id", source_id.map_or(Json::Null, Json::from));
             o.set("fetched_at", r.fetched_at.into());
             match r.confidence {
                 Confidence::Identified => o.set("confidence", "identified".into()),
@@ -3422,6 +3637,42 @@ fn read_source_id(row: &Json) -> Result<Option<String>, crate::store::StoreError
     }
 }
 
+fn migrate_legacy_recording_reviews(sources: &mut Sources) {
+    let recordings: BTreeMap<_, _> = sources
+        .records
+        .iter()
+        .filter(|record| record.source_id.is_none())
+        .filter_map(|record| {
+            Some((
+                record.key.as_str(),
+                record.musicbrainz_recording_identity()?,
+            ))
+        })
+        .collect();
+    let exact: BTreeSet<_> = sources
+        .reviews
+        .iter()
+        .filter(|review| review.entity.kind == EntityKind::Track && review.source == MUSICBRAINZ)
+        .filter_map(|review| {
+            let (&key, &id) = recordings.get_key_value(review.entity.key.as_str())?;
+            same_source_id(MUSICBRAINZ, review.source_id.as_deref(), Some(id)).then_some(key)
+        })
+        .collect();
+    sources.reviews.retain_mut(|review| {
+        if review.entity.kind == EntityKind::Track
+            && review.source == MUSICBRAINZ
+            && review.source_id.is_none()
+            && let Some(&id) = recordings.get(review.entity.key.as_str())
+        {
+            if exact.contains(review.entity.key.as_str()) {
+                return false;
+            }
+            review.source_id = Some(id.to_owned());
+        }
+        true
+    });
+}
+
 /// Reads back what [`to_json`] wrote.
 ///
 /// Unknown versions are refused rather than read approximately. Version 1 is
@@ -3444,13 +3695,29 @@ pub fn from_json(value: &Json) -> Result<Sources, crate::store::StoreError> {
             expected: SOURCES_FORMAT_VERSION,
         });
     }
+    let recording_review_ids_explicit = match value.get("recording_review_ids_explicit") {
+        None => false,
+        Some(Json::Bool(explicit)) => *explicit,
+        _ => {
+            return Err(StoreError::Invalid(
+                "recording review identity marker must be boolean",
+            ));
+        }
+    };
 
     if value.get("records").and_then(Json::as_arr).is_none() {
         return Err(StoreError::Invalid("source records must be an array"));
     }
     for table in ["reviews", "credit_exclusions"] {
-        if value.get(table).is_some_and(|rows| rows.as_arr().is_none()) {
-            return Err(StoreError::Invalid("source tables must be arrays"));
+        if let Some(rows) = value.get(table) {
+            let rows = rows
+                .as_arr()
+                .ok_or(StoreError::Invalid("source tables must be arrays"))?;
+            if found == 1 && !rows.is_empty() {
+                return Err(StoreError::Invalid(
+                    "version 1 source documents cannot contain review or credit exclusion decisions",
+                ));
+            }
         }
     }
 
@@ -3461,10 +3728,18 @@ pub fn from_json(value: &Json) -> Result<Sources, crate::store::StoreError> {
         // Unknown and unsupported entity kinds stay outside this reader.
         // A supported snapshot must retain its facts object: manufacturing
         // defaults from an unreadable container would erase an earlier claim.
-        let Some(entity) = row
-            .field_str("entity")
-            .and_then(|t| EntityRef::parse_token(&t))
-        else {
+        let token = row
+            .get("entity")
+            .and_then(Json::as_str)
+            .filter(|token| {
+                token
+                    .split_once(':')
+                    .is_some_and(|(kind, _)| !kind.trim().is_empty())
+            })
+            .ok_or(StoreError::Invalid(
+                "source record must name a readable entity",
+            ))?;
+        let Some(entity) = EntityRef::parse_token(token) else {
             continue;
         };
         let facts = row.get("facts");
@@ -3474,6 +3749,20 @@ pub fn from_json(value: &Json) -> Result<Sources, crate::store::StoreError> {
         ) && !matches!(facts, Some(Json::Obj(_)))
         {
             return Err(StoreError::Invalid("source facts must be an object"));
+        }
+        if entity.kind == EntityKind::Release
+            && row.get("source").and_then(Json::as_str) == Some(MUSICBRAINZ)
+            && facts.is_some_and(|facts| {
+                // Legacy source documents could encode an absent list as null.
+                let secondary = facts
+                    .get("secondary_types")
+                    .filter(|value| !matches!(value, Json::Null));
+                !KnownRelease::readable_types(facts.get("primary_type"), secondary)
+            })
+        {
+            return Err(StoreError::Invalid(
+                "MusicBrainz release types must be readable",
+            ));
         }
         let relationships_complete = if matches!(
             entity.kind,
@@ -3857,6 +4146,9 @@ pub fn from_json(value: &Json) -> Result<Sources, crate::store::StoreError> {
                 },
                 row.field_u64("excluded_at").unwrap_or(0),
             );
+        }
+        if !recording_review_ids_explicit {
+            migrate_legacy_recording_reviews(&mut sources);
         }
     }
     Ok(sources)

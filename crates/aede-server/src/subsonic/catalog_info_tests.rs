@@ -136,6 +136,40 @@ fn public_prose_credits_refuse_bracketed_ip_literals_including_mapped_ipv4() {
 }
 
 #[test]
+fn malformed_local_edition_ids_do_not_hide_a_valid_owned_release_group() {
+    let fixture = Fixture::new();
+    let mut catalog = fixture.0.catalog.blocking_read().as_ref().unwrap().clone();
+    let group = "fedcba98-7654-4abc-8def-fedcba987654";
+    catalog.releases[0].mbid = Some("unreadable edition tag".into());
+    catalog.releases[0].release_group_mbid = Some(group.into());
+    let query = |catalog: &Catalog| {
+        let wanted = opaque_id(catalog, EntityKind::Release, 0).unwrap();
+        let params = Parameters::from_pairs(&[("id", &wanted)]);
+        dispatch(
+            "getAlbumInfo2",
+            &params,
+            &Index::new(catalog).unwrap(),
+            &Sources::default(),
+        )
+        .unwrap()
+    };
+    assert_eq!(query(&catalog)["albumInfo"]["musicBrainzId"], group);
+    catalog.release_groups = vec![aede_core::model::ReleaseGroup {
+        id: 0,
+        mbid: group.into(),
+        release_ids: vec![0],
+        ..Default::default()
+    }];
+    catalog.releases[0].release_group_mbid = Some("unreadable group tag".into());
+    catalog.releases[0].release_group_id = Some(0);
+    assert_eq!(query(&catalog)["albumInfo"]["musicBrainzId"], group);
+
+    let edition = "01234567-89ab-4cde-8f01-23456789abcd";
+    catalog.releases[0].mbid = Some(edition.into());
+    assert_eq!(query(&catalog)["albumInfo"]["musicBrainzId"], edition);
+}
+
+#[test]
 fn cached_information_is_sparse_without_trusted_prose_and_never_uses_private_credit_urls() {
     let fixture = Fixture::new();
     let guard = fixture.0.catalog.blocking_read();

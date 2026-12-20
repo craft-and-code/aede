@@ -30,17 +30,16 @@
 #![cfg_attr(not(feature = "fetch"), allow(dead_code))]
 
 use aede_core::model::{Catalog, EntityKind};
-use aede_core::sources::{self, Facts, SourceRecord};
+use aede_core::sources::{self, Facts, MusicBrainzReleaseIdentity, SourceRecord};
 use aede_core::user::EntityRef;
-use aede_core::{clock, musicbrainz, text};
-
-use crate::ui;
+use aede_core::{clock, musicbrainz};
 
 use super::fetch::{Ask, Refusal, ask_with_backoff, queue, worth_deferring};
 
 /// An album to ask about, and what the tags already know about it.
 pub struct Target {
     entity: EntityRef,
+    prior: Option<EntityRef>,
     /// Album title as the tags spell it, which is what a search is judged on.
     title: String,
     /// The album artist's name, absent on a compilation.
@@ -151,6 +150,26 @@ pub(super) fn edition_lookup(
     Some(candidate)
 }
 
+/// An exact tag can supersede an earlier name proposal or lookup scope.
+fn lookup_is_cached(record: &SourceRecord, edition: Option<&str>, group: Option<&str>) -> bool {
+    match (edition, group) {
+        (None, None) => true,
+        _ if !record.confidence.is_certain() => false,
+        (Some(edition), _) => record.matches_edition(edition),
+        (None, Some(group)) => {
+            let Some(MusicBrainzReleaseIdentity::ReleaseGroup(canonical)) =
+                record.musicbrainz_release_identity()
+            else {
+                return false;
+            };
+            musicbrainz::same_id(group, canonical)
+                || record
+                    .musicbrainz_lookup_alias()
+                    .is_some_and(|alias| musicbrainz::same_id(group, alias))
+        }
+    }
+}
+
 /// The albums worth asking about.
 ///
 /// `wanted` narrows by album artist *or* title, so `aede fetch manson` reaches
@@ -165,6 +184,7 @@ pub fn targets(
     again: bool,
 ) -> Vec<Target> {
     let mut targets = Vec::new();
+    let answers = held.edition_sources(catalog);
     for release in &catalog.releases {
         if release.title.trim().is_empty() {
             continue;
@@ -175,32 +195,35 @@ pub fn targets(
         let artist = release
             .album_artist_id
             .and_then(|id| catalog.artist(id))
-            .map(|a| a.name.clone());
-        if !wanted.is_empty() {
-            let title = text::normalize(&release.title);
-            let by = artist.as_deref().map(text::normalize).unwrap_or_default();
-            if !wanted
-                .iter()
-                .any(|w| title.contains(w.as_str()) || by.contains(w.as_str()))
-            {
-                continue;
-            }
+            .map(|a| a.name.as_str());
+        if !super::fetch::reaches(wanted, &[&release.title, artist.unwrap_or("")]) {
+            continue;
         }
         let Some(entity) = EntityRef::of(catalog, EntityKind::Release, release.id) else {
             continue;
         };
-        if !again && held.get(&entity, sources::MUSICBRAINZ).is_some() {
+        let edition = release
+            .mbid
+            .as_deref()
+            .filter(|id| musicbrainz::valid_id(id));
+        let group = release
+            .release_group_mbid
+            .as_deref()
+            .filter(|id| musicbrainz::valid_id(id));
+        let previous = answers.get(release.id, sources::MUSICBRAINZ);
+        if !again && previous.is_some_and(|record| lookup_is_cached(record, edition, group)) {
             continue;
         }
+        let prior = previous
+            .map(SourceRecord::entity)
+            .filter(|record| record != &entity);
         targets.push(Target {
             entity,
+            prior,
             title: release.title.clone(),
-            artist,
-            edition: release.mbid.clone().filter(|id| musicbrainz::valid_id(id)),
-            group: release
-                .release_group_mbid
-                .clone()
-                .filter(|id| musicbrainz::valid_id(id)),
+            artist: artist.map(str::to_owned),
+            edition: edition.map(str::to_owned),
+            group: group.map(str::to_owned),
         });
     }
     targets
@@ -242,6 +265,12 @@ pub fn run(
                 .into());
             }
             Err(other) if other.must_stop() => return Err(other.into()),
+            Err(Refusal::Missing) => {
+                refused += 1;
+                done += 1;
+                super::fetch::report_no_match(&target.title, &musicbrainz::NoMatch::Nothing);
+                continue;
+            }
             Err(other) if worth_deferring(&other) && !retried => {
                 pending.push_back((target, true));
                 continue;
@@ -263,9 +292,11 @@ pub fn run(
                 } else {
                     None
                 };
-                let retained_review = super::fetch::continued_lookup_review(
+                let previous_entity = target.prior.as_ref().unwrap_or(&target.entity);
+                let retained_review = super::fetch::continued_lookup_review_from(
                     held,
                     &target.entity,
+                    previous_entity,
                     &candidate.mbid,
                     if candidate.facts.edition_mbid.as_deref() == Some(candidate.mbid.as_str()) {
                         target.edition.as_deref()
@@ -278,7 +309,7 @@ pub fn run(
                         musicbrainz::valid_id(id) && !musicbrainz::same_id(id, &candidate.mbid)
                     })
                     .map(str::to_string);
-                if let Some(previous) = held.get(&target.entity, sources::MUSICBRAINZ)
+                if let Some(previous) = held.get(previous_entity, sources::MUSICBRAINZ)
                     && super::fetch::lookup_continues(previous, &candidate.mbid, queried_group)
                     && let Facts::Release(facts) = &previous.facts
                 {
@@ -287,7 +318,7 @@ pub fn run(
                         .lookup_mbid
                         .or_else(|| facts.lookup_mbid.clone());
                 }
-                if let Some(previous) = held.get(&target.entity, sources::MUSICBRAINZ)
+                if let Some(previous) = held.get(previous_entity, sources::MUSICBRAINZ)
                     && let Facts::Release(facts) = &previous.facts
                     && candidate.facts.edition_lookup_mbid.is_none()
                     && candidate
@@ -314,12 +345,7 @@ pub fn run(
             }
             Err(why) => {
                 refused += 1;
-                eprintln!(
-                    "\r  {} {}: {}",
-                    ui::yellow("?"),
-                    ui::literal(&target.title),
-                    ui::literal(&super::fetch::refusal(&why))
-                );
+                super::fetch::report_no_match(&target.title, &why);
             }
         }
         done += 1;

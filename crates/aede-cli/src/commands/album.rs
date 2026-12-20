@@ -219,16 +219,21 @@ fn print_album(
     if let Some(group_id) = release.release_group_id
         && let Some(group) = catalog.release_group(group_id)
     {
+        let editions = group
+            .release_ids
+            .iter()
+            .copied()
+            .collect::<std::collections::BTreeSet<_>>();
         navigation.entity(catalog, "Release group", EntityKind::ReleaseGroup, group.id);
         println!(
             "  {}",
             ui::dim(&ui::literal(&format!(
                 "release group: {} · {}",
                 group.mbid,
-                ui::plural(group.release_ids.len(), "local edition")
+                ui::plural(editions.len(), "local edition")
             )))
         );
-        for &edition_id in &group.release_ids {
+        for edition_id in editions {
             if edition_id == release.id {
                 continue;
             }
@@ -487,6 +492,7 @@ fn print_album(
     );
     for link in sourced_credits.iter().filter(|link| {
         link.trusted
+            && !link.excluded
             && link
                 .applicable_recording_ids
                 .iter()
@@ -504,7 +510,7 @@ fn print_album(
     );
     for link in edition_credits
         .iter()
-        .filter(|link| link.trusted && link.release_id == release.id)
+        .filter(|link| link.trusted && !link.excluded && link.release_id == release.id)
     {
         navigation.credit_artist(catalog, artists, &link.credit);
     }

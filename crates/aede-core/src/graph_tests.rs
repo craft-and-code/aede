@@ -70,6 +70,233 @@ fn source(id: u32, confidence: Confidence, fetched_at: u64, name: &str) -> Sourc
 }
 
 #[test]
+fn unnumbered_memberships_keep_each_period_and_merge_reciprocal_observations() {
+    use crate::model::Artist;
+    use crate::sources::{ArtistFacts, MUSICBRAINZ, Membership};
+
+    let catalog = Catalog {
+        artists: ["The Band", "The Player"]
+            .into_iter()
+            .enumerate()
+            .map(|(index, name)| Artist {
+                id: index as _,
+                key: name.to_ascii_lowercase(),
+                name: name.into(),
+                mbid: Some(format!("artist-{index}")),
+                ..Default::default()
+            })
+            .collect(),
+        ..Default::default()
+    };
+    let member = Membership {
+        relation_id: None,
+        role_id: None,
+        direction: Some("backward".into()),
+        mbid: "artist-1".into(),
+        name: "The Player".into(),
+        credited_as: None,
+        side: Side::Player,
+        kind: "member of band".into(),
+        attributes: vec!["guitar".into(), "vocals".into()],
+        began: Some("1968".into()),
+        ended: Some("1979".into()),
+        over: Some(true),
+    };
+    let rows = |index: usize, members| SourceRecord {
+        key: catalog.artists[index].key.clone(),
+        source: MUSICBRAINZ.into(),
+        source_id: catalog.artists[index].mbid.clone(),
+        fetched_at: 1,
+        confidence: Confidence::Identified,
+        facts: Facts::Artist(ArtistFacts {
+            members,
+            ..Default::default()
+        }),
+    };
+    let mut sources = Sources {
+        records: vec![
+            rows(
+                0,
+                vec![
+                    member.clone(),
+                    Membership {
+                        began: Some("1997".into()),
+                        ended: None,
+                        over: Some(false),
+                        ..member.clone()
+                    },
+                ],
+            ),
+            rows(
+                1,
+                vec![Membership {
+                    mbid: "artist-0".into(),
+                    name: "The Band".into(),
+                    direction: Some("forward".into()),
+                    attributes: vec!["vocals".into(), "guitar".into()],
+                    side: Side::Group,
+                    ..member
+                }],
+            ),
+        ],
+        ..Default::default()
+    };
+    let projected = edges(&catalog, &sources);
+    sources.records.reverse();
+    assert_eq!(edges(&catalog, &sources), projected);
+    assert_eq!(projected.len(), 2);
+    for (period, weight) in [("1968", 2), ("1997", 1)] {
+        let edge = projected
+            .iter()
+            .find(|edge| edge.began.as_deref() == Some(period))
+            .unwrap();
+        assert_eq!(edge.weight, weight);
+        if weight == 2 {
+            assert_eq!(edge.direction.as_deref(), Some("forward"));
+        }
+        assert_eq!(select(&projected, &edge.reference.id()).unwrap(), *edge);
+        assert!(edge.reference.provider_source_id().is_none());
+        assert_eq!(
+            crate::catalog_export::edge_json(edge, None).get("source_id"),
+            Some(&crate::json::Json::Null)
+        );
+    }
+}
+
+#[test]
+fn unnumbered_memberships_distinguish_ended_states_without_changing_unambiguous_selectors() {
+    use crate::model::Artist;
+    use crate::sources::{ArtistFacts, MUSICBRAINZ, Membership};
+
+    let catalog = Catalog {
+        artists: ["Band", "Player"]
+            .into_iter()
+            .enumerate()
+            .map(|(index, name)| Artist {
+                id: index as _,
+                key: name.to_ascii_lowercase(),
+                name: name.into(),
+                mbid: Some(format!("artist-{index}")),
+                ..Default::default()
+            })
+            .collect(),
+        ..Default::default()
+    };
+    let ongoing = Membership {
+        relation_id: None,
+        role_id: None,
+        direction: Some("backward".into()),
+        mbid: "artist-1".into(),
+        name: "Player".into(),
+        credited_as: None,
+        side: Side::Player,
+        kind: "member of band".into(),
+        attributes: Vec::new(),
+        began: None,
+        ended: None,
+        over: Some(false),
+    };
+    let rows = |index: usize, members| SourceRecord {
+        key: catalog.artists[index].key.clone(),
+        source: MUSICBRAINZ.into(),
+        source_id: catalog.artists[index].mbid.clone(),
+        fetched_at: 1,
+        confidence: Confidence::Identified,
+        facts: Facts::Artist(ArtistFacts {
+            members,
+            ..Default::default()
+        }),
+    };
+    let reciprocal = Membership {
+        mbid: "artist-0".into(),
+        name: "Band".into(),
+        direction: Some("forward".into()),
+        side: Side::Group,
+        ..ongoing.clone()
+    };
+    let mut held = Sources {
+        records: vec![
+            rows(0, vec![ongoing.clone()]),
+            rows(1, vec![reciprocal.clone()]),
+        ],
+        ..Default::default()
+    };
+    let grouped = edges(&catalog, &held);
+    assert_eq!(grouped.len(), 1);
+    assert_eq!(grouped[0].weight, 2);
+    assert_eq!(grouped[0].reference.source_id, None);
+    let legacy_selector = grouped[0].reference.id();
+
+    held.records[0] = rows(
+        0,
+        vec![
+            ongoing.clone(),
+            Membership {
+                over: Some(true),
+                ..ongoing.clone()
+            },
+        ],
+    );
+    let split = edges(&catalog, &held);
+    assert_eq!(split.len(), 2);
+    assert!(select(&split, &legacy_selector).is_err());
+    for (over, weight) in [(Some(false), 2), (Some(true), 1)] {
+        let edge = split.iter().find(|edge| edge.over == over).unwrap();
+        assert_eq!(edge.weight, weight);
+        assert_eq!(edge.reference.provider_source_id(), None);
+        assert_eq!(select(&split, &edge.reference.id()).unwrap(), *edge);
+    }
+    held.records.reverse();
+    let selectors = |rows: &[GraphEdge]| {
+        rows.iter()
+            .map(|edge| (edge.reference.id(), edge.over, edge.weight))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(selectors(&edges(&catalog, &held)), selectors(&split));
+
+    let mut numbered = held.clone();
+    for record in &mut numbered.records {
+        let Facts::Artist(facts) = &mut record.facts else {
+            unreachable!();
+        };
+        for member in &mut facts.members {
+            member.relation_id = Some("membership-1".into());
+        }
+    }
+    let group = edges(&catalog, &numbered);
+    assert_eq!(group.len(), 1);
+    assert_eq!(group[0].weight, 3);
+    assert_eq!(
+        group[0].reference.provider_source_id(),
+        Some("membership-1")
+    );
+
+    held.records = vec![
+        rows(
+            0,
+            vec![
+                ongoing.clone(),
+                Membership {
+                    over: Some(true),
+                    ..ongoing.clone()
+                },
+                Membership {
+                    over: None,
+                    ..ongoing
+                },
+            ],
+        ),
+        rows(1, vec![reciprocal]),
+    ];
+    let split_with_unknown = edges(&catalog, &held);
+    assert_eq!(split_with_unknown.len(), 3);
+    assert_eq!(
+        select(&split_with_unknown, &legacy_selector).unwrap().over,
+        None
+    );
+}
+
+#[test]
 fn repeated_relationships_keep_trusted_evidence_and_count_every_observation() {
     let catalog = catalog();
     let rows = [

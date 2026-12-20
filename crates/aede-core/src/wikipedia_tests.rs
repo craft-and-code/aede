@@ -143,15 +143,48 @@ fn a_sister_project_is_not_mistaken_for_an_encyclopaedia_article() {
 }
 
 #[test]
+fn a_sitelink_cannot_claim_a_different_site_from_its_index_key() {
+    let body =
+        r#"{"entities":{"Q1":{"sitelinks":{"frwiki":{"site":"frwiki","title":"Exemple"}}}}}"#;
+    let matching = json(body);
+    assert!(validate_entity(&matching, "Q1").is_ok());
+    assert_eq!(article(&matching, "Q1", &["fr"]).unwrap().title, "Exemple");
+
+    for site in [r#""enwiki""#, r#""frwikiquote""#, "null"] {
+        let response = json(&body.replace(r#""site":"frwiki""#, &format!(r#""site":{site}"#)));
+        assert!(validate_entity(&response, "Q1").is_err());
+        assert!(article(&response, "Q1", &["fr"]).is_none());
+    }
+}
+
+#[test]
 fn an_answer_about_another_id_is_still_read_when_it_is_unambiguous() {
     // Wikidata answers a redirected entity under the target's id. One entity
     // in the document means there is no question which one was meant.
     let doc = json(ENTITY);
+    assert!(validate_entity(&doc, "Q99999").is_ok());
     assert_eq!(
         article(&doc, "Q99999", &["en"]).map(|a| a.title),
         Some("Nirvana (band)".to_string()),
         "a redirect is followed rather than reported as nothing"
     );
+}
+
+#[test]
+fn an_unreadable_entity_identity_cannot_supply_a_biography_or_an_image() {
+    for (key, declared) in [("Q1", r#""Q42""#), ("P18", r#""P18""#), ("Q1", "null")] {
+        let response = json(&format!(
+            r#"{{"entities":{{"{key}":{{
+                "id":{declared},
+                "sitelinks":{{"enwiki":{{"title":"Unrelated"}}}},
+                "claims":{{"P18":[{{"mainsnak":{{"datavalue":{{"value":"Unrelated.png"}}}}}}]}}
+            }}}}}}"#
+        ));
+        assert!(validate_entity(&response, "Q1").is_err());
+        assert!(article(&response, "Q1", &["en"]).is_none());
+        assert!(validate_portrait(&response, "Q1").is_err());
+        assert!(portrait_file(&response, "Q1").is_none());
+    }
 }
 
 #[test]
@@ -221,12 +254,19 @@ fn a_response_with_no_canonical_url_is_still_credited() {
 }
 
 #[test]
-fn a_blank_canonical_url_keeps_the_queried_article_attribution() {
+fn an_unusable_canonical_url_keeps_the_queried_article_attribution() {
     let asked = Article {
         lang: "fr".into(),
         title: "Édith Piaf".into(),
     };
-    for url in ["", " ", "\t\r\n"] {
+    for url in [
+        "",
+        " ",
+        "\t\r\n",
+        "https://en.wikipedia.org/wiki/Edith_Piaf",
+        "https://fr.wikipedia.org/wiki/",
+        "https://fr.wikipedia.org/wiki/Édith Piaf",
+    ] {
         let mut response = json(r#"{"lang":"fr","extract":"Chanteuse française."}"#);
         let mut desktop = Json::obj();
         desktop.set("page", url.into());

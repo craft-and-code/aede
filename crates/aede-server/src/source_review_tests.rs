@@ -87,6 +87,29 @@ fn seed(fixture: &Fixture) -> Sources {
     sources::save(&held, &sources::sources_path(&fixture.0.data_dir)).unwrap();
     held
 }
+
+#[test]
+fn source_review_can_filter_punctuation_literally() {
+    test_runtime().block_on(async {
+        let fixture = Fixture::new();
+        seed(&fixture);
+        let (address, server) = start_server(fixture.0.clone()).await;
+        let admin = login(address, "operator");
+        for (search, expected) in [("%3F%3F", 0), ("%2F", 1), ("ac%2Fdc", 1)] {
+            let (status, page, _) = http(
+                address,
+                "GET",
+                &format!("/api/admin/v1/source-review?q={search}"),
+                Some(&admin),
+                "",
+            );
+            assert_eq!(status, 200, "{page}");
+            assert_eq!(page["total"], expected, "{search}: {page}");
+        }
+        server.abort();
+    });
+}
+
 #[test]
 fn source_review_is_admin_only_durable_reversible_and_rejects_stale_decisions() {
     test_runtime().block_on(async {
@@ -98,9 +121,12 @@ fn source_review_is_admin_only_durable_reversible_and_rejects_stale_decisions() 
         assert_eq!(status,200,"{page}"); assert_eq!(page["total"],1);
         let row = &page["items"][0]; assert_eq!(row["score"],95); assert_eq!(row["kind"],"artist");
         assert!(row["url"].as_str().unwrap().starts_with("https://musicbrainz.org/artist/"));
-        let input = serde_json::json!({"id":row["id"],"revision":row["revision"],"decision":"accept"}).to_string();
+        let id = row["id"].as_str().unwrap().to_ascii_uppercase();
+        let revision = row["revision"].as_str().unwrap().to_ascii_uppercase();
+        let input = serde_json::json!({"id":id,"revision":revision,"decision":"accept"}).to_string();
         let (status,accepted,_) = http(address,"PATCH","/api/admin/v1/source-review",Some(&admin),&input);
         assert_eq!(status,200,"{accepted}"); assert_eq!(accepted["decision"],"accepted");
+        assert_eq!(accepted["id"],row["id"]);
         let saved = sources::load_all(&sources::sources_path(&fixture.0.data_dir)).unwrap().unwrap();
         assert_eq!(saved.records,before.records); assert_eq!(saved.reviews.len(),2);
         let bytes = std::fs::read(sources::sources_path(&fixture.0.data_dir)).unwrap();

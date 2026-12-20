@@ -116,7 +116,7 @@ pub fn show_recording(args: &Args) -> Res {
         .filter(|link| link.applicable_recording_ids.contains(&recording.id))
         .collect();
     for link in &source_credits {
-        if !link.trusted {
+        if !link.trusted || link.excluded {
             continue;
         }
         navigation.credit_artist(&catalog, &artists, &link.credit);

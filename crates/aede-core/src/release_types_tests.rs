@@ -115,8 +115,16 @@ fn cached_artist_discography_types_require_exact_owned_group_and_artist_identity
     let group = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
     catalog.releases[0].release_group_mbid = Some(group.into());
     let mut sources = Sources::default();
-    sources.records.push(SourceRecord {
-        key: EntityRef::of(&catalog, EntityKind::Artist, 0).unwrap().key,
+    sources.records.push(discography_claim(&catalog, group));
+    assert_eq!(categories(&catalog, &sources)[&0], ReleaseCategory::Single);
+    catalog.releases[0].release_group_mbid = None;
+    assert_eq!(categories(&catalog, &sources)[&0], ReleaseCategory::Unknown);
+    assert_eq!(catalog.releases.len(), 1);
+}
+
+fn discography_claim(catalog: &Catalog, group: &str) -> SourceRecord {
+    SourceRecord {
+        key: EntityRef::of(catalog, EntityKind::Artist, 0).unwrap().key,
         source: MUSICBRAINZ.into(),
         source_id: Some("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa".into()),
         fetched_at: 10,
@@ -131,22 +139,161 @@ fn cached_artist_discography_types_require_exact_owned_group_and_artist_identity
             }],
             ..Default::default()
         }),
-    });
-    assert_eq!(categories(&catalog, &sources)[&0], ReleaseCategory::Single);
-    catalog.releases[0].release_group_mbid = None;
-    assert_eq!(categories(&catalog, &sources)[&0], ReleaseCategory::Unknown);
-    assert_eq!(catalog.releases.len(), 1);
+    }
 }
+
+#[test]
+fn cached_discography_types_follow_group_uuid_case_and_catalogue_membership() {
+    let group = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    let mut catalog = shelf(&[""]);
+    let mut sources = Sources::default();
+    sources.records.push(discography_claim(&catalog, group));
+    let upper = group.to_ascii_uppercase();
+    catalog.releases[0].release_group_mbid = Some(upper.clone());
+    assert_eq!(categories(&catalog, &sources)[&0], ReleaseCategory::Single);
+
+    catalog.release_groups.push(crate::model::ReleaseGroup {
+        mbid: upper,
+        release_ids: vec![0],
+        ..Default::default()
+    });
+    catalog.releases[0].release_group_mbid = None;
+    catalog.releases[0].release_group_id = Some(0);
+    assert_eq!(categories(&catalog, &sources)[&0], ReleaseCategory::Single);
+
+    catalog.releases[0].release_group_mbid = Some("cccccccc-cccc-4ccc-8ccc-cccccccccccc".into());
+    assert_eq!(categories(&catalog, &sources)[&0], ReleaseCategory::Unknown);
+    catalog.releases[0].release_group_mbid = Some("LEGACY-GROUP".into());
+    sources.records[0] = discography_claim(&catalog, "legacy-group");
+    assert_eq!(categories(&catalog, &sources)[&0], ReleaseCategory::Unknown);
+    catalog.releases[0].release_group_mbid = Some("legacy-group".into());
+    assert_eq!(categories(&catalog, &sources)[&0], ReleaseCategory::Single);
+}
+
+#[test]
+fn a_typeless_album_lookup_leaves_the_trusted_group_type_available() {
+    let group = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    let mut catalog = shelf(&[""]);
+    catalog.releases[0].release_group_mbid = Some(group.into());
+    let mut record = release_claim(&catalog, "Album");
+    record.source_id = Some(group.into());
+    let mut sources = Sources::default();
+    sources.records.push(discography_claim(&catalog, group));
+    for (primary, expected) in [
+        (None, ReleaseCategory::Single),
+        (Some("Album"), ReleaseCategory::Album),
+        (Some("Album; EP"), ReleaseCategory::Unknown),
+        (Some("unrecognized"), ReleaseCategory::Unknown),
+    ] {
+        let Facts::Release(facts) = &mut record.facts else {
+            panic!("release facts");
+        };
+        facts.primary_type = primary.map(String::from);
+        sources.set(record.clone());
+        assert_eq!(categories(&catalog, &sources)[&0], expected, "{primary:?}");
+    }
+}
+
+#[test]
+fn cached_group_types_compare_discography_dates_when_they_are_available() {
+    let group = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    let mut catalog = shelf(&[""]);
+    catalog.releases[0].release_group_mbid = Some(group.into());
+    let mut newer = discography_claim(&catalog, group);
+    let Facts::Artist(facts) = &mut newer.facts else {
+        panic!("artist facts");
+    };
+    facts.discography_fetched_at = Some(30);
+
+    let mut legacy = discography_claim(&catalog, group);
+    legacy.source = "another catalogue source".into();
+    legacy.fetched_at = 20;
+    let Facts::Artist(facts) = &mut legacy.facts else {
+        panic!("artist facts");
+    };
+    facts.discography[0].primary_type = Some("EP".into());
+    let mut sources = Sources::default();
+    sources.set(newer);
+    sources.set(legacy);
+    assert_eq!(categories(&catalog, &sources)[&0], ReleaseCategory::Single);
+}
+
+#[test]
+fn an_empty_current_discography_retires_group_types_from_an_old_artist_key() {
+    let group = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    let artist_id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    let mut catalog = shelf(&[""]);
+    catalog.artists[0].mbid = Some(artist_id.into());
+    catalog.releases[0].release_group_mbid = Some(group.into());
+    let mut legacy = discography_claim(&catalog, group);
+    legacy.key = format!("mbid:{artist_id}");
+    legacy.fetched_at = 30;
+    let mut current = discography_claim(&catalog, group);
+    let Facts::Artist(facts) = &mut current.facts else {
+        panic!("artist facts");
+    };
+    facts.discography.clear();
+    let mut sources = Sources::default();
+    sources.set(legacy);
+    sources.set(current.clone());
+    assert_eq!(categories(&catalog, &sources)[&0], ReleaseCategory::Single);
+
+    let Facts::Artist(facts) = &mut current.facts else {
+        panic!("artist facts");
+    };
+    facts.discography_fetched_at = Some(20);
+    sources.set(current);
+    assert_eq!(categories(&catalog, &sources)[&0], ReleaseCategory::Unknown);
+}
+
+#[test]
+fn a_newly_accepted_artist_does_not_inherit_the_old_artists_release_category() {
+    let group = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    let old_id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    let current_id = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+    let mut catalog = shelf(&[""]);
+    catalog.artists[0].mbid = Some(old_id.into());
+    catalog.releases[0].release_group_mbid = Some(group.into());
+    let mut old = discography_claim(&catalog, group);
+    old.key = format!("mbid:{old_id}");
+    let mut current = discography_claim(&catalog, group);
+    current.source_id = Some(current_id.into());
+    current.confidence = Confidence::Matched(95);
+    current.facts = Facts::Artist(ArtistFacts::default());
+    let mut sources = Sources::default();
+    sources.set(old);
+    sources.set(current.clone());
+    assert_eq!(categories(&catalog, &sources)[&0], ReleaseCategory::Single);
+
+    sources.set_review(SourceReview {
+        entity: current.entity(),
+        source: current.source.clone(),
+        source_id: current.source_id.clone(),
+        decision: ReviewDecision::Accepted,
+        reviewed_at: 12,
+    });
+    assert_eq!(categories(&catalog, &sources)[&0], ReleaseCategory::Unknown);
+
+    let Facts::Artist(facts) = &mut current.facts else {
+        panic!("expected artist facts");
+    };
+    facts.lookup_mbid = Some(old_id.into());
+    sources.set(current);
+    assert_eq!(categories(&catalog, &sources)[&0], ReleaseCategory::Single);
+}
+
 #[test]
 fn source_type_conflicts_are_order_independent_and_newer_claims_retire_older_types() {
     let mut claims = Claims::new();
-    claim(&mut claims, 0, 10, ReleaseCategory::Ep);
-    claim(&mut claims, 0, 10, ReleaseCategory::Single);
+    claim(&mut claims, 0, 10, Some(ReleaseCategory::Ep));
+    claim(&mut claims, 0, 10, Some(ReleaseCategory::Single));
     assert_eq!(claims[&0].1.len(), 2);
-    claim(&mut claims, 0, 11, ReleaseCategory::Album);
+    claim(&mut claims, 0, 11, Some(ReleaseCategory::Album));
     assert_eq!(claims[&0].1, BTreeSet::from([ReleaseCategory::Album]));
-    claim(&mut claims, 0, 12, ReleaseCategory::Unknown);
+    claim(&mut claims, 0, 12, Some(ReleaseCategory::Unknown));
     assert_eq!(claims[&0].1, BTreeSet::from([ReleaseCategory::Unknown]));
+    claim(&mut claims, 0, 13, None);
+    assert!(claims[&0].1.is_empty());
 }
 
 #[test]

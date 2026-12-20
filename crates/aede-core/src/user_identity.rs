@@ -445,13 +445,13 @@ pub(super) fn resolve_release(reference: &EntityRef, catalog: &Catalog) -> Optio
 
 /// Resolution for a reconciliation pass, including artist MBIDs and legacy recording aliases.
 /// Building once keeps a referenced library from being walked for every record.
-pub(super) struct ReferenceIndex {
+pub(crate) struct ReferenceIndex {
     current: BTreeMap<EntityRef, (Id, usize)>,
     artist_mbids: BTreeMap<String, (Id, usize)>,
 }
 
 impl ReferenceIndex {
-    pub(super) fn new(catalog: &Catalog, kinds: BTreeSet<EntityKind>) -> Self {
+    pub(crate) fn new(catalog: &Catalog, kinds: BTreeSet<EntityKind>) -> Self {
         let mut current: BTreeMap<EntityRef, (Id, usize)> = BTreeMap::new();
         let mut artist_mbids: BTreeMap<String, (Id, usize)> = BTreeMap::new();
         for kind in kinds {
@@ -459,7 +459,31 @@ impl ReferenceIndex {
                 EntityKind::Track => catalog.tracks.iter().map(|row| row.id).collect(),
                 EntityKind::Release => catalog.releases.iter().map(|row| row.id).collect(),
                 EntityKind::Artist => catalog.artists.iter().map(|row| row.id).collect(),
-                EntityKind::Recording => catalog.recordings.iter().map(|row| row.id).collect(),
+                EntityKind::Recording => {
+                    for recording in &catalog.recordings {
+                        let identifier = recording.mbid.as_deref().map(crate::musicbrainz::id_key);
+                        let placements = recording.track_ids.iter().filter_map(|&id| {
+                            let track = catalog.track(id)?;
+                            let file = catalog.file(track.file_id)?;
+                            Some(format!("local:{}", track.source_key(&file.path)))
+                        });
+                        for key in identifier
+                            .into_iter()
+                            .map(std::borrow::Cow::into_owned)
+                            .chain(placements)
+                        {
+                            current
+                                .entry(EntityRef::new(kind, key))
+                                .and_modify(|(owner, count)| {
+                                    if *owner != recording.id {
+                                        *count += 1;
+                                    }
+                                })
+                                .or_insert((recording.id, 1));
+                        }
+                    }
+                    continue;
+                }
                 EntityKind::Work => catalog.works.iter().map(|row| row.id).collect(),
                 EntityKind::ReleaseGroup => {
                     catalog.release_groups.iter().map(|row| row.id).collect()
@@ -485,22 +509,6 @@ impl ReferenceIndex {
                     }
                 }
             }
-            if kind == EntityKind::Recording {
-                for recording in &catalog.recordings {
-                    for track in &recording.track_ids {
-                        if let Some(track) = catalog.track(*track)
-                            && let Some(file) = catalog.file(track.file_id)
-                        {
-                            current
-                                .entry(EntityRef::new(
-                                    kind,
-                                    format!("local:{}", track.source_key(&file.path)),
-                                ))
-                                .or_insert((recording.id, 1));
-                        }
-                    }
-                }
-            }
         }
         Self {
             current,
@@ -508,7 +516,14 @@ impl ReferenceIndex {
         }
     }
 
-    pub(super) fn resolve(&self, target: &EntityRef) -> Option<Id> {
+    pub(crate) fn resolve(&self, target: &EntityRef) -> Option<Id> {
+        if target.kind == EntityKind::Recording {
+            let key = crate::musicbrainz::id_key(&target.key);
+            return self
+                .current
+                .get(&EntityRef::new(target.kind, key.into_owned()))
+                .and_then(|(id, count)| (*count == 1).then_some(*id));
+        }
         if let Some((id, _)) = self.current.get(target) {
             return Some(*id);
         }
@@ -524,16 +539,20 @@ impl ReferenceIndex {
         if target.kind != EntityKind::Release {
             return None;
         }
-        let (prefix, folder) = split_release_key(&target.key)?;
-        text::disc_folder(text::file_name(folder))?;
-        let parent = EntityRef::new(
-            EntityKind::Release,
-            format!("{prefix}{RELEASE_KEY_SEPARATOR}{}", text::folder(folder)),
-        );
+        let parent = EntityRef::new(EntityKind::Release, legacy_release_parent_key(&target.key)?);
         self.current
             .get(&parent)
             .and_then(|(id, count)| (*count == 1).then_some(*id))
     }
+}
+
+pub(crate) fn legacy_release_parent_key(key: &str) -> Option<String> {
+    let (prefix, folder) = split_release_key(key)?;
+    text::disc_folder(text::file_name(folder))?;
+    Some(format!(
+        "{prefix}{RELEASE_KEY_SEPARATOR}{}",
+        text::folder(folder)
+    ))
 }
 
 /// Reconciles personal references without guessing from a filename alone.
@@ -593,7 +612,11 @@ fn reconcile_with_undos(data: &mut UserData, catalog: &Catalog, undos: &[Relink]
     let mut moves = BTreeMap::new();
     for (owner, target) in &existing {
         let next = if let Some(id) = references.resolve(target) {
-            EntityRef::of(catalog, target.kind, id)
+            if target.kind == EntityKind::Recording {
+                EntityRef::recording_with(catalog, id, |reference| references.resolve(reference))
+            } else {
+                EntityRef::of(catalog, target.kind, id)
+            }
         } else if target.kind == EntityKind::Track {
             if undone.contains(&(owner, target)) {
                 continue;

@@ -148,6 +148,58 @@ fn catalogue_evidence_keeps_acoustic_claims_separate_and_edits_names_as_admin() 
 }
 
 #[test]
+fn acoustic_staleness_prefers_the_captured_query_over_the_file_timestamp() {
+    let fixture = Fixture::new();
+    let mut catalog = fixture.0.catalog.blocking_read().as_ref().unwrap().clone();
+    let track = EntityRef::of(&catalog, EntityKind::Track, 0).unwrap();
+    let file_id = catalog.tracks[0].file_id as usize;
+    let captured = aede_core::fingerprint::Fingerprint {
+        data: "AQID".into(),
+        seconds: 40,
+    };
+    let mut held = Sources::default();
+    held.set(SourceRecord {
+        key: track.key.clone(),
+        source: aede_core::acoustid::SOURCE.into(),
+        source_id: None,
+        fetched_at: 4,
+        confidence: Confidence::Matched(0),
+        facts: Facts::Track(TrackFacts {
+            acoustid_query: Some(aede_core::acoustid::query_key(
+                &captured.data,
+                captured.seconds,
+            )),
+            ..Default::default()
+        }),
+    });
+    for (fingerprint, mtime, stale) in [
+        (Some(captured.clone()), 5, false),
+        (
+            Some(aede_core::fingerprint::Fingerprint {
+                seconds: 41,
+                ..captured.clone()
+            }),
+            4,
+            true,
+        ),
+        (
+            Some(aede_core::fingerprint::Fingerprint {
+                data: "AwID".into(),
+                ..captured
+            }),
+            4,
+            true,
+        ),
+        (None, 4, true),
+    ] {
+        catalog.files[file_id].fingerprint = fingerprint;
+        catalog.files[file_id].mtime = mtime;
+        let current = acoustic(&catalog, &held, &track, 0, false).unwrap();
+        assert_eq!(current["acoustid"]["stale"], stale, "{current}");
+    }
+}
+
+#[test]
 fn provenance_withholds_provider_details_only_while_artist_filters_are_enabled() {
     let fixture = Fixture::new();
     let (track, blocked) = {

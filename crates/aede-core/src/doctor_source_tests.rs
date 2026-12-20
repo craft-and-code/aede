@@ -532,6 +532,140 @@ fn two_trusted_sources_contradicting_each_other_are_reported() {
 }
 
 #[test]
+fn release_disagreements_use_the_current_or_sole_legacy_answer_per_provider() {
+    let catalog = catalog_with("Columbia", "1959");
+    let edition = EntityRef::of(&catalog, EntityKind::Release, 0).unwrap();
+    let legacy_key = format!("{}/Disc 1", edition.key);
+    assert_eq!(
+        EntityRef::new(EntityKind::Release, &legacy_key).resolve(&catalog),
+        Some(0)
+    );
+    let claim = |key: &str, source: &str, label: &str| SourceRecord {
+        key: key.into(),
+        source: source.into(),
+        source_id: None,
+        fetched_at: 1,
+        confidence: Confidence::Identified,
+        facts: Facts::Release(ReleaseFacts {
+            label: Some(label.into()),
+            ..Default::default()
+        }),
+    };
+    let disagreements = |sources: &Sources| {
+        diagnose(&catalog, sources)
+            .into_iter()
+            .filter(|issue| {
+                matches!(
+                    issue.kind,
+                    IssueKind::SourceDisagrees | IssueKind::SourcesDisagree
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let mut sources = Sources::default();
+    sources.set(claim(&legacy_key, "musicbrainz", "CBS"));
+    sources.set(claim(&edition.key, "discogs", "Columbia"));
+    let issues = disagreements(&sources);
+    assert_eq!(issues.len(), 2, "{issues:?}");
+    for kind in [IssueKind::SourceDisagrees, IssueKind::SourcesDisagree] {
+        let issue = issues.iter().find(|issue| issue.kind == kind).unwrap();
+        assert!(issue.detail.contains("CBS") && issue.detail.contains("Columbia"));
+        assert_eq!(issue.files, ["/music/Miles/Kind of Blue/01.flac"]);
+    }
+
+    // Two former folders cannot decide which snapshot speaks for the edition.
+    let other_legacy_key = format!("{}/Disc 2", edition.key);
+    sources.set(claim(&other_legacy_key, "musicbrainz", "Blue Note"));
+    assert!(disagreements(&sources).is_empty());
+
+    sources.set(claim(&edition.key, "musicbrainz", "Columbia"));
+    assert!(disagreements(&sources).is_empty());
+
+    // A current answer remains authoritative regardless of insertion order.
+    let mut reordered = Sources::default();
+    reordered.set(claim(&edition.key, "musicbrainz", "Columbia"));
+    reordered.set(claim(&legacy_key, "musicbrainz", "CBS"));
+    reordered.set(claim(&edition.key, "discogs", "Columbia"));
+    assert!(disagreements(&reordered).is_empty());
+
+    // A pending current answer cannot revive a superseded trusted observation.
+    let mut pending = claim(&edition.key, "musicbrainz", "Blue Note");
+    pending.confidence = Confidence::matched(90);
+    reordered.set(pending);
+    assert!(disagreements(&reordered).is_empty());
+}
+
+#[test]
+fn detached_release_answers_are_still_compared_with_each_other() {
+    let catalog = catalog_with("Columbia", "1959");
+    let key = "another artist|another album|/offline/album";
+    let entity = EntityRef::new(EntityKind::Release, key);
+    assert!(entity.resolve(&catalog).is_none());
+    let mut sources = Sources::default();
+    for (provider, label) in [("musicbrainz", "CBS"), ("discogs", "Blue Note")] {
+        sources.set(SourceRecord {
+            key: key.into(),
+            source: provider.into(),
+            source_id: None,
+            fetched_at: 1,
+            confidence: Confidence::Identified,
+            facts: Facts::Release(ReleaseFacts {
+                label: Some(label.into()),
+                ..Default::default()
+            }),
+        });
+    }
+    let found: Vec<_> = diagnose(&catalog, &sources)
+        .into_iter()
+        .filter(|issue| issue.kind == IssueKind::SourcesDisagree)
+        .collect();
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].detail.contains(key));
+    assert!(found[0].files.is_empty());
+}
+
+#[test]
+fn recording_disagreements_compare_identifiers_instead_of_names() {
+    let catalog = catalog_with("Columbia", "1959");
+    let entity = EntityRef::of(&catalog, EntityKind::Track, 0).unwrap();
+    for (left, right, differs) in [
+        (
+            Some("abcdefab-cdef-4abc-8def-abcdefabcdef"),
+            Some("ABCDEFAB-CDEF-4ABC-8DEF-ABCDEFABCDEF"),
+            false,
+        ),
+        (Some("legacy-a"), Some("legacy-a"), false),
+        (Some("legacy-a"), Some("LEGACY-A"), true),
+        (Some("legacy-a"), Some("legacy a"), true),
+        (Some("legacy-a"), Some(" "), false),
+        (Some("legacy-a"), None, false),
+    ] {
+        let mut sources = Sources::default();
+        for (provider, recording) in [("musicbrainz", left), ("other", right)] {
+            sources.set(SourceRecord {
+                key: entity.key.clone(),
+                source: provider.into(),
+                source_id: None,
+                fetched_at: 1,
+                confidence: Confidence::Identified,
+                facts: Facts::Track(TrackFacts {
+                    recording: recording.map(str::to_string),
+                    ..Default::default()
+                }),
+            });
+        }
+        assert_eq!(
+            diagnose(&catalog, &sources)
+                .iter()
+                .any(|issue| issue.kind == IssueKind::SourcesDisagree
+                    && issue.detail.contains("says recording")),
+            differs,
+            "{left:?}, {right:?}"
+        );
+    }
+}
+
+#[test]
 fn artist_claims_under_an_mbid_alias_are_compared_with_the_local_name() {
     let mut catalog = catalog_with("Columbia", "1959");
     let uuid = "acdd7f1e-cb5e-44cf-ac24-9745f65c8882";

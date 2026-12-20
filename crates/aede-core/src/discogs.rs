@@ -62,12 +62,17 @@ pub fn artist_api_url(id: u64) -> String {
     format!("https://api.discogs.com/artists/{id}")
 }
 
+/// Compare label names while keeping punctuation-only names distinguishable.
+pub fn same_label_name(expected: &str, found: &str) -> bool {
+    text::SearchText::new(expected).is_some_and(|name| name.matches_exactly(found))
+}
+
 /// A label's profile is CC0 data under Discogs' API terms. The display also
 /// prints the required “Data provided by Discogs.” notice beside the text.
 pub fn profile(response: &Json, id: u64, expected_name: &str) -> Option<Prose> {
     let found_id = response.field_u32("id")? as u64;
     let found_name = response.field_str("name")?;
-    if found_id != id || text::normalize(&found_name) != text::normalize(expected_name) {
+    if found_id != id || !same_label_name(expected_name, &found_name) {
         return None;
     }
     let content = response.field_str("profile")?;

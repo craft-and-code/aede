@@ -11,6 +11,7 @@ use aede_core::model::{Catalog, EntityKind};
 use aede_core::sources::{
     self, Facts, ReviewDecision, ReviewItem, ReviewReason, SourceRecord, Sources,
 };
+use aede_core::text::SearchText;
 
 use super::{Res, announce_window, data_dir, load};
 use crate::args::Args;
@@ -101,19 +102,21 @@ pub fn review(args: &Args) -> Res {
 
     let window = args.window(DEFAULT_LIMIT)?;
     let only_source = args.value("source");
-    let wanted = aede_core::text::normalize(&args.positionals.join(" "));
+    let query = args.positionals.join(" ");
+    let wanted = SearchText::new(&query);
     let all_items = held.review_items(&catalog);
     let selected = all_items
         .iter()
         .filter(|item| only_source.is_none_or(|source| item.source == source))
         .filter(|item| {
-            wanted.is_empty()
-                || aede_core::text::normalize(&item.entity.key).contains(&wanted)
-                || aede_core::text::normalize(&item.entity.display_name(&catalog)).contains(&wanted)
-                || item
-                    .source_id
-                    .as_deref()
-                    .is_some_and(|id| aede_core::text::normalize(id).contains(&wanted))
+            wanted.as_ref().is_none_or(|name| {
+                name.occurs_in(&item.entity.key)
+                    || name.occurs_in(&item.entity.display_name(&catalog))
+                    || item
+                        .source_id
+                        .as_deref()
+                        .is_some_and(|id| name.occurs_in(id))
+            })
         })
         .filter(|item| args.has("all") || item.decision.is_none())
         .cloned()
@@ -125,7 +128,7 @@ pub fn review(args: &Args) -> Res {
             .iter()
             .filter(|item| item.decision.is_some())
             .count();
-        if resolved > 0 && !args.has("all") && wanted.is_empty() && only_source.is_none() {
+        if resolved > 0 && !args.has("all") && wanted.is_none() && only_source.is_none() {
             println!("  {}", ui::green("Nothing is waiting for review."));
             println!(
                 "  {}",
@@ -135,7 +138,7 @@ pub fn review(args: &Args) -> Res {
                 ))
             );
         } else {
-            let message = match wanted.is_empty() {
+            let message = match wanted.is_none() {
                 true => "Nothing needs review.".to_string(),
                 false => format!(
                     "Nothing needing review matches \"{}\".",
@@ -177,13 +180,13 @@ pub fn review(args: &Args) -> Res {
     for item in selected.iter().skip(window.offset).take(window.limit) {
         table.push(vec![
             item.id.clone(),
-            format!(
+            ui::literal(&format!(
                 "{} {}",
                 item.entity.kind.as_str(),
                 item.entity.display_name(&catalog)
-            ),
-            item.source.clone(),
-            reason(item),
+            )),
+            ui::literal(&item.source),
+            ui::literal(&reason(item)),
             status(item),
         ]);
     }
@@ -195,7 +198,7 @@ pub fn review(args: &Args) -> Res {
     );
     println!(
         "  {}",
-        ui::dim("aede review --undo=<ID> makes either decision pending again; tags never change")
+        ui::dim("aede review --undo=<ID> removes the decision; tags never change")
     );
     Ok(())
 }
@@ -208,11 +211,11 @@ fn interactive_review<R: BufRead, W: Write>(
     mut input: R,
     mut output: W,
 ) -> Res {
-    let total = items.len();
     let mut index = 0usize;
     let mut accepted = 0usize;
     let mut rejected = 0usize;
     let mut undone = 0usize;
+    let mut removed = 0usize;
     let mut stopped = false;
 
     while index < items.len() {
@@ -226,7 +229,7 @@ fn interactive_review<R: BufRead, W: Write>(
                 item.id
             )
         })?;
-        render_card(&mut output, catalog, record, item, index + 1, total)?;
+        render_card(&mut output, catalog, record, item, index + 1, items.len())?;
 
         loop {
             write!(
@@ -270,9 +273,14 @@ fn interactive_review<R: BufRead, W: Write>(
                 "u" | "undo" if items[index].decision.is_some() => {
                     let cleared = held.clear_review(catalog, &items[index].id)?;
                     sources::save(held, path)?;
-                    items[index] = cleared;
-                    undone += 1;
-                    index += 1;
+                    if matches!(cleared.reason, ReviewReason::PriorDecision) {
+                        items.remove(index);
+                        removed += 1;
+                    } else {
+                        items[index] = cleared;
+                        undone += 1;
+                        index += 1;
+                    }
                     break;
                 }
                 "u" | "undo" => {
@@ -296,7 +304,7 @@ fn interactive_review<R: BufRead, W: Write>(
                 "?" | "h" | "help" => {
                     writeln!(
                         output,
-                        "  Accept lets this source claim feed navigation and queries.\n  Reject keeps it as evidence only. Skip changes nothing.\n  Undo returns an accepted or rejected claim to pending."
+                        "  Accept lets this source claim feed navigation and queries.\n  Reject keeps it as evidence only. Skip changes nothing.\n  Undo removes the explicit decision and reapplies the automatic review rules."
                     )?;
                 }
                 "q" | "quit" => {
@@ -323,9 +331,16 @@ fn interactive_review<R: BufRead, W: Write>(
         "  {} accepted · {} rejected · {} returned to pending",
         accepted, rejected, undone
     )?;
-    let remaining = total.saturating_sub(index);
+    if removed > 0 {
+        writeln!(
+            output,
+            "  {} removed from this review window",
+            ui::plural(removed, "decision")
+        )?;
+    }
+    let remaining = items.len().saturating_sub(index);
     if stopped && remaining > 0 {
-        let ending = if accepted + rejected + undone == 0 {
+        let ending = if accepted + rejected + undone + removed == 0 {
             "nothing was changed"
         } else {
             "every decision made above was saved"
@@ -343,11 +358,8 @@ fn interactive_review<R: BufRead, W: Write>(
 }
 
 fn record_for<'a>(held: &'a Sources, item: &ReviewItem) -> Option<&'a SourceRecord> {
-    held.records.iter().find(|record| {
-        record.entity() == item.entity
-            && record.source == item.source
-            && record.source_id == item.source_id
-    })
+    held.get(&item.entity, &item.source)
+        .filter(|record| record.review_source_id() == item.source_id.as_deref())
 }
 
 fn render_card(
@@ -376,7 +388,7 @@ fn render_card(
     card_field(output, "Status", &plain_status(item))?;
 
     writeln!(output, "├─ {}", ui::bold("Your library"))?;
-    for (label, value) in local_facts(catalog, item) {
+    for (label, value) in local_facts(catalog, item, record) {
         card_field(output, label, &value)?;
     }
 
@@ -422,7 +434,11 @@ fn card_field(output: &mut impl Write, label: &str, value: &str) -> std::io::Res
     Ok(())
 }
 
-fn local_facts(catalog: &Catalog, item: &ReviewItem) -> Vec<(&'static str, String)> {
+fn local_facts(
+    catalog: &Catalog,
+    item: &ReviewItem,
+    record: &SourceRecord,
+) -> Vec<(&'static str, String)> {
     let Some(id) = item.entity.resolve(catalog) else {
         return vec![("Entity", "no longer present in the catalog".to_string())];
     };
@@ -436,9 +452,20 @@ fn local_facts(catalog: &Catalog, item: &ReviewItem) -> Vec<(&'static str, Strin
             rows
         }),
         EntityKind::Release => catalog.release(id).map_or_else(Vec::new, |release| {
+            let (identity_label, local_id) = match record.musicbrainz_release_identity() {
+                Some(sources::MusicBrainzReleaseIdentity::ReleaseGroup(_)) => {
+                    ("Release group ID", record.local_musicbrainz_id(catalog))
+                }
+                _ => ("Edition ID", release.mbid.as_deref()),
+            };
             let mut rows = vec![
                 ("Title", release.title.clone()),
-                ("MusicBrainz ID", tag_identity(&release.mbid)),
+                (
+                    identity_label,
+                    local_id
+                        .unwrap_or("not present in local metadata")
+                        .to_owned(),
+                ),
                 (
                     "Date",
                     release.date.clone().unwrap_or_else(|| "unknown".into()),
@@ -746,6 +773,9 @@ fn print_decision(action: &str, item: &ReviewItem, path: &std::path::Path) {
     let effect = match action {
         "accept" => "accepted — this claim may now participate in navigation and queries",
         "reject" => "rejected — it remains visible evidence but is not a graph link",
+        "undo" if matches!(item.reason, ReviewReason::PriorDecision) => {
+            "explicit decision removed — automatic review rules apply"
+        }
         "undo" => "returned to pending review",
         _ => unreachable!("the action list is closed"),
     };

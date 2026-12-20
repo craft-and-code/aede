@@ -28,6 +28,8 @@ use crate::ui;
 
 use super::Res;
 
+pub(super) const REQUIRE_DELEGATED_IDENTIFICATION: &str = "AEDE_REQUIRE_DELEGATED_IDENTIFICATION";
+
 /// Whatever can answer a URL with JSON.
 ///
 /// A trait for one implementation, which usually earns nothing — here it earns
@@ -115,6 +117,15 @@ pub(super) fn report_failed(name: &str, why: &dyn std::fmt::Display) {
         ui::red("×"),
         ui::literal(name),
         ui::literal(&why.to_string())
+    );
+}
+
+pub(super) fn report_no_match(name: &str, why: &musicbrainz::NoMatch) {
+    eprintln!(
+        "\r  {} {}: {}",
+        ui::yellow("?"),
+        ui::literal(name),
+        ui::literal(&refusal(why))
     );
 }
 
@@ -206,7 +217,7 @@ const RETRY_AFTER: [std::time::Duration; 3] = [
 /// everything else is a name. That is the test [`super::scope_of`] already
 /// makes for the commands that take `[folder…]`, so `aede fetch --lyrics
 /// ~/Music/Alastis` and `aede check ~/Music/Alastis` mean the same thing by
-/// the same word. The reading is never silent: [`run_with`] prints the folders
+/// the same word. The reading is never silent: [`run`] prints the folders
 /// back before anything is asked, so a name that happens to also be a folder
 /// on the disk is visibly read as the folder.
 pub(super) fn folders_and_names(args: &Args) -> (Vec<String>, Vec<String>) {
@@ -217,15 +228,14 @@ pub(super) fn folders_and_names(args: &Args) -> (Vec<String>, Vec<String>) {
             folders.push(raw.clone());
             continue;
         }
-        let name = text::normalize(raw);
-        if !name.is_empty() {
-            names.push(name);
+        if !raw.trim().is_empty() {
+            names.push(raw.trim().to_owned());
         }
     }
     (folders, names)
 }
 
-/// The names typed after the command, normalised, or empty for the whole shelf.
+/// The names typed after the command, or empty for the whole shelf.
 ///
 /// Read once for the whole run and handed to every pass, because a name given
 /// to `aede fetch --discography mika` used to be **swallowed**: the pass ran
@@ -444,15 +454,14 @@ pub(super) fn print_nothing_to_ask(asked: &Asked<'_>) {
 /// an album that is its title and its artist, so `--covers manson` finds the
 /// records as well as the person, exactly as the ordinary fetch does.
 ///
-/// Matching is `contains` on the normalised form, the same rule as the
-/// ordinary fetch: a reader who types `pink` should not have to remember
-/// whether the band is filed as "Pink Floyd" or "The Pink Floyd Sound".
+/// Match a substring of the folded name, or of the literal spelling when the
+/// filter has only punctuation. A symbolic name still narrows the run.
 pub(super) fn reaches(wanted: &[String], candidates: &[&str]) -> bool {
     wanted.is_empty()
-        || candidates.iter().any(|candidate| {
-            let key = text::normalize(candidate);
-            wanted.iter().any(|w| key.contains(w.as_str()))
-        })
+        || wanted
+            .iter()
+            .filter_map(|name| text::SearchText::new(name))
+            .any(|name| candidates.iter().any(|candidate| name.occurs_in(candidate)))
 }
 
 /// A completed lookup answers only for its captured provider identity.
@@ -726,7 +735,7 @@ impl Pass {
     /// behind it. An existing catalog is still read to check whether the stored
     /// identity is trusted, but an absent one does not prevent this pass.
     ///
-    /// A **folder** overrides this, in [`run_with`] rather than here: the
+    /// A **folder** overrides this, in [`run`] rather than here: the
     /// catalog is the only thing that can say which artists a folder holds, so
     /// `aede fetch --summaries ~/Music/Alastis` needs one even though the pass
     /// alone does not.
@@ -933,7 +942,17 @@ pub(super) fn continued_lookup_review(
     canonical: &str,
     queried: Option<&str>,
 ) -> Option<sources::SourceReview> {
-    let previous = held.get(entity, sources::MUSICBRAINZ)?;
+    continued_lookup_review_from(held, entity, entity, canonical, queried)
+}
+
+pub(super) fn continued_lookup_review_from(
+    held: &sources::Sources,
+    entity: &EntityRef,
+    previous_entity: &EntityRef,
+    canonical: &str,
+    queried: Option<&str>,
+) -> Option<sources::SourceReview> {
+    let previous = held.get(previous_entity, sources::MUSICBRAINZ)?;
     if !lookup_continues(previous, canonical, queried) {
         return None;
     }
@@ -941,6 +960,7 @@ pub(super) fn continued_lookup_review(
     let mut review = canonical_review
         .or_else(|| held.review_for(previous))?
         .clone();
+    review.entity = entity.clone();
     review.source_id = Some(canonical.to_string());
     Some(review)
 }
@@ -1185,11 +1205,19 @@ fn rich_credits(
 
 /// Fetches relationships attached to precise editions, separately from
 /// recording/work credits. A release group cannot safely stand in for one.
+struct EditionLookup<'a> {
+    entity: EntityRef,
+    prior: Option<EntityRef>,
+    title: &'a str,
+    mbid: &'a str,
+}
+
 fn edition_credit_targets<'a>(
     catalog: &'a Catalog,
     held: &sources::Sources,
     asked: &Asked,
-) -> Vec<CreditLookup<'a>> {
+) -> Vec<EditionLookup<'a>> {
+    let answers = held.edition_sources(catalog);
     catalog
         .releases
         .iter()
@@ -1210,24 +1238,31 @@ fn edition_credit_targets<'a>(
                 return None;
             }
             let entity = EntityRef::of(catalog, EntityKind::Release, release.id)?;
+            let previous = answers.get(release.id, sources::MUSICBRAINZ);
             if !asked.again
-                && held
-                    .get(&entity, sources::MUSICBRAINZ)
-                    .is_some_and(|record| {
-                        matches!(&record.facts, Facts::Release(facts)
+                && previous.is_some_and(|record| {
+                    matches!(&record.facts, Facts::Release(facts)
                             if facts.relationships_complete
                             && record.matches_edition(mbid))
-                    })
+                })
             {
                 return None;
             }
-            Some((entity, release.title.as_str(), mbid))
+            let prior = previous
+                .map(SourceRecord::entity)
+                .filter(|record| record != &entity);
+            Some(EditionLookup {
+                entity,
+                prior,
+                title: &release.title,
+                mbid,
+            })
         })
         .collect()
 }
 
 fn edition_credits(
-    targets: Vec<CreditLookup<'_>>,
+    targets: Vec<EditionLookup<'_>>,
     transport: &mut dyn Ask,
     backoff: &[std::time::Duration],
     held: &mut sources::Sources,
@@ -1241,8 +1276,8 @@ fn edition_credits(
         return Ok(());
     }
     if args.has("dry-run") {
-        for (_, title, _) in &targets {
-            println!("  {}", ui::dim(&ui::literal(title)));
+        for target in &targets {
+            println!("  {}", ui::dim(&ui::literal(target.title)));
         }
         println!("  {}", ui::dim("nothing was asked: --dry-run"));
         return Ok(());
@@ -1259,7 +1294,16 @@ fn edition_credits(
         return Ok(());
     }
     let (mut stored, mut refused, mut failed) = (0, 0, 0);
-    for (index, (entity, title, mbid)) in targets.into_iter().enumerate() {
+    for (
+        index,
+        EditionLookup {
+            entity,
+            prior,
+            title,
+            mbid,
+        },
+    ) in targets.into_iter().enumerate()
+    {
         let before = refused + failed;
         if !progress.enabled {
             print!("\r  asking: {}/{}", index + 1, total);
@@ -1273,15 +1317,17 @@ fn edition_credits(
         match ask_with_backoff(transport, &url, backoff) {
             Ok(answer) => match super::releases::edition_lookup(&answer, mbid) {
                 Some(candidate) => {
-                    let retained_review = continued_lookup_review(
+                    let previous_entity = prior.as_ref().unwrap_or(&entity);
+                    let retained_review = continued_lookup_review_from(
                         held,
                         &entity,
+                        previous_entity,
                         &candidate.mbid,
                         (candidate.facts.edition_mbid.as_deref() == Some(candidate.mbid.as_str()))
                             .then_some(mbid),
                     );
                     let mut facts = candidate.facts;
-                    if let Some(previous_record) = held.get(&entity, sources::MUSICBRAINZ)
+                    if let Some(previous_record) = held.get(previous_entity, sources::MUSICBRAINZ)
                         && let Facts::Release(previous) = &previous_record.facts
                     {
                         // A credit refresh must not reattribute an earlier group's
@@ -1369,12 +1415,26 @@ fn edition_credits(
 
 /// The whole of the command except reaching the network.
 pub fn run(args: &Args, transport: &mut dyn Ask) -> Res {
-    run_with(args, transport, &RETRY_AFTER)
+    let required = std::env::var_os("AEDE_DELEGATED_CHILD").as_deref()
+        == Some(std::ffi::OsStr::new("1"))
+        && std::env::var_os(REQUIRE_DELEGATED_IDENTIFICATION).as_deref()
+            == Some(std::ffi::OsStr::new("1"));
+    run_with_identification_policy(args, transport, &RETRY_AFTER, required)
 }
 
 /// [`run`], with the waits made explicit so a test does not have to sit
 /// through them.
+#[cfg(test)]
 pub fn run_with(args: &Args, transport: &mut dyn Ask, backoff: &[std::time::Duration]) -> Res {
+    run_with_identification_policy(args, transport, backoff, false)
+}
+
+fn run_with_identification_policy(
+    args: &Args,
+    transport: &mut dyn Ask,
+    backoff: &[std::time::Duration],
+    require_identification: bool,
+) -> Res {
     let data_dir = super::data_dir(args);
     let path = sources::sources_path(&data_dir);
     let scoped_lyrics = args
@@ -1619,8 +1679,7 @@ pub fn run_with(args: &Args, transport: &mut dyn Ask, backoff: &[std::time::Dura
         if artist.name.trim().is_empty() {
             continue;
         }
-        let key = text::normalize(&artist.name);
-        if !wanted.is_empty() && !wanted.iter().any(|w| key.contains(w.as_str())) {
+        if !reaches(&wanted, &[&artist.name]) {
             continue;
         }
         // A folder narrows by where the music is rather than by what it is
@@ -1745,6 +1804,12 @@ pub fn run_with(args: &Args, transport: &mut dyn Ask, backoff: &[std::time::Dura
                 .into());
             }
             Err(why) if why.must_stop() => return Err(why.into()),
+            Err(Refusal::Missing) => {
+                refused += 1;
+                done += 1;
+                report_no_match(name, &musicbrainz::NoMatch::Nothing);
+                continue;
+            }
             Err(other) if defer(&mut pending, item, retried, &other) => {
                 // Not shown, not counted: the same name goes back to the end
                 // of the queue instead, on the theory that whatever kept the
@@ -1819,12 +1884,7 @@ pub fn run_with(args: &Args, transport: &mut dyn Ask, backoff: &[std::time::Dura
             }
             Err(why) => {
                 refused += 1;
-                eprintln!(
-                    "\r  {} {}: {}",
-                    ui::yellow("?"),
-                    ui::literal(name),
-                    ui::literal(&refusal(&why))
-                );
+                report_no_match(name, &why);
             }
         }
         done += 1;
@@ -1860,6 +1920,13 @@ pub fn run_with(args: &Args, transport: &mut dyn Ask, backoff: &[std::time::Dura
                 "left alone means no answer was clearly about that artist — nothing was guessed"
             )
         );
+    }
+    if require_identification && failed != 0 {
+        return Err(format!(
+            "{} failed before enrichment; completed answers were retained",
+            ui::plural(failed, "MusicBrainz identification request")
+        )
+        .into());
     }
     offer_next_steps(&catalog, &held, &data_dir, &asked.langs);
     println!("  {}", ui::dim(&ui::literal(&path.display().to_string())));
@@ -1949,7 +2016,7 @@ fn offer_covers(catalog: &aede_core::model::Catalog, held: &sources::Sources) {
 
 /// Names the portraits pass, when there is an artist to ask about.
 ///
-/// Reads the Fanart.tv key the same way [`run_with`] does, so a door counted
+/// Reads the Fanart.tv key the same way [`run`] does, so a door counted
 /// here without a key set is a door the pass itself would also find, not an
 /// offer that promises more than `--portraits` will actually try.
 fn offer_portraits(

@@ -164,8 +164,8 @@ pub fn parse(input: &str) -> Result<Filter, QueryError> {
                     Ok(None)
                 } else {
                     v.as_str()
-                        .filter(|s| s.len() <= 256)
-                        .map(|s| Some(s.to_owned()))
+                        .filter(|s| crate::places::browse_key_is_readable(s))
+                        .map(crate::places::normalize_browse_key)
                         .ok_or_else(|| error("invalid browse country"))
                 }
             })
@@ -292,7 +292,18 @@ pub(super) struct Claims {
 }
 impl Claims {
     pub(super) fn new(catalog: &Catalog, sources: &Sources) -> Self {
-        let mut claims = Self::default();
+        let origins = crate::places::musicbrainz_artist_claims(catalog, sources)
+            .into_iter()
+            .filter(|(_, record)| sources.is_trusted(catalog, record))
+            .filter_map(|(id, record)| match &record.facts {
+                Facts::Artist(facts) => Some((id, crate::places::browse_key(facts))),
+                _ => None,
+            })
+            .collect();
+        let mut claims = Self {
+            origins,
+            ..Self::default()
+        };
         for artist in &catalog.artists {
             let Some(reference) = EntityRef::of(catalog, EntityKind::Artist, artist.id) else {
                 continue;
@@ -301,18 +312,13 @@ impl Claims {
                 .about(&reference)
                 .filter(|r| sources.is_trusted(catalog, r))
             {
-                if let Facts::Artist(facts) = &record.facts {
-                    if record.source == crate::sources::MUSICBRAINZ {
-                        claims
-                            .origins
-                            .insert(artist.id, facts.country_code.clone().or(facts.area.clone()));
-                    }
-                    if let Some(prose) = &facts.summary {
-                        claims
-                            .prose
-                            .entry(artist.id)
-                            .or_insert_with(|| prose.text.clone());
-                    }
+                if let Facts::Artist(facts) = &record.facts
+                    && let Some(prose) = &facts.summary
+                {
+                    claims
+                        .prose
+                        .entry(artist.id)
+                        .or_insert_with(|| prose.text.clone());
                 }
             }
         }

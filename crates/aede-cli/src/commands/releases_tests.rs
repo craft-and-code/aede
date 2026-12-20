@@ -568,6 +568,118 @@ fn an_album_already_answered_is_not_asked_about_twice() {
 }
 
 #[test]
+fn cached_albums_are_reused_only_for_the_current_lookup_scope() {
+    let group = "abcdefab-cdef-4abc-8abc-abcdefabcdef";
+    let alias = "11111111-1111-4111-8111-111111111111";
+    let edition = "22222222-2222-4222-8222-222222222222";
+    let edition_alias = "33333333-3333-4333-8333-333333333333";
+    let corrected = "44444444-4444-4444-8444-444444444444";
+    let upper = group.to_ascii_uppercase();
+    let exact = Confidence::Identified;
+    let matched = Confidence::matched(95);
+    for (tags, source_id, facts, confidence, cached) in [
+        (
+            vec![("musicbrainz_releasegroupid", upper.as_str())],
+            group,
+            ReleaseFacts::default(),
+            exact,
+            true,
+        ),
+        (
+            vec![("musicbrainz_releasegroupid", alias)],
+            group,
+            ReleaseFacts {
+                lookup_mbid: Some(alias.into()),
+                ..Default::default()
+            },
+            exact,
+            true,
+        ),
+        (
+            vec![("musicbrainz_releasegroupid", corrected)],
+            group,
+            ReleaseFacts::default(),
+            exact,
+            false,
+        ),
+        (
+            vec![("musicbrainz_releasegroupid", group)],
+            group,
+            ReleaseFacts::default(),
+            matched,
+            false,
+        ),
+        (
+            vec![("musicbrainz_releasegroupid", edition)],
+            edition,
+            ReleaseFacts {
+                edition_mbid: Some(edition.into()),
+                ..Default::default()
+            },
+            exact,
+            false,
+        ),
+        (
+            vec![
+                ("musicbrainz_albumid", edition),
+                ("musicbrainz_releasegroupid", group),
+            ],
+            group,
+            ReleaseFacts::default(),
+            exact,
+            false,
+        ),
+        (
+            vec![
+                ("musicbrainz_albumid", corrected),
+                ("musicbrainz_releasegroupid", group),
+            ],
+            group,
+            ReleaseFacts {
+                edition_mbid: Some(edition.into()),
+                ..Default::default()
+            },
+            exact,
+            false,
+        ),
+        (
+            vec![("musicbrainz_albumid", edition_alias)],
+            group,
+            ReleaseFacts {
+                edition_mbid: Some(edition.into()),
+                edition_lookup_mbid: Some(edition_alias.into()),
+                relationships_complete: true,
+                ..Default::default()
+            },
+            exact,
+            true,
+        ),
+    ] {
+        let catalog = library("Example Album", "Example Band", &tags);
+        let target = only(&catalog);
+        let held = Sources {
+            records: vec![SourceRecord {
+                key: target.entity.key.clone(),
+                source: sources::MUSICBRAINZ.into(),
+                source_id: Some(source_id.into()),
+                fetched_at: 1,
+                confidence,
+                facts: Facts::Release(facts),
+            }],
+            ..Default::default()
+        };
+        let ordinary = targets(
+            &catalog,
+            &held,
+            &[],
+            &crate::commands::fetch::EVERYTHING,
+            false,
+        );
+        assert_eq!(ordinary.is_empty(), cached, "{tags:?}, source={source_id}");
+    }
+}
+
+#[test]
 fn a_name_on_the_command_line_reaches_the_records_as_well_as_the_person() {
     // `aede fetch manson` should mean one thing. Narrowing the artists by name
     // and the albums by title only would quietly leave the albums out of a run

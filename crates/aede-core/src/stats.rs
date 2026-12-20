@@ -19,6 +19,33 @@ pub struct Bucket {
     pub bytes: u64,
 }
 
+/// Artist origins by area, qualifying homonyms with their source country code.
+pub fn country_buckets(catalog: &Catalog, held: &crate::sources::Sources) -> Vec<Bucket> {
+    let places = crate::places::countries(catalog, held);
+    let mut names = BTreeSet::new();
+    let homonyms: BTreeSet<_> = places
+        .iter()
+        .map(|place| place.name.as_str())
+        .filter(|name| !names.insert(*name))
+        .collect();
+    places
+        .iter()
+        .map(|place| {
+            let label = match &place.code {
+                Some(code) if homonyms.contains(place.name.as_str()) => {
+                    format!("{} ({})", place.name, code.to_ascii_uppercase())
+                }
+                _ => place.name.clone(),
+            };
+            Bucket {
+                label,
+                count: place.artists.len(),
+                bytes: 0,
+            }
+        })
+        .collect()
+}
+
 /// Snapshot of what the catalog contains, recomputed on each call.
 #[derive(Debug, Clone, Default)]
 pub struct Stats {

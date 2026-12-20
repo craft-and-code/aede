@@ -290,6 +290,14 @@ fn malformed_provider_documents_preserve_biographies_and_remain_retryable() {
         ("entity", "{}"),
         ("entity", r#"{"entities":[]}"#),
         ("entity", r#"{"entities":{"Q11649":{"sitelinks":[]}}}"#),
+        (
+            "entity",
+            r#"{"entities":{"Q11649":{"id":"Q42","sitelinks":{}}}}"#,
+        ),
+        (
+            "entity",
+            r#"{"entities":{"Q11649":{"sitelinks":{"enwiki":{"site":"frwiki","title":"Different language"}}}}}"#,
+        ),
         ("summary", "{}"),
         ("summary", r#"{"type":"standard","extract":[]}"#),
     ] {
@@ -341,6 +349,7 @@ fn malformed_provider_documents_preserve_biographies_and_remain_retryable() {
                 None,
             )
             .expect("failed responses are counted by the pass");
+            assert_eq!(transport.asked.len(), if stage == "entity" { 1 } else { 2 });
             assert_eq!(layer, original, "malformed {stage}: {malformed}");
             assert_eq!(std::fs::read(&path).expect("source bytes"), before);
 
@@ -783,6 +792,8 @@ fn what_fetch_offers_is_exactly_what_this_pass_would_ask() {
 #[test]
 fn the_readers_language_leads_and_english_backs_it_up() {
     assert_eq!(preferred_langs(Some("fr_FR.UTF-8")), ["fr", "en"]);
+    assert_eq!(preferred_langs(Some("fr-CA")), ["fr", "en"]);
+    assert_eq!(preferred_langs(Some("pt-BR")), ["pt", "en"]);
     assert_eq!(preferred_langs(Some("fr")), ["fr", "en"]);
     assert_eq!(
         preferred_langs(Some("en_GB.UTF-8")),
@@ -852,6 +863,9 @@ fn artist_link_failures_preserve_claims_and_a_confirmed_absence_is_not_retried()
     for answer in [
         Ok("{}".into()),
         Ok(r#"{"id":"not-a-musicbrainz-id","name":"Example","relations":[]}"#.into()),
+        Ok(format!(
+            r#"{{"id":"{id}","name":"Example","relations":[{{"type":"wikidata","url":{{"resource":"https://www.wikidata.org/wiki/Property:P18"}}}}]}}"#
+        )),
         Err(super::super::fetch::Refusal::Failed("unavailable".into())),
     ] {
         let mut transport = Canned {
@@ -907,6 +921,45 @@ fn artist_link_failures_preserve_claims_and_a_confirmed_absence_is_not_retried()
     )
     .unwrap();
     assert!(repeat.asked.is_empty());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_retained_unusable_wikidata_link_is_eligible_for_ordinary_artist_link_completion() {
+    let dir = sandbox("unusable_wikidata_link");
+    let path = sources::sources_path(&dir);
+    let id = "11111111-1111-4111-8111-111111111111";
+    let mut layer = held(Some("https://www.wikidata.org/wiki/Property:P18"));
+    layer.records[0].source_id = Some(id.into());
+    let Facts::Artist(facts) = &mut layer.records[0].facts else {
+        panic!("expected artist link facts");
+    };
+    facts.relationships_complete = true;
+    sources::save(&layer, &path).unwrap();
+    let mut transport = Canned {
+        answers: vec![
+            Ok(format!(
+                r#"{{"id":"{id}","name":"Example","relations":[{{"type":"wikidata","url":{{"resource":"https://www.wikidata.org/wiki/Q11649"}}}}]}}"#
+            )),
+            Ok(ENTITY.into()),
+            Ok(SUMMARY.into()),
+        ],
+        asked: Vec::new(),
+    };
+    run(
+        &mut transport,
+        &[],
+        &["en".into()],
+        &mut layer,
+        &path,
+        &asked(false),
+        None,
+    )
+    .unwrap();
+    assert_eq!(transport.asked.len(), 3);
+    assert!(transport.asked[0].contains(id));
+    let saved = sources::load_all(&path).unwrap().unwrap();
+    assert_eq!(stored(&saved).unwrap().lang, "en");
     std::fs::remove_dir_all(dir).unwrap();
 }
 

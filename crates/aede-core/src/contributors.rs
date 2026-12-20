@@ -37,7 +37,7 @@ struct Builder {
     work_mbids: BTreeMap<String, String>,
 }
 
-/// Group trusted source credits into stable, non-local artist identities.
+/// Group active trusted source credits into stable, non-local artist identities.
 pub fn sourced(catalog: &Catalog, sources: &Sources) -> Vec<SourcedContributor> {
     let artists = crate::credit_artists::CreditArtists::new(catalog, sources);
     let local_mbids: BTreeSet<_> = catalog
@@ -70,7 +70,7 @@ fn collect(
     for link in sources
         .credit_links(catalog)
         .into_iter()
-        .filter(|link| link.trusted)
+        .filter(|link| link.trusted && !link.excluded)
     {
         let mbid = link.credit.artist_mbid.trim();
         if mbid.is_empty() || !include(mbid) {
@@ -124,7 +124,7 @@ fn collect(
     for link in sources
         .edition_credit_links(catalog)
         .into_iter()
-        .filter(|link| link.trusted)
+        .filter(|link| link.trusted && !link.excluded)
     {
         let mbid = link.credit.artist_mbid.trim();
         if mbid.is_empty() || !include(mbid) {
@@ -182,16 +182,16 @@ fn collect(
 /// Match a sourced contributor by canonical or credited-as spelling.
 /// Callers that select by MusicBrainz identity compare [`SourcedContributor::mbid`] directly.
 pub fn matches_name(contributor: &SourcedContributor, query: &str, exact: bool) -> bool {
-    let wanted = text::normalize(query);
-    !wanted.is_empty()
-        && contributor.names.iter().any(|name| {
-            let key = text::normalize(name);
-            if exact {
-                key == wanted
-            } else {
-                key.contains(&wanted)
-            }
-        })
+    let Some(wanted) = text::SearchText::new(query) else {
+        return false;
+    };
+    contributor.names.iter().any(|name| {
+        if exact {
+            wanted.matches_exactly(name)
+        } else {
+            wanted.occurs_in(name)
+        }
+    })
 }
 
 #[cfg(test)]

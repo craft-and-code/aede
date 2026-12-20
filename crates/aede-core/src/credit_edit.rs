@@ -82,7 +82,7 @@ pub fn add(
         source: EntityRef::new(
             EntityKind::Artist,
             if artist_mbid.is_empty() {
-                format!("manual:{}", text::normalize(artist_name))
+                format!("manual:{}", graph::credit_artist_name_key(artist_name))
             } else {
                 format!("mbid:{artist_mbid}")
             },
@@ -90,7 +90,9 @@ pub fn add(
         kind: format!("credit:{role}"),
         target,
         provenance: MANUAL.into(),
-        source_id: instrument.map(text::normalize),
+        source_id: instrument
+            .and_then(text::SearchText::new)
+            .map(text::SearchText::into_key),
     };
     let relation_id = format!("manual:{}", seed.id());
     let credit = CreditLink {
@@ -115,7 +117,23 @@ pub fn add(
         over: None,
         order: None,
     };
-    let existing = held.get(&entity, MANUAL).cloned();
+    let existing = match &scope {
+        Scope::Edition(id) => held
+            .edition_sources_for(catalog, *id)
+            .get(*id, MANUAL)
+            .cloned(),
+        _ => held.get(&entity, MANUAL).cloned(),
+    };
+    let prior_edition_id = existing
+        .as_ref()
+        .filter(|record| matches!(&record.facts, Facts::Release(_)) && record.key != entity.key)
+        .map(|record| {
+            let legacy = RelationRef {
+                target: record.entity(),
+                ..seed.clone()
+            };
+            format!("manual:{}", legacy.id())
+        });
     let mut facts = existing
         .as_ref()
         .map(|record| record.facts.clone())
@@ -189,16 +207,26 @@ pub fn add(
             );
         }
     };
-    if credits
-        .iter()
-        .any(|held| held.relation_id.as_deref() == Some(&relation_id))
-        || already_attached(catalog, held, &scope, &seed, &relation_id)
+    if credits.iter().any(|held| {
+        held.relation_id.as_deref() == Some(&relation_id)
+            || prior_edition_id
+                .as_ref()
+                .is_some_and(|id| held.relation_id.as_ref() == Some(id))
+            || same_legacy_symbolic_credit(held, &credit)
+    }) || already_attached(catalog, held, &scope, &seed, &credit)
     {
         return Err("this exact manual credit is already present".into());
     }
+    let expected = RelationRef {
+        source: graph::credit_artist_reference(catalog, &credit),
+        source_id: Some(relation_id.clone()),
+        ..seed
+    };
     credits.push(credit);
     held.set(SourceRecord {
-        key: entity.key,
+        key: existing
+            .as_ref()
+            .map_or(entity.key, |record| record.key.clone()),
         source: MANUAL.into(),
         source_id: existing.and_then(|record| record.source_id),
         fetched_at: clock::now_seconds(),
@@ -207,10 +235,7 @@ pub fn add(
     });
     let id = graph::edges(catalog, held)
         .into_iter()
-        .find(|edge| {
-            edge.reference.provenance == MANUAL
-                && edge.reference.source_id.as_deref() == Some(&relation_id)
-        })
+        .find(|edge| graph::same_credit_relation(catalog, &edge.reference, &expected))
         .map(|edge| edge.reference.id())
         .unwrap_or(relation_id);
     Ok(id)
@@ -321,7 +346,7 @@ fn already_attached(
     held: &sources::Sources,
     scope: &Scope,
     seed: &RelationRef,
-    id: &str,
+    new: &CreditLink,
 ) -> bool {
     // Identifying a previously local recording changes its seed. Retain only
     // the deterministic IDs of its still-current file placements as aliases.
@@ -367,11 +392,11 @@ fn already_attached(
     legacy_ids.dedup();
     let same_id = |credit: &CreditLink| {
         credit.relation_id.as_deref().is_some_and(|held| {
-            held == id
+            Some(held) == new.relation_id.as_deref()
                 || legacy_ids
                     .binary_search_by(|local| local.as_str().cmp(held))
                     .is_ok()
-        })
+        }) || same_legacy_symbolic_credit(credit, new)
     };
     // Most additions have a new ID. Avoid allocating projections unless a
     // retained manual assertion could already supply this exact credit.
@@ -406,6 +431,37 @@ fn already_attached(
     })
 }
 
+// Older IDs used an empty folded key for punctuation-only names or instruments.
+fn same_legacy_symbolic_credit(held: &CreditLink, new: &CreditLink) -> bool {
+    let artist_name = text::SearchText::new(&new.artist_name);
+    let symbolic_artist = new.artist_mbid.is_empty()
+        && matches!(artist_name.as_ref(), Some(text::SearchText::Literal(_)));
+    let symbolic_instrument = matches!(
+        new.attributes.as_slice(),
+        [instrument] if matches!(text::SearchText::new(&instrument.name), Some(text::SearchText::Literal(_)))
+    );
+    if !(symbolic_artist || symbolic_instrument) || held.role != new.role {
+        return false;
+    }
+    let same_instrument = match (held.attributes.as_slice(), new.attributes.as_slice()) {
+        ([held], [new]) => {
+            held.id == new.id
+                && held.value == new.value
+                && held.credited_as == new.credited_as
+                && text::SearchText::new(&new.name)
+                    .is_some_and(|name| name.matches_exactly(&held.name))
+        }
+        _ => held.attributes == new.attributes,
+    };
+    same_instrument
+        && if new.artist_mbid.is_empty() {
+            held.artist_mbid.is_empty()
+                && artist_name.is_some_and(|name| name.matches_exactly(&held.artist_name))
+        } else {
+            crate::musicbrainz::same_id(&held.artist_mbid, &new.artist_mbid)
+        }
+}
+
 fn representative_track(catalog: &Catalog, recording_id: Id) -> Result<EntityRef, String> {
     catalog
         .recording(recording_id)
@@ -415,6 +471,25 @@ fn representative_track(catalog: &Catalog, recording_id: Id) -> Result<EntityRef
         .filter_map(|&id| EntityRef::of(catalog, EntityKind::Track, id))
         .min_by(|left, right| left.key.cmp(&right.key))
         .ok_or_else(|| "recording has no local file".to_string())
+}
+
+/// Resolve an exact local edition key or a MusicBrainz edition ID shared by only one local edition.
+pub fn resolve_edition(catalog: &Catalog, key: &str) -> Result<Option<Id>, String> {
+    let mut matching = catalog.releases.iter().filter(|release| {
+        release
+            .mbid
+            .as_deref()
+            .is_some_and(|id| crate::musicbrainz::same_id(id, key))
+    });
+    let first = matching.next();
+    if matching.next().is_some() {
+        return Err(format!(
+            "{key} identifies several local editions; use release:<local release key>"
+        ));
+    }
+    Ok(first
+        .map(|release| release.id)
+        .or_else(|| EntityRef::new(EntityKind::Release, key).resolve(catalog)))
 }
 
 fn resolve_scope(
@@ -430,24 +505,9 @@ fn resolve_scope(
             .resolve(catalog)
             .map(Scope::Recording)
             .ok_or_else(|| format!("no local recording has identity {key}")),
-        "release" => {
-            let matching: Vec<_> = catalog
-                .releases
-                .iter()
-                .filter(|release| release.mbid.as_deref() == Some(key))
-                .collect();
-            if matching.len() > 1 {
-                return Err(format!(
-                    "{key} identifies several local editions; use release:<local release key>"
-                ));
-            }
-            matching
-                .first()
-                .map(|release| release.id)
-                .or_else(|| EntityRef::new(EntityKind::Release, key).resolve(catalog))
-                .map(Scope::Edition)
-                .ok_or_else(|| format!("no local edition has identity {key}"))
-        }
+        "release" => resolve_edition(catalog, key)?
+            .map(Scope::Edition)
+            .ok_or_else(|| format!("no local edition has identity {key}")),
         "work" => {
             let local = catalog
                 .works

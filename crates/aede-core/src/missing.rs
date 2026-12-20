@@ -1,7 +1,9 @@
 //! Missing studio albums are derived from trusted discographies, never catalog entities.
-use crate::model::Catalog;
-use crate::sources::{self, Facts, KnownRelease};
+use crate::model::{Catalog, Id};
+use crate::musicbrainz::{id_key, same_id};
+use crate::sources::{self, Facts, KnownRelease, SourceRecord};
 use crate::text;
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// One record credited to an artist that this catalog does not hold.
@@ -23,6 +25,97 @@ pub struct Absent<'a> {
     pub known: &'a KnownRelease,
 }
 
+/// The selected complete MusicBrainz snapshot for each eligible artist.
+pub(crate) fn discographies<'a>(
+    catalog: &Catalog,
+    held: &'a sources::Sources,
+    in_scope: impl Fn(Id) -> bool,
+) -> BTreeMap<Id, &'a SourceRecord> {
+    let mut current_claims = BTreeMap::new();
+    let mut complete = Vec::new();
+    for record in &held.records {
+        let Facts::Artist(facts) = &record.facts else {
+            continue;
+        };
+        if record.source != sources::MUSICBRAINZ {
+            continue;
+        }
+        let Some(artist) = record
+            .entity()
+            .resolve(catalog)
+            .and_then(|id| catalog.artist(id))
+        else {
+            continue;
+        };
+        if !in_scope(artist.id) || !held.is_trusted(catalog, record) {
+            continue;
+        }
+        let current_key = record.key == artist.key;
+        if current_key
+            && record
+                .source_id
+                .as_deref()
+                .is_some_and(|id| !id.trim().is_empty())
+        {
+            current_claims.insert(artist.id, record);
+        }
+        if facts.discography_is_cached() {
+            let priority = (
+                !current_key,
+                Reverse(facts.discography_fetched_at.unwrap_or(record.fetched_at)),
+                record.key.as_str(),
+            );
+            complete.push((artist.id, priority, record));
+        }
+    }
+
+    let mut selected = BTreeMap::new();
+    for (artist, priority, record) in complete {
+        // A newly accepted artist can be awaiting its first discography browse.
+        // Older keys may fill that gap only for the same provider identity.
+        if current_claims.get(&artist).is_some_and(|current| {
+            current.key != record.key && !same_artist_identity(current, record)
+        }) {
+            continue;
+        }
+        if selected
+            .get(&artist)
+            .is_none_or(|(current, _)| priority < *current)
+        {
+            selected.insert(artist, (priority, record));
+        }
+    }
+    selected
+        .into_iter()
+        .map(|(id, (_, record))| (id, record))
+        .collect()
+}
+
+fn same_artist_identity(current: &SourceRecord, cached: &SourceRecord) -> bool {
+    let (Some(current_id), Some(cached_id)) =
+        (current.source_id.as_deref(), cached.source_id.as_deref())
+    else {
+        return false;
+    };
+    same_id(current_id, cached_id)
+        || current
+            .musicbrainz_lookup_alias()
+            .is_some_and(|alias| same_id(alias, cached_id))
+        || cached
+            .musicbrainz_lookup_alias()
+            .is_some_and(|alias| same_id(alias, current_id))
+}
+
+/// Whether any principal album artist has a usable complete discography.
+pub fn has_browsed_discography(catalog: &Catalog, held: &sources::Sources) -> bool {
+    let principal: BTreeSet<_> = catalog
+        .releases
+        .iter()
+        .filter_map(|release| release.album_artist_id)
+        .collect();
+    !discographies(catalog, held, |id| principal.contains(&id)).is_empty()
+}
+
 /// What is credited to your artists and not on your shelf.
 ///
 /// **Derived, never stored.** The comparison happens here, at the moment of
@@ -31,16 +124,14 @@ pub struct Absent<'a> {
 ///
 /// Records already owned are recognised in this order:
 ///
-/// 1. the **release-group identifier**, when your tags carry one, including a
-///    trusted exact lookup's verified alias;
+/// 1. the **release-group identifier** in the tags or the catalog graph,
+///    including a trusted exact lookup's verified alias;
 /// 2. a **trusted group identification** attached to an existing local release
 ///    with no tagged group, including its verified aliases. Edition identifiers
 ///    never establish groups, and conflicting claims cannot choose one;
-/// 3. the **normalised title**, only when that local release's group identity
-///    remains unknown. `text::normalize` is the same
-///    function that decides two spellings are one name everywhere else in this
-///    program, so a shelf that says "Kind Of Blue" is not told it is missing
-///    "Kind of Blue".
+/// 3. the **title**, when the local group's identity is unknown and the artist's
+///    discography names only one group with that title. Symbolic titles retain
+///    their literal spellings.
 ///
 /// Two things are held back, and `everything` lifts both.
 ///
@@ -59,18 +150,11 @@ pub fn absent<'a>(
     everything: bool,
 ) -> Vec<Absent<'a>> {
     let mut out: Vec<Absent<'a>> = Vec::new();
-    let key = |id: &str| {
-        if crate::musicbrainz::valid_id(id) {
-            id.to_ascii_lowercase()
-        } else {
-            id.to_string()
-        }
-    };
+    let key = |id: &str| id_key(id).into_owned();
     let mut ids: BTreeSet<String> = catalog
         .releases
         .iter()
-        .filter_map(|release| release.release_group_mbid.as_deref())
-        .filter(|id| !id.trim().is_empty())
+        .filter_map(|release| catalog.local_release_group_mbid(release))
         .map(key)
         .collect();
     let mut identified_groups = BTreeMap::<crate::model::Id, Option<String>>::new();
@@ -93,10 +177,7 @@ pub fn absent<'a>(
         if canonical.trim().is_empty() || !held.is_trusted(catalog, record) {
             continue;
         }
-        let local = release
-            .release_group_mbid
-            .as_deref()
-            .filter(|id| !id.trim().is_empty());
+        let local = catalog.local_release_group_mbid(release);
         if local.is_none() {
             let group = key(canonical);
             identified_groups
@@ -120,10 +201,7 @@ pub fn absent<'a>(
         let Some(alias) = record.musicbrainz_lookup_alias() else {
             continue;
         };
-        if local.is_some_and(|local| {
-            crate::musicbrainz::same_id(local, canonical)
-                || crate::musicbrainz::same_id(local, alias)
-        }) {
+        if local.is_some_and(|local| same_id(local, canonical) || same_id(local, alias)) {
             ids.insert(key(canonical));
             ids.insert(key(alias));
         }
@@ -134,74 +212,57 @@ pub fn absent<'a>(
             ids.extend(aliases);
         }
     }
-    for record in &held.records {
-        if record.source != sources::MUSICBRAINZ {
-            continue;
-        }
-        if !held.is_trusted(catalog, record) {
-            continue;
-        }
-        let Facts::Artist(facts) = &record.facts else {
+    // A guest or a writer with no principal album has no shelf to compare.
+    let mut shelves = BTreeMap::<Id, BTreeSet<String>>::new();
+    for release in &catalog.releases {
+        let Some(artist_id) = release.album_artist_id else {
             continue;
         };
-        if facts.discography.is_empty() {
-            continue;
+        let titles = shelves.entry(artist_id).or_default();
+        if catalog.local_release_group_mbid(release).is_none()
+            && identified_groups
+                .get(&release.id)
+                .is_none_or(Option::is_none)
+            && let Some(title) = text::SearchText::new(&release.title)
+        {
+            titles.insert(title.into_key());
         }
-        let entity = record.entity();
-        // An artist the catalog cannot place has no shelf to be missing from.
-        let Some(artist_id) = entity.resolve(catalog) else {
+    }
+    let decisions: BTreeSet<_> = aside.iter().map(|row| id_key(&row.release_group)).collect();
+    for (artist_id, record) in discographies(catalog, held, |id| shelves.contains_key(&id)) {
+        let Facts::Artist(facts) = &record.facts else {
             continue;
         };
         let Some(artist) = catalog.artist(artist_id) else {
             continue;
         };
-
-        // Exact identities apply across the catalog; a title fallback belongs
-        // only to this artist's albums without a known release-group identity.
-        let mut has_shelf = false;
-        let mut titles: Vec<String> = Vec::new();
-        for release in &catalog.releases {
-            if release.album_artist_id != Some(artist_id) {
-                continue;
-            }
-            has_shelf = true;
-            if release
-                .release_group_mbid
-                .as_deref()
-                .is_none_or(|id| id.trim().is_empty())
-                && identified_groups
-                    .get(&release.id)
-                    .is_none_or(Option::is_none)
-            {
-                titles.push(text::normalize(&release.title));
-            }
-        }
-
-        // **No album of their own, no shelf to have gaps in.** The catalog
-        // holds an artist for every credit it reads — a guest on one track, a
-        // composer, one name on a compilation — and being in the catalog is
-        // not the same as having a place in the library. The first version
-        // missed that distinction and answered a question nobody asked: one
-        // Rolling Stones track on a compilation produced their entire studio
-        // discography as "missing", which is true and worthless, and it did
-        // so for every passing credit at once until the report was mostly
-        // that. What this reports is an *incomplete* discography, which means
-        // one that was started.
-        //
-        // The same rule decides who is browsed at all — see the discography fetch selection.
-        if !has_shelf {
+        let Some(owned_titles) = shelves.get(&artist_id) else {
             continue;
+        };
+        let mut seen = BTreeSet::new();
+        let releases: Vec<_> = facts
+            .discography
+            .iter()
+            .filter_map(|known| {
+                let group = id_key(&known.mbid);
+                (group.trim().is_empty() || seen.insert(group.clone()))
+                    .then(|| (group, known, text::SearchText::new(&known.title)))
+            })
+            .collect();
+        let mut groups_by_title = BTreeMap::<&str, usize>::new();
+        for (_, _, title) in &releases {
+            if let Some(title) = title {
+                *groups_by_title.entry(title.needle()).or_default() += 1;
+            }
         }
 
-        for known in &facts.discography {
+        for (group, known, title) in &releases {
             // Set aside by hand. Filtered here rather than by dropping it from
             // the layer, because the two are different claims and this program
             // keeps them apart everywhere else: MusicBrainz still says this is
             // an album, and the user still says it is not one they want listed.
             // Deleting the record would lose the first to record the second.
-            let put_aside = aside
-                .iter()
-                .any(|a| crate::musicbrainz::same_id(&a.release_group, &known.mbid));
+            let put_aside = decisions.contains(group.as_ref());
 
             // Both reasons, in the order a reader meets them: what it is, then
             // what they decided about it. A record can be both, and naming only
@@ -218,8 +279,11 @@ pub fn absent<'a>(
                 continue;
             }
 
-            let have =
-                ids.contains(&key(&known.mbid)) || titles.contains(&text::normalize(&known.title));
+            let have = ids.contains(group.as_ref())
+                || title.as_ref().is_some_and(|title| {
+                    let key = title.needle();
+                    owned_titles.contains(key) && groups_by_title.get(key) == Some(&1)
+                });
             if !have {
                 out.push(Absent {
                     artist: artist.name.clone(),

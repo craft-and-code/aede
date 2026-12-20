@@ -106,6 +106,103 @@ fn source_only_artist_is_grouped_by_identity_across_placements_and_scopes() {
 }
 
 #[test]
+fn excluded_recording_work_and_edition_credits_do_not_supply_contributor_navigation() {
+    use crate::model::EntityKind;
+    use crate::user::EntityRef;
+
+    let mut catalog = catalog();
+    catalog.releases.push(Release {
+        id: 0,
+        key: "edition".into(),
+        title: "Local Edition".into(),
+        folder: "/music/edition".into(),
+        mbid: Some("edition-1".into()),
+        ..Default::default()
+    });
+    let mut sources = Sources::default();
+    sources.set(source(
+        "/music/one.flac",
+        "artist-1",
+        Confidence::Identified,
+    ));
+    sources.set(SourceRecord {
+        key: EntityRef::of(&catalog, EntityKind::Release, 0).unwrap().key,
+        source: "musicbrainz".into(),
+        source_id: Some("edition-1".into()),
+        fetched_at: 4,
+        confidence: Confidence::Identified,
+        facts: Facts::Release(ReleaseFacts {
+            edition_mbid: Some("edition-1".into()),
+            relationships_complete: true,
+            credits: vec![credit("artist-1", "Andrew Watt")],
+            ..Default::default()
+        }),
+    });
+    let edges: Vec<_> = crate::graph::edges(&catalog, &sources)
+        .into_iter()
+        .filter(|edge| edge.reference.kind == "credit:producer")
+        .collect();
+    assert_eq!(edges.len(), 3);
+    let edition = edges
+        .iter()
+        .find(|edge| edge.reference.target.kind == EntityKind::Release)
+        .unwrap();
+    sources.exclude_credit(edition.reference.clone(), 5);
+    let person = sourced_by_mbid(&catalog, &sources, "artist-1").unwrap();
+    assert!(person.release_ids.is_empty());
+    assert_eq!(person.recording_ids, [0]);
+    let work = edges
+        .iter()
+        .find(|edge| edge.reference.target.kind == EntityKind::Work)
+        .unwrap();
+    sources.exclude_credit(work.reference.clone(), 6);
+    let person = sourced_by_mbid(&catalog, &sources, "artist-1").unwrap();
+    assert!(person.work_mbids.is_empty());
+    assert_eq!(person.recording_ids, [0]);
+    let recording = edges
+        .iter()
+        .find(|edge| edge.reference.target.kind == EntityKind::Recording)
+        .unwrap();
+    sources.exclude_credit(recording.reference.clone(), 7);
+    assert!(sourced(&catalog, &sources).is_empty());
+    assert!(sourced_by_mbid(&catalog, &sources, "artist-1").is_none());
+    assert_eq!(
+        sources
+            .credit_links(&catalog)
+            .iter()
+            .filter(|link| link.excluded)
+            .count(),
+        2
+    );
+    assert!(sources.edition_credit_links(&catalog)[0].excluded);
+    assert!(sources.restore_credit(&recording.reference));
+    assert_eq!(sourced(&catalog, &sources)[0].recording_ids, [0]);
+}
+
+#[test]
+fn symbolic_credit_spellings_support_exact_and_partial_search() {
+    let catalog = catalog();
+    let mut observation = source("/music/one.flac", "artist-1", Confidence::Identified);
+    let Facts::Track(facts) = &mut observation.facts else {
+        panic!("track facts");
+    };
+    facts.credits[0].artist_name = "!!!".into();
+    facts.credits[0].credited_as = Some("???".into());
+    facts.works.clear();
+    let sources = Sources {
+        records: vec![observation],
+        ..Default::default()
+    };
+    let people = sourced(&catalog, &sources);
+    assert!(matches_name(&people[0], " !!! ", true));
+    assert!(matches_name(&people[0], "???", true));
+    assert!(matches_name(&people[0], "!!", false));
+    assert!(!matches_name(&people[0], "!!", true));
+    assert!(!matches_name(&people[0], "...", false));
+    assert!(!matches_name(&people[0], " ", false));
+}
+
+#[test]
 fn m1_audit_contributor_uuid_casing_keeps_one_identity_and_every_recording() {
     let mbid = "abcdefab-cdef-4abc-8def-abcdefabcdef";
     let upper = mbid.to_ascii_uppercase();

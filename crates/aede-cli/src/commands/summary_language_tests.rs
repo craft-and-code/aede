@@ -10,7 +10,7 @@ const FRENCH: &str = include_str!("../../tests/fixtures/wikipedia/nirvana-fr.jso
 const ENGLISH: &str = include_str!("../../tests/fixtures/wikipedia/nirvana-en.json");
 
 struct Answers {
-    documents: VecDeque<Json>,
+    documents: VecDeque<Result<Json, Refusal>>,
     requested: Vec<String>,
 }
 impl Ask for Answers {
@@ -23,12 +23,15 @@ impl Ask for Answers {
         self.requested.push(url.into());
         self.documents
             .pop_front()
-            .ok_or_else(|| super::super::fetch::Refusal::Failed("fixture transport failure".into()))
+            .unwrap_or_else(|| Err(Refusal::Failed("fixture transport failure".into())))
     }
 }
 fn transport(documents: &[&str]) -> Answers {
     Answers {
-        documents: documents.iter().map(|doc| parse(doc).unwrap()).collect(),
+        documents: documents
+            .iter()
+            .map(|doc| Ok(parse(doc).unwrap()))
+            .collect(),
         requested: Vec::new(),
     }
 }
@@ -105,6 +108,118 @@ fn exercise(
     *layer = sources::load_all(&path).unwrap().unwrap();
     dir
 }
+
+#[test]
+fn summary_link_and_prose_fetch_follow_the_resolved_artist_in_the_selected_folder() {
+    use aede_core::model::builder::{ScannedFile, build};
+    use aede_core::tags::RawTags;
+
+    let dir = super::super::canonical(&std::env::temp_dir()).join(format!(
+        "aede_summary_resolved_artist_{}",
+        std::process::id()
+    ));
+    let shelf = dir.join("shelf");
+    let data = dir.join("data");
+    std::fs::create_dir_all(&shelf).unwrap();
+    std::fs::create_dir_all(&data).unwrap();
+    let id = "11111111-1111-4111-8111-111111111111";
+    let mut tags = RawTags::default();
+    tags.insert("artist", "Nirvana");
+    tags.insert("albumartist", "Nirvana");
+    tags.insert("album", "Nevermind");
+    tags.insert("title", "Come as You Are");
+    tags.insert("musicbrainz_artistid", id);
+    tags.insert("musicbrainz_albumartistid", id);
+    let catalog = build(
+        vec![ScannedFile {
+            path: shelf.join("01.flac").to_string_lossy().into_owned(),
+            size: 1,
+            mtime: 1,
+            tags,
+            folder_cover: None,
+            sidecar: None,
+            integrity: None,
+            fingerprint: None,
+        }],
+        vec![shelf.to_string_lossy().into_owned()],
+        1,
+        &[],
+    );
+    let scope =
+        super::super::fetch::Scope::of(&catalog, &[shelf.to_string_lossy().into_owned()]).unwrap();
+    let mut layer = initial(EntityKind::Artist, None);
+    let legacy = EntityRef::parse_token(&format!("artist:mbid:{id}")).unwrap();
+    layer.records[0].key = legacy.key.clone();
+    layer.records[0].facts = facts(EntityKind::Artist, None, None);
+    let review = sources::SourceReview {
+        entity: legacy.clone(),
+        source: sources::MUSICBRAINZ.into(),
+        source_id: Some(id.into()),
+        decision: sources::ReviewDecision::Accepted,
+        reviewed_at: 2,
+    };
+    layer.set_review(review.clone());
+
+    let artist_response = format!(
+        r#"{{"id":"{id}","name":"Nirvana","relations":[{{"type":"wikidata","url":{{"resource":"https://www.wikidata.org/wiki/Q11649"}}}}]}}"#
+    );
+    let mut responses = transport(&[&artist_response, ENTITY, ENGLISH]);
+    let names = ["Nirvana".into()];
+    let asked = super::super::fetch::Asked {
+        scope: &scope,
+        names: &names,
+        ..super::tests::asked(false)
+    };
+    let path = sources::sources_path(&data);
+    run(
+        &mut responses,
+        &[],
+        &["en".into()],
+        &mut layer,
+        &path,
+        &asked,
+        Some(&catalog),
+    )
+    .unwrap();
+    assert_eq!(responses.requested.len(), 3);
+    assert!(layer.get(&legacy, wikipedia::SOURCE).is_some());
+    assert_eq!(layer.reviews, [review]);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn an_unreviewed_biography_does_not_complete_an_exact_lookup() {
+    let langs = ["fr".into(), "en".into()];
+    for kind in [EntityKind::Artist, EntityKind::Label] {
+        for empty in [false, true] {
+            let mut layer = initial(kind, Some("fr"));
+            let mut cached = layer.get(&entity(kind), wikipedia::SOURCE).unwrap().clone();
+            cached.confidence = Confidence::Matched(85);
+            if empty {
+                cached.facts = match kind {
+                    EntityKind::Artist => Facts::Artist(ArtistFacts {
+                        summary_languages: langs.to_vec(),
+                        ..Default::default()
+                    }),
+                    EntityKind::Label => Facts::Label(LabelFacts {
+                        summary_languages: langs.to_vec(),
+                        ..Default::default()
+                    }),
+                    _ => unreachable!(),
+                };
+            }
+            layer.set(cached);
+            let mut responses = transport(&[ENTITY, FRENCH]);
+            let dir = exercise(&mut layer, kind, &langs, &mut responses);
+            assert_eq!(responses.requested.len(), 2);
+            let fetched = layer.get(&entity(kind), wikipedia::SOURCE).unwrap();
+            assert_eq!(fetched.confidence, Confidence::Identified);
+            assert_eq!(summary(&layer, kind).unwrap().lang, "fr");
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+}
+
 #[test]
 fn legacy_english_artist_and_label_biographies_are_refetched_in_french_without_full() {
     for kind in [EntityKind::Artist, EntityKind::Label] {
@@ -230,6 +345,67 @@ fn fallback_and_absence_are_cached_only_for_the_completed_language_preference() 
             std::fs::remove_dir_all(dir).unwrap();
         }
     }
+}
+
+#[test]
+fn a_preferred_page_without_prose_can_fall_back_to_an_attributed_biography() {
+    let languages = ["fr".into(), "en".into()];
+    for kind in [EntityKind::Artist, EntityKind::Label] {
+        let mut layer = initial(kind, Some("en"));
+        let mut answers = transport(&[
+            ENTITY,
+            r#"{"lang":"fr","type":"disambiguation","extract":"Page d’homonymie."}"#,
+            ENGLISH,
+        ]);
+        let dir = exercise(&mut layer, kind, &languages, &mut answers);
+        assert_eq!(answers.requested.len(), 3);
+        assert!(answers.requested[1].starts_with("https://fr.wikipedia.org/"));
+        assert!(answers.requested[2].starts_with("https://en.wikipedia.org/"));
+        let retained = summary(&layer, kind).unwrap();
+        assert_eq!(retained.lang, "en");
+        assert_eq!(retained.url, "https://en.wikipedia.org/wiki/Nirvana_(band)");
+        assert_eq!(retained.licence, wikipedia::LICENCE);
+
+        let mut retry = transport(&[]);
+        exercise(&mut layer, kind, &languages, &mut retry);
+        assert!(retry.requested.is_empty());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
+fn a_missing_preferred_article_can_fall_back_to_an_existing_article() {
+    let kind = EntityKind::Artist;
+    let languages = ["fr".into(), "en".into()];
+    let mut layer = initial(kind, None);
+    let mut answers = transport(&[ENTITY, ENGLISH]);
+    answers.documents.insert(1, Err(Refusal::Missing));
+    let dir = exercise(&mut layer, kind, &languages, &mut answers);
+    assert_eq!(answers.requested.len(), 3);
+    assert_eq!(summary(&layer, kind).unwrap().lang, "en");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn absence_is_cached_only_after_every_linked_language_answers_without_prose() {
+    let kind = EntityKind::Artist;
+    let languages = ["fr".into(), "en".into()];
+    let mut layer = initial(kind, Some("en"));
+    let previous = layer.clone();
+    let no_extract = r#"{"lang":"fr","type":"no-extract"}"#;
+    let mut interrupted = transport(&[ENTITY, no_extract]);
+    let dir = exercise(&mut layer, kind, &languages, &mut interrupted);
+    assert_eq!(interrupted.requested.len(), 3);
+    assert_eq!(layer, previous, "a failed fallback keeps the old biography");
+
+    let mut complete = transport(&[ENTITY, no_extract, r#"{"extract":""}"#]);
+    exercise(&mut layer, kind, &languages, &mut complete);
+    assert_eq!(complete.requested.len(), 3);
+    assert!(summary(&layer, kind).is_none());
+    let mut retry = transport(&[]);
+    exercise(&mut layer, kind, &languages, &mut retry);
+    assert!(retry.requested.is_empty());
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]

@@ -27,6 +27,269 @@ fn correction_fixture() -> (Catalog, String) {
 }
 
 #[test]
+fn adding_a_manual_credit_returns_the_selected_edge_when_an_import_reuses_its_id() {
+    let (mut catalog, _) = correction_fixture();
+    catalog.files.push(AudioFile {
+        id: 1,
+        path: "/music/z-remaster.flac".into(),
+        ..Default::default()
+    });
+    catalog.tracks.push(Track {
+        id: 1,
+        file_id: 1,
+        recording_id: 1,
+        ..Default::default()
+    });
+    catalog.recordings.push(Recording {
+        id: 1,
+        track_ids: vec![1],
+        ..Default::default()
+    });
+    let wanted = EntityRef::of(&catalog, EntityKind::Recording, 1).unwrap();
+    let mut prior = sources::Sources::default();
+    let _ = add(
+        &catalog,
+        &mut prior,
+        &wanted.to_token(),
+        "Producer",
+        "",
+        "producer",
+        None,
+    )
+    .unwrap();
+    let mut imported = prior.records.pop().unwrap();
+    imported.key = catalog.files[0].path.clone();
+    let mut held = sources::Sources {
+        records: vec![imported],
+        ..Default::default()
+    };
+
+    let added = add(
+        &catalog,
+        &mut held,
+        &wanted.to_token(),
+        "Producer",
+        "",
+        "producer",
+        None,
+    )
+    .unwrap();
+    let edges = graph::edges(&catalog, &held);
+    assert_eq!(
+        graph::select(&edges, &added).unwrap().reference.target,
+        wanted
+    );
+    exclude(&catalog, &mut held, &added, true).unwrap();
+    assert_eq!(
+        graph::edges(&catalog, &held)
+            .into_iter()
+            .find(|edge| edge.excluded)
+            .unwrap()
+            .reference
+            .target,
+        wanted
+    );
+}
+
+#[test]
+fn adding_to_a_regrouped_edition_preserves_its_existing_manual_credits() {
+    let (mut catalog, _) = correction_fixture();
+    catalog.releases.push(crate::model::Release {
+        id: 0,
+        title: "Album".into(),
+        folder: "/music/album/CD 1".into(),
+        ..Default::default()
+    });
+    let old = EntityRef::of(&catalog, EntityKind::Release, 0).unwrap();
+    let mut held = sources::Sources::default();
+    add(
+        &catalog,
+        &mut held,
+        &old.to_token(),
+        "First Player",
+        "",
+        "producer",
+        None,
+    )
+    .unwrap();
+
+    catalog.releases[0].folder = "/music/album".into();
+    let current = EntityRef::of(&catalog, EntityKind::Release, 0).unwrap();
+    assert_eq!(old.resolve(&catalog), Some(0));
+    let duplicate = add(
+        &catalog,
+        &mut held,
+        &current.to_token(),
+        "First Player",
+        "",
+        "producer",
+        None,
+    );
+    assert!(duplicate.unwrap_err().contains("already present"));
+    add(
+        &catalog,
+        &mut held,
+        &current.to_token(),
+        "Second Player",
+        "",
+        "producer",
+        None,
+    )
+    .unwrap();
+    let links = held.edition_credit_links_for(&catalog, &current);
+    assert_eq!(links.len(), 2);
+    for wanted in ["First Player", "Second Player"] {
+        assert!(links.iter().any(|link| link.credit.artist_name == wanted));
+    }
+    let duplicate = add(
+        &catalog,
+        &mut held,
+        &current.to_token(),
+        "First Player",
+        "",
+        "producer",
+        None,
+    );
+    assert!(duplicate.unwrap_err().contains("already present"));
+    assert!(held.get(&old, MANUAL).is_some());
+}
+
+#[test]
+fn symbolic_instruments_keep_distinct_credits_and_recognize_legacy_duplicates() {
+    let (catalog, scope) = correction_fixture();
+    let mut held = sources::Sources::default();
+    add(
+        &catalog,
+        &mut held,
+        &scope,
+        "A Player",
+        "",
+        "performer",
+        Some("+"),
+    )
+    .unwrap();
+    let legacy_seed = RelationRef {
+        source: EntityRef::new(EntityKind::Artist, "manual:a player"),
+        target: EntityRef::parse_token(&scope).unwrap(),
+        kind: "credit:performer".into(),
+        provenance: MANUAL.into(),
+        source_id: Some(String::new()),
+    };
+    let Facts::Track(facts) = &mut held.records[0].facts else {
+        unreachable!();
+    };
+    facts.credits[0].relation_id = Some(format!("manual:{}", legacy_seed.id()));
+
+    add(
+        &catalog,
+        &mut held,
+        &scope,
+        "A Player",
+        "",
+        "performer",
+        Some("−"),
+    )
+    .unwrap();
+    for instrument in ["+", "−"] {
+        assert!(
+            add(
+                &catalog,
+                &mut held,
+                &scope,
+                "a player",
+                "",
+                "performer",
+                Some(instrument)
+            )
+            .unwrap_err()
+            .contains("already present")
+        );
+    }
+    let credits = held.credit_links(&catalog);
+    assert_eq!(credits.len(), 2);
+    assert_ne!(credits[0].credit.relation_id, credits[1].credit.relation_id);
+}
+
+#[test]
+fn symbolic_artist_names_keep_distinct_credits_and_recognize_a_legacy_id() {
+    let (mut catalog, scope) = correction_fixture();
+    catalog.artists.push(crate::model::Artist {
+        id: 0,
+        key: "!!!".into(),
+        name: "!!!".into(),
+        ..Default::default()
+    });
+    for (instrument, repeated_instrument) in [(None, None), (Some("Guitar"), Some("guitar"))] {
+        let mut held = sources::Sources::default();
+        let first = add(
+            &catalog,
+            &mut held,
+            &scope,
+            "!!!",
+            "",
+            "performer",
+            instrument,
+        )
+        .unwrap();
+        let edges = graph::edges(&catalog, &held);
+        let credited_artist = graph::select(&edges, &first).unwrap().reference.source;
+        assert_eq!(credited_artist.resolve(&catalog), Some(0));
+        let legacy_seed = RelationRef {
+            source: EntityRef::new(EntityKind::Artist, "manual:"),
+            target: EntityRef::parse_token(&scope).unwrap(),
+            kind: "credit:performer".into(),
+            provenance: MANUAL.into(),
+            source_id: repeated_instrument.map(str::to_owned),
+        };
+        let Facts::Track(facts) = &mut held.records[0].facts else {
+            unreachable!();
+        };
+        facts.credits[0].relation_id = Some(format!("manual:{}", legacy_seed.id()));
+
+        let duplicate = add(
+            &catalog,
+            &mut held,
+            &scope,
+            " !!! ",
+            "",
+            "performer",
+            repeated_instrument,
+        );
+        assert!(duplicate.unwrap_err().contains("already present"));
+        let second = add(
+            &catalog,
+            &mut held,
+            &scope,
+            "???",
+            "",
+            "performer",
+            instrument,
+        )
+        .unwrap();
+        assert_ne!(first, second);
+        let edges = graph::edges(&catalog, &held);
+        assert_eq!(edges.len(), 2);
+        let external = graph::select(&edges, &second).unwrap();
+        assert_eq!(external.source_name, "???");
+        assert_eq!(external.reference.source.resolve(&catalog), None);
+        assert_eq!(external.reference.source.key, "manual:???");
+        assert!(
+            add(
+                &catalog,
+                &mut held,
+                &scope,
+                "???",
+                "",
+                "performer",
+                instrument
+            )
+            .unwrap_err()
+            .contains("already present")
+        );
+    }
+}
+
+#[test]
 fn m1_strict_audit_manual_work_credits_do_not_create_new_realizations_after_rescan() {
     use crate::{model, query, user};
 
@@ -510,6 +773,74 @@ fn removing_the_last_manual_credit_releases_only_its_obsolete_scope() {
         );
         assert_eq!(sources::from_json(&sources::to_json(&held)).unwrap(), held);
     }
+}
+
+#[test]
+fn edition_uuid_variants_require_a_single_local_edition() {
+    let mbid = "abcdefab-cdef-4abc-8def-abcdefabcdef";
+    let upper = mbid.to_ascii_uppercase();
+    let mut catalog = Catalog {
+        releases: vec![crate::model::Release {
+            id: 0,
+            title: "First edition".into(),
+            folder: "/music/first".into(),
+            mbid: Some(mbid.into()),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let mut held = sources::Sources::default();
+    add(
+        &catalog,
+        &mut held,
+        &format!("release:{upper}"),
+        "Producer",
+        "",
+        "producer",
+        None,
+    )
+    .unwrap();
+    assert_eq!(held.edition_credit_links(&catalog)[0].release_id, 0);
+
+    catalog.releases.push(crate::model::Release {
+        id: 1,
+        title: "Second edition".into(),
+        folder: "/music/second".into(),
+        mbid: Some(upper.clone()),
+        ..Default::default()
+    });
+    let before = held.clone();
+    for selector in [mbid, upper.as_str()] {
+        let error = add(
+            &catalog,
+            &mut held,
+            &format!("release:{selector}"),
+            "Photographer",
+            "",
+            "photography",
+            None,
+        )
+        .unwrap_err();
+        assert!(error.contains("several local editions"), "{error}");
+        assert_eq!(held, before);
+    }
+    let exact = EntityRef::of(&catalog, EntityKind::Release, 1).unwrap();
+    add(
+        &catalog,
+        &mut held,
+        &exact.to_token(),
+        "Photographer",
+        "",
+        "photography",
+        None,
+    )
+    .unwrap();
+    let ids: std::collections::BTreeSet<_> = held
+        .edition_credit_links(&catalog)
+        .into_iter()
+        .map(|link| link.release_id)
+        .collect();
+    assert_eq!(ids, std::collections::BTreeSet::from([0, 1]));
 }
 
 #[test]

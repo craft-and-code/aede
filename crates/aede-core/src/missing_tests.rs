@@ -128,6 +128,180 @@ fn shelf_for(albums: &[(&str, &str, Option<&str>)]) -> Catalog {
     build(files, vec![root.to_string_lossy().into_owned()], 1, &[])
 }
 
+fn artist_discography(key: &str, fetched_at: u64, albums: &[(&str, &str)]) -> SourceRecord {
+    SourceRecord {
+        key: key.into(),
+        source: sources::MUSICBRAINZ.into(),
+        source_id: Some("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa".into()),
+        fetched_at,
+        confidence: Confidence::Identified,
+        facts: Facts::Artist(ArtistFacts {
+            discography: albums
+                .iter()
+                .map(|(group, title)| KnownRelease {
+                    mbid: (*group).into(),
+                    title: (*title).into(),
+                    first_released: None,
+                    primary_type: Some("Album".into()),
+                    secondary_types: vec![],
+                })
+                .collect(),
+            discography_fetched_at: Some(fetched_at),
+            ..Default::default()
+        }),
+    }
+}
+
+#[test]
+fn title_fallback_distinguishes_symbols_and_leaves_ambiguous_groups_visible() {
+    let catalog = shelf(&[("!!!", None), ("Shared Title", None)]);
+    let mut held = Sources::default();
+    held.set(artist_discography(
+        "example artist",
+        1,
+        &[
+            ("g1", "!!!"),
+            ("g2", "???"),
+            ("g3", "Shared Title"),
+            ("g4", "SHARED TITLE"),
+        ],
+    ));
+    let rows = absent(&catalog, &held, &[], false);
+    assert_eq!(
+        rows.iter()
+            .map(|row| row.known.mbid.as_str())
+            .collect::<Vec<_>>(),
+        ["g2", "g3", "g4"]
+    );
+}
+
+#[test]
+fn the_current_artist_snapshot_replaces_a_legacy_alias_snapshot() {
+    let artist_id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    let mut catalog = shelf(&[("Local Album", None)]);
+    catalog.artists[0].mbid = Some(artist_id.into());
+    let alias = artist_discography(
+        &format!("mbid:{artist_id}"),
+        3,
+        &[("g1", "Old title"), ("g2", "Removed album")],
+    );
+    let current = artist_discography("example artist", 2, &[("g1", "Current title")]);
+    let mut held = Sources::default();
+    for record in [alias.clone(), current] {
+        held.set(record);
+    }
+    let rows = absent(&catalog, &held, &[], false);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].known.title, "Current title");
+
+    held.set(artist_discography("example artist", 4, &[]));
+    assert!(absent(&catalog, &held, &[], true).is_empty());
+
+    let mut held = Sources::default();
+    held.set(alias);
+    assert_eq!(absent(&catalog, &held, &[], false).len(), 2);
+}
+
+#[test]
+fn a_legacy_discography_fills_the_current_claim_only_for_the_same_artist_identity() {
+    use crate::sources::{ReviewDecision, SourceReview};
+
+    const OLD: &str = "abcdefab-cdef-4abc-8def-abcdefabcdef";
+    const OLD_UPPER: &str = "ABCDEFAB-CDEF-4ABC-8DEF-ABCDEFABCDEF";
+    const NEW: &str = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    const GROUP: &str = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+    for (local, legacy, legacy_alias, current, current_alias, compatible) in [
+        (OLD, OLD, None, NEW, None, false),
+        (OLD, OLD, None, OLD_UPPER, None, true),
+        (OLD, OLD, None, NEW, Some(OLD_UPPER), true),
+        (OLD, NEW, Some(OLD_UPPER), OLD, None, true),
+        (
+            "legacy-artist",
+            "legacy-artist",
+            None,
+            "legacy-artist",
+            None,
+            true,
+        ),
+        (
+            "legacy-artist",
+            "legacy-artist",
+            None,
+            "Legacy-Artist",
+            None,
+            false,
+        ),
+    ] {
+        let mut catalog = shelf(&[("Local Album", None)]);
+        catalog.artists[0].mbid = Some(local.into());
+        let mut old = artist_discography(
+            &format!("mbid:{local}"),
+            1,
+            &[(GROUP, "Retained Missing Album")],
+        );
+        old.source_id = Some(legacy.into());
+        let Facts::Artist(old_facts) = &mut old.facts else {
+            panic!("expected artist facts");
+        };
+        old_facts.lookup_mbid = legacy_alias.map(str::to_owned);
+        let mut new = artist_discography(&catalog.artists[0].key, 2, &[]);
+        new.source_id = Some(current.into());
+        new.confidence = Confidence::Matched(95);
+        let Facts::Artist(new_facts) = &mut new.facts else {
+            panic!("expected artist facts");
+        };
+        new_facts.discography_fetched_at = None;
+        new_facts.lookup_mbid = current_alias.map(str::to_owned);
+        let mut held = Sources::default();
+        held.set(old);
+        held.set(new.clone());
+
+        assert_eq!(absent(&catalog, &held, &[], false).len(), 1);
+        assert!(has_browsed_discography(&catalog, &held));
+        held.set_review(SourceReview {
+            entity: new.entity(),
+            source: new.source.clone(),
+            source_id: new.source_id.clone(),
+            decision: ReviewDecision::Accepted,
+            reviewed_at: 3,
+        });
+        for reverse in [false, true] {
+            if reverse {
+                held.records.reverse();
+            }
+            let rows = absent(&catalog, &held, &[], false);
+            assert_eq!(rows.len(), usize::from(compatible), "{legacy} -> {current}");
+            assert_eq!(has_browsed_discography(&catalog, &held), compatible);
+            if compatible {
+                assert_eq!(rows[0].known.mbid, GROUP);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_catalogue_group_link_recognizes_an_owned_album_without_a_raw_group_tag() {
+    let group = "11111111-1111-4111-8111-111111111111";
+    let mut catalog = shelf_for(&[
+        ("Another Artist", "Local pressing title", Some(group)),
+        ("Example Artist", "Another Album", None),
+    ]);
+    let owned = catalog
+        .releases
+        .iter_mut()
+        .find(|release| release.title == "Local pressing title")
+        .unwrap();
+    assert!(owned.release_group_id.is_some());
+    owned.release_group_mbid = None;
+    let mut held = Sources::default();
+    held.set(artist_discography(
+        "example artist",
+        1,
+        &[(group, "Official release title")],
+    ));
+    assert!(absent(&catalog, &held, &[], false).is_empty());
+}
+
 #[test]
 fn a_verified_group_alias_does_not_make_an_owned_album_missing_after_reload() {
     use crate::model::EntityKind;

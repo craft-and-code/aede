@@ -7,6 +7,136 @@ fn filters() -> Value {
 }
 
 #[test]
+fn country_collections_reuse_the_normalized_sqlite_facet_keys() {
+    use crate::{
+        model,
+        sources::{self, ArtistFacts, Confidence, SourceRecord},
+        store,
+        store_lock::test_support::Directory,
+    };
+
+    let origins = [
+        ("Area", Some(" Bretagne "), Some(" ")),
+        ("Lowercase", None, Some(" ca ")),
+        ("Uppercase", Some("Canada"), Some("CA")),
+        ("Unknown", Some(" "), Some(" ")),
+        ("Unusable", Some("Invalid\nArea"), None),
+    ];
+    let mut catalog = model::build(
+        origins
+            .iter()
+            .copied()
+            .map(|(artist, _, _)| {
+                model::tests::track(
+                    &format!("/library/{artist}/opening.flac"),
+                    &[
+                        ("title", "Opening"),
+                        ("album", artist),
+                        ("artist", artist),
+                        ("albumartist", artist),
+                    ],
+                    1000,
+                )
+            })
+            .collect(),
+        vec!["/library".into()],
+        42,
+        &[],
+    );
+    let legacy_mbid = "abcdefab-cdef-4abc-8def-abcdefabcdef";
+    let mut held = Sources::default();
+    for (name, area, code) in origins {
+        let artist = catalog
+            .artists
+            .iter_mut()
+            .find(|artist| artist.name == name)
+            .unwrap();
+        let is_legacy = name == "Lowercase";
+        if is_legacy {
+            artist.mbid = Some(legacy_mbid.into());
+        }
+        held.set(SourceRecord {
+            key: if is_legacy {
+                format!("mbid:{}", legacy_mbid.to_ascii_uppercase())
+            } else {
+                artist.key.clone()
+            },
+            source: sources::MUSICBRAINZ.into(),
+            source_id: is_legacy.then(|| legacy_mbid.into()),
+            confidence: Confidence::Identified,
+            fetched_at: 1,
+            facts: Facts::Artist(ArtistFacts {
+                area: area.map(str::to_owned),
+                country_code: code.map(str::to_owned),
+                ..Default::default()
+            }),
+        });
+    }
+
+    let directory = Directory::new("country-collection-facets");
+    let path = directory.path().join(store::sqlite::FILE);
+    store::save_catalog_only(&catalog, &path).unwrap();
+    let reader = store::sqlite::browse::Reader::open(&path).unwrap().unwrap();
+    let groups = reader.origin_groups(&held).unwrap();
+    assert_eq!(groups.len(), 3);
+    let data = UserData::default();
+    let context = Context::new(&catalog, &data, "owner").with_sources(&held);
+    let mut rule = filters();
+    rule["view"] = json!("countries");
+    rule["mode"] = json!("none");
+    rule["includeUnknownYear"] = json!(true);
+    for (retained, current, count) in [
+        (Some(" Bretagne "), Some("Bretagne"), 1),
+        (Some(" ca "), Some("CA"), 2),
+        (None, None, 2),
+    ] {
+        let artists = &groups[&current.map(str::to_owned)];
+        assert_eq!(artists.len(), count);
+        let expected: BTreeSet<_> = catalog
+            .releases
+            .iter()
+            .filter(|release| {
+                release
+                    .album_artist_id
+                    .is_some_and(|id| artists.contains(&id))
+            })
+            .flat_map(|release| release.track_ids.iter().copied())
+            .collect();
+        rule["countries"] = json!([retained]);
+        let actual: BTreeSet<_> = tracks(&parse(&rule.to_string()).unwrap(), &context)
+            .into_iter()
+            .collect();
+        assert_eq!(actual, expected, "{retained:?}");
+    }
+    rule["countries"] = json!(["Invalid\nArea"]);
+    assert!(parse(&rule.to_string()).is_err());
+
+    // The competing identity is outside the principal-artist facet graph.
+    // Indexed resolution still has to see it and refuse the legacy key.
+    let legacy_artist = catalog
+        .artists
+        .iter()
+        .find(|artist| artist.name == "Lowercase")
+        .unwrap()
+        .id;
+    let mut ambiguous = catalog;
+    ambiguous.artists.push(Artist {
+        id: ambiguous.artists.len() as _,
+        key: "guest".into(),
+        name: "Guest".into(),
+        mbid: Some(legacy_mbid.to_ascii_uppercase()),
+        ..Default::default()
+    });
+    let ambiguous_directory = Directory::new("ambiguous-country-facet");
+    let path = ambiguous_directory.path().join(store::sqlite::FILE);
+    store::save_catalog_only(&ambiguous, &path).unwrap();
+    let reader = store::sqlite::browse::Reader::open(&path).unwrap().unwrap();
+    let groups = reader.origin_groups(&held).unwrap();
+    assert_eq!(groups[&Some("CA".into())].len(), 1);
+    assert!(groups[&None].contains(&legacy_artist));
+}
+
+#[test]
 fn m2_sqlite_audit_artist_collections_keep_the_sort_name_initial_selected_in_browse() {
     use crate::{
         model,
