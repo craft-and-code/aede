@@ -800,7 +800,7 @@ impl Builder {
             return;
         };
         if artist.name != artist.key
-            || !text::SearchText::new(name).is_some_and(|spelling| spelling.needle() == artist.key)
+            || text::SearchText::new(name).is_none_or(|spelling| spelling.needle() != artist.key)
         {
             return;
         }
