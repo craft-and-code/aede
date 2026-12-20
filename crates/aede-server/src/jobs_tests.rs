@@ -56,7 +56,7 @@ use std::sync::atomic::AtomicUsize;
 
 const TOKEN: &str = "a_private_test_token_of_at_least_32_characters";
 
-fn state(
+pub(super) fn state(
     run: impl Fn(JobRequest, Arc<AtomicBool>) -> Result<JobOutput, String> + Send + Sync + 'static,
 ) -> ApiState {
     let mut state = crate::test_support::sample_state();
@@ -78,7 +78,7 @@ fn request(method: &str, uri: &str, body: impl Into<Body>) -> Request {
         .unwrap()
 }
 
-fn runtime() -> tokio::runtime::Runtime {
+pub(super) fn runtime() -> tokio::runtime::Runtime {
     tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -131,7 +131,7 @@ fn cancelled_scan_waiter_keeps_activity_until_the_actual_worker_stops() {
     });
 }
 
-async fn accepted_id(response: Response) -> u64 {
+pub(super) async fn accepted_id(response: Response) -> u64 {
     assert_eq!(response.status(), StatusCode::ACCEPTED);
     let bytes = to_bytes(response.into_body(), MAX_BODY).await.unwrap();
     let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
@@ -580,6 +580,32 @@ fn asynchronous_jobs_announce_running_and_refreshing_activity() {
 }
 
 #[test]
+fn cancellation_is_refused_once_the_worker_enters_catalogue_publication() {
+    runtime().block_on(async {
+        let state = state(|_, _| Ok(JobOutput::default()));
+        let reload = state.reload_gate.lock().await;
+        let mut events = state.events.subscribe();
+        let response = fetch_route(State(state.clone()), request("POST", "/api/admin/v1/fetch", "{}")).await.unwrap();
+        let id = accepted_id(response).await;
+        tokio::time::timeout(Duration::from_secs(3), async {
+            loop {
+                if matches!(events.recv().await.unwrap(), CatalogEvent::TaskProgress { task_id, phase: "refreshing", .. } if task_id == id) {
+                    break;
+                }
+            }
+        }).await.unwrap();
+        let uri = format!("/api/admin/v1/tasks/{id}/cancel");
+        let denied = cancel_route(State(state.clone()), Path(id.to_string()), request("POST", &uri, Body::empty())).await.err().unwrap();
+        assert_eq!(denied.status, StatusCode::CONFLICT);
+        assert_eq!(denied.code, "task_not_cancellable");
+        assert!(!state.jobs.get(id).unwrap().cancel_requested);
+        drop(reload);
+        wait_for_jobs(&state).await;
+        assert_eq!(state.jobs.get(id).unwrap().status, Status::Completed);
+    });
+}
+
+#[test]
 fn dropping_the_http_response_does_not_cancel_accepted_work() {
     runtime().block_on(async {
         let released = Arc::new(AtomicBool::new(false));
@@ -737,7 +763,7 @@ fn task_capacity_and_retention_are_bounded_and_running_tasks_are_kept() {
     );
     for id in 2..=MAX_ACTIVE as u64 {
         registry
-            .finish(id, Ok(JobOutput::default()))
+            .finish(id, Ok(JobOutput::default()), false, |_| {})
             .unwrap_or_else(|_| panic!("finished"));
     }
     for id in (MAX_ACTIVE + 1) as u64..=100 {
@@ -745,7 +771,7 @@ fn task_capacity_and_retention_are_bounded_and_running_tasks_are_kept() {
             .insert(id, "scan")
             .unwrap_or_else(|_| panic!("available capacity"));
         registry
-            .finish(id, Ok(JobOutput::default()))
+            .finish(id, Ok(JobOutput::default()), false, |_| {})
             .unwrap_or_else(|_| panic!("finished"));
     }
     assert_eq!(registry.data.lock().unwrap().tasks.len(), MAX_RETAINED);
@@ -764,6 +790,8 @@ fn task_capacity_and_retention_are_bounded_and_running_tasks_are_kept() {
                 stdout: "é".repeat(MAX_OUTPUT),
                 ..Default::default()
             }),
+            false,
+            |_| {},
         )
         .unwrap_or_else(|_| panic!("bounded output"));
     let output = registry
@@ -939,6 +967,9 @@ fn track_lyrics_acquisition_passes_only_the_validated_file_to_the_existing_fetch
         let admin = fixture.0.admin.as_mut().unwrap();
         admin.token = TOKEN.into();
         admin.job = Arc::new(move |job, _| {
+            if let JobRequest::Fetch(fetch) = &job {
+                fetch.credit_progress.report(1, 1, 0);
+            }
             sent.send(job).unwrap();
             Ok(JobOutput::default())
         });
@@ -949,7 +980,7 @@ fn track_lyrics_acquisition_passes_only_the_validated_file_to_the_existing_fetch
         )
         .await
         .unwrap();
-        accepted_id(reply).await;
+        let id = accepted_id(reply).await;
         let job = received.recv_timeout(Duration::from_secs(3)).unwrap();
         let JobRequest::Fetch(fetch) = job else {
             panic!("expected fetch")
@@ -966,6 +997,14 @@ fn track_lyrics_acquisition_passes_only_the_validated_file_to_the_existing_fetch
             vec![track.path.to_string_lossy().into_owned()]
         );
         assert_eq!(std::fs::read(&track.path).unwrap(), original);
+        wait_for_jobs(&fixture.0).await;
+        let task = fixture.0.jobs.get(id).unwrap();
+        assert_eq!(task.reference.as_deref(), Some(track.reference.as_str()));
+        let progress = task.progress.unwrap();
+        assert_eq!(
+            (progress.phase, progress.done, progress.total),
+            ("enrichment", 1, 1)
+        );
         let invalid = lyrics_route(
             State(fixture.0.clone()),
             request(
@@ -1030,7 +1069,9 @@ fn whole_library_generation_excludes_parallel_jobs_until_confirmed_completion() 
     assert!(registry.insert(2, "library_generation").is_err());
     assert!(registry.insert(3, "analysis").is_err());
     registry.running(1).unwrap();
-    registry.finish(1, Ok(JobOutput::default())).unwrap();
+    registry
+        .finish(1, Ok(JobOutput::default()), false, |_| {})
+        .unwrap();
     registry.insert(4, "analysis").unwrap();
     assert!(registry.insert(5, "library_generation").is_err());
 }
@@ -1210,7 +1251,10 @@ fn aborted_bodyless_scan_waiter_keeps_generation_exclusion_until_worker_stops() 
             // Release all work before assertions, including the baseline's
             // incorrectly admitted generation reservation.
             if refused.is_none() {
-                state.jobs.finish(91, Ok(JobOutput::default())).unwrap();
+                state
+                    .jobs
+                    .finish(91, Ok(JobOutput::default()), false, |_| {})
+                    .unwrap();
             }
             release.send(()).unwrap();
             tokio::time::timeout(Duration::from_secs(3), async {
@@ -1222,7 +1266,10 @@ fn aborted_bodyless_scan_waiter_keeps_generation_exclusion_until_worker_stops() 
             .await
             .unwrap();
             state.jobs.insert(92, "library_generation").unwrap();
-            state.jobs.finish(92, Ok(JobOutput::default())).unwrap();
+            state
+                .jobs
+                .finish(92, Ok(JobOutput::default()), false, |_| {})
+                .unwrap();
 
             let refused = refused.expect("the cancelled waiter cannot release its active worker");
             assert_eq!(refused.status, StatusCode::CONFLICT);
@@ -1265,7 +1312,11 @@ fn bodyless_scan_errors_release_generation_exclusion() {
                 }
             );
             fixture.0.jobs.insert(91, "library_generation").unwrap();
-            fixture.0.jobs.finish(91, Ok(JobOutput::default())).unwrap();
+            fixture
+                .0
+                .jobs
+                .finish(91, Ok(JobOutput::default()), false, |_| {})
+                .unwrap();
         }
     });
 }
@@ -1326,6 +1377,16 @@ fn album_decode_job_uses_only_catalog_track_files_and_refuses_extra_options() {
         let (reference, expected) = {
             let mut guard = state.catalog.write().await;
             let catalog = guard.as_mut().unwrap();
+            catalog.files.push(aede_core::model::AudioFile {
+                id: 1,
+                ..catalog.files[0].clone()
+            });
+            catalog.tracks.push(aede_core::model::Track {
+                id: 1,
+                file_id: 1,
+                ..catalog.tracks[0].clone()
+            });
+            catalog.releases[0].track_ids = vec![1, 0];
             for file in &mut catalog.files {
                 file.path = std::env::temp_dir()
                     .join(format!("aede-decode-fixture-{}.flac", file.id))
@@ -1333,17 +1394,7 @@ fn album_decode_job_uses_only_catalog_track_files_and_refuses_extra_options() {
                     .into_owned();
             }
             let release = &catalog.releases[0];
-            let expected: Vec<_> = release
-                .track_ids
-                .iter()
-                .map(|id| {
-                    catalog
-                        .file(catalog.track(*id).unwrap().file_id)
-                        .unwrap()
-                        .path
-                        .clone()
-                })
-                .collect();
+            let expected: Vec<_> = catalog.files.iter().map(|file| file.path.clone()).collect();
             (
                 aede_core::user::EntityRef::of(
                     catalog,

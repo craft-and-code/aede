@@ -33,10 +33,17 @@ impl CheckRequest {
     }
 }
 pub(super) fn bind(state: &ApiState, id: u64, mut check: CheckRequest) -> CheckRequest {
+    let expected: Arc<[String]> = check.files.clone().into();
+    if let Ok(mut data) = state.jobs.data.lock()
+        && let Some(task) = data.tasks.get_mut(&id)
+        && task.task_kind == "album_decode_test"
+        && !task.status.is_terminal()
+    {
+        task.check_paths = Some(expected.clone());
+    }
     let jobs = Arc::downgrade(&state.jobs);
-    let expected = check.files.clone();
     check.publish = Some(Arc::new(move |output| {
-        let Some(count) = snapshot_count(&output, &expected) else {
+        let Some(files) = snapshot_rows(&output, &expected) else {
             return;
         };
         let Some(jobs) = jobs.upgrade() else {
@@ -48,41 +55,47 @@ pub(super) fn bind(state: &ApiState, id: u64, mut check: CheckRequest) -> CheckR
         let Some(task) = data.tasks.get_mut(&id) else {
             return;
         };
-        if task.status != Status::Running || task.task_kind != "album_decode_test" {
+        if task.status != Status::Running
+            || task.publishing
+            || task.task_kind != "album_decode_test"
+        {
             return;
         }
-        let previous = task
+        if let Some(previous) = task
             .partial_result
             .as_ref()
-            .and_then(|held| snapshot_count(held, &expected))
-            .unwrap_or(0);
-        if count > previous {
-            task.partial_result = Some(output);
+            .and_then(|held| snapshot_rows(held, &expected))
+            && (files.len() <= previous.len() || !files.starts_with(&previous))
+        {
+            return;
         }
+        task.partial_result = Some(output);
     }));
     check
 }
-fn snapshot_count(output: &JobOutput, expected: &[String]) -> Option<usize> {
+fn snapshot_rows(output: &JobOutput, expected: &[String]) -> Option<Vec<serde_json::Value>> {
+    if !output.stderr.is_empty() {
+        return None;
+    }
+    validated_rows(output, expected)
+}
+
+fn validated_rows(output: &JobOutput, expected: &[String]) -> Option<Vec<serde_json::Value>> {
     if output.output_truncated
         || output.stdout.len() > MAX_OUTPUT
-        || !output.stderr.is_empty()
         || !matches!(output.exit_code, 0 | 1)
     {
         return None;
     }
-    let value: serde_json::Value = serde_json::from_str(&output.stdout).ok()?;
-    if value.get("version")?.as_u64()? != 1 {
-        return None;
-    }
-    let files = value.get("files")?.as_array()?;
+    let files = report_rows(output)?;
     if files.is_empty() || files.len() > expected.len() {
         return None;
     }
     let mut seen = std::collections::BTreeSet::new();
     let mut failed = false;
-    for file in files {
+    for (file, expected_path) in files.iter().zip(expected) {
         let path = file.get("path")?.as_str()?;
-        if !expected.iter().any(|known| known == path) || !seen.insert(path) {
+        if path != expected_path.as_str() || !seen.insert(path) {
             return None;
         }
         match file.get("status")?.as_str()? {
@@ -100,7 +113,31 @@ fn snapshot_count(output: &JobOutput, expected: &[String]) -> Option<usize> {
             return None;
         }
     }
-    (failed == (output.exit_code == 1)).then_some(files.len())
+    (failed == (output.exit_code == 1)).then_some(files)
+}
+
+pub(super) fn complete_report(
+    output: &JobOutput,
+    expected: &[String],
+    partial: Option<&JobOutput>,
+) -> bool {
+    validated_rows(output, expected).is_some_and(|rows| {
+        rows.len() == expected.len()
+            && partial.is_none_or(|held| {
+                report_rows(held).is_some_and(|previous| rows.starts_with(&previous))
+            })
+    })
+}
+
+fn report_rows(output: &JobOutput) -> Option<Vec<serde_json::Value>> {
+    let mut value: serde_json::Value = serde_json::from_str(&output.stdout).ok()?;
+    if value.get("version")?.as_u64()? != 1 {
+        return None;
+    }
+    match value.as_object_mut()?.remove("files")? {
+        serde_json::Value::Array(files) => Some(files),
+        _ => None,
+    }
 }
 #[cfg(test)]
 #[path = "job_check_progress_tests.rs"]

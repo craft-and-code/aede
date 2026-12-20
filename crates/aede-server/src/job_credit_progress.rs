@@ -36,10 +36,14 @@ impl CreditProgressSink {
     }
 }
 
-pub(super) fn bind(state: &ApiState, id: u64, default_phase: &'static str) -> CreditProgressSink {
+pub(super) fn bind(
+    state: &ApiState,
+    id: u64,
+    default_phase: &'static str,
+    reference: Option<String>,
+) -> CreditProgressSink {
     let registry = Arc::downgrade(&state.jobs);
     let events = state.events.clone();
-    let exact = default_phase == "credits";
     CreditProgressSink(Some(Arc::new(move |portraits, done, total, failed| {
         if failed > done
             || done > total
@@ -63,7 +67,8 @@ pub(super) fn bind(state: &ApiState, id: u64, default_phase: &'static str) -> Cr
             default_phase
         };
         if task.status != Status::Running
-            || task.reference.is_some() != exact
+            || task.publishing
+            || task.reference != reference
             || task.progress.as_ref().is_some_and(|old| {
                 // Keep the actionable item counts when the outer worker reports
                 // completion of the enrichment stage that contained them.
@@ -86,7 +91,6 @@ pub(super) fn bind(state: &ApiState, id: u64, default_phase: &'static str) -> Cr
             failed,
         });
         let task_kind = task.task_kind;
-        drop(data);
         let _ = events.send(CatalogEvent::TaskProgress {
             task_id: id,
             task_kind,

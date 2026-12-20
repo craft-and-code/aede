@@ -218,12 +218,19 @@ fn forgetting_requires_admin_exact_preview_and_preserves_other_evidence() {
         let user = login(address, "alice");
         let path = format!("{ROOT}?kind=analyses&pending=true&source=example&offset=0");
         assert_eq!(http(address, "GET", &path, Some(&user), "").0, 403);
+        let reader = StoreLock::try_read(&fixture.0.data_dir).unwrap();
+        assert_eq!(http(address, "HEAD", &path, Some(&admin), "").0, 200);
         let (status, preview, _) = http(address, "GET", &path, Some(&admin), "");
         assert_eq!(status, 200, "{preview}");
         assert_eq!(preview["total"], 1);
         assert_eq!(preview["items"][0]["subject"], "/music/waiting.flac");
         let filter = value!({"kind":"analyses","source":"example","pending":true});
         let apply = value!({"filter":filter,"revision":preview["revision"]});
+        assert_eq!(
+            http(address, "POST", ROOT, Some(&admin), &apply.to_string()).0,
+            409
+        );
+        drop(reader);
         assert_eq!(
             http(address, "POST", ROOT, Some(&user), &apply.to_string()).0,
             403

@@ -92,7 +92,8 @@ async fn preview(State(state): State<ApiState>, request: Request) -> Result<Json
     personal::empty_body(&personal::body(request).await?)?;
     inspection::inspect(state,move|state|{
         admission(state,&access)?;
-        let held=held(state,&access)?;
+        let guard=StoreLock::try_read(&state.data_dir).map_err(lock_error)?;
+        let held=load_held(state,&access,guard)?;
         let rows=items(&held,&filter);
         let all=items(&held,&Filter{source:None,pending:false,kind:filter.kind.clone()});
         let mut counts=std::collections::BTreeMap::<&str,usize>::new();

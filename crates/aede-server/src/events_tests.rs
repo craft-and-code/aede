@@ -423,6 +423,48 @@ fn pending_notification_snapshots_fail_closed_when_an_observed_parental_store_is
 }
 
 #[test]
+fn a_lagging_catalogue_subscriber_can_reconnect_to_the_current_publication() {
+    test_runtime().block_on(async {
+        let fixture = Fixture::new();
+        let (address, server) = start_server(fixture.0.clone()).await;
+        let admin = login(address, "operator");
+        let token = login(address, "alice");
+        save_disabled_policy(address, &admin);
+        let reads = fixture.0.parental.read_slots.clone();
+        let limit = reads.available_permits().try_into().unwrap();
+        let headers = format!("Authorization: Bearer {token}\r\n");
+        let mut socket = websocket_with_headers(address, "/api/v1/events", &headers);
+        let snapshot = websocket_event(&mut socket);
+        assert_eq!(snapshot["type"], "snapshot");
+        let scanned_at = snapshot["scanned_at"].as_u64().unwrap() + 1;
+
+        let gate = reads.acquire_many_owned(limit).await.unwrap();
+        fixture.0.catalog.write().await.as_mut().unwrap().scanned_at = scanned_at;
+        // Task activity fills the shared buffer and is hidden on this route.
+        for task_id in 1..=128 {
+            let _ = fixture.0.events.send(CatalogEvent::TaskProgress {
+                task_id,
+                task_kind: "scan",
+                phase: "running",
+                done: 0,
+                total: 0,
+            });
+        }
+        drop(gate);
+        let mut frame = [0; 4];
+        socket.stream.read_exact(&mut frame).unwrap();
+        assert_eq!(frame[0], 0x88);
+        assert_eq!(u16::from_be_bytes([frame[2], frame[3]]), close_code::AGAIN);
+
+        let mut reconnected = websocket_with_headers(address, "/api/v1/events", &headers);
+        let snapshot = websocket_event(&mut reconnected);
+        assert_eq!(snapshot["type"], "snapshot");
+        assert_eq!(snapshot["scanned_at"], scanned_at);
+        server.abort();
+    });
+}
+
+#[test]
 fn permitted_notifications_survive_catalog_publications_and_filter_task_events() {
     test_runtime().block_on(async {
         let fixture = Fixture::new();

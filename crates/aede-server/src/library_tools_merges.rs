@@ -23,7 +23,7 @@ async fn list(State(state): State<ApiState>, request: Request) -> Result<Json<Va
     personal::no_query(&request)?;
     personal::empty_body(&personal::body(request).await?)?;
     inspection::inspect(state, move |state| {
-        let held = held(state, &access)?;
+        let held = held_read(state, &access)?;
         let pending = aede_core::artist_merge::pending_scan(&held.catalog, &held.personal);
         let items = held
             .personal

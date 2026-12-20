@@ -68,8 +68,10 @@ fn export_document(
 ) -> Result<(String, &'static str), ApiError> {
     if matches!(kind, Kind::Backup) {
         require_installation_backup(access)?;
-        let _guard = lock(state)?;
-        confirm(state, access)?;
+    }
+    let _guard = StoreLock::try_read(&state.data_dir).map_err(lock_error)?;
+    confirm(state, access)?;
+    if matches!(kind, Kind::Backup) {
         let backup = backup::capture(&state.data_dir);
         // This route promises a complete archive and has no CLI partial-recovery summary.
         if matches!(backup.catalog, backup::Part::Unreadable(_))
@@ -91,8 +93,6 @@ fn export_document(
             "aede-backup.aede",
         ));
     }
-    let _guard = lock(state)?;
-    confirm(state, access)?;
     let (document, name) = match kind {
         Kind::Sources => {
             let evidence = sources::load_all(&sources::sources_path(&state.data_dir))
@@ -148,7 +148,7 @@ fn export_document(
         Kind::Catalog | Kind::Albums | Kind::Tracks | Kind::SourceTemplate => {
             let path = store::catalog_path(&state.data_dir);
             let catalog = match kind {
-                Kind::Catalog => store::load_catalog_only(&path),
+                Kind::Catalog | Kind::SourceTemplate => store::load_catalog_only(&path),
                 _ => store::load(&path),
             }
             .map_err(|_| storage())?
@@ -212,15 +212,18 @@ fn preview(held: &backup::Backup) -> Value {
     value!({"catalog":part(&held.catalog),"conclusions":part(&held.conclusions),"personal":part(&held.user),"sources":part(&held.sources),"accounts":part(&held.accounts),"parental":part(&held.parental),"integrity":part(&held.integrity),"physical_photos":part(&held.physical_photos),"made_at":held.made_at})
 }
 fn preview_revision(
-    current: &backup::Backup,
+    current: Option<&backup::Backup>,
     input: &Upload,
     state: &ApiState,
     access: &Access,
 ) -> Result<String, ApiError> {
-    let mut stable = backup::to_json(current);
-    stable.set("made_at", 0u32.into());
+    let retained_sources = || {
+        sources::load_all(&sources::sources_path(&state.data_dir))
+            .map(|held| held.as_ref().map_or(json::Json::Null, sources::to_json))
+            .map_err(|_| storage())
+    };
     let affected = match input.kind {
-        Kind::Sources => stable.get("sources").cloned().unwrap_or(json::Json::Null),
+        Kind::Sources => retained_sources()?,
         Kind::Rules => {
             let personal = user::load(&user::user_path(&state.data_dir))
                 .map_err(|_| storage())?
@@ -230,10 +233,7 @@ fn preview_revision(
                 &Sources::default(),
             );
             choices.set("exported_at", 0u32.into());
-            choices.set(
-                "sources",
-                stable.get("sources").cloned().unwrap_or(json::Json::Null),
-            );
+            choices.set("sources", retained_sources()?);
             let collection_ids = personal
                 .collections
                 .iter()
@@ -245,7 +245,12 @@ fn preview_revision(
             );
             choices
         }
-        _ => stable,
+        Kind::Backup => {
+            let mut stable = backup::to_json(current.ok_or_else(storage)?);
+            stable.set("made_at", 0u32.into());
+            stable
+        }
+        _ => return Err(refused("this format cannot be imported")),
     };
     Ok(stamp(&format!(
         "{:?}|{}|{}",
@@ -424,8 +429,8 @@ async fn import(State(state): State<ApiState>, request: Request) -> Result<Json<
         let _reload = reload;
         let _guard = lock(state)?;
         confirm(state, &access)?;
-        let current = backup::capture(&state.data_dir);
-        let revision = preview_revision(&current, &input, state, &access)?;
+        let current = matches!(input.kind, Kind::Backup).then(|| backup::capture(&state.data_dir));
+        let revision = preview_revision(current.as_ref(), &input, state, &access)?;
         let document_revision = stamp(&input.document);
         if input.apply && (input.revision.as_deref() != Some(&revision) || input.document_revision.as_deref() != Some(&document_revision)) { return Err(changed()); }
         if input.preserve_local_admin && !matches!(input.kind, Kind::Backup) {
@@ -433,7 +438,7 @@ async fn import(State(state): State<ApiState>, request: Request) -> Result<Json<
         }
         let parsed = parse(&input.document)?;
         let (summary, reconnect_required) = match input.kind {
-            Kind::Backup => restore(state, &access, &input, &parsed, &current)?,
+            Kind::Backup => restore(state, &access, &input, &parsed, current.as_ref().ok_or_else(storage)?)?,
             Kind::Sources => (import_sources(state, &access, &parsed, input.apply)?, false),
             Kind::Rules => (import_rules(state, &access, &parsed, input.apply)?, false),
             _ => return Err(refused("this format cannot be imported")),

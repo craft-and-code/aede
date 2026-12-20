@@ -49,7 +49,7 @@ async fn list(State(state): State<ApiState>, request: Request) -> Result<Json<Va
         .ok_or_else(|| refused("invalid credit scope"))?;
     personal::empty_body(&personal::body(request).await?)?;
     inspection::inspect(state, move |state| {
-        let held = held(state, &access)?;
+        let held = held_read(state, &access)?;
         // Graph credit targets use EntityRef::of. Resolve the requested alias once,
         // rather than resolving every graph endpoint against the whole catalogue.
         let resolved = if target.kind == EntityKind::Release {
@@ -57,9 +57,19 @@ async fn list(State(state): State<ApiState>, request: Request) -> Result<Json<Va
         } else {
             target.resolve(&held.catalog)
         };
-        let canonical = resolved
-            .and_then(|id| EntityRef::of(&held.catalog, target.kind, id))
-            .unwrap_or_else(|| target.clone());
+        let canonical = match resolved {
+            Some(id) => EntityRef::of(&held.catalog, target.kind, id).ok_or_else(unavailable)?,
+            // Some works are only known through retained source edges.
+            None if target.kind == EntityKind::Work => target.clone(),
+            None => {
+                return Err(crate::catalog_commands::ambiguous_musicbrainz_identity(&held.catalog, &target)
+                    .unwrap_or_else(|| error(
+                        StatusCode::NOT_FOUND,
+                        "credit_scope_not_found",
+                        "no local recording or edition matches this credit scope",
+                    )));
+            }
+        };
         let edges: Vec<_> = graph::edges(&held.catalog, &held.sources).into_iter()
             .filter(|edge| {
                 let endpoint = &edge.reference.target;

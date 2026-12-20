@@ -132,6 +132,29 @@ fn load(path: &Path) -> Result<Sources, ApiError> {
             )
         })
 }
+
+fn read_catalog(path: &Path) -> Result<Catalog, ApiError> {
+    store::load(path)
+        .map_err(|_| unavailable())?
+        .ok_or_else(unavailable)
+}
+
+fn lock_error(failure: std::io::Error) -> ApiError {
+    if failure.kind() == std::io::ErrorKind::WouldBlock {
+        error(
+            StatusCode::CONFLICT,
+            "store_busy",
+            "Aède data is busy; retry later",
+        )
+    } else {
+        error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "store_error",
+            "Aède data could not be locked for source review",
+        )
+    }
+}
+
 async fn list(
     State(state): State<ApiState>,
     input: Result<Query<Parameters>, QueryRejection>,
@@ -144,11 +167,25 @@ async fn list(
         return Err(invalid_query("q is too long"));
     }
     let (offset, limit) = page_bounds(params.offset.as_deref(), params.limit.as_deref())?;
+    personal::empty_body(&personal::body(request).await?)?;
     inspection::inspect(state, move |state| {
+        let lock = StoreLock::try_read(&state.data_dir).map_err(lock_error)?;
         check(state, principal.as_ref())?;
-        let catalog = state.catalog.blocking_read();
-        let catalog = catalog.as_ref().ok_or_else(unavailable)?;
+        let path = store::catalog_path(&state.data_dir);
+        let stamp = runtime::storage_stamp(&path);
+        let published = state.catalog.blocking_read();
+        let current;
+        let catalog = if stamp.is_some()
+            && stamp == *state.loaded_stamp.blocking_read()
+            && let Some(catalog) = published.as_ref()
+        {
+            catalog
+        } else {
+            current = read_catalog(&path)?;
+            &current
+        };
         let held = load(&sources::sources_path(&state.data_dir))?;
+        drop(lock);
         let wanted = text::SearchText::new(&params.q);
         let rows: Vec<_> = held
             .review_items(catalog)
@@ -200,21 +237,9 @@ async fn decide(State(state): State<ApiState>, request: Request) -> Result<Json<
         return Err(invalid_query("review requires full id and revision"));
     }
     inspection::inspect(state, move |state| {
-        let _lock = StoreLock::try_acquire(&state.data_dir).map_err(|failure| {
-            error(
-                if failure.kind() == std::io::ErrorKind::WouldBlock {
-                    StatusCode::CONFLICT
-                } else {
-                    StatusCode::INTERNAL_SERVER_ERROR
-                },
-                "store_busy",
-                "Aède data is busy; retry later",
-            )
-        })?;
+        let _lock = StoreLock::try_acquire(&state.data_dir).map_err(lock_error)?;
         check(state, principal.as_ref())?;
-        let catalog = store::load(&store::catalog_path(&state.data_dir))
-            .map_err(|_| unavailable())?
-            .ok_or_else(unavailable)?;
+        let catalog = read_catalog(&store::catalog_path(&state.data_dir))?;
         let path = sources::sources_path(&state.data_dir);
         let mut held = load(&path)?;
         let item = held
@@ -267,6 +292,9 @@ async fn decide(State(state): State<ApiState>, request: Request) -> Result<Json<
             )
         })?;
         state.parental.invalidate();
+        let _ = state.events.send(CatalogEvent::CatalogChanged {
+            scanned_at: Some(catalog.scanned_at),
+        });
         view(&catalog, &held, &result)
     })
     .await

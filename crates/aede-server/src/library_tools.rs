@@ -72,13 +72,14 @@ fn changed() -> ApiError {
     )
 }
 fn lock(state: &ApiState) -> Result<StoreLock, ApiError> {
-    StoreLock::try_acquire(&state.data_dir).map_err(|failure| {
-        if failure.kind() == std::io::ErrorKind::WouldBlock {
-            error(StatusCode::CONFLICT, "store_busy", "Aède data is busy")
-        } else {
-            storage()
-        }
-    })
+    StoreLock::try_acquire(&state.data_dir).map_err(lock_error)
+}
+fn lock_error(failure: std::io::Error) -> ApiError {
+    if failure.kind() == std::io::ErrorKind::WouldBlock {
+        error(StatusCode::CONFLICT, "store_busy", "Aède data is busy")
+    } else {
+        storage()
+    }
 }
 struct Held {
     _lock: StoreLock,
@@ -87,7 +88,13 @@ struct Held {
     sources: Sources,
 }
 fn held(state: &ApiState, access: &Access) -> Result<Held, ApiError> {
-    let guard = lock(state)?;
+    load_held(state, access, lock(state)?)
+}
+fn held_read(state: &ApiState, access: &Access) -> Result<Held, ApiError> {
+    let guard = StoreLock::try_read(&state.data_dir).map_err(lock_error)?;
+    load_held(state, access, guard)
+}
+fn load_held(state: &ApiState, access: &Access, guard: StoreLock) -> Result<Held, ApiError> {
     confirm(state, access)?;
     Ok(Held {
         _lock: guard,
@@ -131,7 +138,7 @@ fn checked_revision(held: &Held, wanted: &str) -> Result<(), ApiError> {
     }
 }
 fn parse(text: &str) -> Result<json::Json, ApiError> {
-    json::parse(text).map_err(|_| refused("invalid Aède JSON document"))
+    json::parse_unique_keys(text).map_err(|_| refused("invalid Aède JSON document"))
 }
 
 fn text(value: &str, max: usize) -> Result<(), ApiError> {

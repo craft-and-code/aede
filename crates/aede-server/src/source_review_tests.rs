@@ -140,6 +140,55 @@ fn source_review_is_admin_only_durable_reversible_and_rejects_stale_decisions() 
     });
 }
 #[test]
+fn source_review_uses_the_current_disk_identity_and_notifies_after_commit() {
+    test_runtime().block_on(async {
+        const ROUTE: &str = "/api/admin/v1/source-review";
+        const LOCAL_ID: &str = "22222222-2222-4222-8222-222222222222";
+        let fixture = Fixture::new();
+        seed(&fixture);
+        let path = store::catalog_path(&fixture.0.data_dir);
+        *fixture.0.loaded_stamp.write().await = runtime::storage_stamp(&path);
+        let mut events = fixture.0.events.subscribe();
+        let (address, server) = start_server(fixture.0.clone()).await;
+        let admin = login(address, "operator");
+        let (status, before, _) = http(address, "GET", ROUTE, Some(&admin), "");
+        assert_eq!(status, 200, "{before}");
+        let old = &before["items"][0];
+        assert!(old["local_mbid"].is_null());
+
+        let mut changed = fixture.0.catalog.read().await.as_ref().unwrap().clone();
+        changed.artists[0].mbid = Some(LOCAL_ID.into());
+        changed.scanned_at += 1;
+        {
+            let _writer = StoreLock::try_acquire(&fixture.0.data_dir).unwrap();
+            store::save_catalog_only(&changed, &path).unwrap();
+        }
+        let (status, after, _) = http(address, "GET", ROUTE, Some(&admin), "");
+        assert_eq!(status, 200, "{after}");
+        let current = &after["items"][0];
+        assert_eq!(current["local_mbid"], LOCAL_ID);
+        assert_ne!(current["revision"], old["revision"]);
+        let decision = |row: &serde_json::Value| {
+            serde_json::json!({"id":row["id"],"revision":row["revision"],"decision":"accept"})
+                .to_string()
+        };
+        assert_eq!(
+            http(address, "PATCH", ROUTE, Some(&admin), &decision(old)).0,
+            409
+        );
+        assert!(events.try_recv().is_err());
+        let (status, saved, _) = http(address, "PATCH", ROUTE, Some(&admin), &decision(current));
+        assert_eq!(status, 200, "{saved}");
+        assert_eq!(saved["decision"], "accepted");
+        assert!(matches!(
+            events.try_recv().unwrap(),
+            CatalogEvent::CatalogChanged { scanned_at: Some(date) } if date == changed.scanned_at
+        ));
+        server.abort();
+    });
+}
+
+#[test]
 fn review_does_not_overwrite_refreshed_facts_and_refuses_unsupported_inputs() {
     test_runtime().block_on(async {
         let fixture = Fixture::new();
@@ -184,6 +233,15 @@ fn review_does_not_overwrite_refreshed_facts_and_refuses_unsupported_inputs() {
             .0,
             400
         );
+        let (status, refused, _) = http(
+            address,
+            "GET",
+            "/api/admin/v1/source-review",
+            Some(&admin),
+            "{}",
+        );
+        assert_eq!(status, 400, "{refused}");
+        assert_eq!(refused["error"]["code"], "invalid_body");
         assert_eq!(
             http(
                 address,

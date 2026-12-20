@@ -30,6 +30,19 @@ pub(super) async fn admin_scan(
         })?;
     let admin = admin.clone();
     let reservation = state.jobs.reserve_synchronous_scan()?;
+    // The response can be abandoned, but the accepted scan still owns publication.
+    tokio::spawn(finish_scan(state, admin, reservation))
+        .await
+        .map_err(|failure| {
+            error_message(StatusCode::INTERNAL_SERVER_ERROR, "scan_failed", failure)
+        })?
+}
+
+async fn finish_scan(
+    state: ApiState,
+    admin: Admin,
+    reservation: jobs::SynchronousScanReservation,
+) -> Result<Json<ScanResult>, ApiError> {
     let task_id = state.next_task_id.fetch_add(1, Ordering::Relaxed);
     let events = state.events.clone();
     let scan_activity = state.scan_activity.clone();
@@ -124,10 +137,11 @@ pub(super) async fn admin_scan(
     {
         let mut published = state.catalog.write().await;
         *published = Some(catalog);
+        *state.sqlite_scan.write().await =
+            saved_stamp.filter(|stamp| stamp.sqlite).map(|_| scanned_at);
+        *state.loaded_stamp.write().await = saved_stamp;
         state.parental.invalidate();
     }
-    *state.sqlite_scan.write().await = saved_stamp.filter(|stamp| stamp.sqlite).map(|_| scanned_at);
-    *state.loaded_stamp.write().await = saved_stamp;
     let _ = state.events.send(CatalogEvent::CatalogChanged {
         scanned_at: Some(scanned_at),
     });

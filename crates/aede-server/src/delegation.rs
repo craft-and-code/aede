@@ -17,7 +17,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use super::{ApiState, CancelOutcome, CatalogEvent, CommandValidator, refresh_catalog, store};
+use super::{ApiState, CancelOutcome, CatalogEvent, CommandValidator, store};
 use serde::{Deserialize, Serialize};
 
 const SOCKET: &str = "command.sock";
@@ -447,8 +447,6 @@ fn handle_command(
     let _ = stderr_thread.join();
 
     let path = store::catalog_path(&data_dir);
-    let mut known = *tokio::runtime::Handle::current().block_on(state.loaded_stamp.read());
-    let mut reported_failure = None;
     let _ = state.events.send(CatalogEvent::TaskProgress {
         task_id,
         task_kind: kind,
@@ -456,14 +454,8 @@ fn handle_command(
         done: 0,
         total: 0,
     });
-    tokio::runtime::Handle::current().block_on(refresh_catalog(
-        &path,
-        &state,
-        &mut known,
-        &mut reported_failure,
-    ));
-    let scanned_at =
-        tokio::runtime::Handle::current().block_on(crate::runtime::catalog_scanned_at(&state));
+    let runtime = tokio::runtime::Handle::current();
+    let published = runtime.block_on(crate::runtime::publish_job_catalog(&path, &state));
     if cancelled {
         let _ = state.events.send(CatalogEvent::TaskFailed {
             task_id,
@@ -471,12 +463,22 @@ fn handle_command(
             code: "task_cancelled",
             message: "task cancelled by user".into(),
         });
-    } else if status.success() {
+    } else if status.success() && published {
+        let scanned_at = runtime.block_on(crate::runtime::catalog_scanned_at(&state));
         let _ = state.events.send(CatalogEvent::TaskCompleted {
             task_id,
             task_kind: kind,
             scanned_at,
         });
+    } else if status.success() {
+        let message = "the command finished but the catalogue publication failed";
+        let _ = state.events.send(CatalogEvent::TaskFailed {
+            task_id,
+            task_kind: kind,
+            code: "catalog_reload_failed",
+            message: message.into(),
+        });
+        let _ = write_frame(&output, b'E', format!("{message}\n").as_bytes());
     } else {
         let _ = state.events.send(CatalogEvent::TaskFailed {
             task_id,
@@ -487,6 +489,8 @@ fn handle_command(
     }
     let code = if cancelled {
         130
+    } else if status.success() && !published {
+        1
     } else {
         status.code().unwrap_or(1)
     };

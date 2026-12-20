@@ -138,13 +138,13 @@ use events::*;
 use models::*;
 use query::*;
 use routing::*;
+use runtime::storage_stamp;
 pub use runtime::{
     DesktopControl, serve, serve_with_desktop_control, serve_with_desktop_tls, serve_with_options,
     serve_with_owner_lease,
 };
-use runtime::{refresh_catalog, storage_stamp};
 #[cfg(test)]
-use runtime::{run_http, stamp};
+use runtime::{refresh_catalog, run_http, stamp};
 use security::*;
 use state::*;
 pub use tls::DesktopTls;

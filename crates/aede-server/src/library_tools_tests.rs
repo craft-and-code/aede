@@ -434,7 +434,7 @@ fn m2_documents_audit_exports_read_only_the_stores_required_by_the_selected_kind
                         "sources" => if damaged == "sources" { 500 } else { 200 },
                         "rules" => if matches!(damaged, "user" | "sources") { 500 } else { 200 },
                         "graph" => 500,
-                        "catalog" => if damaged == "catalog" { 500 } else { 200 },
+                        "catalog" | "source_template" => if damaged == "catalog" { 500 } else { 200 },
                         _ => if matches!(damaged, "catalog" | "conclusions") { 500 } else { 200 },
                     };
                     let (status, reply, _) = http(address, "GET", &format!("{ROOT}/documents?kind={kind}"), Some(&admin), "");
@@ -452,6 +452,11 @@ fn m2_documents_audit_exports_read_only_the_stores_required_by_the_selected_kind
                         assert_eq!(rules.collections.len(), 1);
                         assert_eq!(rules.collections[0].owner, user::LOCAL_USER);
                         assert_eq!(rules.collections[0].name, "Own rules");
+                    } else if kind == "source_template" {
+                        let value = json::parse(reply["document"].as_str().unwrap()).unwrap();
+                        let template = sources::from_json(&value).unwrap();
+                        assert!(template.records.iter().any(|row| matches!(row.facts, sources::Facts::Artist(_))));
+                        assert!(template.records.iter().any(|row| matches!(row.facts, sources::Facts::Release(_))));
                     }
                     assert_eq!(std::fs::read(&corrupt).unwrap(), b"unreadable retained store");
                 }
@@ -459,6 +464,30 @@ fn m2_documents_audit_exports_read_only_the_stores_required_by_the_selected_kind
             }
         }
         assert!(failures.is_empty(), "document exports coupled independent stores or hydrated the shared graph: {}", failures.join("; "));
+    });
+}
+
+#[test]
+fn document_downloads_share_the_store_lock_with_readers_but_refuse_a_writer() {
+    test_runtime().block_on(async {
+        let fixture = Fixture::new();
+        let state = &fixture.0;
+        let (address, server) = start_server(state.clone()).await;
+        let admin = login(address, "operator");
+        for (kind, token) in [("sources", admin.as_str()), ("backup", ADMIN_TOKEN)] {
+            let route = format!("{ROOT}/documents?kind={kind}");
+            let read = StoreLock::try_read(&state.data_dir).unwrap();
+            for method in ["GET", "HEAD"] {
+                let (status, reply, _) = http(address, method, &route, Some(token), "");
+                assert_eq!(status, 200, "{method} {kind}: {reply}");
+            }
+            drop(read);
+            let _writer = StoreLock::try_acquire(&state.data_dir).unwrap();
+            let (status, reply, _) = http(address, "GET", &route, Some(token), "");
+            assert_eq!(status, 409, "{kind}: {reply}");
+            assert_eq!(reply["error"]["code"], "store_busy");
+        }
+        server.abort();
     });
 }
 
@@ -844,6 +873,94 @@ fn request(address: SocketAddr, path: &str, token: &str, body: Value) -> (u16, V
         &body.to_string(),
     )
 }
+#[test]
+fn credit_and_artist_filing_lists_share_the_store_lock_with_other_readers() {
+    let runtime = test_runtime();
+    let fixture = Fixture::new();
+    let recording = {
+        let held = fixture.0.catalog.try_read().unwrap();
+        let catalog = held.as_ref().unwrap();
+        EntityRef::of(catalog, EntityKind::Recording, catalog.recordings[0].id)
+            .unwrap()
+            .to_token()
+    };
+    let (address, server) = runtime.block_on(start_server(fixture.0.clone()));
+    let admin = login(address, "operator");
+    for route in [
+        format!("{ROOT}/credits?ref={}", encoded(&recording)),
+        format!("{ROOT}/artist-merges"),
+    ] {
+        let reader = StoreLock::try_read(&fixture.0.data_dir).unwrap();
+        let (status, page, _) = http(address, "GET", &route, Some(&admin), "");
+        assert_eq!(status, 200, "{route}: {page}");
+        assert!(page["revision"].as_str().is_some());
+        drop(reader);
+
+        let _writer = StoreLock::try_acquire(&fixture.0.data_dir).unwrap();
+        let (status, body, _) = http(address, "GET", &route, Some(&admin), "");
+        assert_eq!(status, 409, "{route}: {body}");
+        assert_eq!(body["error"]["code"], "store_busy");
+    }
+    server.abort();
+}
+
+#[test]
+fn credit_lists_distinguish_missing_and_ambiguous_scopes_from_known_empty_scopes() {
+    let runtime = test_runtime();
+    let fixture = Fixture::new();
+    let duplicated = "beefcafe-1234-4567-89ab-0123456789ab";
+    let (recording, edition) = {
+        let mut held = fixture.0.catalog.try_write().unwrap();
+        let catalog = held.as_mut().unwrap();
+        catalog.recordings[0].mbid = Some(duplicated.into());
+        let mut file = catalog.files[0].clone();
+        file.id = 1;
+        file.path = "/music/album/02.flac".into();
+        catalog.files.push(file);
+        let mut track = catalog.tracks[0].clone();
+        track.id = 1;
+        track.file_id = 1;
+        track.recording_id = 1;
+        catalog.tracks.push(track);
+        catalog.releases[0].track_ids.push(1);
+        let mut other = catalog.recordings[0].clone();
+        other.id = 1;
+        other.mbid = Some(duplicated.to_ascii_uppercase());
+        other.track_ids = vec![1];
+        catalog.recordings.push(other);
+        catalog.works[0].recording_ids.push(1);
+        store::save_catalog_only(catalog, &store::catalog_path(&fixture.0.data_dir)).unwrap();
+        (
+            EntityRef::of(catalog, EntityKind::Recording, 0)
+                .unwrap()
+                .to_token(),
+            EntityRef::of(catalog, EntityKind::Release, 0)
+                .unwrap()
+                .to_token(),
+        )
+    };
+    let (address, server) = runtime.block_on(start_server(fixture.0.clone()));
+    let admin = login(address, "operator");
+    let read = |reference: &str| {
+        let route = format!("{ROOT}/credits?ref={}", encoded(reference));
+        http(address, "GET", &route, Some(&admin), "")
+    };
+    for reference in [&recording, &edition] {
+        let (status, page, _) = read(reference);
+        assert_eq!(status, 200, "{reference}: {page}");
+        assert_eq!(page["total"], 0);
+    }
+    for reference in ["recording:local:/music/missing.flac", "release:unknown"] {
+        let (status, reply, _) = read(reference);
+        assert_eq!(status, 404, "{reference}: {reply}");
+        assert_eq!(reply["error"]["code"], "credit_scope_not_found");
+    }
+    let (status, reply, _) = read(&format!("recording:{duplicated}"));
+    assert_eq!(status, 409, "{reply}");
+    assert_eq!(reply["error"]["code"], "ambiguous_entity");
+    server.abort();
+}
+
 #[test]
 fn credits_share_scope_exclusion_and_revision_guards_without_changing_tags() {
     test_runtime().block_on(async {

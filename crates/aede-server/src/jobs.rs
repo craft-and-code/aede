@@ -15,8 +15,7 @@ use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 
 use super::{
-    ApiError, ApiState, CatalogEvent, error, invalid_query, refresh_catalog, require_admin, store,
-    unavailable,
+    ApiError, ApiState, CatalogEvent, error, invalid_query, require_admin, store, unavailable,
 };
 
 #[path = "job_check_progress.rs"]
@@ -138,6 +137,12 @@ pub struct FetchRequest {
     /// Nonempty prose-language selection, up to 256 bytes and without NUL.
     /// `None` keeps the CLI's configured language behavior.
     pub lang: Option<String>,
+}
+
+impl FetchRequest {
+    fn task_reference(&self) -> Option<&str> {
+        self.reference.as_deref().or(self.lyrics_track.as_deref())
+    }
 }
 
 /// Catalog-resolved local media work; HTTP accepts release references instead of paths.
@@ -501,11 +506,15 @@ struct Task {
     reference: Option<String>,
     status: Status,
     cancel_requested: bool,
+    #[serde(skip)]
+    publishing: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     progress: Option<NativeProgress>,
     result: Option<JobOutput>,
     #[serde(skip_serializing_if = "Option::is_none")]
     partial_result: Option<JobOutput>,
+    #[serde(skip)]
+    check_paths: Option<Arc<[String]>>,
     error: Option<Failure>,
     #[serde(skip)]
     cancellation: Arc<AtomicBool>,
@@ -657,7 +666,7 @@ impl JobRegistry {
         for task in data
             .tasks
             .values_mut()
-            .filter(|task| !task.status.is_terminal())
+            .filter(|task| !task.status.is_terminal() && !task.publishing)
         {
             task.cancel_requested = true;
             task.cancellation.store(true, Ordering::Release);
@@ -720,9 +729,11 @@ impl JobRegistry {
                 reference,
                 status: Status::Queued,
                 cancel_requested: false,
+                publishing: false,
                 progress: None,
                 result: None,
                 partial_result: None,
+                check_paths: None,
                 error: None,
                 cancellation: cancellation.clone(),
             },
@@ -755,11 +766,11 @@ impl JobRegistry {
                 "task is unknown or no longer retained",
             )
         })?;
-        if task.status.is_terminal() {
+        if task.status.is_terminal() || task.publishing {
             return Err(error(
                 StatusCode::CONFLICT,
                 "task_not_cancellable",
-                "task has already finished",
+                "the worker has already finished",
             ));
         }
         task.cancel_requested = true;
@@ -767,22 +778,36 @@ impl JobRegistry {
         Ok(())
     }
 
-    fn running(&self, task_id: u64) -> Result<(), ApiError> {
-        if let Some(task) = self
-            .data
-            .lock()
-            .map_err(|_| registry_error())?
-            .tasks
-            .get_mut(&task_id)
-        {
-            task.status = Status::Running;
+    fn running(&self, task_id: u64) -> Result<bool, ApiError> {
+        let mut data = self.data.lock().map_err(|_| registry_error())?;
+        let task = data.tasks.get_mut(&task_id).ok_or_else(registry_error)?;
+        if task.cancel_requested {
+            return Ok(false);
         }
+        if task.status != Status::Queued {
+            return Err(registry_error());
+        }
+        task.status = Status::Running;
+        Ok(true)
+    }
+
+    fn begin_publication(&self, task_id: u64) -> Result<(), ApiError> {
+        let mut data = self.data.lock().map_err(|_| registry_error())?;
+        let task = data.tasks.get_mut(&task_id).ok_or_else(registry_error)?;
+        task.publishing = true;
         Ok(())
     }
 
-    fn finish(&self, task_id: u64, outcome: Result<JobOutput, String>) -> Result<Task, ApiError> {
+    fn finish(
+        &self,
+        task_id: u64,
+        outcome: Result<JobOutput, String>,
+        publication_failed: bool,
+        publish: impl FnOnce(&Task),
+    ) -> Result<(), ApiError> {
         let mut data = self.data.lock().map_err(|_| registry_error())?;
         let task = data.tasks.get_mut(&task_id).ok_or_else(registry_error)?;
+        let check_paths = task.check_paths.take();
         match outcome {
             Ok(mut output) => {
                 for text in [&mut output.stdout, &mut output.stderr] {
@@ -795,32 +820,40 @@ impl JobRegistry {
                         output.output_truncated = true;
                     }
                 }
+                let report_invalid = check_paths.as_ref().is_some_and(|paths| {
+                    !check_progress::complete_report(&output, paths, task.partial_result.as_ref())
+                });
                 task.status = if output.exit_code == 130 && task.cancel_requested {
                     Status::Cancelled
-                } else if output.exit_code == 0 {
+                } else if output.exit_code == 0 && !report_invalid && !publication_failed {
                     Status::Completed
                 } else {
                     Status::Failed
                 };
-                task.result = Some(output);
-                if task.status != Status::Cancelled {
+                if check_paths.is_some() && !report_invalid && task.status != Status::Cancelled {
                     task.partial_result = None;
                 }
-                if task.status != Status::Completed {
-                    task.error = Some(Failure {
-                        code: if task.status == Status::Cancelled {
-                            "task_cancelled"
-                        } else {
-                            "command_failed"
-                        },
-                        message: if task.status == Status::Cancelled {
-                            "task cancelled by user"
-                        } else {
-                            "administrative command failed; inspect the authenticated task result"
-                        }
-                        .into(),
-                    });
-                }
+                let failure = match task.status {
+                    Status::Completed => None,
+                    Status::Cancelled => Some(("task_cancelled", "task cancelled by user")),
+                    _ if output.exit_code == 0 && report_invalid => Some((
+                        "decode_report_incomplete",
+                        "the worker returned no complete and consistent album decode report",
+                    )),
+                    _ if output.exit_code == 0 && publication_failed => Some((
+                        "catalog_reload_failed",
+                        "the worker finished but the catalogue publication failed",
+                    )),
+                    _ => Some((
+                        "command_failed",
+                        "administrative command failed; inspect the authenticated task result",
+                    )),
+                };
+                task.error = failure.map(|(code, message)| Failure {
+                    code,
+                    message: message.into(),
+                });
+                task.result = Some(output);
             }
             Err(message) => {
                 task.status = Status::Failed;
@@ -830,10 +863,11 @@ impl JobRegistry {
                 });
             }
         }
-        let finished = task.clone();
+        // Keep the reservation until activity subscribers can see the final event.
+        publish(task);
         data.active -= 1;
         self.finished.notify_waiters();
-        Ok(finished)
+        Ok(())
     }
 }
 
@@ -1221,10 +1255,7 @@ fn enqueue(state: ApiState, request: JobRequest) -> Result<Response, ApiError> {
     let task_id = state.next_task_id.fetch_add(1, Ordering::Relaxed);
     let kind = request.kind();
     let reference = match &request {
-        JobRequest::Fetch(fetch) => fetch
-            .reference
-            .clone()
-            .or_else(|| fetch.lyrics_track.clone()),
+        JobRequest::Fetch(fetch) => fetch.task_reference().map(str::to_owned),
         JobRequest::Analyze(media) => media.track.clone(),
         _ => None,
     };
@@ -1257,22 +1288,27 @@ async fn run_job(
             } else {
                 "enrichment"
             };
-            fetch.credit_progress = credit_progress::bind(&state, task_id, phase);
+            let reference = fetch.task_reference().map(str::to_owned);
+            fetch.credit_progress = credit_progress::bind(&state, task_id, phase, reference);
             JobRequest::Fetch(fetch)
         }
         JobRequest::Fingerprint(_) => {
-            JobRequest::Fingerprint(credit_progress::bind(&state, task_id, "fingerprint"))
+            JobRequest::Fingerprint(credit_progress::bind(&state, task_id, "fingerprint", None))
         }
         other => other,
     };
-    let (outcome, _scan_guard) = if state.jobs.running(task_id).is_err() {
-        (Err("cannot start administrative task".into()), None)
-    } else {
-        let _ = state.events.send(CatalogEvent::TaskStarted {
+    let worker = state.clone();
+    let (outcome, _scan_guard, started) = tokio::task::spawn_blocking(move || {
+        match worker.jobs.running(task_id) {
+            Ok(true) => {}
+            Ok(false) => return (Ok(cancelled_output()), None, false),
+            Err(_) => return (Err("cannot start administrative task".into()), None, false),
+        }
+        let _ = worker.events.send(CatalogEvent::TaskStarted {
             task_id,
             task_kind: kind,
         });
-        let _ = state.events.send(CatalogEvent::TaskProgress {
+        let _ = worker.events.send(CatalogEvent::TaskProgress {
             task_id,
             task_kind: kind,
             phase: "running",
@@ -1282,63 +1318,103 @@ async fn run_job(
             done: 0,
             total: 0,
         });
-        let scan_activity = state.scan_activity.clone();
-        tokio::task::spawn_blocking(move || {
-            let scan_guard = (kind == "scan").then(|| scan_activity.start());
-            let outcome = if cancellation.load(Ordering::Acquire) {
-                Ok(JobOutput {
-                    exit_code: 130,
-                    ..Default::default()
-                })
-            } else {
-                run(request, cancellation)
-            };
-            (outcome, scan_guard)
-        })
-        .await
-        .unwrap_or_else(|_| (Err("administrative command worker failed".into()), None))
-    };
+        let scan_guard = (kind == "scan").then(|| worker.scan_activity.start());
+        let outcome = if cancellation.load(Ordering::Acquire) {
+            Ok(cancelled_output())
+        } else {
+            run(request, cancellation)
+        };
+        (outcome, scan_guard, true)
+    })
+    .await
+    .unwrap_or_else(|_| {
+        (
+            Err("administrative command worker failed".into()),
+            None,
+            true,
+        )
+    });
     // The command has stopped, but its changed catalog is not visible until
     // the server has refreshed the snapshot it publishes to readers.
-    let _ = state.events.send(CatalogEvent::TaskProgress {
+    let publication_failed = if started {
+        if state.jobs.begin_publication(task_id).is_err() {
+            eprintln!("Aède administrative task {task_id} could not record worker completion");
+        }
+        let _ = state.events.send(CatalogEvent::TaskProgress {
+            task_id,
+            task_kind: kind,
+            phase: "refreshing",
+            done: 0,
+            total: 0,
+        });
+        if let Some(admin) = &state.admin {
+            let path = store::catalog_path(&admin.data_dir);
+            !crate::runtime::publish_job_catalog(&path, &state).await
+        } else {
+            true
+        }
+    } else {
+        false
+    };
+    let scanned_at =
+        if !publication_failed && outcome.as_ref().is_ok_and(|output| output.exit_code == 0) {
+            crate::runtime::catalog_scanned_at(&state).await
+        } else {
+            None
+        };
+    finish_job(
+        &state,
         task_id,
-        task_kind: kind,
-        phase: "refreshing",
-        done: 0,
-        total: 0,
-    });
-    if let Some(admin) = &state.admin {
-        let path = store::catalog_path(&admin.data_dir);
-        let mut known = *state.loaded_stamp.read().await;
-        refresh_catalog(&path, &state, &mut known, &mut None).await;
+        outcome,
+        scanned_at,
+        publication_failed,
+        "administrative command failed; inspect the authenticated task result",
+    );
+}
+
+fn cancelled_output() -> JobOutput {
+    JobOutput {
+        exit_code: 130,
+        ..Default::default()
     }
-    match state.jobs.finish(task_id, outcome) {
-        Ok(task) if task.status == Status::Completed => {
-            let scanned_at = crate::runtime::catalog_scanned_at(&state).await;
-            let _ = state.events.send(CatalogEvent::TaskCompleted {
-                task_id,
-                task_kind: kind,
-                scanned_at,
-            });
-        }
-        Ok(task) => {
-            if let Some(failure) = task.error {
-                let _ = state.events.send(CatalogEvent::TaskFailed {
+}
+
+fn finish_job(
+    state: &ApiState,
+    task_id: u64,
+    outcome: Result<JobOutput, String>,
+    scanned_at: Option<u64>,
+    publication_failed: bool,
+    failure_message: &'static str,
+) {
+    if state
+        .jobs
+        .finish(task_id, outcome, publication_failed, |task| {
+            let task_kind = task.task_kind;
+            let event = if let Some(failure) = &task.error {
+                // Public activity omits the authenticated result's diagnostics.
+                CatalogEvent::TaskFailed {
                     task_id,
-                    task_kind: kind,
+                    task_kind,
                     code: failure.code,
-                    // Public activity must not disclose diagnostics reserved
-                    // for the authenticated task result.
-                    message: if task.status == Status::Cancelled {
-                        "task cancelled by user"
+                    message: if failure.code == "command_failed" {
+                        failure_message.into()
                     } else {
-                        "administrative command failed; inspect the authenticated task result"
-                    }
-                    .into(),
-                });
-            }
-        }
-        Err(_) => eprintln!("Aède administrative task {task_id} could not publish its final state"),
+                        failure.message.clone()
+                    },
+                }
+            } else {
+                CatalogEvent::TaskCompleted {
+                    task_id,
+                    task_kind,
+                    scanned_at,
+                }
+            };
+            let _ = state.events.send(event);
+        })
+        .is_err()
+    {
+        eprintln!("Aède administrative task {task_id} could not publish its final state");
     }
 }
 
@@ -1414,6 +1490,9 @@ pub(super) async fn wait_for_jobs(state: &ApiState) {
 }
 
 #[cfg(test)]
+#[path = "jobs_lifecycle_tests.rs"]
+mod lifecycle_tests;
+#[cfg(test)]
 #[path = "jobs_tests.rs"]
 pub(super) mod tests;
 
@@ -1431,16 +1510,18 @@ pub(super) fn progress(state: &ApiState, id: u64, value: NativeProgress) -> Resu
         .lock()
         .map_err(|_| "feature task state unavailable")?;
     let task = data.tasks.get_mut(&id).ok_or("feature task disappeared")?;
-    let kind = task.task_kind;
-    task.progress = Some(value.clone());
-    drop(data);
-    let _ = state.events.send(CatalogEvent::TaskProgress {
+    if task.status != Status::Running || task.publishing {
+        return Ok(());
+    }
+    let event = CatalogEvent::TaskProgress {
         task_id: id,
-        task_kind: kind,
+        task_kind: task.task_kind,
         phase: value.phase,
         done: value.done,
         total: value.total,
-    });
+    };
+    task.progress = Some(value);
+    let _ = state.events.send(event);
     Ok(())
 }
 
@@ -1469,38 +1550,32 @@ pub(super) fn enqueue_named_background(
     let worker = state.clone();
     tokio::spawn(async move {
         let result = tokio::task::spawn_blocking(move || {
-            worker
+            if !worker
                 .jobs
                 .running(id)
-                .map_err(|_| "feature task could not start")?;
+                .map_err(|_| "feature task could not start")?
+            {
+                return Ok(cancelled_output());
+            }
             let _ = worker.events.send(CatalogEvent::TaskStarted {
                 task_id: id,
                 task_kind: kind,
             });
+            if cancel.load(Ordering::Acquire) {
+                return Ok(cancelled_output());
+            }
             run(worker, cancel, id)
         })
         .await
         .unwrap_or_else(|_| Err("feature worker stopped".into()));
-        match state.jobs.finish(id, result) {
-            Ok(task) if task.status == Status::Completed => {
-                let _ = state.events.send(CatalogEvent::TaskCompleted {
-                    task_id: id,
-                    task_kind: kind,
-                    scanned_at: None,
-                });
-            }
-            Ok(task) => {
-                if let Some(failure) = task.error {
-                    let _ = state.events.send(CatalogEvent::TaskFailed {
-                        task_id: id,
-                        task_kind: kind,
-                        code: failure.code,
-                        message: "background task stopped; inspect its authenticated result".into(),
-                    });
-                }
-            }
-            Err(_) => eprintln!("acoustic task could not publish completion"),
-        }
+        finish_job(
+            &state,
+            id,
+            result,
+            None,
+            false,
+            "background task stopped; inspect its authenticated result",
+        );
     });
     Ok((
         StatusCode::ACCEPTED,
@@ -1542,21 +1617,27 @@ async fn check_route(
             aede_core::model::EntityKind::Release,
         )?;
         let release = catalog.release(id).ok_or_else(super::unavailable)?;
-        let mut seen = std::collections::BTreeSet::new();
-        let mut files = Vec::new();
+        let mut file_ids = std::collections::BTreeSet::new();
         for id in &release.track_ids {
             let track = catalog.track(*id).ok_or_else(super::unavailable)?;
-            let file = catalog.file(track.file_id).ok_or_else(super::unavailable)?;
-            if seen.insert(file.path.clone()) {
-                files.push(file.path.clone());
-            }
+            file_ids.insert(track.file_id);
         }
+        // The sequential decoder visits physical catalogue files in ordinal order.
+        let mut files = file_ids
+            .into_iter()
+            .map(|id| {
+                catalog
+                    .file(id)
+                    .map(|file| file.path.clone())
+                    .ok_or_else(super::unavailable)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
         // The caller owns transient progress; skips may only remove exact files
         // from this edition and never authorize another filesystem path.
         let skipped: std::collections::BTreeSet<_> = selected.skip_files.iter().collect();
         if skipped.len() != selected.skip_files.len()
             || skipped.len() > 1024
-            || skipped.iter().any(|path| !seen.contains(*path))
+            || skipped.iter().any(|path| !files.contains(*path))
             || (!skipped.is_empty() && skipped.len() == files.len())
         {
             return Err(super::invalid_query("invalid completed-file selection"));

@@ -142,6 +142,10 @@ pub(super) async fn event_stream(
     if send_event(&mut socket, &initial).await.is_err() {
         return;
     }
+    enum Notification {
+        Event(CatalogEvent),
+        Lagged,
+    }
     loop {
         let next = async {
             loop {
@@ -155,17 +159,35 @@ pub(super) async fn event_stream(
                         Ok(event) => {
                             if !notification_live(&state, &identity).await { return None; }
                             if include_tasks || matches!(event, CatalogEvent::CatalogChanged { .. }) {
-                                return Some(event);
+                                return Some(Notification::Event(event));
                             }
                         }
-                        Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                        Err(broadcast::error::RecvError::Lagged(_)) => {
+                            return Some(Notification::Lagged);
+                        }
                         Err(broadcast::error::RecvError::Closed) => return None,
                     },
                 }
             }
         };
-        let Some(event) = await_notification(&mut socket, &mut shutdown, next).await else {
+        let Some(notification) = await_notification(&mut socket, &mut shutdown, next).await else {
             return;
+        };
+        let event = match notification {
+            Notification::Event(event) => event,
+            Notification::Lagged => {
+                // The missing range may contain the last catalogue change.
+                // Reconnecting provides a fresh snapshot through the usual admission.
+                let _ = send_message(
+                    &mut socket,
+                    Message::Close(Some(CloseFrame {
+                        code: close_code::AGAIN,
+                        reason: "Notification backlog exceeded. Reconnect for a snapshot.".into(),
+                    })),
+                )
+                .await;
+                return;
+            }
         };
         if send_event(&mut socket, &event).await.is_err() {
             return;
@@ -199,11 +221,11 @@ async fn notification_live(state: &ApiState, identity: &auth::SocketIdentity) ->
 
 // Catalog, credential and policy waits cannot prevent connection retirement.
 // Detached blocking reads retain their own admission permits until they finish.
-async fn await_notification(
+async fn await_notification<T>(
     socket: &mut WebSocket,
     shutdown: &mut crate::shutdown::Receiver,
-    prepared: impl Future<Output = Option<CatalogEvent>>,
-) -> Option<CatalogEvent> {
+    prepared: impl Future<Output = Option<T>>,
+) -> Option<T> {
     tokio::pin!(prepared);
     loop {
         tokio::select! {

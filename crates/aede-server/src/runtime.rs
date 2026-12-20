@@ -184,6 +184,12 @@ enum Reload {
     LockFailed(std::io::Error),
 }
 
+pub(super) enum CatalogRefresh {
+    Current,
+    Busy,
+    Failed,
+}
+
 struct Publication {
     graph: Option<Catalog>,
     sqlite_scan: Option<u64>,
@@ -326,18 +332,15 @@ pub(super) async fn refresh_catalog(
     state: &ApiState,
     known: &mut Option<StoreStamp>,
     reported_failure: &mut Option<Option<StoreStamp>>,
-) {
+) -> CatalogRefresh {
     let _gate = state.reload_gate.lock().await;
-    if storage_stamp(path) == *known {
-        return;
-    }
     let loaded_stamp = *state.loaded_stamp.read().await;
     if storage_stamp(path) == loaded_stamp {
         *known = loaded_stamp;
-        return;
+        return CatalogRefresh::Current;
     }
     let to_load = path.to_path_buf();
-    let previous = *known;
+    let previous = loaded_stamp;
     let loaded = tokio::task::spawn_blocking(move || {
         let data_dir = to_load.parent().unwrap_or(Path::new("."));
         let _guard = match StoreLock::try_acquire(data_dir) {
@@ -372,10 +375,18 @@ pub(super) async fn refresh_catalog(
                 let _ = state
                     .events
                     .send(CatalogEvent::CatalogChanged { scanned_at });
+                CatalogRefresh::Current
             }
-            Err(error) => report_reload_failure(path, reported_failure, &state.events, error),
+            Err(error) => {
+                report_reload_failure(path, reported_failure, &state.events, error);
+                CatalogRefresh::Failed
+            }
         },
-        Ok(Reload::Busy | Reload::Unchanged) => {}
+        Ok(Reload::Unchanged) => {
+            *known = previous;
+            CatalogRefresh::Current
+        }
+        Ok(Reload::Busy) => CatalogRefresh::Busy,
         Ok(Reload::LockFailed(error)) => {
             report_reload_failure(
                 path,
@@ -383,6 +394,7 @@ pub(super) async fn refresh_catalog(
                 &state.events,
                 format!("lock: {error}"),
             );
+            CatalogRefresh::Failed
         }
         Err(error) => {
             report_reload_failure(
@@ -391,6 +403,21 @@ pub(super) async fn refresh_catalog(
                 &state.events,
                 format!("task: {error}"),
             );
+            CatalogRefresh::Failed
+        }
+    }
+}
+
+pub(super) async fn publish_job_catalog(path: &Path, state: &ApiState) -> bool {
+    let mut known = *state.loaded_stamp.read().await;
+    let mut reported_failure = None;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+    loop {
+        match refresh_catalog(path, state, &mut known, &mut reported_failure).await {
+            CatalogRefresh::Current => return true,
+            CatalogRefresh::Failed => return false,
+            CatalogRefresh::Busy if tokio::time::Instant::now() >= deadline => return false,
+            CatalogRefresh::Busy => tokio::time::sleep(Duration::from_millis(50)).await,
         }
     }
 }
