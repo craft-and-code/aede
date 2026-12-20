@@ -221,6 +221,7 @@ async fn check_export_visibility(sqlite: bool) {
     tokio::task::spawn_blocking(move || {
         let alice = login(address, "alice");
         let bob = login(address, "bob");
+        let reader = aede_core::store_lock::StoreLock::try_read(&directory).unwrap();
         let refs = vec![first.to_token(), second.to_token()];
         for (token, wanted, omitted) in [(&alice, &refs[1], &refs[0]), (&bob, &refs[0], &refs[1])] {
             let body = json!({"references":refs,"omit_hidden":true,"format":"wav"}).to_string();
@@ -256,6 +257,7 @@ async fn check_export_visibility(sqlite: bool) {
         assert!(bytes.starts_with(b"HTTP/1.1 200"));
         let body = bytes.windows(4).position(|part| part == b"\r\n\r\n").unwrap() + 4;
         assert_eq!(&bytes[body..], std::fs::read(&second.key).unwrap());
+        drop(reader);
         data.entry(&alice_id, &second, 2).album_hidden = true;
         user::save(&data, &user::user_path(&directory)).unwrap();
         let path = format!(

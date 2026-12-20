@@ -237,39 +237,44 @@ impl Scope {
         }
     }
     /// Map a native catalogue spelling to an owned selector without opening files.
-    /// Canonical and originally configured root aliases identify the same subtree.
+    /// Prefer the most specific watched root, including explicitly configured aliases.
     pub fn selector_for_path(&self, path: &Path) -> Result<Option<(String, PathBuf)>, Error> {
+        let mut matched: Option<(usize, &Root, &Path, &Path)> = None;
         for root in &self.roots {
             let Some(canonical) = &root.canonical else {
                 continue;
             };
-            let relative = path
-                .strip_prefix(&root.original)
-                .or_else(|_| path.strip_prefix(canonical));
-            let Ok(relative) = relative else {
-                continue;
-            };
-            if relative
-                .components()
-                .any(|c| !matches!(c, Component::Normal(_)))
-            {
-                return Err(Error::Invalid);
+            for prefix in [root.original.as_path(), canonical.as_path()] {
+                if let Ok(relative) = path.strip_prefix(prefix) {
+                    let depth = relative.components().count();
+                    if matched.as_ref().is_none_or(|(best, ..)| depth < *best) {
+                        matched = Some((depth, root, canonical, relative));
+                    }
+                }
             }
-            let target = canonical.join(relative);
-            if self.denied(&target) {
-                return Ok(None);
-            }
-            let relative = relative
-                .components()
-                .map(|c| c.as_os_str().to_str().ok_or(Error::Invalid))
-                .collect::<Result<Vec<_>, _>>()?
-                .join("/");
-            let selector = self
-                .location(&root.location.id, &relative, String::new())
-                .id;
-            return Ok(Some((selector, target)));
         }
-        Ok(None)
+        let Some((_, root, canonical, relative)) = matched else {
+            return Ok(None);
+        };
+        if relative
+            .components()
+            .any(|c| !matches!(c, Component::Normal(_)))
+        {
+            return Err(Error::Invalid);
+        }
+        let target = canonical.join(relative);
+        if self.denied(&target) {
+            return Ok(None);
+        }
+        let relative = relative
+            .components()
+            .map(|c| c.as_os_str().to_str().ok_or(Error::Invalid))
+            .collect::<Result<Vec<_>, _>>()?
+            .join("/");
+        let selector = self
+            .location(&root.location.id, &relative, String::new())
+            .id;
+        Ok(Some((selector, target)))
     }
     /// Recheck selected aliases after a blocking read, before publishing its result.
     pub fn confirm(&self) -> Result<(), Error> {

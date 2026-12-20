@@ -25,7 +25,9 @@ fn shutdown_during_export_admission_cannot_publish_original_audio() {
             .uri(format!(
                 "/api/me/v1/exports/original?ref={}&stamp={}",
                 crate::test_support::encoded(&installed.reference),
-                crate::test_support::encoded(&crate::subsonic::media::source_stamp(&source))
+                crate::test_support::encoded(
+                    &crate::subsonic::media::source_stamp(&source).unwrap()
+                )
             ))
             .body(axum::body::Body::empty())
             .unwrap();
@@ -119,6 +121,17 @@ async fn original_export_is_byte_exact_private_revocable_and_does_not_record_lis
             .body(axum::body::Body::empty())
             .unwrap()
     };
+    let mut unexpected_body = request();
+    *unexpected_body.body_mut() = axum::body::Body::from(r#"{"format":"mp3"}"#);
+    assert_eq!(
+        router
+            .clone()
+            .oneshot(unexpected_body)
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::BAD_REQUEST
+    );
     let response = router.clone().oneshot(request()).await.unwrap();
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(response.headers()["cache-control"], "no-store");
@@ -127,6 +140,46 @@ async fn original_export_is_byte_exact_private_revocable_and_does_not_record_lis
         .unwrap();
     assert_eq!(bytes.as_ref(), std::fs::read(&installed.path).unwrap());
     assert!(!aede_core::user::user_path(&fixture.0.data_dir).exists());
+
+    let mut duplicate_range = request();
+    for range in ["bytes=0-7", "bytes=8-15"] {
+        duplicate_range
+            .headers_mut()
+            .append(header::RANGE, axum::http::HeaderValue::from_static(range));
+    }
+    let invalid = router.clone().oneshot(duplicate_range).await.unwrap();
+    assert_eq!(invalid.status(), StatusCode::BAD_REQUEST);
+    let body = axum::body::to_bytes(invalid.into_body(), 4096)
+        .await
+        .unwrap();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&body).unwrap()["error"]["code"],
+        "invalid_query"
+    );
+
+    #[cfg(unix)]
+    {
+        let before = std::fs::metadata(&installed.path).unwrap();
+        let replacement = installed.path.with_extension("replacement");
+        let mut content = bytes.to_vec();
+        *content.last_mut().unwrap() ^= 1;
+        std::fs::write(&replacement, content).unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&replacement)
+            .unwrap()
+            .set_times(std::fs::FileTimes::new().set_modified(before.modified().unwrap()))
+            .unwrap();
+        std::fs::rename(replacement, &installed.path).unwrap();
+        let after = std::fs::metadata(&installed.path).unwrap();
+        assert_eq!(before.len(), after.len());
+        assert_eq!(before.modified().unwrap(), after.modified().unwrap());
+        assert_eq!(
+            router.clone().oneshot(request()).await.unwrap().status(),
+            StatusCode::CONFLICT
+        );
+    }
+
     let stale = path.replace(&crate::test_support::encoded(stamp), "obsolete");
     let stale_request = HttpRequest::builder()
         .uri(&stale)
@@ -141,6 +194,24 @@ async fn original_export_is_byte_exact_private_revocable_and_does_not_record_lis
             .await
             .unwrap()
             .status(),
+        StatusCode::CONFLICT
+    );
+    std::fs::OpenOptions::new()
+        .append(true)
+        .open(&installed.path)
+        .and_then(|mut file| std::io::Write::write_all(&mut file, b"changed"))
+        .unwrap();
+    let stale_plan = HttpRequest::builder()
+        .method(Method::POST)
+        .uri("/api/me/v1/exports/plan")
+        .header("Host", address.to_string())
+        .header("Authorization", format!("Bearer {token}"))
+        .body(axum::body::Body::from(
+            json!({"references":[installed.reference]}).to_string(),
+        ))
+        .unwrap();
+    assert_eq!(
+        router.clone().oneshot(stale_plan).await.unwrap().status(),
         StatusCode::CONFLICT
     );
     let logout = HttpRequest::builder()
@@ -255,7 +326,7 @@ async fn original_export_stops_a_buffered_body_when_the_bearer_session_ends() {
         EntityRef::parse_token(&installed.reference).unwrap(),
         HeaderMap::new(),
         true,
-        Some(crate::subsonic::media::source_stamp(&source)),
+        Some(crate::subsonic::media::source_stamp(&source).unwrap()),
     )
     .await
     .unwrap();
@@ -708,9 +779,24 @@ async fn companion_exports_use_the_shared_plan_and_revision_bound_folder_reads()
         |_| {},
     )
     .unwrap();
-    let reference = EntityRef::of(&catalog, EntityKind::Track, 0)
-        .unwrap()
-        .to_token();
+    let track = EntityRef::of(&catalog, EntityKind::Track, 0).unwrap();
+    let reference = track.to_token();
+    // A configured data directory may be a sibling of the album's booklet.
+    let private = album.join("Aede data");
+    std::fs::create_dir(&private).unwrap();
+    std::fs::write(private.join("user.json"), b"private records").unwrap();
+    let preview = plan_selection(
+        &catalog,
+        &private,
+        std::slice::from_ref(&reference),
+        std::slice::from_ref(&track),
+        None,
+        Extras::All,
+        None,
+    )
+    .unwrap();
+    assert_eq!(preview["extras"].as_array().unwrap().len(), 2, "{preview}");
+    std::fs::remove_dir_all(private).unwrap();
     *fixture.0.catalog.write().await = Some(catalog);
     let (address, server) = crate::test_support::start_server(fixture.0.clone()).await;
     let album_for_change = album.clone();
@@ -763,4 +849,101 @@ async fn companion_exports_use_the_shared_plan_and_revision_bound_folder_reads()
     .unwrap();
     server.abort();
     std::fs::remove_dir_all(music).unwrap();
+}
+
+#[test]
+fn companion_export_keeps_nested_watched_folders_beside_the_selected_audio() {
+    let fixture = Fixture::new();
+    let music = fixture.0.data_dir.with_extension("nested-export");
+    let album = music.join("Album");
+    let booklet = album.join("Booklet");
+    std::fs::create_dir_all(&booklet).unwrap();
+    for path in [album.join("01.flac"), booklet.join("02.flac")] {
+        std::fs::write(
+            path,
+            include_bytes!("../../aede-core/tests/fixtures/track.flac"),
+        )
+        .unwrap();
+    }
+    std::fs::write(booklet.join("page.txt"), b"booklet").unwrap();
+    let (catalog, _) =
+        aede_core::scan::scan(&[album, booklet], None, &Default::default(), |_| {}).unwrap();
+    let reference = |name| {
+        let track = catalog
+            .tracks
+            .iter()
+            .find(|track| {
+                catalog
+                    .file(track.file_id)
+                    .is_some_and(|file| std::path::Path::new(&file.path).ends_with(name))
+            })
+            .unwrap();
+        EntityRef::of(&catalog, EntityKind::Track, track.id).unwrap()
+    };
+    let references = [reference("01.flac"), reference("02.flac")];
+    let tokens = references.each_ref().map(EntityRef::to_token);
+    let preview = |count| {
+        plan_selection(
+            &catalog,
+            &fixture.0.data_dir,
+            &tokens[..count],
+            &references[..count],
+            None,
+            Extras::All,
+            None,
+        )
+    };
+    let outer_only = preview(1);
+    let both = preview(2);
+    std::fs::remove_dir_all(music).unwrap();
+    let outer_only = outer_only.unwrap();
+    assert_eq!(outer_only["extras"].as_array().unwrap().len(), 1);
+    assert_eq!(outer_only["extras"][0]["anchor"], tokens[0]);
+    assert_eq!(
+        outer_only["extras"][0]["components"],
+        json!(["Booklet", "page.txt"])
+    );
+    let both = both.unwrap();
+    assert_eq!(both["extras"].as_array().unwrap().len(), 1);
+    assert_eq!(both["extras"][0]["anchor"], tokens[1]);
+    assert_eq!(both["extras"][0]["components"], json!(["page.txt"]));
+}
+
+#[test]
+fn excluded_playlists_do_not_rename_streamed_companion_directories() {
+    let fixture = Fixture::new();
+    let music = fixture.0.data_dir.with_extension("playlist-export");
+    let album = music.join("Album");
+    std::fs::create_dir_all(album.join("booklet_m3u")).unwrap();
+    std::fs::write(
+        album.join("01.flac"),
+        include_bytes!("../../aede-core/tests/fixtures/track.flac"),
+    )
+    .unwrap();
+    std::fs::write(album.join("booklet.m3u"), b"#EXTM3U\n01.flac\n").unwrap();
+    std::fs::write(album.join("booklet_m3u/page.txt"), b"booklet").unwrap();
+    let (catalog, _) = aede_core::scan::scan(
+        std::slice::from_ref(&music),
+        None,
+        &Default::default(),
+        |_| {},
+    )
+    .unwrap();
+    let reference = EntityRef::of(&catalog, EntityKind::Track, catalog.tracks[0].id).unwrap();
+    let result = plan_selection(
+        &catalog,
+        &fixture.0.data_dir,
+        &[reference.to_token()],
+        &[reference],
+        None,
+        Extras::All,
+        None,
+    );
+    std::fs::remove_dir_all(music).unwrap();
+    let plan = result.unwrap();
+    assert_eq!(plan["extras"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        plan["extras"][0]["components"],
+        json!(["Album", "booklet_m3u", "page.txt"])
+    );
 }

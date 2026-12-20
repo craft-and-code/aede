@@ -101,7 +101,7 @@ async fn playback(
             .iter()
             .map(|id| folders.resolve(id).map_err(failure))
             .collect::<Result<Vec<_>, _>>()?;
-        let (_user_lock, catalog, data) = locked_personal(&state)?;
+        let (_user_lock, catalog, data) = locked_personal_read(&state)?;
         let catalog = &catalog;
         if catalog.roots != scope.roots || catalog.scanned_at != scope.scanned_at {
             return Err(failure(folders::Error::Changed));
@@ -125,18 +125,18 @@ async fn playback(
                 else {
                     continue;
                 };
-                if (target.directory && path.starts_with(&target.path))
-                    || (!target.directory && path == target.path)
-                {
-                    folders.resolve(&selector).map_err(failure)?;
-                    if !target.directory
-                        || EntityRef::of(catalog, EntityKind::Track, track.id)
+                let included = if target.directory {
+                    path.starts_with(&target.path)
+                        && EntityRef::of(catalog, EntityKind::Track, track.id)
                             .is_some_and(|r| policy.includes(&r, None))
-                    {
-                        tracks.push((file.path.clone(), track.id));
-                        if tracks.len() > 4096 {
-                            return Err(failure(folders::Error::Limit));
-                        }
+                } else {
+                    path == target.path
+                };
+                if included {
+                    folders.resolve(&selector).map_err(failure)?;
+                    tracks.push((file.path.clone(), track.id));
+                    if tracks.len() > 4096 {
+                        return Err(failure(folders::Error::Limit));
                     }
                 }
             }
@@ -159,7 +159,7 @@ async fn playback(
 
         for (id, target) in selection.ids.iter().zip(targets) {
             let current = folders.resolve(id).map_err(failure)?;
-            if current.path != target.path {
+            if current.path != target.path || current.directory != target.directory {
                 return Err(failure(folders::Error::Changed));
             }
         }

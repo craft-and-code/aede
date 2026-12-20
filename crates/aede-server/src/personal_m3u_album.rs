@@ -7,14 +7,32 @@ pub(super) fn target(
     reference: &str,
 ) -> Result<(Vec<String>, Option<PathBuf>), ApiError> {
     bounded_text(reference, "ref", MAX_REFERENCE_BYTES)?;
-    let folder = {
-        let held = state.catalog.blocking_read();
-        let catalog = held.as_ref().ok_or_else(unavailable)?;
+    let key = reference
+        .strip_prefix("release:")
+        .filter(|key| !key.trim().is_empty())
+        .ok_or_else(|| invalid_query("filter must be a release reference"))?;
+    let folder_of = |catalog: &Catalog| {
         if catalog.scanned_at != scope.scanned_at {
             return Err(failure(library_files::Error::Changed));
         }
         let id = crate::catalog::filter_reference(catalog, reference, EntityKind::Release)?;
-        PathBuf::from(&catalog.release(id).ok_or_else(unavailable)?.folder)
+        Ok(PathBuf::from(
+            &catalog.release(id).ok_or_else(unavailable)?.folder,
+        ))
+    };
+    let folder = if let Some(folder) = runtime::sqlite_page(state, |reader| {
+        if Some(reader.revision) != scope.sqlite_revision {
+            return Err(failure(library_files::Error::Changed));
+        }
+        let catalog = reader
+            .release_artwork(key)
+            .map_err(runtime::sqlite_read_failed)?;
+        folder_of(&catalog)
+    })? {
+        folder
+    } else {
+        let held = state.catalog.blocking_read();
+        folder_of(held.as_ref().ok_or_else(unavailable)?)?
     };
     // Release paths are catalog facts, never client-selected filesystem arguments.
     // Resolve them after releasing the catalog guard; final Scope confirmation catches retargeted roots.

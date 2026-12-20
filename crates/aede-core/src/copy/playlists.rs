@@ -107,11 +107,14 @@ impl Plan {
 impl Item {
     /// Recognize a companion that must be rewritten against the selected audio.
     pub fn is_playlist(&self) -> bool {
-        self.kind != ItemKind::Audio
-            && self.source.extension().is_some_and(|extension| {
-                extension.eq_ignore_ascii_case("m3u") || extension.eq_ignore_ascii_case("m3u8")
-            })
+        self.kind != ItemKind::Audio && is_playlist_path(&self.source)
     }
+}
+
+pub(super) fn is_playlist_path(path: &Path) -> bool {
+    path.extension().is_some_and(|extension| {
+        extension.eq_ignore_ascii_case("m3u") || extension.eq_ignore_ascii_case("m3u8")
+    })
 }
 
 fn remap(

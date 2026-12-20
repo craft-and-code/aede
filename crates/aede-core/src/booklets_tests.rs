@@ -20,6 +20,45 @@ fn booklet_names_are_case_insensitive_and_do_not_include_other_documents() {
 }
 
 #[test]
+fn adjacent_video_admission_checks_the_container_before_any_range_can_be_read() {
+    use crate::model::{Catalog, Release};
+    let fixture = Fixture::new();
+    let roots = fixture.roots();
+    let catalog = Catalog {
+        roots: roots.clone(),
+        ..Default::default()
+    };
+    let release = Release {
+        folder: roots[0].clone(),
+        ..Default::default()
+    };
+    let source = AlbumSource::new(&catalog, &release).unwrap();
+    fs::write(fixture.0.join("uncatalogued.webm"), b"Not a video").unwrap();
+    let bytes = b"\x1a\x45\xdf\xa3fixture video";
+    fs::write(fixture.0.join("recorded.webm"), bytes).unwrap();
+
+    let invalid = discover_named(
+        &fixture.0,
+        &roots,
+        &[],
+        |name| name == "uncatalogued.webm",
+        |_| true,
+    )
+    .unwrap()
+    .remove(0);
+    assert!(matches!(
+        source.open_video(&invalid.id),
+        Err(Error::Unavailable)
+    ));
+    let listed = source.videos().unwrap();
+    assert_eq!(listed.len(), 1);
+    let mut admitted = source.open_video(&listed[0].id).unwrap();
+    assert_eq!(admitted.mime(), "video/webm");
+    assert_eq!(admitted.read(4, 7).unwrap(), &bytes[4..11]);
+    assert_eq!(admitted.read(0, 4).unwrap(), &bytes[..4]);
+}
+
+#[test]
 fn only_adjacent_named_pdfs_are_exposed_and_original_bytes_remain_unchanged() {
     let fixture = Fixture::new();
     let path = fixture.0.join("Digital Booklet.PDF");
@@ -39,6 +78,78 @@ fn only_adjacent_named_pdfs_are_exposed_and_original_bytes_remain_unchanged() {
     assert!(read(&fixture.0, &fixture.roots(), &[], "../private.pdf").is_err());
     assert!(discover(&fixture.0, &[], &[]).is_err());
     assert!(discover(&fixture.0, &fixture.roots(), &fixture.roots()).is_err());
+}
+
+#[test]
+fn a_booklet_that_disappears_during_discovery_does_not_hide_its_neighbours() {
+    let fixture = Fixture::new();
+    let removed = "Digital Booklet - moved.pdf";
+    let existing = "Digital Booklet.pdf";
+    for name in [removed, existing] {
+        fs::write(fixture.0.join(name), b"%PDF-1.7\nfixture").unwrap();
+    }
+    let found = discover_named(
+        &fixture.0,
+        &fixture.roots(),
+        &[],
+        |name| {
+            if name == removed {
+                fs::remove_file(fixture.0.join(name)).unwrap();
+            }
+            is_booklet(name)
+        },
+        |_| true,
+    )
+    .unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].name, existing);
+}
+
+#[test]
+fn known_album_documents_stay_readable_after_their_listings_reach_capacity() {
+    use crate::model::{Catalog, Release};
+
+    let fixture = Fixture::new();
+    let roots = fixture.roots();
+    let source = AlbumSource::new(
+        &Catalog {
+            roots: roots.clone(),
+            ..Default::default()
+        },
+        &Release {
+            folder: roots[0].clone(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let pdf = b"%PDF-1.7\nselected booklet";
+    let video = b"\x1a\x45\xdf\xa3selected video";
+    fs::write(fixture.0.join("Digital Booklet.pdf"), pdf).unwrap();
+    let video_path = fixture.0.join("Selected.webm");
+    fs::write(&video_path, video).unwrap();
+    let pdf_id = source.discover().unwrap().remove(0).id;
+    let video_row = source.videos().unwrap().remove(0);
+    for index in 0..32 {
+        fs::write(fixture.0.join(format!("Digital Booklet {index}.pdf")), pdf).unwrap();
+        fs::write(fixture.0.join(format!("Extra {index}.webm")), video).unwrap();
+    }
+    assert!(matches!(source.discover(), Err(Error::TooLarge)));
+    assert!(matches!(source.videos(), Err(Error::TooLarge)));
+    assert_eq!(source.read(&pdf_id).unwrap(), pdf);
+    assert_eq!(read(&fixture.0, &roots, &[], &pdf_id).unwrap(), pdf);
+    assert_eq!(
+        source
+            .open_video(&video_row.id)
+            .unwrap()
+            .read(4, 8)
+            .unwrap(),
+        &video[4..12]
+    );
+    let (path, selected) = source
+        .video_by_selection_key(&video_row.selection_key)
+        .unwrap();
+    assert_eq!(path, video_path.canonicalize().unwrap());
+    assert_eq!(selected.id, video_row.id);
 }
 
 #[cfg(unix)]

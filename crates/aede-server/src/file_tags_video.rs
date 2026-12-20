@@ -41,12 +41,9 @@ pub(super) fn read(
         .rsplit_once('#')
         .ok_or_else(|| denied("invalid video reference"))?
         .1;
-    let video = source
-        .videos()
-        .map_err(|_| denied("video unavailable"))?
-        .into_iter()
-        .find(|v| v.selection_key == key)
-        .ok_or_else(|| denied("video changed"))?;
+    let (_, video) = source
+        .video_by_selection_key(key)
+        .map_err(|_| denied("video unavailable"))?;
     let (snapshot, read_only) = if cached {
         // Adjacent videos have discovery facts but no persisted file-tag cache.
         (cache::snapshot(None), None)

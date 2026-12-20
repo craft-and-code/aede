@@ -281,6 +281,38 @@ pub fn staged_output_path(
 /// the disk only to list what sits beside the audio: every other answer comes
 /// from the catalog.
 pub fn plan(catalog: &Catalog, tracks: &[Id], recipe: &Recipe) -> Plan {
+    plan_with_companion_exclusions(catalog, tracks, recipe, &catalog.excluded)
+}
+
+/// Plan a copy using the caller's complete set of companion exclusions.
+pub fn plan_with_companion_exclusions(
+    catalog: &Catalog,
+    tracks: &[Id],
+    recipe: &Recipe,
+    excluded: &[String],
+) -> Plan {
+    plan_with_companions(catalog, tracks, recipe, excluded, false)
+}
+
+/// Plan originals streamed and staged one track at a time by a remote client.
+/// Companions follow their closest selected audio folder, and playlists need the
+/// complete selection to be rewritten, so they are absent from this plan.
+pub fn plan_streamed_originals(
+    catalog: &Catalog,
+    tracks: &[Id],
+    recipe: &Recipe,
+    excluded: &[String],
+) -> Plan {
+    plan_with_companions(catalog, tracks, recipe, excluded, true)
+}
+
+fn plan_with_companions(
+    catalog: &Catalog,
+    tracks: &[Id],
+    recipe: &Recipe,
+    excluded: &[String],
+    streamed: bool,
+) -> Plan {
     let (extras, restrict_names) = (recipe.extras, recipe.restrict_names);
     let mut out = Plan::default();
     // Two tracks can share a file — the same path selected twice through two
@@ -357,7 +389,7 @@ pub fn plan(catalog: &Catalog, tracks: &[Id], recipe: &Recipe) -> Plan {
                 .release(*release_id)
                 .and_then(|r| r.cover_path.as_deref())
             {
-                match companion_is_excluded(Path::new(cover), &catalog.excluded) {
+                match companion_is_excluded(Path::new(cover), excluded) {
                     Ok(false) => wanted.push((cover.to_string(), ItemKind::Cover)),
                     Ok(true) => {}
                     Err(failure) => out.rejected.push(failure),
@@ -365,10 +397,19 @@ pub fn plan(catalog: &Catalog, tracks: &[Id], recipe: &Recipe) -> Plan {
             }
         }
     }
+    let mut companion_folders = BTreeMap::new();
     if matches!(extras, Extras::Images | Extras::All) {
-        for folder in &folders {
-            match beside(folder, extras, &catalog.excluded) {
-                Ok(paths) => wanted.extend(paths.into_iter().map(|path| (path, ItemKind::Other))),
+        for folder in folders {
+            match beside(folder, extras, excluded, streamed) {
+                Ok(paths) => {
+                    for path in paths {
+                        if streamed {
+                            // Parent folders sort first. A closer selected folder takes priority.
+                            companion_folders.insert(path.clone(), folder);
+                        }
+                        wanted.push((path, ItemKind::Other));
+                    }
+                }
                 Err(failure) => out.rejected.push(failure),
             }
         }
@@ -391,7 +432,12 @@ pub fn plan(catalog: &Catalog, tracks: &[Id], recipe: &Recipe) -> Plan {
     for (path, kind) in wanted {
         let relative = match track_paths.get(path.as_str()) {
             Some(relative) => relative.clone(),
-            None => under_a_root(catalog, &path),
+            None => match companion_folders.get(&path) {
+                Some(folder) => watched_root(catalog, folder)
+                    .and_then(|root| text::relative_under(&path, root))
+                    .filter(|rest| !rest.is_empty()),
+                None => under_a_root(catalog, &path),
+            },
         };
         let Some(relative) = relative else {
             out.rootless.push(PathBuf::from(path));
@@ -685,10 +731,15 @@ impl Plan {
 ///
 /// An unreadable requested folder is an error: reporting a complete copy while
 /// silently omitting selected companions would not honour `extras`.
-fn beside(folder: &str, extras: Extras, excluded: &[String]) -> Result<Vec<String>, Failed> {
+fn beside(
+    folder: &str,
+    extras: Extras,
+    excluded: &[String],
+    streamed: bool,
+) -> Result<Vec<String>, Failed> {
     let folder = Path::new(folder);
     let mut found: Vec<String> = Vec::new();
-    let folders = add_files_of(folder, extras, excluded, &mut found)?;
+    let folders = add_files_of(folder, extras, excluded, streamed, &mut found)?;
     // Aède writes what it draws or keeps beside a track into a subfolder of
     // its own rather than into the album folder directly — `spectrograms/`
     // today, and both `Extras::Images` and `Extras::All` are documented to
@@ -697,7 +748,7 @@ fn beside(folder: &str, extras: Extras, excluded: &[String]) -> Result<Vec<Strin
     // folder inside `spectrograms/` would not be Aède's, and guessing at its
     // shape is not this function's business.
     for folder in folders {
-        add_files_of(&folder, extras, excluded, &mut found)?;
+        add_files_of(&folder, extras, excluded, streamed, &mut found)?;
     }
     found.sort();
     Ok(found)
@@ -713,6 +764,7 @@ fn add_files_of(
     folder: &Path,
     extras: Extras,
     excluded: &[String],
+    streamed: bool,
     found: &mut Vec<String>,
 ) -> Result<Vec<PathBuf>, Failed> {
     if companion_is_excluded(folder, excluded)? {
@@ -743,6 +795,9 @@ fn add_files_of(
         // its kind; picking it up again here would put it in twice under a
         // vaguer name.
         if crate::tags::is_audio_path(&path) {
+            continue;
+        }
+        if streamed && playlists::is_playlist_path(&path) {
             continue;
         }
         if extras == Extras::Images && !is_image(&name) {
@@ -793,6 +848,11 @@ fn is_image(name: &str) -> bool {
 /// to keep, and putting it at the destination's top level would silently mix it
 /// in with the folders that do.
 fn under_a_root(catalog: &Catalog, path: &str) -> Option<String> {
+    watched_root(catalog, path)
+        .and_then(|root| text::relative_under(path, root).filter(|rest| !rest.is_empty()))
+}
+
+fn watched_root<'a>(catalog: &'a Catalog, path: &str) -> Option<&'a str> {
     // The longest matching root wins. Nesting one watched folder inside another
     // is legal, and taking the shorter one would carry the intermediate
     // folders into a destination the user asked to be rid of.
@@ -801,7 +861,7 @@ fn under_a_root(catalog: &Catalog, path: &str) -> Option<String> {
         .iter()
         .filter(|root| text::is_under(path, root))
         .max_by_key(|root| root.len())
-        .and_then(|root| text::relative_under(path, root).filter(|rest| !rest.is_empty()))
+        .map(String::as_str)
 }
 
 /// Original directories have stable placements; each output parent has its

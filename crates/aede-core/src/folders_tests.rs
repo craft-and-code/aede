@@ -9,8 +9,12 @@ fn content_chunks_preserve_bytes_and_refuse_changed_revisions_and_directories() 
     let s = f.scope();
     let root = s.roots()[0].id.clone();
     assert!(s.read_chunk(&root, 0, None).is_err());
+    assert!(matches!(s.file_revision(&root), Err(Error::Invalid)));
     let id = s.list(&root, None).unwrap().entries[0].location.id.clone();
-    let first = s.read_chunk(&id, 0, None).unwrap();
+    let (size, revision) = s.file_revision(&id).unwrap();
+    assert_eq!(size, bytes.len() as u64);
+    let first = s.read_chunk(&id, 0, Some(&revision)).unwrap();
+    assert_eq!(first.revision, revision);
     assert_eq!(first.bytes, bytes[..65536]);
     assert!(s.read_chunk(&id, 65536, None).is_err());
     let mut actual = first.bytes.clone();
@@ -22,6 +26,7 @@ fn content_chunks_preserve_bytes_and_refuse_changed_revisions_and_directories() 
     }
     assert_eq!(actual, bytes);
     fs::write(f.0.join("report.json"), b"changed").unwrap();
+    assert_ne!(s.file_revision(&id).unwrap().1, revision);
     assert!(matches!(
         s.read_chunk(&id, 0, Some(&first.revision)),
         Err(Error::Changed)
@@ -163,6 +168,31 @@ fn links_are_visible_but_cannot_retarget_browsing_outside_the_root() {
     assert_eq!(p.entries[0].kind, "link");
     assert_eq!(p.entries[0].readable, Some(false));
     assert!(s.resolve(&p.entries[0].location.id).is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn catalogue_paths_use_an_explicit_nested_watched_alias_in_either_order() {
+    let enclosing = Fixture::new();
+    let music = Fixture::new();
+    let alias = enclosing.0.join("Mounted Library");
+    std::os::unix::fs::symlink(&music.0, &alias).unwrap();
+    fs::write(music.0.join("song.flac"), b"audio").unwrap();
+    let outer = enclosing.0.to_str().unwrap().to_owned();
+    let nested = alias.to_str().unwrap().to_owned();
+    for roots in [
+        [outer.clone(), nested.clone()],
+        [nested.clone(), outer.clone()],
+    ] {
+        let scope = Scope::new(&roots, &[]).unwrap();
+        let (selector, path) = scope
+            .selector_for_path(&alias.join("song.flac"))
+            .unwrap()
+            .unwrap();
+        let resolved = scope.resolve(&selector).unwrap();
+        assert_eq!(resolved.path, path);
+        assert_eq!(resolved.root, music.0.canonicalize().unwrap());
+    }
 }
 
 #[cfg(unix)]

@@ -38,12 +38,28 @@ fn revision(id: &str, metadata: &fs::Metadata) -> Result<String, Error> {
     Ok(format!("{:x}", hash.finalize()))
 }
 impl Scope {
+    /// Validate the current file and return its size and download revision without reading bytes.
+    pub fn file_revision(&self, id: &str) -> Result<(u64, String), Error> {
+        let held = self.read_chunk_bounded(id, 0, None, 0)?;
+        Ok((held.size, held.revision))
+    }
+
     /// Read a regular file without following child links; hosts recheck their owner before reply.
     pub fn read_chunk(
         &self,
         id: &str,
         offset: u64,
         expected: Option<&str>,
+    ) -> Result<Chunk, Error> {
+        self.read_chunk_bounded(id, offset, expected, CHUNK_BYTES)
+    }
+
+    fn read_chunk_bounded(
+        &self,
+        id: &str,
+        offset: u64,
+        expected: Option<&str>,
+        byte_limit: usize,
     ) -> Result<Chunk, Error> {
         if offset != 0 && expected.is_none() {
             return Err(Error::Invalid);
@@ -65,10 +81,12 @@ impl Scope {
         if !opened.is_file() || revision(id, &opened)? != held {
             return Err(Error::Changed);
         }
-        file.seek(SeekFrom::Start(offset)).map_err(Error::io)?;
-        let count = (before.len() - offset).min(CHUNK_BYTES as u64) as usize;
+        let count = (before.len() - offset).min(byte_limit as u64) as usize;
         let mut bytes = vec![0; count];
-        file.read_exact(&mut bytes).map_err(|_| Error::Changed)?;
+        if count > 0 {
+            file.seek(SeekFrom::Start(offset)).map_err(Error::io)?;
+            file.read_exact(&mut bytes).map_err(|_| Error::Changed)?;
+        }
         if self.resolve(id)?.path != target.path
             || revision(id, &file.metadata().map_err(|_| Error::Changed)?)? != held
             || revision(

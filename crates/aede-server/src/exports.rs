@@ -27,7 +27,7 @@ pub(crate) fn admit_selected(
     selected: &EntityRef,
 ) -> Result<(), ApiError> {
     admit(state, principal)?;
-    let (_guard, catalog, data) = personal::locked_personal(state)?;
+    let (_guard, catalog, data) = personal::locked_personal_read(state)?;
     let canonical = selected
         .resolve(&catalog)
         .and_then(|id| EntityRef::of(&catalog, EntityKind::Track, id))
@@ -102,7 +102,7 @@ async fn plan(State(state): State<ApiState>, request: Request) -> Result<Json<Va
         };
         if selection.omit_hidden {
             // Keep the completed catalogue/user snapshot so moved omissions are reconciled.
-            let (_guard, catalog, data) = personal::locked_personal(&to_read)?;
+            let (_guard, catalog, data) = personal::locked_personal_read(&to_read)?;
             let policy = user::AlbumSelection::new(&data, &principal.owner);
             return plan_for(&catalog, Some(&policy));
         }
@@ -132,6 +132,7 @@ fn plan_selection(
 ) -> Result<Value, ApiError> {
     let mut omitted = Vec::new();
     let mut tracks = Vec::new();
+    let mut originals = Vec::new();
     let mut seen = std::collections::BTreeSet::new();
     for (token, reference) in tokens.iter().zip(references) {
         let id = reference.resolve(catalog).ok_or_else(unavailable)?;
@@ -141,20 +142,31 @@ fn plan_selection(
         let canonical = EntityRef::of(catalog, EntityKind::Track, id).ok_or_else(unavailable)?;
         if policy.is_some_and(|policy| !policy.includes(&canonical, None)) {
             omitted.push(token.clone());
-        } else {
-            if target.is_some_and(|target| {
+            continue;
+        }
+        let source =
+            playback_api::source_from_catalog(catalog, reference).map_err(|_| unavailable())?;
+        if source.sacd.is_some()
+            && target.is_some_and(|target| {
                 !matches!(
                     target,
                     copy::transcode::Target::Flac | copy::transcode::Target::Wav
                 )
-            }) && catalog.track(id).is_some_and(|track| track.sacd.is_some())
-            {
-                return Err(invalid_query(
-                    "SACD tracks export as DFF or explicit PCM24 FLAC/WAV",
-                ));
-            }
-            tracks.push(id);
+            })
+        {
+            return Err(invalid_query(
+                "SACD tracks export as DFF or explicit PCM24 FLAC/WAV",
+            ));
         }
+        let stamp = subsonic::media::source_stamp(&source).map_err(|_| {
+            error(
+                StatusCode::CONFLICT,
+                "export_unavailable",
+                "the original audio has changed or is unavailable; refresh the catalogue",
+            )
+        })?;
+        tracks.push(id);
+        originals.push((token, source, stamp));
     }
     let recipe = Recipe {
         dsd_pcm_rate: Default::default(),
@@ -163,18 +175,27 @@ fn plan_selection(
         convert: None,
         quality: None,
     };
-    let plan = copy::plan(catalog, &tracks, &recipe);
+    let companion_excluded = if extras == Extras::All {
+        let private = std::path::absolute(data_dir).map_err(|_| unavailable())?;
+        let private = private.canonicalize().unwrap_or(private);
+        let mut excluded = catalog.excluded.clone();
+        excluded.push(private.to_str().ok_or_else(unavailable)?.to_owned());
+        Some(excluded)
+    } else {
+        None
+    };
+    let plan = copy::plan_streamed_originals(
+        catalog,
+        &tracks,
+        &recipe,
+        companion_excluded.as_deref().unwrap_or(&catalog.excluded),
+    );
     if !plan.rejected.is_empty() || !plan.rootless.is_empty() {
         return Err(unavailable());
     }
     let mut rows = Vec::new();
     let mut anchors = Vec::new();
-    for (token, reference) in tokens.iter().zip(references) {
-        if omitted.contains(token) {
-            continue;
-        }
-        let source =
-            playback_api::source_from_catalog(catalog, reference).map_err(|_| unavailable())?;
+    for (token, source, stamp) in originals {
         if target == Some(copy::transcode::Target::Wav)
             && let Some(sacd) = source.sacd
         {
@@ -190,7 +211,6 @@ fn plan_selection(
             .iter()
             .find(|item| item.source_key().as_deref() == Some(source.reference.key.as_str()))
             .ok_or_else(unavailable)?;
-        copy::validate_source(&source.path).map_err(|_| unavailable())?;
         let components: Vec<_> = item
             .relative
             .components()
@@ -221,12 +241,12 @@ fn plan_selection(
             .map(|part| copy::names::portable_key(part))
             .collect();
         anchors.push((token.clone(), source.path.clone(), item.relative.clone()));
-        rows.push(json!({"reference":token,"components":components,"key":key,"output_components":output_components,"output_key":output_key,"bytes":item.size,"stamp":crate::subsonic::media::source_stamp(&source)}));
+        rows.push(json!({"reference":token,"components":components,"key":key,"output_components":output_components,"output_key":output_key,"bytes":item.size,"stamp":stamp}));
     }
     let mut answer =
         json!({"version":1,"scanned_at":catalog.scanned_at,"items":rows,"roots":catalog.roots});
-    if extras == Extras::All {
-        answer["extras"] = companion_plan(catalog, data_dir, &plan.items, &anchors)?;
+    if let Some(excluded) = companion_excluded {
+        answer["extras"] = companion_plan(catalog, &excluded, &plan.items, &anchors)?;
     }
     if policy.is_some() {
         answer["omitted_references"] = json!(omitted);
@@ -237,28 +257,23 @@ fn plan_selection(
 /// The shared copy planner owns file selection and naming; folder reads retain revocable identities.
 fn companion_plan(
     catalog: &Catalog,
-    data_dir: &std::path::Path,
+    excluded: &[String],
     items: &[copy::Item],
     anchors: &[(String, std::path::PathBuf, std::path::PathBuf)],
 ) -> Result<Value, ApiError> {
-    let mut excluded = catalog.excluded.clone();
-    let private = std::path::absolute(data_dir).map_err(|_| unavailable())?;
-    excluded.push(private.to_string_lossy().into_owned());
     let scope =
-        aede_core::folders::Scope::new(&catalog.roots, &excluded).map_err(|_| unavailable())?;
+        aede_core::folders::Scope::new(&catalog.roots, excluded).map_err(|_| unavailable())?;
     let mut rows = Vec::new();
     for item in items
         .iter()
-        // A streamed export may stage a single original. A playlist requires
-        // the complete selection for the copy engine to rewrite its paths.
-        .filter(|item| item.kind != copy::ItemKind::Audio && !item.is_playlist())
+        .filter(|item| item.kind != copy::ItemKind::Audio)
     {
         if rows.len() >= 2048 {
             return Err(invalid_query("too many companion files in one export plan"));
         }
         let (anchor, _, _) = anchors
             .iter()
-            .find(|(_, source, relative)| {
+            .filter(|(_, source, relative)| {
                 source.parent().is_some_and(|folder| {
                     item.source
                         .strip_prefix(folder)
@@ -269,13 +284,14 @@ fn companion_plan(
                         .is_ok_and(|rest| rest.components().count() <= 2)
                 })
             })
+            .min_by_key(|(_, source, _)| std::cmp::Reverse(source.components().count()))
             .ok_or_else(unavailable)?;
         let (id, _) = scope
             .selector_for_path(&item.source)
             .map_err(|_| unavailable())?
             .ok_or_else(unavailable)?;
-        let chunk = scope.read_chunk(&id, 0, None).map_err(|_| unavailable())?;
-        if chunk.size != item.size {
+        let (size, revision) = scope.file_revision(&id).map_err(|_| unavailable())?;
+        if size != item.size {
             return Err(unavailable());
         }
         let components: Vec<_> = item
@@ -292,7 +308,7 @@ fn companion_plan(
             .iter()
             .map(|part| copy::names::portable_key(part))
             .collect();
-        rows.push(json!({"anchor":anchor,"id":id,"revision":chunk.revision,"bytes":chunk.size,"components":components,"key":key}));
+        rows.push(json!({"anchor":anchor,"id":id,"revision":revision,"bytes":size,"components":components,"key":key}));
     }
     Ok(json!(rows))
 }
@@ -312,6 +328,7 @@ async fn original(State(state): State<ApiState>, request: Request) -> Result<Res
         .map_err(|_| invalid_query("invalid original reference"))?;
     let reference = track_reference(&query.reference)?;
     let headers: HeaderMap = request.headers().clone();
+    personal::empty_body(&personal::body(request).await?)?;
     let to_check = state.clone();
     let captured = principal.clone();
     let selected = reference.clone();
@@ -333,7 +350,10 @@ async fn original(State(state): State<ApiState>, request: Request) -> Result<Res
     };
     subsonic::media::response_for(state, identity, reference, headers, true, Some(query.stamp))
         .await
-        .map_err(|_| {
+        .map_err(|failure| {
+            if failure.code == 10 {
+                return invalid_query(failure.message);
+            }
             error(
                 StatusCode::CONFLICT,
                 "export_unavailable",

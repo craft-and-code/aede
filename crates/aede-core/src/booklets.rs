@@ -128,7 +128,7 @@ pub fn discover(
     roots: &[String],
     excluded: &[String],
 ) -> Result<Vec<Booklet>, Error> {
-    discover_named(folder, roots, excluded, is_booklet)
+    discover_named(folder, roots, excluded, is_booklet, |_| true)
 }
 
 fn discover_named(
@@ -136,6 +136,7 @@ fn discover_named(
     roots: &[String],
     excluded: &[String],
     accepts: impl Fn(&str) -> bool,
+    selected: impl Fn(&Booklet) -> bool,
 ) -> Result<Vec<Booklet>, Error> {
     let folder = allowed(folder, roots, excluded)?;
     let mut result = Vec::new();
@@ -147,14 +148,18 @@ fn discover_named(
             return Err(Error::TooLarge);
         }
         let item = item.map_err(|_| Error::Unavailable)?;
-        if item.file_name().to_str().is_some_and(&accepts)
-            && item.file_type().is_ok_and(|kind| kind.is_file())
-        {
+        if item.file_name().to_str().is_some_and(&accepts) {
             let path = item.path();
             if excluded.iter().any(|excluded| path.starts_with(excluded)) {
                 continue;
             }
-            result.push(entry(path)?);
+            let Ok(found) = entry(path) else {
+                continue;
+            };
+            if !selected(&found) {
+                continue;
+            }
+            result.push(found);
             if result.len() > 32 {
                 return Err(Error::TooLarge);
             }
@@ -174,10 +179,18 @@ pub fn read(
     if id.len() != 16 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(Error::Unavailable);
     }
-    let selected = discover(folder, roots, excluded)?
-        .into_iter()
-        .find(|item| item.id == id)
+    let selected = discover_named(folder, roots, excluded, is_booklet, |item| item.id == id)?
+        .pop()
         .ok_or(Error::Changed)?;
+    read_selected(folder, roots, excluded, selected)
+}
+
+fn read_selected(
+    folder: &Path,
+    roots: &[String],
+    excluded: &[String],
+    selected: Booklet,
+) -> Result<Vec<u8>, Error> {
     if selected.bytes > MAX_BYTES {
         return Err(Error::TooLarge);
     }

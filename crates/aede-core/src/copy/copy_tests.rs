@@ -1193,7 +1193,7 @@ fn companion_selection_skips_hidden_files_and_directories() {
         std::fs::write(album.join(file), b"fixture").unwrap();
     }
     for extras in [Extras::Images, Extras::All] {
-        let found = beside(album.to_str().unwrap(), extras, &[]).unwrap();
+        let found = beside(album.to_str().unwrap(), extras, &[], false).unwrap();
         let found: Vec<_> = found.iter().map(PathBuf::from).collect();
         assert_eq!(
             found,

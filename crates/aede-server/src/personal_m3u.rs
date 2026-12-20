@@ -55,20 +55,18 @@ fn target_path(data_dir: &Path, owner: &str, id: &str) -> Result<PathBuf, ApiErr
         .join(format!("{id}.m3u")))
 }
 fn published(catalog: &Catalog, playlist: &user::Playlist) -> Result<Published, ApiError> {
+    let index = aede_core::playlist::selection::Index::new(catalog);
     let tracks = playlist
         .tracks
         .iter()
         .map(|reference| {
-            reference
-                .resolve(catalog)
-                .filter(|_| reference.kind == EntityKind::Track)
-                .ok_or_else(|| {
-                    error(
-                        StatusCode::CONFLICT,
-                        "playlist_changed",
-                        "a stored track is no longer available",
-                    )
-                })
+            index.reference(reference).ok_or_else(|| {
+                error(
+                    StatusCode::CONFLICT,
+                    "playlist_changed",
+                    "a stored track has no unique catalogued match",
+                )
+            })
         })
         .collect::<Result<Vec<_>, _>>()?;
     let content = aede_core::playlist::try_render(
@@ -210,8 +208,8 @@ fn save_selection(
     let retained = data
         .playlists
         .iter()
-        .rev()
-        .find(|p| p.owner == owner && p.name == name && p.tracks == tracks)
+        .filter(|p| p.owner == owner && p.name == name && p.tracks == tracks)
+        .max_by_key(|playlist| playlist.created_at)
         .map(|p| p.id.clone());
     let existing = retained.is_some();
     let id = match retained {
@@ -292,39 +290,55 @@ async fn list(
         return Err(invalid_query("artwork pages are limited to 50 M3U files"));
     }
     spawn_personal(state.inspection_slots.clone(), move || {
-        let (_guard, catalog, data) = locked_personal(&state)?;
+        let guard = StoreLock::try_read(&state.data_dir).map_err(personal_lock_failure)?;
         owner.recheck(&state)?;
+        let supervised = crate::parental::supervised(&state);
+        let indexed_scanned_at = if !include_artwork && !supervised {
+            runtime::sqlite_page(&state, |reader| Ok(reader.scanned_at))?
+        } else {
+            None
+        };
+        let (_guard, data, catalog, scanned_at) = if let Some(scanned_at) = indexed_scanned_at {
+            // Grouping only compares saved selections. Reconciliation cannot
+            // merge distinct track identities within an owner.
+            (guard, read_personal(&state.data_dir)?, None, scanned_at)
+        } else {
+            let (guard, catalog, data) = load_locked_personal(&state, guard)?;
+            let scanned_at = catalog.scanned_at;
+            (guard, data, Some(catalog), scanned_at)
+        };
+        let q = q.as_deref().and_then(text::SearchText::new);
         let own = unique_summaries(&data, &owner.id)
             .into_iter()
             .filter(|row| {
-                !crate::parental::supervised(&state)
-                    || data.playlist(&owner.id, &row.id).is_some_and(|playlist| {
-                        playlist
-                            .tracks
-                            .iter()
-                            .all(|track| track.resolve(&catalog).is_some())
+                !supervised
+                    || catalog.as_ref().is_some_and(|catalog| {
+                        data.playlist(&owner.id, &row.id).is_some_and(|playlist| {
+                            playlist
+                                .tracks
+                                .iter()
+                                .all(|track| track.resolve(catalog).is_some())
+                        })
                     })
             })
-            .filter(|row| {
-                q.as_ref()
-                    .is_none_or(|q| text::normalize(&row.name).contains(q))
-            })
+            .filter(|row| q.as_ref().is_none_or(|q| q.occurs_in(&row.name)))
             .collect::<Vec<_>>();
-        let index = include_artwork.then(|| aede_core::playlist::selection::Index::new(&catalog));
+        let artwork_catalog = catalog.as_ref().filter(|_| include_artwork);
+        let index = artwork_catalog.map(aede_core::playlist::selection::Index::new);
         let items = own
             .iter()
             .skip(offset)
             .take(limit)
             .cloned()
             .map(|mut row| {
-                if include_artwork {
+                if let Some((index, catalog)) = index.as_ref().zip(artwork_catalog) {
                     row.artwork = data.playlist(&owner.id, &row.id).and_then(|playlist| {
                         let tracks = playlist
                             .tracks
                             .iter()
-                            .map(|reference| index.as_ref()?.reference(reference))
+                            .map(|reference| index.reference(reference))
                             .collect::<Option<Vec<_>>>()?;
-                        artwork::for_tracks(&catalog, &tracks)
+                        artwork::for_tracks(catalog, &tracks)
                     });
                 }
                 row
@@ -332,13 +346,7 @@ async fn list(
             .collect();
         owner.admit(
             &state,
-            Json(Page::new(
-                items,
-                own.len(),
-                offset,
-                limit,
-                catalog.scanned_at,
-            )),
+            Json(Page::new(items, own.len(), offset, limit, scanned_at)),
         )
     })?
     .await
@@ -357,7 +365,14 @@ struct Summary {
 fn unique_summaries(data: &UserData, owner: &str) -> Vec<Summary> {
     let mut rows: Vec<Summary> = Vec::new();
     let mut keys = BTreeMap::new();
-    for playlist in data.playlists.iter().rev().filter(|p| p.owner == owner) {
+    let mut newest: Vec<_> = data
+        .playlists
+        .iter()
+        .rev()
+        .filter(|p| p.owner == owner)
+        .collect();
+    newest.sort_by_key(|playlist| std::cmp::Reverse(playlist.created_at));
+    for playlist in newest {
         let key = (
             playlist.name.clone(),
             playlist
@@ -393,7 +408,7 @@ async fn download(
     let data_dir = state.data_dir.clone();
     target_path(&data_dir, &owner.id, &id)?;
     spawn_personal(state.inspection_slots.clone(), move || {
-        let (_guard, catalog, data) = locked_personal(&state)?;
+        let (_guard, catalog, data) = locked_personal_read(&state)?;
         owner.recheck(&state)?;
         let playlist = data.playlist(&owner.id, &id).ok_or_else(|| {
             error(

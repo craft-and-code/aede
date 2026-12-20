@@ -24,6 +24,9 @@ async fn authenticated_album_booklets_are_scoped_opaque_and_revalidated() {
     let route = format!("/api/v1/booklets?ref={}", encoded(&reference));
     assert_eq!(http(address, "GET", &route, None, "").0, 401);
     let token = login(address, "alice");
+    let (status, refusal, _) = http(address, "GET", &route, Some(&token), "{}");
+    assert_eq!(status, 400, "{refusal}");
+    assert_eq!(refusal["error"]["code"], "invalid_body");
     let (status, body, headers) = http(address, "GET", &route, Some(&token), "");
     assert_eq!(status, 200, "{body}");
     assert!(headers.contains("no-store"));
@@ -122,6 +125,9 @@ async fn album_videos_report_movie_duration_and_refuse_replaced_bytes() {
     let route = format!("/api/v1/album-videos?ref={}", encoded(&reference));
     assert_eq!(http(address, "GET", &route, None, "").0, 401);
     let token = login(address, "alice");
+    let (status, refusal, _) = http(address, "GET", &route, Some(&token), "{}");
+    assert_eq!(status, 400, "{refusal}");
+    assert_eq!(refusal["error"]["code"], "invalid_body");
     let (status, body, _) = http(address, "GET", &route, Some(&token), "");
     assert_eq!(status, 200, "{body}");
     assert_eq!(body["chunk_encoding"], "hex");
@@ -177,6 +183,20 @@ async fn album_videos_report_movie_duration_and_refuse_replaced_bytes() {
             .contains("content-type: video/webm")
     );
     assert_eq!(&response[split + 4..], &webm[..4]);
+    for index in 0..32 {
+        std::fs::write(folder.join(format!("Extra {index}.webm")), webm).unwrap();
+    }
+    let (status, legacy, _) = http(address, "GET", &route, Some(&token), "");
+    assert_eq!(status, 200, "{legacy}");
+    assert_eq!(legacy["items"], body["items"]);
+    let (status, _, _) = http(
+        address,
+        "GET",
+        &format!("{route}&formats=all"),
+        Some(&token),
+        "",
+    );
+    assert_eq!(status, 413);
     let (headers, bytes) = read_range(&token, "bytes=3-17");
     assert!(headers.starts_with("http/1.1 206"), "{headers}");
     assert!(headers.contains(&format!("content-range: bytes 3-17/{}", video.len())));

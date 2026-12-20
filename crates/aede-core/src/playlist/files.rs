@@ -289,6 +289,38 @@ pub fn discover(roots: &[String], excluded: &[String]) -> Result<Discovery, Erro
     discover_with_limits(roots, excluded, LIMITS)
 }
 
+/// Inspect one exact M3U path immediately inside a captured root, without walking its siblings.
+pub fn discover_exact(
+    roots: &[String],
+    excluded: &[String],
+    path: &Path,
+) -> Result<Discovery, Error> {
+    let mut inspection = Inspection::new(roots, excluded, LIMITS)?;
+    if path
+        .parent()
+        .is_some_and(|parent| inspection.roots.iter().any(|root| root.as_path() == parent))
+        && !inspection.excluded(path)
+        && playlist_path(path)
+    {
+        match fs::symlink_metadata(path) {
+            Ok(meta) if meta.is_file() => {
+                if path.canonicalize().map_err(|_| Error::Changed)? != path {
+                    return Err(Error::Changed);
+                }
+                inspection.result.files.push(metadata(path)?);
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => inspection.problem(path, false, Some(&error)),
+        }
+    }
+    inspection.check()?;
+    if inspection.result.scope != read::canonical_scope(roots, excluded) {
+        return Err(Error::Changed);
+    }
+    Ok(inspection.result)
+}
+
 fn discover_with_limits(
     roots: &[String],
     excluded: &[String],

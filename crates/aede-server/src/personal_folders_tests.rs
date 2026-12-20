@@ -430,7 +430,7 @@ async fn directory_playback_uses_indexed_references_without_returning_arbitrary_
     let fixture = Fixture::new();
     let music = Music(fixture.0.data_dir.with_extension("music"));
     std::fs::create_dir_all(&music.0).unwrap();
-    {
+    let hidden = {
         let mut c = fixture.0.catalog.write().await;
         let c = c.as_mut().unwrap();
         c.roots = vec![music.0.to_str().unwrap().into()];
@@ -439,11 +439,28 @@ async fn directory_playback_uses_indexed_references_without_returning_arbitrary_
             std::fs::write(&path, b"selection metadata only").unwrap();
             file.path = path.to_str().unwrap().into();
         }
+        let mut missing = c.files[0].clone();
+        missing.id = 1;
+        missing.path = music.0.join("missing.flac").to_str().unwrap().into();
+        c.files.push(missing);
+        let mut omitted = c.tracks[0].clone();
+        omitted.id = 1;
+        omitted.file_id = 1;
+        c.tracks.push(omitted);
+        c.releases[0].track_ids.push(1);
+        c.recordings[0].track_ids.push(1);
         store::save_catalog_only(c, &store::catalog_path(&fixture.0.data_dir)).unwrap();
-    }
+        EntityRef::of(c, EntityKind::Track, 1).unwrap()
+    };
+    let owner = fixture.accounts().find("alice").unwrap().id.clone();
+    let mut data = UserData::default();
+    data.entry(&owner, &hidden, 1).album_hidden = true;
+    user::save(&data, &user::user_path(&fixture.0.data_dir)).unwrap();
     let (address, server) = crate::test_support::start_server(fixture.0.clone()).await;
+    let directory = fixture.0.data_dir.clone();
     tokio::task::spawn_blocking(move || {
         let token = login(address, "alice");
+        let _reader = StoreLock::try_read(&directory).unwrap();
         let (_, roots, _) = http(address, "GET", "/api/me/v1/folders", Some(&token), "");
         let root = roots["roots"][0]["id"].as_str().unwrap();
         let body = json!({"ids":[root]}).to_string();
@@ -455,7 +472,8 @@ async fn directory_playback_uses_indexed_references_without_returning_arbitrary_
             &body,
         );
         assert_eq!(status, 200, "{value}");
-        assert!(!value["items"].as_array().unwrap().is_empty());
+        assert_eq!(value["items"].as_array().unwrap().len(), 1);
+        assert_ne!(value["items"][0]["reference"], hidden.to_token());
         assert!(
             value["items"]
                 .as_array()

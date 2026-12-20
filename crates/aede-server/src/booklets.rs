@@ -24,7 +24,6 @@ fn select(state: &ApiState, reference: &str) -> Result<Selection, ApiError> {
     let requested = EntityRef::parse_token(reference)
         .filter(|r| r.kind == EntityKind::Release && !r.key.trim().is_empty())
         .ok_or_else(|| invalid_query("filter must be a release reference"))?;
-    let revision = state.parental.catalog_revision();
     if let Some(selection) = runtime::sqlite_page(state, |reader| {
         let (catalog, id) = reader
             .release_tracks(&requested.key, None)
@@ -36,14 +35,14 @@ fn select(state: &ApiState, reference: &str) -> Result<Selection, ApiError> {
                     "no entity matches this reference in the current catalog",
                 )
             })?;
-        from_release(&catalog, id, revision)
+        from_release(&catalog, id, state.parental.catalog_revision())
     })? {
         return Ok(selection);
     }
     let held = state.catalog.blocking_read();
     let catalog = held.as_ref().ok_or_else(unavailable)?;
     let id = crate::catalog::filter_reference(catalog, reference, EntityKind::Release)?;
-    from_release(catalog, id, revision)
+    from_release(catalog, id, state.parental.catalog_revision())
 }
 
 fn from_release(catalog: &Catalog, id: Id, revision: u64) -> Result<Selection, ApiError> {
@@ -121,6 +120,7 @@ async fn videos(
             .get::<auth::AdministrativeAccess>()
             .is_some(),
     };
+    personal::empty_body(&personal::body(request).await?)?;
     let unavailable_video = |error: Error| match error {
         Error::TooLarge => super::error(
             StatusCode::PAYLOAD_TOO_LARGE,
@@ -167,8 +167,8 @@ async fn videos(
                 Json(serde_json::json!({"id": id, "offset": offset, "next_offset": part.next_offset, "bytes": part.bytes})).into_response()
             }
         } else {
-            let items = scope.source.videos().map_err(unavailable_video)?.into_iter()
-                .filter(|row| expanded || (row.mime == "video/mp4" && !row.name.to_ascii_lowercase().ends_with(".f4v")))
+            let videos = if expanded { scope.source.videos() } else { scope.source.legacy_videos() };
+            let items = videos.map_err(unavailable_video)?.into_iter()
                 .map(|row| serde_json::json!({"id": row.id, "selection_key": row.selection_key, "name": row.name, "duration_ms": row.duration_ms, "bytes": row.bytes, "mime": row.mime}))
                 .collect::<Vec<_>>();
             Json(serde_json::json!({"release": query.release, "items": items, "chunk_encoding": "hex"})).into_response()
@@ -187,11 +187,11 @@ fn payload(
 ) -> Result<(bool, Vec<u8>), ApiError> {
     auth::confirm_access(state, identity)?;
     let scope = select(state, &query.release)?;
-    let found = scope.source.discover().map_err(failure)?;
     let pdf = query.id.is_some();
     let bytes = if let Some(id) = &query.id {
         scope.source.read(id).map_err(failure)?
     } else {
+        let found = scope.source.discover().map_err(failure)?;
         let items = found
             .iter()
             .map(|b| Document {
@@ -244,6 +244,7 @@ async fn read(
             .get::<auth::AdministrativeAccess>()
             .is_some(),
     };
+    personal::empty_body(&personal::body(request).await?)?;
     let Json((pdf, bytes)) = tokio::time::timeout(
         TIMEOUT,
         inspection::inspect(state, move |state| payload(state, &query, &identity)),

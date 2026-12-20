@@ -52,7 +52,7 @@ pub(super) async fn private(
         .await
         .map_err(|_| personal_busy())?;
     spawn_personal_admitted(permit, move || {
-        let (_guard, catalog, data) = locked_personal(&state)?;
+        let (_guard, catalog, data) = locked_personal_read(&state)?;
         owner.recheck(&state)?;
         let playlist = data.playlist(&owner.id, &id).ok_or_else(|| error(StatusCode::NOT_FOUND, "playlist_not_found", "no private playlist has this identity"))?;
         owner.admit(&state, Json(json!({"items":rows(&catalog,playlist.tracks.clone())?,"scanned_at":catalog.scanned_at})))

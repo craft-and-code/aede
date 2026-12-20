@@ -39,11 +39,10 @@ pub(super) fn parameters(query: Parameters) -> Result<(usize, usize, Option<Stri
         .q
         .map(|q| {
             bounded_text(&q, "q", MAX_SEARCH_TEXT_BYTES)?;
-            let normalized = text::normalize(&q);
-            if normalized.is_empty() {
-                Err(invalid_query("q must contain searchable text"))
+            if q.trim().is_empty() {
+                Err(invalid_query("q must contain text"))
             } else {
-                Ok(normalized)
+                Ok(q)
             }
         })
         .transpose()?;
@@ -236,23 +235,23 @@ async fn list(
     if include_artwork && limit > 50 {
         return Err(invalid_query("artwork pages are limited to 50 M3U files"));
     }
+    let include_artwork = include_artwork && runtime::ensure_graph(&state).await.is_ok();
     let bytes = spawn_personal(state.inspection_slots.clone(), move || {
         let scope = Scope::capture(&state)?;
         let (roots, target) = match reference.as_deref() {
             Some(reference) => album::target(&state, &scope, reference)?,
             None => (scope.roots.clone(), None),
         };
-        let discovery = library_files::discover(&roots, &scope.excluded).map_err(failure)?;
+        let discovery = match target.as_deref() {
+            Some(path) => library_files::discover_exact(&roots, &scope.excluded, path),
+            None => library_files::discover(&roots, &scope.excluded),
+        }
+        .map_err(failure)?;
+        let q = q.as_deref().and_then(text::SearchText::new);
         let files: Vec<_> = discovery
             .files()
             .iter()
-            .filter(|file| {
-                target
-                    .as_ref()
-                    .is_none_or(|target| Path::new(&file.path) == target)
-                    && q.as_ref()
-                        .is_none_or(|q| text::normalize(&file.path).contains(q))
-            })
+            .filter(|file| q.as_ref().is_none_or(|q| q.occurs_in(&file.path)))
             .collect();
         let total = files.len();
         let mut items: Vec<Summary> = files
@@ -266,15 +265,16 @@ async fn list(
             let ids = items.iter().map(|row| row.id.clone()).collect::<Vec<_>>();
             // Unknown or refused inspection means no artwork proof, never a guessed album.
             if let Ok(documents) = discovery.read_page(&roots, &scope.excluded, &ids) {
-                let catalog = state.catalog.blocking_read();
-                let catalog = catalog.as_ref().ok_or_else(unavailable)?;
-                let index = aede_core::playlist::selection::Index::new(catalog);
-                for (row, document) in items.iter_mut().zip(documents) {
-                    if let Ok(document) = document
-                        && let Some(parent) = Path::new(&document.file.path).parent()
-                        && let Ok(tracks) = index.resolve(&document.content, parent)
-                    {
-                        row.artwork = super::artwork::for_tracks(catalog, &tracks);
+                let held = state.catalog.blocking_read();
+                if let Some(catalog) = held.as_ref() {
+                    let index = aede_core::playlist::selection::Index::new(catalog);
+                    for (row, document) in items.iter_mut().zip(documents) {
+                        if let Ok(document) = document
+                            && let Some(parent) = Path::new(&document.file.path).parent()
+                            && let Ok(tracks) = index.resolve(&document.content, parent)
+                        {
+                            row.artwork = super::artwork::for_tracks(catalog, &tracks);
+                        }
                     }
                 }
             }

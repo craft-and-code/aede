@@ -118,9 +118,11 @@ async fn playlist_playback_resolves_shared_files_and_private_occurrences_without
     let before = std::fs::read(&path).unwrap();
     let (address, server) = crate::test_support::start_server(fixture.0.clone()).await;
     let changed = list.clone();
+    let directory = fixture.0.data_dir.clone();
     tokio::task::spawn_blocking(move || {
         let alice = login(address, "alice");
         let bob = login(address, "bob");
+        let _reader = StoreLock::try_read(&directory).unwrap();
         let route = format!("/api/me/v1/m3u/{id}/playback");
         assert_eq!(http(address, "GET", &route, None, "").0, 401);
         assert_eq!(http(address, "GET", &route, Some(&bob), "").0, 404);

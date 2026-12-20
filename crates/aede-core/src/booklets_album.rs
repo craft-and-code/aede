@@ -38,13 +38,21 @@ impl AlbumSource {
     }
     /// Discover at most 32 unique documents without opening PDF content.
     pub fn discover(&self) -> Result<Vec<Booklet>, Error> {
+        self.discover_booklets(|_| true)
+    }
+
+    fn discover_booklets(
+        &self,
+        selected: impl Fn(&Booklet) -> bool,
+    ) -> Result<Vec<Booklet>, Error> {
         let mut found = BTreeMap::new();
         for folder in &self.folders {
-            let entries = match super::discover(folder, &self.roots, &self.excluded) {
-                Ok(entries) => entries,
-                Err(Error::Unavailable) => continue,
-                Err(error) => return Err(error),
-            };
+            let entries =
+                match discover_named(folder, &self.roots, &self.excluded, is_booklet, &selected) {
+                    Ok(entries) => entries,
+                    Err(Error::Unavailable) => continue,
+                    Err(error) => return Err(error),
+                };
             for entry in entries {
                 found.insert(entry.id.clone(), entry);
             }
@@ -59,11 +67,10 @@ impl AlbumSource {
     /// Rediscover the document and retain the same bounded identity-checked reader.
     pub fn read(&self, id: &str) -> Result<Vec<u8>, Error> {
         let selected = self
-            .discover()?
-            .into_iter()
-            .find(|entry| entry.id == id)
+            .discover_booklets(|entry| entry.id == id)?
+            .pop()
             .ok_or(Error::Changed)?;
-        let folder = selected.path.parent().ok_or(Error::Unavailable)?;
-        super::read(folder, &self.roots, &self.excluded, id)
+        let folder = selected.path.parent().ok_or(Error::Unavailable)?.to_owned();
+        read_selected(&folder, &self.roots, &self.excluded, selected)
     }
 }

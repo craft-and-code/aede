@@ -53,9 +53,6 @@ impl OpenVideo {
         if offset >= self.size() || limit == 0 {
             return Err(Error::Unavailable);
         }
-        if offset == 0 {
-            inspect(&mut self.file, &self.source)?;
-        }
         self.file
             .seek(SeekFrom::Start(offset))
             .map_err(|_| Error::Changed)?;
@@ -143,16 +140,19 @@ fn inspect(file: &mut fs::File, source: &Booklet) -> Result<(&'static str, Optio
 }
 
 impl AlbumSource {
-    fn video_files(&self) -> Result<Vec<Booklet>, Error> {
+    fn video_files(
+        &self,
+        accepts: impl Fn(&str) -> bool,
+        selected: impl Fn(&Booklet) -> bool,
+    ) -> Result<Vec<Booklet>, Error> {
         let mut files = std::collections::BTreeMap::new();
         for folder in &self.folders {
-            let entries = match discover_named(folder, &self.roots, &self.excluded, |name| {
-                container(name).is_some()
-            }) {
-                Ok(entries) => entries,
-                Err(Error::Unavailable) => continue,
-                Err(error) => return Err(error),
-            };
+            let entries =
+                match discover_named(folder, &self.roots, &self.excluded, &accepts, &selected) {
+                    Ok(entries) => entries,
+                    Err(Error::Unavailable) => continue,
+                    Err(error) => return Err(error),
+                };
             for entry in entries {
                 files.insert(entry.id.clone(), entry);
             }
@@ -167,22 +167,36 @@ impl AlbumSource {
 
     /// Read movie headers only. No video payload is transferred.
     pub fn videos(&self) -> Result<Vec<Video>, Error> {
+        self.list_videos(|name| container(name).is_some())
+    }
+
+    /// Read only the MP4/M4V listing used by clients without expanded format support.
+    pub fn legacy_videos(&self) -> Result<Vec<Video>, Error> {
+        self.list_videos(|name| {
+            container(name) == Some("video/mp4") && !name.to_ascii_lowercase().ends_with(".f4v")
+        })
+    }
+
+    fn list_videos(&self, accepts: impl Fn(&str) -> bool) -> Result<Vec<Video>, Error> {
         Ok(self
-            .video_files()?
+            .video_files(accepts, |_| true)?
             .into_iter()
-            .filter_map(|entry| {
-                let mut file = open(&entry).ok()?;
-                let (mime, duration_ms) = inspect(&mut file, &entry).ok()?;
-                Some(Video {
-                    selection_key: self.video_selection_key(&entry.path),
-                    id: entry.id,
-                    name: entry.name,
-                    bytes: entry.bytes,
-                    duration_ms,
-                    mime,
-                })
-            })
+            .filter_map(|entry| self.describe_video(entry).ok().map(|(_, video)| video))
             .collect())
+    }
+
+    fn describe_video(&self, entry: Booklet) -> Result<(PathBuf, Video), Error> {
+        let mut file = open(&entry)?;
+        let (mime, duration_ms) = inspect(&mut file, &entry)?;
+        let video = Video {
+            selection_key: self.video_selection_key(&entry.path),
+            id: entry.id,
+            name: entry.name,
+            bytes: entry.bytes,
+            duration_ms,
+            mime,
+        };
+        Ok((entry.path, video))
     }
 
     fn video_selection_key(&self, path: &Path) -> String {
@@ -200,27 +214,31 @@ impl AlbumSource {
     }
     /// Resolve one current regular adjacent video by its stable library-relative selection key.
     pub fn video_tag_path(&self, key: &str) -> Result<PathBuf, Error> {
+        self.video_by_selection_key(key).map(|(path, _)| path)
+    }
+
+    /// Fetch metadata and the verified source of one exact adjacent video.
+    pub fn video_by_selection_key(&self, key: &str) -> Result<(PathBuf, Video), Error> {
         let mut entries = self
-            .video_files()?
-            .into_iter()
-            .filter(|entry| self.video_selection_key(&entry.path) == key);
+            .video_files(
+                |name| container(name).is_some(),
+                |entry| self.video_selection_key(&entry.path) == key,
+            )?
+            .into_iter();
         let entry = entries.next().ok_or(Error::Changed)?;
         if entries.next().is_some() {
             return Err(Error::Changed);
         }
-        let mut file = open(&entry)?;
-        inspect(&mut file, &entry)?;
-        Ok(entry.path)
+        self.describe_video(entry)
     }
     /// Open only a confirmed adjacent video with the exact opaque identity.
     pub fn open_video(&self, id: &str) -> Result<OpenVideo, Error> {
         let selected = self
-            .video_files()?
-            .into_iter()
-            .find(|entry| entry.id == id)
+            .video_files(|name| container(name).is_some(), |entry| entry.id == id)?
+            .pop()
             .ok_or(Error::Changed)?;
-        let file = open(&selected)?;
-        let mime = container(&selected.name).ok_or(Error::Unavailable)?;
+        let mut file = open(&selected)?;
+        let (mime, _) = inspect(&mut file, &selected)?;
         Ok(OpenVideo {
             source: selected,
             file,

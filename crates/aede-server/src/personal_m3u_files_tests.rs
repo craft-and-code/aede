@@ -296,6 +296,11 @@ async fn album_file_lookup_is_read_only_exact_and_confined_to_shared_roots() {
         assert_eq!(status, 200, "{detail}");
         assert_eq!(detail["content"], "#EXTM3U\n01.flac\n");
         assert_eq!(std::fs::read(&file).unwrap(), bytes);
+        let deep = (0..66).fold(album.clone(), |path, _| path.join("a"));
+        std::fs::create_dir_all(deep).unwrap();
+        let (status, page, _) = http(address, "GET", &query, Some(&token), "");
+        assert_eq!(status, 200, "{page}");
+        assert_eq!(page["items"][0]["id"], id);
         let (status, _, _) = http(
             address,
             "GET",
@@ -329,5 +334,58 @@ async fn album_file_lookup_is_read_only_exact_and_confined_to_shared_roots() {
     })
     .await
     .unwrap();
+    server.abort();
+}
+
+#[test]
+fn sqlite_playlist_metadata_and_detail_stay_cold_including_an_exact_album_lookup() {
+    let runtime = crate::test_support::test_runtime();
+    let fixture = Fixture::new();
+    let state = &fixture.0;
+    let music = state.data_dir.join("music");
+    let album = music.join("First");
+    std::fs::create_dir_all(&album).unwrap();
+    std::fs::write(album.join("First.m3u"), b"one.flac\n").unwrap();
+    let catalog_path = store::catalog_path(&state.data_dir);
+    let reference = {
+        let mut held = state.catalog.blocking_write();
+        let catalog = held.as_mut().unwrap();
+        catalog.roots = vec![music.to_str().unwrap().into()];
+        catalog.releases[0].folder = album.to_str().unwrap().into();
+        store::save_catalog_only(catalog, &catalog_path).unwrap();
+        EntityRef::of(catalog, EntityKind::Release, 0)
+            .unwrap()
+            .to_token()
+    };
+    let mut publication = crate::runtime::storage_stamp(&catalog_path);
+    {
+        let _writer = StoreLock::try_acquire(&state.data_dir).unwrap();
+        assert!(store::sqlite::migrate(&state.data_dir).unwrap());
+    }
+    runtime.block_on(crate::runtime::refresh_catalog(
+        &catalog_path,
+        state,
+        &mut publication,
+        &mut None,
+    ));
+    assert!(state.catalog.blocking_read().is_none());
+    let (address, server) = runtime.block_on(crate::test_support::start_server(state.clone()));
+    let token = login(address, "alice");
+    let read = |route: &str| {
+        let (status, page, _) = http(address, "GET", route, Some(&token), "");
+        assert_eq!(status, 200, "{route}: {page}");
+        assert!(state.catalog.blocking_read().is_none());
+        page
+    };
+    let route = "/api/me/v1/m3u-files";
+    let list = read(route);
+    let matching = read(&format!(
+        "{route}?ref={}",
+        crate::test_support::encoded(&reference)
+    ));
+    assert_eq!(matching["items"], list["items"]);
+    assert_eq!(matching["items"].as_array().unwrap().len(), 1);
+    let id = list["items"][0]["id"].as_str().unwrap();
+    assert_eq!(read(&format!("{route}/{id}"))["content"], "one.flac\n");
     server.abort();
 }

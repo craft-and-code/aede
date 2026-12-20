@@ -137,7 +137,7 @@ struct Processing {
 }
 
 fn open_source(source: TrackSource, permit: OwnedSemaphorePermit) -> Result<Opened, ProtocolError> {
-    open_export_source(source, permit, false)
+    open_export_source(source, permit, false, None)
 }
 fn payload_length(source: &TrackSource) -> Result<u64, ProtocolError> {
     if let Some(member) = &source.image_member {
@@ -153,6 +153,7 @@ fn open_export_source(
     source: TrackSource,
     permit: OwnedSemaphorePermit,
     selected_export: bool,
+    expected_stamp: Option<&str>,
 ) -> Result<Opened, ProtocolError> {
     if source.image_member.is_some() && source.sacd.is_some() {
         return Err(unavailable());
@@ -168,6 +169,11 @@ fn open_export_source(
     let file = File::open(&source.path).map_err(|_| unavailable())?;
     let metadata = file.metadata().map_err(|_| unavailable())?;
     if !valid_opened(&source, &metadata) || !same_file(&before, &metadata) {
+        return Err(unavailable());
+    }
+    if let Some(expected) = expected_stamp
+        && expected != source_stamp_metadata(&source, &metadata)
+    {
         return Err(unavailable());
     }
     validate_source(&source).map_err(|_| unavailable())?;
@@ -231,16 +237,26 @@ pub(super) async fn response(
     .await
 }
 
-pub(crate) fn source_stamp(source: &TrackSource) -> String {
-    let physical = format!(
-        "{}:{}:{:?}",
-        source.file.size, source.file.mtime, source.mtime_subseconds
-    );
+pub(crate) fn source_stamp(source: &TrackSource) -> Result<String, ProtocolError> {
+    validate_source(source).map_err(|_| unavailable())?;
+    let metadata = fs::symlink_metadata(&source.path).map_err(|_| unavailable())?;
+    if !valid_opened(source, &metadata) {
+        return Err(unavailable());
+    }
+    Ok(source_stamp_metadata(source, &metadata))
+}
+
+fn source_stamp_metadata(source: &TrackSource, metadata: &Metadata) -> String {
+    use aede_core::integrity_sources::{key, native_change_evidence};
+    let physical = key((
+        &source.path,
+        metadata.len(),
+        metadata.modified().ok(),
+        native_change_evidence(metadata),
+    ));
     if let Some(member) = &source.image_member {
-        use std::hash::{Hash, Hasher};
-        let mut hash = std::collections::hash_map::DefaultHasher::new();
-        (&member.path, member.size).hash(&mut hash);
-        return format!("{physical}:image-v1:{:016x}", hash.finish());
+        let member_stamp = key((&member.path, member.size));
+        return format!("{physical}:image-v1:{member_stamp}");
     }
     match source.sacd {
         Some(s) => format!(
@@ -394,7 +410,7 @@ async fn response_for_mode(
     };
     if expected_stamp
         .as_ref()
-        .is_some_and(|stamp| stamp.len() > 128 || *stamp != source_stamp(&source))
+        .is_some_and(|stamp| stamp.len() > 128)
     {
         return Err(unavailable());
     }
@@ -423,7 +439,7 @@ async fn response_for_mode(
         },
         tokio::task::spawn_blocking(move || {
             let mut opened = if selected_export {
-                open_export_source(source, permit, true)
+                open_export_source(source, permit, true, expected_stamp.as_deref())
             } else {
                 open_source(source, permit)
             }?;

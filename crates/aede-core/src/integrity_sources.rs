@@ -47,14 +47,20 @@ pub fn stamp(path: &Path) -> Result<String, String> {
         .map_err(|e| e.to_string())?
         .duration_since(UNIX_EPOCH)
         .map_err(|e| e.to_string())?;
+    Ok(key((path, m.len(), modified, native_change_evidence(&m))))
+}
+
+/// Native identity and change metadata to supplement size and modification time.
+pub fn native_change_evidence(m: &std::fs::Metadata) -> String {
     #[cfg(unix)]
-    let identity = {
+    {
         use std::os::unix::fs::MetadataExt;
         format!("{}:{}:{}:{}", m.dev(), m.ino(), m.ctime(), m.ctime_nsec())
-    };
+    }
     #[cfg(not(unix))]
-    let identity = format!("{:?}", m.created().ok());
-    Ok(key((path, m.len(), modified, identity)))
+    {
+        format!("{:?}", m.created().ok())
+    }
 }
 pub(crate) fn allowed(path: &Path, roots: &[String], excluded: &[String]) -> bool {
     let Ok(canonical) = path.canonicalize() else {

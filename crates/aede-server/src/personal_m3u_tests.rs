@@ -1,6 +1,215 @@
 use super::*;
 
 #[test]
+fn private_m3u_keeps_the_newest_saved_selection_after_import_and_allows_shared_reads() {
+    use crate::accounts_test_support::{Fixture, http, login};
+    use crate::test_support::{start_server, test_runtime};
+    let runtime = test_runtime();
+    let fixture = Fixture::new();
+    let state = &fixture.0;
+    let catalog = state.catalog.blocking_read().clone().unwrap();
+    let track = EntityRef::of(&catalog, EntityKind::Track, 0).unwrap();
+    let owner = fixture.accounts().find("alice").unwrap().id.clone();
+    let mut data = UserData::default();
+    let recent = data
+        .create_playlist(&owner, "Kept", vec![track.clone()], 20)
+        .unwrap();
+    data.create_playlist(&owner, "Kept", vec![track.clone()], 10)
+        .unwrap();
+    user::save(&data, &user::user_path(&state.data_dir)).unwrap();
+    let (address, server) = runtime.block_on(start_server(state.clone()));
+    let alice = login(address, "alice");
+    let route = "/api/me/v1/m3u";
+    let get = |path| http(address, "GET", path, Some(&alice), "");
+    let (status, page, _) = get(route);
+    assert_eq!(status, 200, "{page}");
+    assert_eq!(page["total"], 1);
+    assert_eq!(page["items"][0]["id"], recent);
+    assert_eq!(page["items"][0]["duplicates"], 2);
+    let input = serde_json::json!({"name":"Kept","tracks":[track.to_token()]}).to_string();
+    let (status, saved, _) = http(address, "POST", route, Some(&alice), &input);
+    assert_eq!(status, 200, "{saved}");
+    assert_eq!(saved["id"], recent);
+
+    let detail = format!("{route}/{recent}");
+    {
+        let _reader = StoreLock::try_read(&state.data_dir).unwrap();
+        for path in [route, detail.as_str()] {
+            let (status, response, _) = get(path);
+            assert_eq!(status, 200, "{path}: {response}");
+        }
+    }
+    {
+        let _writer = StoreLock::try_acquire(&state.data_dir).unwrap();
+        for path in [route, detail.as_str()] {
+            let (status, response, _) = get(path);
+            assert_eq!(status, 409, "{path}: {response}");
+            assert_eq!(response["error"]["code"], "store_busy");
+        }
+    }
+    server.abort();
+}
+
+#[test]
+fn private_m3u_metadata_reads_keep_sqlite_cold() {
+    use crate::accounts_test_support::{Fixture, http, login};
+    use crate::test_support::{start_server, test_runtime};
+
+    let runtime = test_runtime();
+    let fixture = Fixture::new();
+    let state = &fixture.0;
+    let track = {
+        let held = state.catalog.blocking_read();
+        EntityRef::of(held.as_ref().unwrap(), EntityKind::Track, 0).unwrap()
+    };
+    let accounts = fixture.accounts();
+    let mut data = UserData::default();
+    let id = data
+        .create_playlist(
+            &accounts.find("alice").unwrap().id,
+            "Evening",
+            vec![track],
+            7,
+        )
+        .unwrap();
+    let path = store::catalog_path(&state.data_dir);
+    let mut publication = runtime::storage_stamp(&path);
+    *state.loaded_stamp.blocking_write() = publication;
+    {
+        let _lock = StoreLock::try_acquire(&state.data_dir).unwrap();
+        user::save(&data, &user::user_path(&state.data_dir)).unwrap();
+        store::sqlite::migrate(&state.data_dir).unwrap();
+    }
+    runtime.block_on(runtime::refresh_catalog(
+        &path,
+        state,
+        &mut publication,
+        &mut None,
+    ));
+    let scanned_at = state.sqlite_scan.blocking_read().unwrap();
+    assert!(state.catalog.blocking_read().is_none());
+
+    let (address, server) = runtime.block_on(start_server(state.clone()));
+    let alice = login(address, "alice");
+    let bob = login(address, "bob");
+    let route = "/api/me/v1/m3u?artwork=false";
+    let (status, page, _) = http(address, "GET", route, Some(&alice), "");
+    assert_eq!(status, 200, "{page}");
+    assert_eq!(page["total"], 1);
+    assert_eq!(page["items"][0]["id"], id);
+    assert_eq!(page["scanned_at"], scanned_at);
+    let (status, page, _) = http(address, "GET", route, Some(&bob), "");
+    assert_eq!(status, 200, "{page}");
+    assert_eq!(page["total"], 0);
+    assert!(state.catalog.blocking_read().is_none());
+    server.abort();
+}
+
+#[test]
+fn private_m3u_download_refuses_ambiguous_stored_track_references() {
+    use crate::accounts_test_support::{Fixture, http, login};
+    use crate::test_support::{start_server, test_runtime};
+
+    let runtime = test_runtime();
+    let fixture = Fixture::new();
+    let track = {
+        let mut held = fixture.0.catalog.blocking_write();
+        let catalog = held.as_mut().unwrap();
+        let track = EntityRef::of(catalog, EntityKind::Track, 0).unwrap();
+        let mut duplicate = catalog.tracks[0].clone();
+        duplicate.id = 1;
+        catalog.tracks.push(duplicate);
+        catalog.releases[0].track_ids.push(1);
+        catalog.recordings[0].track_ids.push(1);
+        store::save_catalog_only(catalog, &store::catalog_path(&fixture.0.data_dir)).unwrap();
+        track
+    };
+    let accounts = fixture.accounts();
+    let mut data = UserData::default();
+    let id = data
+        .create_playlist(
+            &accounts.find("alice").unwrap().id,
+            "Retained",
+            vec![track],
+            7,
+        )
+        .unwrap();
+    let personal = user::user_path(&fixture.0.data_dir);
+    user::save(&data, &personal).unwrap();
+    let before = std::fs::read(&personal).unwrap();
+
+    let (address, server) = runtime.block_on(start_server(fixture.0.clone()));
+    let alice = login(address, "alice");
+    let (status, reply, _) = http(
+        address,
+        "GET",
+        &format!("/api/me/v1/m3u/{id}"),
+        Some(&alice),
+        "",
+    );
+    assert_eq!(status, 409, "{reply}");
+    assert_eq!(reply["error"]["code"], "playlist_changed");
+    assert_eq!(std::fs::read(personal).unwrap(), before);
+    server.abort();
+}
+
+#[test]
+fn m3u_search_matches_symbolic_names_and_paths() {
+    use crate::accounts_test_support::{Fixture, http, login};
+    use crate::test_support::{encoded, start_server, test_runtime};
+
+    let runtime = test_runtime();
+    let fixture = Fixture::new();
+    let music = fixture.0.data_dir.join("music");
+    std::fs::create_dir(&music).unwrap();
+    for name in ["!!!", "Evening"] {
+        std::fs::write(music.join(format!("{name}.m3u")), b"one.flac\n").unwrap();
+    }
+    let track = {
+        let mut held = fixture.0.catalog.blocking_write();
+        let catalog = held.as_mut().unwrap();
+        catalog.roots = vec![music.to_str().unwrap().into()];
+        store::save_catalog_only(catalog, &store::catalog_path(&fixture.0.data_dir)).unwrap();
+        EntityRef::of(catalog, EntityKind::Track, 0).unwrap()
+    };
+    let accounts = fixture.accounts();
+    let mut data = UserData::default();
+    for name in ["!!!", "Evening"] {
+        data.create_playlist(
+            &accounts.find("alice").unwrap().id,
+            name,
+            vec![track.clone()],
+            7,
+        )
+        .unwrap();
+    }
+    user::save(&data, &user::user_path(&fixture.0.data_dir)).unwrap();
+
+    let (address, server) = runtime.block_on(start_server(fixture.0.clone()));
+    let alice = login(address, "alice");
+    for path in ["/api/me/v1/m3u", "/api/me/v1/m3u-files"] {
+        let read = |query| {
+            http(
+                address,
+                "GET",
+                &format!("{path}?q={}", encoded(query)),
+                Some(&alice),
+                "",
+            )
+        };
+        let (status, page, _) = read(" !!! ");
+        assert_eq!(status, 200, "{path}: {page}");
+        assert_eq!(page["total"], 1);
+        assert_eq!(page["items"][0]["name"], "!!!");
+        let (status, page, _) = read("???");
+        assert_eq!(status, 200, "{path}: {page}");
+        assert_eq!(page["total"], 0);
+        assert_eq!(read("  ").0, 400);
+    }
+    server.abort();
+}
+
+#[test]
 fn m2_transfer_audit_private_m3u_refuses_library_only_selectors() {
     use crate::accounts_test_support::{Fixture, http, login};
     use crate::test_support::{encoded, start_server, test_runtime};
