@@ -2,6 +2,8 @@
 
 Ces vues sont en lecture seule. Elles ne vérifient pas l’audio, ne réparent pas les tags, ne téléchargent rien et ne font pas de sauvegarde. Les [bases HTTP](http.md) définissent les erreurs et la pagination. Toutes les routes ordinaires ci-dessous acceptent GET et HEAD.
 
+Les routes `doctor`, `stats`, `roots`, `roles`, `search`, `query`, `countries` et `years` lisent leurs paramètres dans l’URL. Un corps JSON en GET ou HEAD renvoie `400 invalid_body`.
+
 ## GET /
 
 GET et HEAD sur `/` renvoient une page statique expliquant la connexion. Aucun compte, chemin privé ou contenu du catalogue n’y figure ; ce n’est ni un lecteur ni une console d’administration web. Les routes API restent authentifiées lorsqu’un compte existe. Voir le [guide de l’App](../desktop.md) pour le statut et les journaux optionnels.
@@ -48,6 +50,8 @@ Les diagnostics d’album incomplet, de qualité hétérogène et de doublons de
 
 Doctor lit catalogue, conclusions et sources actuels sous verrou, y compris les vérifications d’intégrité enregistrées depuis le dernier scan. Il constate, sans réparer. `unverified_files` signifie absence de verdict d’intégrité enregistré, pas automatiquement fichier endommagé. `pending_analyses` concerne les analyses en attente. `409 store_busy` indique une écriture en cours : réessayez après sa fin. Une gravité invalide donne 400 ; catalogue/conclusions/sources illisibles donnent 500, jamais un bilan propre trompeur.
 
+Le diagnostic partage le verrou de lecture avec les autres lecteurs. Il lit directement les magasins actuels et conserve le chargement différé du graphe SQLite.
+
 ### HEAD /api/v1/doctor
 
 Même validation/inspection sans transmettre les problèmes. HEAD ne lance pas non plus de vérification audio.
@@ -62,7 +66,7 @@ curl 'http://127.0.0.1:8787/api/v1/stats?limit=10'
 
 Les champs principaux sont `scanned_at,files,tracks,albums,compilations,artists,album_artists,labels,genres,duration_ms,bytes,tracks_without_album,completeness`. La complétude donne `covers,years,genres,mbid` sous forme de proportions, pas de pourcentages. `by_codec,by_quality,by_sample_rate,by_decade,by_country,roles` et `top.artists,top.writers` sont des tableaux paginés séparément : les mêmes offset/limit s’appliquent à **chacun**, pas aux totaux principaux.
 
-`catalog_revision` est une chaîne décimale opaque qui couvre la publication du catalogue et la répartition par pays issue des sources conservées. Les clients la comparent avec `scanned_at` lorsqu’ils assemblent les pages d’un rapport ou d’un export.
+`catalog_revision` est une chaîne décimale opaque qui couvre la publication du catalogue, les filtres de la vue supervisée et la répartition par pays issue des sources conservées. Les clients la comparent avec `scanned_at` lorsqu’ils assemblent les pages d’un rapport ou d’un export.
 
 Les lignes ordinaires contiennent `label,count,bytes` ; les groupes pays comptent les artistes, et `bytes:0` signifie non mesuré, pas absence de fichiers. Les rôles contiennent `role,artists,credits` ; les artistes/auteurs les plus représentés contiennent `reference,name,tracks`. Durées/octets proviennent du catalogue local. Sources illisibles : `sources_unavailable` ; travailleurs occupés : `429 inspection_busy`.
 
@@ -127,6 +131,8 @@ curl 'http://127.0.0.1:8787/api/v1/years?limit=20'
 ```
 
 La page ajoute `albums_total,albums_without_year,tracks_without_dated_album`. Les lignes contiennent `year,albums,tracks,duration_ms,bytes`. L’année est celle enregistrée pour l’album. Les années inconnues sont comptées séparément, sans année zéro inventée. La couverture des pistes inclut aussi celles sans album daté. Tri/filtre non pris en charge : 400.
+
+Une valeur zéro conservée dans un ancien catalogue compte comme une année inconnue dans les rapports par année et par décennie.
 
 ### HEAD /api/v1/years
 

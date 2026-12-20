@@ -45,6 +45,8 @@ Both upgrade URLs accept no query parameters. After authentication, a nonempty q
 
 Notifications are best effort, have no replay and do not guarantee every intermediate change. When disconnected, reconnect with a delay that grows after repeated failures. A new connection gives a current catalog snapshot, not prior task history. Poll a known authenticated HTTP job to recover its state/result. Do not assume that losing a socket cancelled work.
 
+A connection that falls behind the server's notification buffer is closed with WebSocket code `1013`. Reconnect for the current snapshot and poll any known jobs whose last status may have been missed.
+
 Both streams share a maximum of 64 connections; excess handshakes return `503 connection_limit`. Incoming frames/messages are limited to 1 KiB. Application text/binary messages close the connection: neither stream accepts commands. Standard ping/pong/close remain supported. A send unable to finish within five seconds closes that client. Close unused connections. Upgrade failures are transport errors and may not use the JSON error envelope; ordinary HEAD is not a substitute for a WebSocket handshake.
 
 Full protocol details: [API event contract](../api.md#activity-stream).

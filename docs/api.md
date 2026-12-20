@@ -170,7 +170,7 @@ The server handles Ctrl-C and SIGTERM by stopping new connections and closing ac
 
 ## Local lyrics
 
-`GET /api/v1/lyrics?track=<stable track token>` is a read-only, non-paginated addition. It rejects missing, duplicate, unknown and wrong-kind parameters. A current track with no nonempty lyrics returns `{ "track": "track:…", "lyrics": null }`; otherwise the complete response is:
+`GET /api/v1/lyrics?track=<stable track token>` is a read-only, non-paginated addition. It rejects request bodies and missing, duplicate, unknown and wrong-kind parameters. A current track with no nonempty lyrics returns `{ "track": "track:…", "lyrics": null }`; otherwise the complete response is:
 
 ```json
 {"track":"track:…","lyrics":{"source":"sidecar","synced":true,"lines":[{"at_ms":1250,"text":"First line"},{"at_ms":2500,"text":""},{"at_ms":null,"text":"Untimed verse"}]}}
@@ -178,7 +178,7 @@ The server handles Ctrl-C and SIGTERM by stopping new connections and closing ac
 
 `source` is `tag` or `sidecar`; nonempty tag lyrics precede the catalogued adjacent `.lrc`. No extra filesystem origin is supplied. `synced` means at least one timed line. `at_ms` is an unsigned millisecond position from track start, or `null`; the parser has already applied an LRC offset. `text` is literal UTF-8, with invalid sidecar bytes replaced. Source order, repeated timestamps and timed empty lines are preserved. Timed lines may be unsorted; a client groups equal timestamps and selects the latest chronological group no later than its own consumed playback position. Untimed lines remain readable but receive no invented timing. See the [client clock rules](server/playback.md#lyrics-and-the-client-clock).
 
-When `/api/v1/status` advertises `lyrics_timing_summary`, clients can append `&summary=true` to get `{ "track": "track:…", "available": true, "synced": true }` without the words. The two booleans indicate availability and synchronization respectively; `synced` is `null` when no lyrics are available. Aède reuses the parsed timing decision while the source metadata stays current. A removed adjacent LRC counts as absent in the summary if there are no embedded lyrics.
+When `/api/v1/status` advertises `lyrics_timing_summary`, clients can append `&summary=true` to get `{ "track": "track:…", "available": true, "synced": true }` without the words. The two booleans indicate availability and synchronization respectively; `synced` is `null` when no lyrics are available. Aède reuses the parsed timing decision while the source metadata stays current. A removed adjacent LRC counts as absent in the summary if there are no embedded lyrics. An invalid recorded sidecar path is refused by both views, even if it is missing.
 
 For a whole audio file, the complete response, timing summary and catalog views can discover an adjacent LRC without rescanning when no sidecar was catalogued or its remembered path has disappeared. Discovery prefers the lowercase `.lrc` spelling over variants such as `.LRC`.
 

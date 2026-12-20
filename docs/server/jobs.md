@@ -6,6 +6,8 @@ Every request here uses [administrative authentication](administration.md). The 
 
 Compatibility mode synchronously rescans existing watched roots. It keeps stored exclusions, artist merges and independent conclusions. The connection waits until the scan is saved and published.
 
+If the client disconnects after the scan is accepted, the server still publishes the saved catalogue and emits the final activity event.
+
 ```sh
 curl -X POST 'http://127.0.0.1:8787/api/admin/v1/scan' \
   -H "Authorization: Bearer $AEDE_ADMIN_TOKEN"
@@ -43,6 +45,8 @@ The HTTP 202 response returns a task ID. Task status uses `task_kind:"fingerprin
 
 
 ## Library artwork
+
+Artwork coverage read requests use query parameters and require an empty request body.
 
 `GET /api/v1/artwork/missing` (capability `missing_artist_artwork_v2`) checks local logos, backgrounds, banners and portraits for principal album artists, matching the Artists view. Set `kind` to `all`, `logo`, `background`, `banner` or `portrait`. The response includes the count of principal artists (`artist_count`), the number with incomplete artwork (`missing_artists`), and counts by kind (`missing`). Each row includes the artist reference, name and all of their missing artwork kinds. The check uses the normal presentation locations with no external requests.
 
@@ -136,7 +140,7 @@ Returns HTTP 200 with:
 {"task_id":1,"task_kind":"scan","status":"completed","cancel_requested":false,"result":{"exit_code":0,"stdout":"...","stderr":"","output_truncated":false},"error":null}
 ```
 
-Statuses are `queued,running,completed,failed,cancelled`. Result is null until available; each stdout/stderr stream is limited to 64 KiB. `output_truncated:true` means output is incomplete. Failures contain `error:{code,message}`; exit code 0 indicates success. Poll with a sensible delay; [activity](events.md) announces lifecycle but is not a durable result store. Unknown/expired IDs give `404 task_not_found`; IDs must be positive decimal whole numbers (invalid values give `400 invalid_task_id`). An unexpected registry failure gives `500 task_error`. Delegated tasks and the bodyless compatibility scan are not selectable here.
+Statuses are `queued,running,completed,failed,cancelled`. Result is null until available; each stdout/stderr stream is limited to 64 KiB. `output_truncated:true` means output is incomplete. Failures contain `error:{code,message}`. Exit code 0 indicates that the worker exited successfully. The task status also accounts for report validation and catalogue publication. Poll with a sensible delay; [activity](events.md) announces lifecycle but is not a durable result store. Unknown/expired IDs give `404 task_not_found`; IDs must be positive decimal whole numbers (invalid values give `400 invalid_task_id`). An unexpected registry failure gives `500 task_error`. Delegated tasks and the bodyless compatibility scan are not selectable here.
 
 ### HEAD /api/admin/v1/tasks/{id}
 
@@ -155,6 +159,10 @@ Returns HTTP 202 `{task_id,status:"cancel_requested",status_url}`. Cancellation 
 
 ## Job lifetime and retry
 
+Once the worker enters catalogue publication, cancellation returns `409 task_not_cancellable`. The task remains active until the terminal activity event has been published. A job remains queued while waiting for a worker. If cancelled while queued, it skips the callback and emits only the terminal cancellation event. Numeric progress stops when publication starts or the task ends.
+
+After the worker exits, the server retries publication briefly if another writer holds the data lock. If a successful job cannot publish the new catalogue, the task returns `catalog_reload_failed` and retains the worker’s original result. A delegated command also reports this publication failure and exits with status 1 when the child itself succeeded.
+
 At most four HTTP jobs are active and 64 records retained; oldest finished records are evicted. Jobs survive client disconnection. Acoustic decoding runs without the shared writer lock; each album publication acquires it briefly, reloads the current catalogue and merges results. This preserves intervening scans and leaves account session publication available during the expensive calculations. Other store-changing commands keep their existing lock policy. Graceful shutdown waits for accepted jobs, so cancel first if a long fetch should stop. An explicitly forced [desktop stop](desktop.md#explicit-desktop-stop-control) cancels owned workers before confirming shutdown; ordinary client disconnection or owner EOF still drains them. IDs/results are in memory only and disappear after restart.
 
 A POST whose response was lost may already have started. Submissions are not idempotent; do not blindly repeat them. Reconnect/poll a saved ID and inspect activity/logs before deciding to submit again. Recovery does not rewind external requests or saved partial results.
@@ -170,6 +178,8 @@ or `choose`. Only `choose` carries a nonempty `versions` list (up to 20 entries,
 with `id`, `album`, `duration_secs` and optional `first_cue_ms`). It has not
 written a sidecar. Submit the same track with the selected ID; the worker checks
 compatibility again. The task result contains no lyric text.
+
+The retained task status includes the track's canonical `reference` and the worker's `enrichment` progress when available.
 
 Discogs batch enrichment does not stop at the first label without a usable provider link/profile. It reports each unavailable label, continues with remaining identified labels and preserves every completed profile atomically. A final partial-failure status retains diagnostics and previously saved biographies. Provider 429 or exhausted transient throttling still stops the pass immediately; continuing the batch never bypasses provider backoff/rate rules. Fresh completed profiles are reused by the next explicit run.
 
@@ -190,7 +200,9 @@ Generation reserves the administrative registry until termination is confirmed a
 
 ## POST /api/admin/v1/check
 
-Album full decode test: `{"release":"release:…"}`. Authenticated administrators request a fresh, sequential decode of the exact catalogued files of one edition. Arbitrary input paths, folder expansion and unknown options are refused. An optional `skip_files` array omits exact files already completed by the initiating client; it must contain unique paths from the current edition and must leave at least one file to test. The check body is bounded to 64 KiB, allowing paths from a bounded progress report; other administrative bodies retain their existing limits. Remaining files retain catalogue order. `album_decode_resume` advertises this additive request field. The server accepts no cached verdicts and stores no resume checkpoint; a fresh request without skips still tests the complete edition. The existing task read/cancel routes expose the real result; closing the view does not stop accepted work. `album_decode_test` advertises support. `album_decode_results` additionally advertises the versioned per-file JSON report (`version: 1`, exact `path`, `status: ok | no_hash | ko`, `verifier`, optional `message`). `album_decode_progress` adds cumulative per-file `partial_result` snapshots on the protected task read while it is running; the schema is the same version-1 report, but contains only completed files. Unattempted/in-progress files have no verdict. Each snapshot is bounded to 64 KiB, validates exact admitted unique paths and verdict/exit consistency, and cannot update another or terminal task. Public activity events contain no paths or diagnostics. A cancelled task retains completed snapshots; a final result replaces them. Existing clients may ignore the additive field, and older engines remain final-only.
+Album full decode test: `{"release":"release:…"}`. Authenticated administrators request a fresh, sequential decode of the exact catalogued files of one edition. Arbitrary input paths, folder expansion and unknown options are refused. An optional `skip_files` array omits exact files already completed by the initiating client; it must contain unique paths from the current edition and must leave at least one file to test. The check body is bounded to 64 KiB, allowing paths from a bounded progress report; other administrative bodies retain their existing limits. Remaining files retain catalogue order. `album_decode_resume` advertises this additive request field. The server accepts no cached verdicts and stores no resume checkpoint; a fresh request without skips still tests the complete edition. The existing task read/cancel routes expose the real result; closing the view does not stop accepted work. `album_decode_test` advertises support. `album_decode_results` additionally advertises the versioned per-file JSON report (`version: 1`, exact `path`, `status: ok | no_hash | ko`, `verifier`, optional `message`). `album_decode_progress` adds cumulative per-file `partial_result` snapshots on the protected task read while it is running; the schema is the same version-1 report, but contains only completed files. Unattempted/in-progress files have no verdict. Each snapshot is bounded to 64 KiB, validates exact admitted unique paths and verdict/exit consistency, and cannot update another or terminal task. Public activity events contain no paths or diagnostics. A cancelled task retains its last completed snapshot. A final version-1 report replaces it only when the output was captured in full, covers every selected file in order and repeats every already published verdict. A successful worker with an incomplete or inconsistent report yields `decode_report_incomplete`. If the final result is truncated, unavailable or omits those verdicts, the terminal task retains the snapshot alongside its result or error. Existing clients may ignore the additive field, and older engines remain final-only.
+
+Each accepted partial report starts with the first file remaining after skips and appends consecutive completed rows in physical catalogue file order. A report that skips a row, reorders the files or rewrites a previously published verdict leaves the last accepted snapshot in place.
 
 The worker uses `check --decode-test --json`: FLAC calls the Rust `flaccompagnon_core::decode::verify_flac_md5` entry point in the shared analysis crate; other codecs use the existing decoder. The command flushes each completed JSON row without changing its final version-1 document. One process loads the catalog once and verifies files sequentially; the capture reader observes complete rows only, redacts reflected credentials before publication and continues draining on truncation/cancellation. No per-track subprocess restart, saved verdict or audio playback is introduced. No external `flac` verifier is invoked, and corruption never becomes a successful fallback. Missing FLAC MD5 is distinct from a verified digest. Original audio, tags and persisted CRC/analysis conclusions are unchanged. Unreadable/failed files produce a failed task; read the per-file result. HTTPS requires a named administrator session. An admitted exact catalogue file that disappears before checking receives its own `ko` row; it does not prevent verification of the available files or erase their report. A selection that is no longer catalogued retains the ordinary scope refusal.
 

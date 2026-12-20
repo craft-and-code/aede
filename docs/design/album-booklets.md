@@ -4,6 +4,8 @@ Aède discovers adjacent regular `.pdf` files whose filename contains `Digital B
 
 Discovery covers the catalogued release folder and physical parent folders of its visible tracks, including multi-disc and image-backed tracks. Each candidate must remain within a current watched root and outside exclusions. Symbolic document links are refused. Listing is bounded to 64 album folders, 4,096 immediate entries per folder and 32 documents in total; an explicit read is bounded to 64 MiB and requires a PDF signature.
 
+A document that disappears during discovery does not hide the other documents in its folder. Reading a known ID remains possible if extra booklets put the listing over 32 documents. Exact reads retain the folder, directory-entry, size and file-identity checks.
+
 ## API
 
 The `album_booklets` status capability advertises:
@@ -11,7 +13,7 @@ The `album_booklets` status capability advertises:
 - `GET /api/v1/booklets?ref=release:…`: `{ "release": "release:…", "items": [{ "id": "opaque-identity", "name": "Digital Booklet.pdf", "bytes": 123 }] }`.
 - The same route with `&id=…`: original PDF bytes, `application/pdf`. The opaque identity binds path, size, precise modification time and Unix device/inode when available. It is not a client-supplied path or a durable catalog identifier. Modification times before 1970 are supported.
 
-Ordinary read authentication, read-only accounts, supervised graph projection and no-store responses apply. Blocking file reads use the bounded inspection worker pool and a 20-second response timeout. Before publication, the handler reconfirms authorization, catalog publication/folders/roots/exclusions and the selected file's path/descriptor evidence. As with existing sidecar reads, pathname-based standard-library IO cannot eliminate every concurrent ancestor-directory race.
+The listing and document GETs take their selectors from the URL and refuse request bodies. Ordinary read authentication, read-only accounts, supervised graph projection and no-store responses apply. Blocking file reads use the bounded inspection worker pool and a 20-second response timeout. Before publication, the handler reconfirms authorization, catalog publication/folders/roots/exclusions and the selected file's path/descriptor evidence. As with existing sidecar reads, pathname-based standard-library IO cannot eliminate every concurrent ancestor-directory race.
 
 Phémios requests the capability/listing for the selected source/account. Missing capability hides the action on older engines. It renders one readable Digital Booklet/PDF label per document beside Album detail’s main Play action, with distinct filenames when several documents are available. Clicking downloads fresh authenticated bytes through a dedicated session-bound native command, validates the PDF again, publishes an account/source/content-scoped file in the disposable application cache and hands that path to the OS default viewer. The webview supplies only a release reference and opaque document ID. Logout, replacement sessions and clearing the cache retire pending operations before publication/opening. Local and remote libraries use the same route; browser-only use does not claim native system-viewer support.
 
@@ -25,4 +27,6 @@ The CLI reuses `aede-core::booklets::AlbumSource` for human album/detail/discogr
 
 An authenticated client can list clips from the exact selected release through `GET /api/v1/album-videos?ref=release:…`. The `album_video_formats_v1` capability enables the optional `formats=all` listing parameter. The default listing keeps MP4 and M4V for older clients. The wider list admits Matroska, WebM, AVI/DivX, QuickTime, MPEG program and transport streams, Ogg Video, ASF/WMV, FLV/F4V, 3GP/3G2, MXF, RealMedia, NUT and DV after checking the container header. A listed format identifies the container. Decoding depends on the client and codecs installed there.
 
-Each row provides its media type, original size, opaque identity and the duration when available from the MPEG-4 movie header. Clients may read the exact original with `id=…&encoding=binary` and a single byte range. Responses preserve the original media type and the server rechecks the selected release, access and file identity. Adding an adjacent video does not modify the source or require a library scan.
+Each row provides its media type, original size, opaque identity and the duration when available from the MPEG-4 movie header. Clients may read the exact original with `id=…&encoding=binary` and a single byte range. Video GETs also refuse request bodies. Opening any range verifies the container even if the range starts after the header. Responses preserve the original media type and the server rechecks the selected release, access and file identity. Adding an adjacent video does not modify the source or require a library scan.
+
+Each listing applies its 32-candidate limit to the requested formats. Exact video reads and tag selections can still locate a known clip when the expanded listing exceeds that limit.

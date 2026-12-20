@@ -180,6 +180,12 @@ Ces opérations ne modifient ni le catalogue ni l’historique. Elles exigent un
 
 L’aperçu valide la conversion selon les propriétés et le nom du fichier audio à transférer. Il refuse les conversions sans perte incompatibles et les exports SACD vers WAV qui dépassent la limite RIFF avant de télécharger les originaux.
 
+L’aperçu vérifie aussi la taille et la date de modification cataloguées de chaque original. Si un original a changé ou est indisponible, il renvoie `409 export_unavailable`. Le téléchargement par GET n’accepte aucun corps de requête.
+
+L’identifiant de révision inclut les métadonnées natives de changement du fichier. Il est comparé aux métadonnées du fichier ouvert au téléchargement. Un remplacement atomique peut ainsi nécessiter un nouvel aperçu même si la taille et la date de modification restent identiques. Pour les fichiers compagnons, l’aperçu vérifie la taille et la révision sans lire le premier bloc de contenu.
+
+Les en-têtes `Range` ou `If-Range` répétés renvoient `400 invalid_query`. Une plage unique insatisfaisable renvoie `416`.
+
 Les titres décochés sont exclus des copies de l’utilisateur local et des nouveaux M3U. Les listes M3U copiées avec les fichiers sont adaptées aux seuls titres retenus, même sans demander de liste supplémentaire. Une sélection entièrement décochée est refusée avant toute écriture. La copie ne supprime pas de fichiers déjà présents sur le périphérique.
 
 Les annotations exactes dupliquées suivent la même priorité que la [génération des playlists](cli/playlist.md) : la première du propriétaire fait foi, sans fusionner ni supprimer les autres preuves.

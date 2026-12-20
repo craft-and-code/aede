@@ -184,7 +184,7 @@ Ctrl-C/SIGTERM arrêtent les nouvelles connexions et ferment les WebSockets acti
 
 ## Paroles locales
 
-`GET /api/v1/lyrics?track=<référence stable de piste>` est un ajout en lecture seule, sans pagination. Paramètres absents, dupliqués, inconnus et références d’un autre type sont refusés. Une piste actuelle sans paroles non vides répond `{ "track": "track:…", "lyrics": null }` ; sinon la réponse complète est :
+`GET /api/v1/lyrics?track=<référence stable de piste>` est un ajout en lecture seule, sans pagination. Les corps de requête, paramètres absents, dupliqués ou inconnus et références d’un autre type sont refusés. Une piste actuelle sans paroles non vides répond `{ "track": "track:…", "lyrics": null }` ; sinon la réponse complète est :
 
 ```json
 {"track":"track:…","lyrics":{"source":"sidecar","synced":true,"lines":[{"at_ms":1250,"text":"Première ligne"},{"at_ms":2500,"text":""},{"at_ms":null,"text":"Couplet sans horodatage"}]}}
@@ -192,7 +192,7 @@ Ctrl-C/SIGTERM arrêtent les nouvelles connexions et ferment les WebSockets acti
 
 `source` vaut `tag` ou `sidecar` ; les paroles non vides du tag précèdent le `.lrc` adjacent catalogué. Aucun chemin d’origine supplémentaire n’est fourni. `synced` indique qu’au moins une ligne possède un horodatage. `at_ms` est une position entière non négative en millisecondes depuis le début du morceau, ou `null` ; le décalage LRC a déjà été appliqué. `text` est du texte UTF-8 littéral, avec remplacement des octets invalides du fichier de paroles. Ordre source, horodatages répétés et lignes vides horodatées sont conservés. Les lignes horodatées peuvent être désordonnées ; le client regroupe les horodatages égaux, puis choisit le dernier groupe chronologique ne dépassant pas sa propre position audio consommée. Les lignes sans horodatage restent lisibles, sans timing inventé. Voir les [règles d’horloge du client](server/playback.md#paroles-et-horloge-du-client).
 
-Si `/api/v1/status` annonce `lyrics_timing_summary`, le client peut ajouter `&summary=true` pour obtenir `{ "track": "track:…", "available": true, "synced": true }` sans les paroles. Quand les paroles sont absentes, `available` vaut `false` et `synced` vaut `null`. Aède garde uniquement ce statut en mémoire et vérifie les métadonnées de la source avant de le réutiliser. Un `.lrc` supprimé compte comme absent si les tags audio ne fournissent pas de paroles.
+Si `/api/v1/status` annonce `lyrics_timing_summary`, le client peut ajouter `&summary=true` pour obtenir `{ "track": "track:…", "available": true, "synced": true }` sans les paroles. Quand les paroles sont absentes, `available` vaut `false` et `synced` vaut `null`. Aède garde uniquement ce statut en mémoire et vérifie les métadonnées de la source avant de le réutiliser. Un `.lrc` adjacent supprimé compte comme absent si les tags audio ne fournissent pas de paroles. Les deux vues refusent un chemin de paroles invalide enregistré dans le catalogue, même si ce chemin a disparu.
 
 Pour un fichier audio entier, la réponse complète, le résumé de synchronisation et les vues du catalogue détectent un LRC adjacent sans nouveau scan si aucun fichier de paroles n’était catalogué ou si le chemin mémorisé a disparu. La recherche privilégie l’extension `.lrc` en minuscules.
 

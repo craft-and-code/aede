@@ -45,6 +45,8 @@ Les deux URL d’ouverture n’acceptent aucun paramètre. Après authentificati
 
 Les notifications ne sont pas garanties, sans rejeu ni certitude de recevoir chaque changement intermédiaire. Après déconnexion, reconnectez-vous avec un délai croissant en cas d’échecs répétés. Une nouvelle connexion donne un état actuel du catalogue, pas l’historique des tâches. Interrogez une tâche HTTP connue et authentifiée pour retrouver état/résultat. Perdre la connexion n’annule pas le travail.
 
+Une connexion trop en retard sur le tampon de notifications du serveur est fermée avec le code WebSocket `1013`. Reconnectez-vous pour récupérer l’état actuel du catalogue et interrogez les tâches connues dont vous avez pu manquer le dernier état.
+
 Les deux flux partagent une limite de 64 connexions ; au-delà, l’ouverture produit `503 connection_limit`. Trames/messages entrants : 1 Kio maximum. Un texte ou binaire applicatif ferme la connexion : aucun flux n’accepte de commandes. Ping/pong/close standards restent acceptés. Un envoi qui ne finit pas en cinq secondes ferme le client. Fermez les connexions inutiles. Les échecs de négociation peuvent ne pas suivre l’enveloppe JSON ; un HEAD ordinaire ne remplace pas l’ouverture WebSocket.
 
 Détails du protocole : [contrat des événements](../../api.md#activity-stream).

@@ -63,7 +63,7 @@ La version de protocole du client doit avoir une version majeure égale à 1 et 
 | `getStarred2`, `getStarred` | `musicFolderId=1` facultatif ; uniquement vos artistes/albums/pistes favoris. `getStarred` renvoie l’enveloppe historique `starred` et les albums sous forme `Child`, avec `title`, `isDir=true` et `parent`. |
 | `star`, `unstar` | Au moins un `id`, `albumId` ou `artistId`, répétables avec les ID opaques correspondants ; mise à jour de vos annotations existantes. |
 | `setRating` | `id,rating` obligatoires ; note artiste/album/piste de 0 à 5 ; 0 retire votre note. |
-| `getPlaylists` | `username` facultatif, limité à soi-même ; playlists statiques privées uniquement. |
+| `getPlaylists` | Playlists statiques privées. `username` est facultatif et limité à son propre compte. Les titres indisponibles restent comptés dans `songCount`. La durée de la liste additionne les durées connues. |
 | `getPlaylist` | `id` de playlist obligatoire ; ordre et répétitions conservés. Une piste absente du catalogue échoue explicitement sans effacer sa référence enregistrée. |
 | `createPlaylist` | `songId` répétable ; `name` obligatoire pour créer, ou `playlistId` pour remplacer les entrées d’une playlist privée existante. Liste vide acceptée. |
 | `updatePlaylist` | `playlistId` obligatoire ; `name,comment,public=false` facultatifs, `songIdToAdd,songIndexToRemove` répétables. Les index de retrait désignent la liste initiale ; doublons/index hors limites refusés. |
@@ -122,6 +122,8 @@ Répétez `id` dans l’ordre souhaité. `current` désigne un ID de morceau, pa
 `getPlayQueue` fournit `changed` en UTC et `changedBy`, le nom exact reçu dans `c` lors de la dernière sauvegarde. Un autre compte ne peut ni lire ni remplacer cette file. Un auditeur peut consulter sa propre file, mais pas la modifier. Les références stables conservent les morceaux momentanément absents. Si une entrée ne peut plus être projetée depuis le catalogue accessible, la lecture échoue explicitement au lieu de renvoyer une file raccourcie ; une sauvegarde invalide laisse la précédente intacte.
 
 Limites : 2000 entrées par file, répétitions comprises, et 512 files de propriétaires dans le magasin personnel, sans éviction automatique. Utilisez un POST de formulaire pour les grandes files, avec les limites particulières décrites dans [Requêtes et réponses](#requêtes-et-réponses). Les contrôles de compte et de verrouillage restent ceux des autres opérations personnelles.
+
+Même si le catalogue est absent ou illisible, un compte peut consulter sa file vide ou inexistante et vider sa propre file. Une file non vide exige le catalogue pour résoudre ses titres. Les lectures personnelles partagent le verrou de lecture. Les sauvegardes et l’effacement d’une file prennent le verrou d’écriture.
 
 Les sauvegardes complètes et les exports privés incluent cette file. L’export privé utilise le propriétaire portable inerte ; la restauration sélectionne le compte authentifié de destination. La fusion générique des données personnelles retient la file dont la date de sauvegarde est la plus récente ; en cas d’égalité, elle conserve la file courante. Les références participent à l’inventaire en attente, au rattachement explicite et à son annulation. Un undo refuse si la file concernée a été modifiée depuis. Oublier explicitement une référence retire ses entrées en conservant toutes les autres ; si elle était courante, la première restante devient courante à la position zéro, ou aucune si la file devient vide. Cela modifie une sélection enregistrée sans démarrer de lecture.
 

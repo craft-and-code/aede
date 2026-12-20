@@ -122,10 +122,16 @@ Supply an exact `ref` of kind `recording`, `work`, `release_group`, or `artist:m
 
 Linked works, parents and movements use the same readable title as their detail card. A unique local title takes priority, followed by the newest readable direct source title, then a readable title from a trusted parent relationship. Excluded credits cannot supply contributor groups or track participations. A contributor known through an independent trusted membership still has a card.
 
-The `music_group_pages_v1` capability adds independent pages of 100 rows to every musical card group: `group=tracks|recordings|works|parents|movements|editions`, `offset` and the previous group `revision`. Each group returns `total,items,offset,limit,revision`. A changed group returns 409 and must be reopened from its first page. The legacy artist participation `offset` query without a group keeps its original contract.
+The `music_group_pages_v1` capability adds independent pages of 100 rows to every musical card group. Supply `group=tracks|recordings|works|parents|movements|editions` and the desired `offset`. An offset greater than zero requires the previous group `revision`, a 16-character hexadecimal string. Each group returns `total,items,offset,limit,revision`. A changed group returns 409 and can be reopened from offset zero without a revision. The legacy artist participation `offset` query without a group keeps its original contract.
+
+The revision accepts either case for hexadecimal letters.
+
+A recording or release-group reference that matches several retained local identities returns `409 ambiguous_entity` on both the musical card and relations routes. An exact `recording:local:…` reference remains usable when recordings share a MusicBrainz identifier.
 
 ## GET /api/v1/relations
 
 The `music_relations_v1` capability accepts one exact artist, album edition, track, recording, work, release-group or label reference. It returns `{reference,title,items,truncated}`. Each item carries a typed `reason`, its target `reference` and `title`, a short `detail`, nullable `source`, and a bounded `evidence` list. A collaboration carries up to three local tracks on which both artists have a performing credit. A work credit can point back to the work that supports it. Memberships retain periods and attributes from trusted claims. The catalogue and source policy used by the detail routes also applies here. Results are a neighbourhood preview; the largest groups and the visible graph need not include every neighbour. Opening a view performs no enrichment.
 
 A contributor identified only through MusicBrainz can follow a trusted membership back to its local band. Direct edition credits link to the exact edition and retain their source and role. The track participation page continues to group editions based on credited tracks.
+
+Label and release-group neighbourhoods use only catalogue relationships and remain readable when the separate source store is unavailable.

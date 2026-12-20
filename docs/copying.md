@@ -170,11 +170,17 @@ Phémios can retrieve selected originals from a local or remote Aède before usi
 
 The preview validates conversion against the staged audio's properties and filename. It refuses incompatible lossless conversions and selected SACD WAV outputs beyond the RIFF size limit before downloading the originals.
 
+The preview also checks each original against the scanned size and modification time. A changed or unavailable original returns `409 export_unavailable` so the client can refresh the catalogue before retrying.
+
+Each source stamp includes native file-change metadata. The download checks it against the opened file, so an atomic replacement with the same size and modification time can still require a fresh preview. Companion previews check the file size and revision without reading the first content block.
+
 The additive `export_track_visibility` capability admits an optional `omit_hidden: true` field on that plan. Ordered `items` then exclude the requesting owner's unchecked tracks; `omitted_references` identifies every skipped input. Clients validate that the two outputs form a complete partition, and refuse an all-omitted copy before writing. Phémios always uses this contract for bulk copies, including retained selections and conversions. Its subsequent original requests use `omit_hidden=true` too, so a later uncheck refuses that original and requires a refreshed preview. Omitting the option preserves the legacy direct-file export contract.
 
 An original request with `omit_hidden=true` repeats its owner-selection check after source preparation and immediately before starting the response reader. An uncheck during preparation therefore refuses that original. This check precedes the blocking reader and its bounded queues; omission edits do not add a new interruption rule for an already admitted transfer. Session and parental-policy rechecks retain their existing streaming behavior.
 
-`GET /api/me/v1/exports/original?ref=<track-reference>&stamp=<plan-stamp>` streams the exact catalogued file. A changed stamp/source is refused; normal source identity, byte-range and transfer-slot checks are shared with the original-media transport. The response is private, `no-store`, and creates neither history nor completion evidence. Both endpoints require a named user/administrator session; auditors, anonymous access and enabled parental policies are refused. Long responses recheck the exact bearer session and current parental policy while backpressured, independently of persistent Subsonic client-key authentication. They never expose a general filesystem-read route.
+`GET /api/me/v1/exports/original?ref=<track-reference>&stamp=<plan-stamp>` streams the exact catalogued file. It accepts no request body. A changed stamp/source is refused; normal source identity, byte-range and transfer-slot checks are shared with the original-media transport. The response is private, `no-store`, and creates neither history nor completion evidence. Both endpoints require a named user/administrator session; auditors, anonymous access and enabled parental policies are refused. Long responses recheck the exact bearer session and current parental policy while backpressured, independently of persistent Subsonic client-key authentication. They never expose a general filesystem-read route.
+
+Repeated `Range` or `If-Range` headers return `400 invalid_query`. An unsatisfiable single range returns `416`.
 
 Bearer export confirmations share bounded account/policy read admission. Cancelling a response or timing out its confirmation does not free that admission until the queued filesystem worker actually exits; excess confirmations are refused instead of accumulating unbounded work.
 

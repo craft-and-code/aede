@@ -2,6 +2,8 @@
 
 Ces routes consultent le catalogue local actuel. Elles ne téléchargent aucune information, ne changent pas les tags et ne lancent pas la lecture. Voir les [bases HTTP](http.md) pour pagination, encodage, ambiguïtés et erreurs. Chaque GET ci-dessous renvoie HTTP 200 en cas de réussite ; son HEAD renvoie les mêmes statut/en-têtes sans corps.
 
+Sur `/artists`, `/releases`, `/tracks` et `/recordings`, `q` recherche les symboles tels quels lorsque la normalisation effacerait tout le terme. Une valeur `q` vide est refusée.
+
 ## GET /api/v1/albums
 
 Liste les albums, avec une ligne par sortie/édition locale. Paramètres facultatifs : `q` **ou** `name`, `artist`, `year`, `genre`, `label`, `mbid`, `sort`, `order`, `offset`, `limit`.

@@ -61,7 +61,7 @@ Client protocol versions must use major version 1 and a minor version no newer t
 | `getStarred2`, `getStarred` | Optional `musicFolderId=1`; your favourite artists/albums/songs only. |
 | `star`, `unstar` | At least one repeatable `id`, `albumId` or `artistId`, with the corresponding opaque IDs; update your existing annotations. |
 | `setRating` | Required `id,rating`; artist, album or song rating from 0 to 5, with 0 removing your rating. |
-| `getPlaylists` | Optional `username`, restricted to yourself; private static playlists only. |
+| `getPlaylists` | Optional `username`, restricted to yourself; private static playlists only. Unavailable songs keep their place in `songCount`. The summary duration sums known durations. |
 | `getPlaylist` | Required playlist `id`; entries keep order and repetitions. A missing current track fails explicitly and its saved reference remains intact. |
 | `createPlaylist` | Repeatable `songId`; required `name` for creation, or `playlistId` to replace an existing private playlist's entries. An empty list is allowed. |
 | `updatePlaylist` | Required `playlistId`; optional `name,comment,public=false`, repeatable `songIdToAdd,songIndexToRemove`. Removal indexes address the original list; duplicate/out-of-range indexes are refused. |
@@ -139,6 +139,8 @@ id=<song-A>&id=<song-B>&id=<song-A>&current=<song-B>&position=1234
 ```
 
 Supply the ordinary authentication and protocol fields alongside them. The last successful save supplies `changed`, a UTC timestamp, and `changedBy`, the exact client name from `c`. Clearing a queue preserves an empty saved state with its latest change information. Another account sees only its own queue. An auditor may read its queue but cannot save or clear one.
+
+A missing or unreadable catalogue still allows an account to read its empty or unsaved queue and to clear its own queue. Resolving a nonempty queue still requires the catalogue. Personal reads share the data reader lock; saves and clears require exclusive access.
 
 The saved queue retains stable native references. The shared conservative reassociation rules can follow a proved file relocation; missing references remain retained. If a saved song cannot currently be projected from the accessible catalogue, `getPlayQueue` fails explicitly rather than returning a shortened queue. A failed save leaves the previous complete queue intact. Neither operation exposes native filesystem paths.
 

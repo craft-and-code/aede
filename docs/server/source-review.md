@@ -4,7 +4,7 @@ This is an explicit administrator operation on the common catalogue, equivalent 
 
 ## GET /api/admin/v1/source-review
 
-Lists stored MusicBrainz claims and AcoustID track proposals attached to the current catalogue that require or retain a human review. No external service is contacted. Query fields are `offset`, `limit` (the ordinary catalogue page bounds), `q` (local-name substring, at most 1024 bytes), and `all` (boolean, false by default). Name queries use folded matching and preserve punctuation-only queries literally. Unknown parameters are errors. The default excludes accepted/rejected claims; `all=true` includes them. Orphaned claims and unsupported providers remain stored but are not listed here. AcoustID claims about artists, labels or releases are likewise retained outside this recording-review route and cannot be changed through it. `source_review_acoustid` advertises AcoustID support.
+Lists stored MusicBrainz claims and AcoustID track proposals attached to the current catalogue that require or retain a human review. No external service is contacted. The GET accepts no body. Aède reads catalogue identity and source claims under the same reader lock, consulting the current disk catalogue if its published graph is behind. Query fields are `offset`, `limit` (the ordinary catalogue page bounds), `q` (local-name substring, at most 1024 bytes), and `all` (boolean, false by default). Name queries use folded matching and preserve punctuation-only queries literally. Unknown parameters are errors. The default excludes accepted/rejected claims; `all=true` includes them. Orphaned claims and unsupported providers remain stored but are not listed here. AcoustID claims about artists, labels or releases are likewise retained outside this recording-review route and cannot be changed through it. `source_review_acoustid` advertises AcoustID support.
 
 The response contains `items,total,offset,limit`. Each item contains:
 
@@ -22,7 +22,7 @@ The response contains `items,total,offset,limit`. Each item contains:
 
 No query parameters. The bounded JSON body must contain exactly `id`, `revision` and `decision`, where the decision is `accept`, `reject` or `undo`. Both identifiers require 16 hexadecimal characters and accept either letter case. The route takes the shared writer lock, rechecks the administrator session, reads current catalogue/source records from disk, and compares the revision before using the core review rules. It retains unrelated decisions, including decisions without a current source record.
 
-A refreshed/replaced claim returns `409 review_changed`; reload the card instead of automatically replaying consent. A busy writer returns `409 store_busy`. Unreadable data refuses the operation without replacing the store. Successful writes return the updated item and publish a catalogue revision. `undo` removes that claim's explicit decision; it does not delete the external claim. A request already committed before client cancellation remains committed.
+A refreshed/replaced claim returns `409 review_changed`; reload the card instead of automatically replaying consent. A busy writer returns `409 store_busy`. Unreadable data refuses the operation without replacing the store. Successful writes notify catalogue and activity subscribers with `catalog_changed` after saving the decision, and return the updated item. `undo` removes that claim's explicit decision; it does not delete the external claim. A request already committed before client cancellation remains committed.
 
 ## Explicit biography retrieval
 

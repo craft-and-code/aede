@@ -36,6 +36,10 @@ Reference batches are validated before edition-layout options are consumed. Only
 
 Singular exact-name selection applies the same UUID equivalence as its Core candidate lookup. An identifier/title collision remains ambiguous after a UUID case change rather than opening the title homonym; exact reference selection remains available.
 
+Musical cards and relation neighbourhoods classify duplicated recording and release-group MusicBrainz identities as conflicts. Exact local recording selectors still select the intended performance. Later pages of a card group require a valid revision from the previous page, while offset zero can open a fresh snapshot.
+
+Music search merges work UUID spellings, keeps performances reached through any trusted title, and omits ambiguous works and release groups whose cards cannot open. Label and release-group neighbourhoods skip the separate source store. Hexadecimal group revisions accept both letter cases.
+
 Track version previews and their relation links use the same explicit work-identity comparison as work cards. UUID case changes between local works and trusted sourced links cannot hide another recording in either direction. Opaque legacy identifiers remain literal, and trust, title independence, qualifiers and retained source spellings remain unchanged.
 
 Public query complexity is counted by the Core tokenizer. Hyphens within UUIDs, paths and fully quoted terms are literal. A leading minus that the parser interprets as negation still consumes one part, including when a quoted fragment is joined to unquoted syntax. GET/HEAD retain the same admitted selections and pagination.
@@ -52,9 +56,15 @@ Artist-discography grouping chooses representatives only among eligible main-pag
 
 Ordinary album filters intersect edition identities directly, retaining valid empty editions under artist, label, release-genre and year selections. Text filters preserve all substring matches; unknown names remain explicit errors and no track is invented.
 
+Grouped album pages choose representatives among the matching editions. Counts and alphabet landmarks use the same grouped selection, and each histogram regroups after dropping its own bounds. Composer search examines every eligible credit while keeping the first name as the sort key. Edition comparison uses unique shared local recording identities even without MusicBrainz tags and refuses a request body.
+
 Explicit private-search sorts retain catalogue order at equal keys, independently of a browse rule’s reverse selection. Unsorted rules preserve their requested ordering. Track discovery compares shared work UUIDs through the same identity key as catalogue work cards, retaining literal opaque identities and source trust.
 
 ## Shared persistence and private state
+
+Track discovery captures the catalogue, owner selections and retained source claims under the shared reader lock. It remains available during other reads and refuses a concurrent writer before reading that snapshot.
+
+Advanced search revisions bind the complete ordered track references even when a publication reuses catalogue ordinals at the same scan timestamp. Advanced and global searches share the data reader lock and still refuse an exclusive writer. Collection-name search bypasses retained music sources. Only an all-kinds global search accepts the `music` parameter.
 
 `scan --replace` requires an explicitly named folder before traversal or publication. Ordinary scans still accept an intentionally empty watched list after the final root was removed, including a deferred rescan; replacing the list cannot interpret an omitted folder as permission to erase the catalogue.
 
@@ -78,7 +88,17 @@ Catalogue publication stamps include the shared native file-identity evidence fo
 
 Native annotation pages and Subsonic favourites retain first-record precedence for exact legacy duplicates. Canonical artist/release annotations outrank retained conflicting aliases in read projections; no reconciliation evidence is erased.
 
+The relationship annotation index and focused view use the first saved record for each exact relation. Clearing it refuses to expose a retained duplicate. Relationship and preferred-edition reads share the data reader lock. Preferred-edition format labels use the selected track properties, and private cover aliases use the lightweight SQLite edition index without hydrating the shared graph.
+
+Home statistics use the same first stored annotation for each owner and exact target, including current-edition favourites and rating, note and tag counts.
+
+Album completion respects first-record precedence for legacy duplicate listening counters. History reset uses only the personal store. Pending editions reflect zero eligible tracks while retaining their selection. If obsolete member coverage exhausts a pending entry's budget, new members can reuse that space once the edition's complete current membership is available.
+
+Podcast history retains unlabelled visits privately until an episode title arrives. A late title can complete an existing visit without adding time, and later duration reports preserve the label. Retried sessions cannot restore a cleared visit. Same-second radio visits and episodes within a feed follow journal order. Backup merges retain known programme labels when one copy carries a greater duration without labels.
+
 Personal account backups retain reversible reattachment snapshots through both portable-owner substitutions. Nested snapshots reuse the exhaustive owner/installation-state selection, while restoring one owner preserves other owners' histories. An unreadable supplied undo record refuses the archive rather than silently shortening its history.
+
+Reattachment previews bind the canonical destination and undo previews bind the exact decision ID. Reattachment lists and previews read under a shared lock without populating the deferred SQLite graph. Account backup imports decode under bounded worker admission before taking the store lock, and previews share the reader lock.
 
 Missing-album decisions and cover selectors use the shared MusicBrainz UUID comparison. Idempotent writes preserve retained spelling and timestamps; removal and batch duplicate checks share that identity without affecting other owners.
 
@@ -97,6 +117,12 @@ Global track text search and SQLite search-index publication use the selected da
 All writers and legacy migrations coordinate through the data-directory lock. Reloading under the lock prevents stale mutation; exact canonical entity references are resolved before personal reads/writes without widening a supplied reference to homonymous display names. Alias navigation retains known source attribution.
 
 Manual radio collection membership uses the validated Radio Browser UUID without case sensitivity. Equivalent additions preserve the retained spelling and unchanged revision. Legacy case-duplicate snapshots remain readable; ambiguous additions refuse without mutation, while explicit removal retires all variants of that station. Music references, ownership and network radio protocols remain separate.
+
+Radio-only member pages read the owner's saved station snapshots independently of the catalogue. Explicit member edits, retained-rule restoration and manual album projections work independently of source claims. Freezing an intelligent rule reads current source evidence.
+
+Private M3U summaries and repeated saves prefer the newest matching creation timestamp, including after older rows are imported out of order. Listing and downloading private M3Us share the data reader lock and still refuse an exclusive writer.
+
+Folder playback applies track omissions before source checks and resolves catalogue paths through the most specific watched root. Folder and private M3U playback preparation take shared read locks. Shared M3U metadata listing and detail leave the SQLite catalogue cache cold, and album lookup uses the release index and inspects only the exact expected file.
 
 An administrative scan that saved its catalogue is not reported as failed merely because a later lock/reload step raced. Existing unreadable optional stores and backups remain intact; parts recover independently. Personal-data and account-state backup policy is separate from catalogue format compatibility. See [isolation](account-isolation.md) for final session checks, per-owner capacity and the trusted-operator boundary.
 
@@ -118,17 +144,37 @@ Nested HTTP records enforce the documented object shape for maintenance filters,
 
 Administrative document exports read only the stores required by their kind under the shared lock. Sources and rules remain exportable on a running server without a catalogue snapshot and when unrelated catalogue/conclusion data is unreadable; catalogue-derived exports do not require unrelated personal/source stores. Required-store failures remain explicit, with owner filtering and strict graph/complete-backup reads preserved. Document handlers perform their own disk reads without preloading the shared catalogue graph.
 
+Document downloads take a shared reader lock. Structural JSON and the manual source template remain exportable when conclusions are unreadable. CSV exports still require readable conclusions for their integrity column.
+
 Indexed album initial intervals and histograms use the title initial, retaining leading articles, as saved browsing collections do. Sort keys and alphabet landmarks retain their existing purpose and ordering. Saved artist collections use their projected sort names and aliases, including retained administrator overrides, for initials and search; original names and aliases remain searchable, while local tags and artist identities remain unchanged.
 
 Ordinary indexed artist and album name sorts retain catalogue order between equal keys in either direction, including across page boundaries. Descending catalogue-order selection still reverses the catalogue itself.
 
+Indexed artist text searches normalize the stored MusicBrainz identifier and the query alike, so full hyphenated UUIDs are searchable in either case. The full-catalogue descriptor is attached only to the initial unfiltered artist window. Filtered windows still carry their catalogue revision.
+
 Account-only backup and physical-inventory routes use catalogue-independent admission. A cold or unreadable shared catalogue/conclusions store cannot block private transfers, manual edits or managed-photo reads. Authentication, role/owner checks and supervision remain enforced; these routes neither warm the shared graph nor treat a catalogue publication as a private-store conflict.
+
+Account backup exports refuse a request body. Restore previews bind the assigned collection, playlist and reattachment IDs alongside the owner's current data. Another account's activity requires a new preview only when it changes the restored owner's ID assignments.
 
 Listen-later clear defers catalogue loading to selection updates, retaining private authorization and completed evidence even with cold or unreadable catalogue/conclusions stores. Indexed pending lists reuse the annotation evidence fallback for the requesting owner’s track omissions, so legacy reassociation retains complete-catalogue ambiguity/conflict rules and does not infer a move of a pending entry.
 
 Physical-provider metadata admission accepts only the confirmed edition identity, including UUID case variants, before the existing cover fallback or unique Discogs relationship resolution. It does not substitute another edition or rewrite inventory evidence.
 
+Missing-album HTTP pages only expose release-group UUIDs that both the cover and decision endpoints accept. Existing legacy source claims remain readable. Cover selection uses a shared catalogue/store reader lock, and archive index fallback tries distinct supported sizes of the same selected front before reporting that no candidate was usable.
+
+Source review captures the catalogue and source claims under one reader lock and compares against current disk identity when the published graph is behind. Accepted, rejected and undone decisions announce the change after persistence, while refused writes emit no event. Source-review and lyrics GETs refuse unexpected bodies. The lyrics timing summary treats only a removed adjacent sidecar as absent and retains the complete reader’s refusal of invalid recorded paths.
+
+Positive external listening updates reclaim expired retry slots across owners before capacity validation, retaining earlier history and totals. Late reports may fill only missing programme, episode or video labels on a matching retained visit. A repeated report with no new evidence skips personal-store publication. Preference reads refuse unexpected bodies.
+
+Album-document selection captures its revision with the catalogue view it reads. Booklet downloads avoid a redundant listing, and all adjacent-video ranges verify the selected container at open. Provenance uses the latest observation per provider across equivalent references and returns an explicit missing-entity response. These read routes refuse bodies. Artist display edits require named objects for both snapshots.
+
+Indexed artist, album and composer pages apply literal name, title and alias searches when normalization would erase the query, keeping their regular sort and histogram semantics. The analysis coverage title/artist search and quick track search follow the same rule. Indexed literal track searches check the existing title, album, artist, credit and member-tag columns without hydrating the graph or rebuilding the normalized text index. Catalogue and composer selectors reject blank or NUL-containing reference keys, facet GETs reject bodies, and biography linking accepts only its named JSON object and no URL parameters.
+
+Account replacement refuses set-aside, relationship and undo rows that would disappear during legacy decoding. It stages the personal file before publishing immutable photo originals, then publishes the personal document after those originals and a fresh account check. Import documents reject repeated JSON keys without changing legacy store reads. Source and rule imports derive preview revisions from the relevant records without capturing unrelated installation stores.
+
 ## Analysis and derived-file publication
+
+Doctor takes a shared reader lock and does not populate the deferred SQLite catalogue cache. SQLite FlacCompagnon downloads project the requested source or edition and its retained measurements. Supervised statistics revisions cover the visible catalogue scope even when two views have equal counts. Artwork coverage refuses a request body.
 
 Stored/imported analysis fields use strict supplied-type/range validation, including bit depth and exact dates. Current-byte identity, source and measured date remain paired through scan attachment, reconciliation, reuse and export. Unknown measurements survive complete native reuse; partial reports cannot suppress complete requested analysis. Legacy unknown dates remain unknown instead of becoming the download/rewrite time. A report's unrelated entry cannot assign another file's date.
 
@@ -144,17 +190,27 @@ Server-owned private-directory exclusions resolve configured relative data paths
 
 Owner-filtered original exports repeat selection and account/policy admission after source preparation, before creating the blocking response reader. A concurrent uncheck refuses publication without waiting behind a reader whose bounded queue could occupy the needed worker. Existing transfers retain their authorization checks and lifetime rules; legacy explicit originals keep their separate selection contract.
 
+Export plans check the current source size and precise scanned modification time using the same metadata admission as the download. GET requests refuse unexpected bodies. Owner-filtered planning and selection confirmation use the shared data reader lock. Companion discovery excludes the private engine directory before traversal and destination naming.
+
+Streamed companions follow the closest selected audio folder even across nested watched roots. Skipped playlists leave the portable destination namespace available to the files and directories that will be transferred.
+
 ## Jobs, progressive results and cancellation
+
+A bodyless scan remains server-owned through catalogue publication and its final activity event after the HTTP waiter disconnects. Tasks in catalogue publication refuse cancellation. Album decode progress starts at the first remaining physical file in catalogue order. Selective-forgetting previews share the data reader lock.
 
 Administrative jobs use typed selections, captured roots, bounded process-local state and source/account authorization. Completed provider answers persist as work progresses; a final partial failure does not erase them. Subprocess status and sequential generation retain an earlier nonzero stage outcome. Client disconnection is not task cancellation; server restart is a different registry boundary. See [jobs](../server/jobs.md).
 
+Notification streams close with a retryable WebSocket status when their receiver falls behind the buffer. A new subscription provides a current catalogue snapshot, and known jobs can be polled independently. A targeted lyrics task binds worker progress to its canonical track reference, while targeted credit tasks retain their own phase and reference.
+
 Integrity and EAC task admission repeat the captured administrator check after catalogue preparation and immediately before registration. A logout or credential change during a catalogue wait refuses the request without registry changes or task-start events. The trusted installation token retains its independent authority; already accepted jobs retain their server-owned lifetime.
+
+A native job cancelled before gaining a worker skips the callback and finishes as cancelled. Numeric progress is broadcast while its registry update is still locked and is refused after work enters publication or reaches a terminal state. Ordinary jobs look up the completion date before finalizing. The final activity event is sent before the job releases its reservation and wakes the shutdown drain.
 
 Cancellation between enrichment stages retains the completed stages' bounded output and returns exit code 130, allowing the registry to report `cancelled` rather than `failed`. A genuine failed stage retains its own result, and no subsequent stage starts after either outcome.
 
 Generation, restoration and selective forgetting share exclusion with Unix-delegated commands. Reservation precedes child creation and lasts through descendant output draining, catalogue refresh and terminal output; command failure also releases it. Ordinary HTTP jobs and delegated commands retain separate capacities, IDs, result registries and shutdown drains, and cancellation requests remain admissible while exclusive work is active.
 
-Progressive album decode accepts bounded cumulative completed rows, validated for exact catalogue files, monotonicity, consistency and task ownership. Cancelled/terminal tasks reject later publication, while completed evidence is retained. Intermediate and final diagnostics share credential masking across raw, trimmed, percent-encoded and JSON-escaped spellings, including truncated fragments; generated redaction markers are not rematched as raw source text. An exact admitted catalogue path that disappears remains in the decode selection and receives a failure row without suppressing available files. Unknown paths and missing folder selectors remain refused.
+Progressive album decode accepts bounded cumulative completed rows, validated for exact catalogue files, monotonicity, consistency and task ownership. Published rows form the unchanged prefix of any later snapshot, preserving each verdict for the client's progress and resume view. Terminal tasks reject later publication. Cancellation, truncation or a final report that cannot reproduce the published rows preserves the last accepted snapshot alongside the terminal result. Intermediate and final diagnostics share credential masking across raw, trimmed, percent-encoded and JSON-escaped spellings, including truncated fragments; generated redaction markers are not rematched as raw source text. An exact admitted catalogue path that disappears remains in the decode selection and receives a failure row without suppressing available files. Unknown paths and missing folder selectors remain refused.
 
 Cancellation tracks owned descendants even after the command leader exits while inherited pipes remain open. On Unix, reserving the leader identity through reader completion permits process-group cancellation without targeting a recycled PID. Independent cleanup attempts retain errors rather than skipping later release steps.
 

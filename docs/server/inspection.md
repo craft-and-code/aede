@@ -2,6 +2,8 @@
 
 These are read-only views. They never check audio, fix tags, fetch data or perform a backup. [HTTP basics](http.md) defines common status codes and paging. All ordinary routes below support GET and HEAD.
 
+Doctor, statistics, roots, roles, search, query, countries and years accept selectors in the URL query. Sending JSON in a GET or HEAD body returns `400 invalid_body`.
+
 ## GET /
 
 GET and HEAD on `/` return a static connection/help page. This public page contains no catalog, account or installation data; it is not a browser music player or administration console. Account-enabled API routes below still require authentication. See the [desktop guide](../desktop.md#status-request-logs-and-browser-entry) for the app status view and opt-in request logs.
@@ -48,6 +50,8 @@ Incomplete-album, mixed-quality and track-duplicate issues count each physical s
 
 Doctor reads current catalog, conclusions and external claims under the data lock, including integrity results saved since the last scan. It reports findings, not repairs. `unverified_files` means no saved integrity verdict, not automatically a damaged file. `pending_analyses` concerns analysis work/results. `409 store_busy` means another writer holds the lock; retry after it finishes. Invalid severity gives 400; unreadable catalog/conclusions or sources give 500, never a misleading clean report.
 
+The diagnosis shares a read lock with other readers. It reads the current stores directly, leaving a deferred SQLite graph unloaded.
+
 ### HEAD /api/v1/doctor
 
 Runs the same validation/inspection without sending findings. HEAD does not trigger an audio integrity check either.
@@ -62,7 +66,7 @@ curl 'http://127.0.0.1:8787/api/v1/stats?limit=10'
 
 Top-level fields are `scanned_at,files,tracks,albums,compilations,artists,album_artists,labels,genres,duration_ms,bytes,tracks_without_album,completeness`. Completeness gives `covers,years,genres,mbid` as ratios, not percentages. `by_codec,by_quality,by_sample_rate,by_decade,by_country,roles` and `top.artists,top.writers` are separately paginated tables: the same offset/limit applies to **each**, not the top-level totals.
 
-`catalog_revision` is an opaque decimal string covering the catalogue publication and the country breakdown derived from retained source claims. Clients compare it together with `scanned_at` when combining pages for a report or an export.
+`catalog_revision` is an opaque decimal string covering the catalogue publication, the filters of a supervised catalogue view and the country breakdown derived from retained source claims. Clients compare it together with `scanned_at` when combining pages for a report or an export.
 
 Ordinary bucket rows contain `label,count,bytes`; country buckets count artists and their `bytes:0` means not measured, not that artists' files take no space. Role rows contain `role,artists,credits`; top-artist/writer rows contain `reference,name,tracks`. Durations/bytes are local catalog totals. Source failure returns `sources_unavailable`; worker saturation returns `429 inspection_busy`.
 
@@ -127,6 +131,8 @@ curl 'http://127.0.0.1:8787/api/v1/years?limit=20'
 ```
 
 The page adds `albums_total,albums_without_year,tracks_without_dated_album`. Items contain `year,albums,tracks,duration_ms,bytes`. The year is the album's stored year. Unknown-year albums are counted separately rather than placed under year zero. The track coverage field also includes tracks lacking a dated album. Unsupported sorting/filtering gives 400.
+
+An explicit year of zero in a legacy catalogue counts as unknown in the year and decade reports.
 
 ### HEAD /api/v1/years
 

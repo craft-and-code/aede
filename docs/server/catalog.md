@@ -2,6 +2,8 @@
 
 These routes read the current local catalog. They do not fetch information online, change tags or start playback. See [HTTP basics](http.md) for pagination, URL encoding, name ambiguity and errors. All GET requests below return HTTP 200 on success; their HEAD counterparts return identical status/headers without a body.
 
+On `/artists`, `/releases`, `/tracks` and `/recordings`, `q` matches literal symbols when normalization would erase the entire search term. A blank `q` is invalid.
+
 ## GET /api/v1/albums
 
 Browse album summaries, one row per local release/edition. Optional parameters are `q` **or** `name`, `artist`, `year`, `genre`, `label`, `mbid`, `sort`, `order`, `offset`, `limit`.

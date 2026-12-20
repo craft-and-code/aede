@@ -16,13 +16,15 @@ Les corrections de crédits utilisent `aede-core::credit_edit`, également appel
 
 Une règle de classement indique `pending_scan` quand le catalogue ne reflète pas encore sa destination, y compris après la modification d’une règle déjà appliquée. Les contrôles de conflit tiennent compte des chaînes de règles locales en attente.
 
+Les listes de crédits et de règles de classement utilisent le verrou de lecture partagé du catalogue. Une écriture concurrente renvoie `409 store_busy`. La liste des crédits renvoie `404 credit_scope_not_found` pour un enregistrement ou une édition inconnus, et `409 ambiguous_entity` lorsqu’un UUID d’enregistrement correspond à plusieurs entrées locales. Une référence locale exacte permet toujours de sélectionner l’un de ces enregistrements.
+
 La consultation et l’ajout de crédits acceptent la même référence locale ou le même UUID d’édition MusicBrainz, en majuscules comme en minuscules. Si plusieurs éditions locales portent cet UUID, indiquez la référence locale exacte. La consultation des crédits accepte aussi les deux casses pour une œuvre connue uniquement par les sources conservées.
 
 ## Documents et consentement
 
 Les formats sont `backup` (archive complète `.aede`), `catalog` (structure JSON), `graph` (graphe JSON attribué et données privées du seul compte demandeur), `albums` et `tracks` (CSV brut), `sources` (faits retenus), `rules` (décisions portables) et `source_template` (modèle de faits manuels artistes/éditions). Seuls `backup`, `sources` et `rules` peuvent être importés. Les CSV contiennent les valeurs originales ; si nécessaire, importez leurs cellules comme texte dans un tableur.
 
-L’export des sources lit uniquement les faits et décisions retenus. L’export des règles lit aussi les choix personnels portables du compte demandeur. Sur un serveur déjà démarré, tous deux restent disponibles sans instantané de catalogue, ou lorsque le catalogue ou les conclusions, sans rapport avec ces documents, sont indisponibles. Les exports du catalogue, des CSV et du modèle de sources ne dépendent pas des magasins personnels ou de sources sans rapport. Un magasin requis illisible fait toujours refuser l’export ; le graphe et la sauvegarde complète gardent leurs exigences plus larges.
+L’export des sources lit uniquement les faits et décisions retenus. L’export des règles lit aussi les choix personnels portables du compte demandeur. Tous deux restent disponibles si le catalogue ou les conclusions sont indisponibles. L’export de la structure JSON et le modèle de sources manuelles lisent uniquement le catalogue. Les CSV lisent aussi les conclusions pour la colonne d’intégrité. Le graphe et la sauvegarde complète nécessitent d’autres magasins. Un magasin requis illisible fait refuser l’export. Les téléchargements partagent le verrou de lecture du dossier de données et renvoient `409 store_busy` si une écriture détient le verrou exclusif.
 
 Le graphe exporté applique la même règle de fraîcheur que la CLI aux fiches de labels Discogs. Le document de sources réimportable garde les fiches stockées, y compris celles en attente d’actualisation.
 
@@ -49,6 +51,8 @@ La capacité `source_review_acoustid` ajoute les propositions AcoustID à la con
 Un identifiant d’artiste facultatif accepte un UUID ou un lien de fiche artiste MusicBrainz, normalisé en UUID minuscule. Le contrôle porte sur la forme, sans requête réseau pour vérifier l’identité. Un lien d’enregistrement ou d’édition est refusé avec `credit_artist_mbid_invalid`. Le drapeau facultatif `removable:true` indique qu’un crédit manuel peut être effacé définitivement par `action:remove`, avec son `id` complet et la `revision` courante. Son exclusion est aussi retirée ; les crédits d’autres périmètres et les preuves des fournisseurs restent intacts. L’exclusion et le rétablissement des crédits externes restent réversibles.
 
 ## Intégrité globale, doublons et oubli sélectif
+
+L’aperçu d’un oubli sélectif partage le verrou de lecture avec les autres lecteurs. L’application exige le verrou d’écriture exclusif.
 
 Dans Diagnostic, « Intégrité des fichiers » établit les références manquantes, relit tous les fichiers ou reprend un contrôle interrompu. Le premier calcul constitue une référence, pas une preuve d’un fichier sain. Les différences ne remplacent jamais cette référence. Une reprise relit aussi les fichiers modifiés pendant l’arrêt d’une création de références. Les résultats distinguent absence, illisibilité et volume indisponible ; leur date et leur actualité restent visibles. Les pistes exclues de la lecture sont contrôlées aussi.
 
