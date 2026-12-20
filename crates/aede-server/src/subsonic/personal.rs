@@ -26,8 +26,7 @@ fn mutates(method: &str) -> bool {
     )
 }
 
-/// All personal selection and mutation uses one completed on-disk catalog
-/// under the writer lock, with permissions rechecked before reading/saving.
+/// Resolve personal state under the shared store lock, taking exclusive access only for writes.
 pub(super) async fn execute(
     state: ApiState,
     identity: Identity,
@@ -72,20 +71,35 @@ async fn locked(
     tokio::task::spawn_blocking(move || {
         // The permit remains owned by the worker after an HTTP disconnection.
         let _permit = permit;
-        let _lock = StoreLock::try_acquire(&state.data_dir)
-            .map_err(|_| failure("personal store is busy or unavailable"))?;
+        let _lock = if mutation {
+            StoreLock::try_acquire(&state.data_dir)
+        } else {
+            StoreLock::try_read(&state.data_dir)
+        }
+        .map_err(|_| failure("personal store is busy or unavailable"))?;
         authentication::recheck_blocking(&state, &identity)?;
+        let user_path = user::user_path(&state.data_dir);
+        let mut data = user::load(&user_path)
+            .map_err(|_| failure("personal data could not be read"))?
+            .unwrap_or_default();
+        let now = aede_core::clock::now_seconds();
+        if !catalog_read && !super::queue::needs_catalogue(&method, &parameters, &identity, &data) {
+            let result =
+                super::queue::dispatch(&method, &parameters, None, &identity, &mut data, now)?;
+            authentication::recheck_blocking(&state, &identity)?;
+            if mutation {
+                user::save(&data, &user_path)
+                    .map_err(|_| failure("personal data could not be saved"))?;
+            }
+            return Ok(result);
+        }
         let catalog = store::load(&store::catalog_path(&state.data_dir))
             .map_err(|_| failure("current catalog could not be read"))?
             .ok_or_else(|| failure("catalog unavailable"))?;
-        let mut data = user::load(&user::user_path(&state.data_dir))
-            .map_err(|_| failure("personal data could not be read"))?
-            .unwrap_or_default();
         user::reconcile(&mut data, &catalog);
         let catalog = crate::parental::view_owned(&state, catalog)
             .map_err(|_| failure("parental policy changed or is unavailable"))?;
         let index = Index::new(&catalog)?;
-        let now = aede_core::clock::now_seconds();
         let result = if catalog_read {
             let view = PrivateView::new(&data, &identity, &parameters);
             let mut result = if matches!(method.as_str(), "getAlbumList" | "getAlbumList2") {
@@ -114,7 +128,7 @@ async fn locked(
         if mutation {
             data.forget_empty_for_catalog(&catalog)
                 .map_err(|_| failure("conflicting retained annotations prevent this change"))?;
-            user::save(&data, &user::user_path(&state.data_dir))
+            user::save(&data, &user_path)
                 .map_err(|_| failure("personal data could not be saved"))?;
         }
         Ok(result)
@@ -280,14 +294,18 @@ fn playlist_view(
     let mut songs = Vec::with_capacity(if entries { playlist.tracks.len() } else { 0 });
     let mut duration = 0u64;
     for reference in &playlist.tracks {
-        // A missing file keeps its reference in the store and fails explicitly.
+        // A missing file fails an exact read. The summary still lets clients find and edit it.
         if entries {
             let song = view.render(index, reference)?;
             duration =
                 duration.saturating_add(song.get("duration").and_then(Value::as_u64).unwrap_or(0));
             songs.push(song);
         } else {
-            duration = duration.saturating_add(index.track_duration(reference)?.unwrap_or(0));
+            match index.track_duration(reference) {
+                Ok(known) => duration = duration.saturating_add(known.unwrap_or(0)),
+                Err(error) if error.code == 70 => {}
+                Err(error) => return Err(error),
+            }
         }
     }
     let mut value = json!({"id": playlist.id, "name": playlist.name, "owner": identity.username,
@@ -328,7 +346,7 @@ fn dispatch(
 ) -> Result<Value, ProtocolError> {
     match method {
         "getPlayQueue" | "savePlayQueue" => {
-            super::queue::dispatch(method, parameters, index, identity, data, now)
+            super::queue::dispatch(method, parameters, Some(index), identity, data, now)
         }
         "getStarred" | "getStarred2" => {
             parameters.allowed(&["musicFolderId"])?;

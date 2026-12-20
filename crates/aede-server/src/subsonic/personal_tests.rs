@@ -54,6 +54,55 @@ fn persisted(fixture: &Fixture) -> UserData {
 }
 
 #[test]
+fn playlist_reads_share_the_store_lock_but_mutations_require_exclusive_access() {
+    let runtime = crate::test_support::test_runtime();
+    let fixture = Fixture::new();
+    let alice = identity(&fixture, "alice");
+    let track = id(&fixture, EntityKind::Track);
+    let created = run(
+        &runtime,
+        &fixture,
+        &alice,
+        "createPlaylist",
+        &[("name", "Shared read"), ("songId", &track)],
+    )
+    .unwrap();
+    let playlist = created["playlist"]["id"].as_str().unwrap();
+    let reader = StoreLock::try_read(&fixture.0.data_dir).unwrap();
+    let read = run(
+        &runtime,
+        &fixture,
+        &alice,
+        "getPlaylist",
+        &[("id", playlist)],
+    )
+    .unwrap();
+    assert_eq!(read["playlist"]["entry"][0]["id"], track);
+    let delete = || {
+        run(
+            &runtime,
+            &fixture,
+            &alice,
+            "deletePlaylist",
+            &[("id", playlist)],
+        )
+    };
+    assert_eq!(delete().unwrap_err().code, 0);
+    assert!(
+        persisted(&fixture)
+            .playlist(&alice.owner, playlist)
+            .is_some()
+    );
+    drop(reader);
+    delete().unwrap();
+    assert!(
+        persisted(&fixture)
+            .playlist(&alice.owner, playlist)
+            .is_none()
+    );
+}
+
+#[test]
 fn m2_boundaries_audit_starred_uses_canonical_annotation_precedence_without_rewriting_aliases() {
     let runtime = crate::test_support::test_runtime();
     let fixture = Fixture::new();
@@ -619,7 +668,20 @@ fn invalid_personal_arguments_never_write_or_discard_playlist_entries() {
         EntityKind::Track,
         "/temporarily/unavailable.flac",
     ));
+    let tracks = vec![data.playlists[0].tracks[0].clone()];
+    let available = data
+        .create_playlist(&alice.owner, "Available", tracks, 1)
+        .unwrap();
     user::save(&data, &user::user_path(&fixture.0.data_dir)).unwrap();
+    let listing = run(&runtime, &fixture, &alice, "getPlaylists", &[]).unwrap();
+    let rows = listing["playlists"]["playlist"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    let pending = rows.iter().find(|row| row["id"] == playlist).unwrap();
+    assert_eq!(pending["songCount"], 2);
+    let working = rows.iter().find(|row| row["id"] == available).unwrap();
+    assert_eq!(working["songCount"], 1);
+    assert_eq!(pending["duration"], working["duration"]);
+    assert_eq!(persisted(&fixture).playlists, data.playlists);
     assert_eq!(
         run(
             &runtime,

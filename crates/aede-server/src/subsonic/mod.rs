@@ -75,11 +75,13 @@ async fn execute(
         ]})));
     }
     let identity = authentication::authenticate(&state, &parameters).await?;
+    // Queue items are projected from the locked catalogue only when the queue has songs.
+    let project_catalogue = !matches!(method, "getPlayQueue" | "savePlayQueue");
     let state = crate::parental::scoped(
         state,
         identity.owner.clone(),
         identity.role == aede_core::accounts::Role::Administrator,
-        true,
+        project_catalogue,
     )
     .await
     .map_err(|_| ProtocolError::new(50, "parental policy is unavailable"))?;

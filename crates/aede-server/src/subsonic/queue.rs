@@ -7,11 +7,26 @@ use aede_core::{
 };
 use serde_json::{Value, json};
 
+pub(super) fn needs_catalogue(
+    method: &str,
+    params: &Parameters,
+    identity: &Identity,
+    data: &UserData,
+) -> bool {
+    match method {
+        "getPlayQueue" => data
+            .client_queue(&identity.owner)
+            .is_some_and(|queue| !queue.tracks.is_empty()),
+        "savePlayQueue" => !params.values("id").is_empty(),
+        _ => true,
+    }
+}
+
 /// Called only under the personal-store lock and the adapter's existing owner authorization.
 pub(super) fn dispatch(
     method: &str,
     params: &Parameters,
-    index: &Index<'_>,
+    index: Option<&Index<'_>>,
     identity: &Identity,
     data: &mut UserData,
     now: u64,
@@ -22,16 +37,27 @@ pub(super) fn dispatch(
             let Some(queue) = data.client_queue(&identity.owner) else {
                 return Ok(json!({"playQueue":{"username":identity.username,"entry":[]}}));
             };
-            // Rendering every entry before replying refuses missing references without dropping them.
-            let entries = queue
-                .tracks
-                .iter()
-                .map(|track| index.render_reference(track))
-                .collect::<Result<Vec<_>, _>>()?;
+            let (entries, current) = if queue.tracks.is_empty() {
+                (Vec::new(), None)
+            } else {
+                let index = index.ok_or_else(|| ProtocolError::new(0, "catalog unavailable"))?;
+                // Render every saved occurrence before replying, or refuse a missing reference.
+                let entries = queue
+                    .tracks
+                    .iter()
+                    .map(|track| index.render_reference(track))
+                    .collect::<Result<Vec<_>, _>>()?;
+                let current = queue
+                    .current
+                    .as_ref()
+                    .map(|current| index.render_reference(current).map(|row| row["id"].clone()))
+                    .transpose()?;
+                (entries, current)
+            };
             let mut value = json!({"username":identity.username,"position":queue.position_ms,
                 "changed":utc_date(queue.updated_at)?,"changedBy":queue.changed_by,"entry":entries});
-            if let Some(current) = &queue.current {
-                value["current"] = index.render_reference(current)?["id"].clone();
+            if let Some(current) = current {
+                value["current"] = current;
             }
             Ok(json!({"playQueue":value}))
         }
@@ -57,20 +83,21 @@ pub(super) fn dispatch(
                     ));
                 }
             };
-            let tracks = params
-                .values("id")
-                .iter()
-                .map(|id| index.reference(id, &[EntityKind::Track]))
-                .collect::<Result<Vec<_>, _>>()?;
-            let current = if tracks.is_empty() {
+            let ids = params.values("id");
+            let (tracks, current) = if ids.is_empty() {
                 if params.get("current").is_some() || position != 0 {
                     return Err(ProtocolError::new(
                         10,
                         "an empty queue cannot have a current track or position",
                     ));
                 }
-                None
+                (Vec::new(), None)
             } else {
+                let index = index.ok_or_else(|| ProtocolError::new(0, "catalog unavailable"))?;
+                let tracks = ids
+                    .iter()
+                    .map(|id| index.reference(id, &[EntityKind::Track]))
+                    .collect::<Result<Vec<_>, _>>()?;
                 let current = index.reference(params.required("current")?, &[EntityKind::Track])?;
                 if !tracks.contains(&current) {
                     return Err(ProtocolError::new(
@@ -78,7 +105,7 @@ pub(super) fn dispatch(
                         "current must name a track in the play queue",
                     ));
                 }
-                Some(current)
+                (tracks, Some(current))
             };
             let changed_by = params.required("c")?.to_owned();
             data.set_client_queue(ClientQueue {

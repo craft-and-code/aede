@@ -73,6 +73,50 @@ fn save(address: std::net::SocketAddr, token: &str, extra: &str) -> Value {
 }
 
 #[test]
+fn empty_queues_can_be_read_and_cleared_even_when_the_catalogue_is_unreadable() {
+    let runtime = crate::test_support::test_runtime();
+    let (fixture, ids) = fixture();
+    let alice = key(&fixture, "alice");
+    let bob = key(&fixture, "bob");
+    let auditor = key(&fixture, "auditor");
+    let (address, server) = runtime.block_on(crate::test_support::start_server(fixture.0.clone()));
+    assert_eq!(
+        save(
+            address,
+            &alice,
+            &format!("id={0}&current={0}&position=14", ids[0])
+        )["status"],
+        "ok"
+    );
+    let admin = crate::accounts_test_support::login(address, "operator");
+    let policy = crate::parental_test_support::policy(vec!["artist:example artist"]);
+    crate::parental_test_support::save_policy(address, &admin, "bob", policy);
+    let path = store::catalog_path(&fixture.0.data_dir);
+    std::fs::write(&path, b"{").unwrap();
+    *fixture.0.catalog.blocking_write() = None;
+
+    let empty = serde_json::json!([]);
+    assert_eq!(get(address, &bob)["playQueue"]["entry"], empty);
+    assert_eq!(get(address, &alice)["status"], "failed");
+    assert_eq!(save(address, &auditor, "")["error"]["code"], 50);
+    assert_eq!(save(address, &alice, "position=1")["error"]["code"], 10);
+    assert_eq!(get(address, &alice)["status"], "failed");
+    assert_eq!(save(address, &alice, "position=0")["status"], "ok");
+    let cleared = get(address, &alice);
+    assert_eq!(cleared["playQueue"]["entry"], empty);
+    assert_eq!(cleared["playQueue"]["position"], 0);
+    assert!(cleared["playQueue"].get("current").is_none());
+    assert_eq!(
+        get(address, &bob)["playQueue"],
+        serde_json::json!({"entry": [], "username": "bob"})
+    );
+    assert_eq!(save(address, &bob, "")["status"], "ok");
+    assert_eq!(get(address, &bob)["playQueue"]["position"], 0);
+    assert_eq!(std::fs::read(path).unwrap(), b"{");
+    server.abort();
+}
+
+#[test]
 fn m25_queue_http_preserves_repetitions_owner_state_and_client_metadata_without_listens() {
     let runtime = crate::test_support::test_runtime();
     let (fixture, ids) = fixture();

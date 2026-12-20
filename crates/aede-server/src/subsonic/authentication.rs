@@ -218,7 +218,7 @@ async fn confirm_key(state: &ApiState, identity: &Identity) -> Result<Accounts, 
     Ok(accounts)
 }
 
-/// Confirm the current key and policy under a personal-data writer lock.
+/// Confirm the current key and policy under a personal-data reader or writer lock.
 pub(super) fn recheck_blocking(state: &ApiState, identity: &Identity) -> Result<(), ProtocolError> {
     let accounts = auth::load_accounts(state)
         .map_err(|_| unavailable())?
