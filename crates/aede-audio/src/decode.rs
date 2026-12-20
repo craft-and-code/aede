@@ -779,6 +779,14 @@ mod guard_tests;
 #[path = "decode_aac_tests.rs"]
 mod aac_tests;
 
+#[cfg(test)]
+#[path = "decode_aiff_tests.rs"]
+mod aiff_tests;
+
+#[cfg(test)]
+#[path = "decode_test_fixtures.rs"]
+mod fixtures;
+
 /// Bounded user-supplied WAV impulse responses for the shared DSP.
 #[cfg(feature = "dsp")]
 #[path = "decode_impulse.rs"]

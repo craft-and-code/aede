@@ -46,8 +46,6 @@ fn retired_packet_read_cannot_consume_or_publish_the_next_packet() {
     assert_eq!(decoder.next_chunk().unwrap().unwrap(), vec![0.25, -0.25]);
 }
 
-#[path = "decode_test_fixtures.rs"]
-mod fixtures;
 use fixtures::{Source, flac_with_metadata, matroska_with_timestamp_scale, native_flac};
 
 #[test]
