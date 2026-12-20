@@ -7,6 +7,7 @@ import pty
 import select
 import subprocess
 import sys
+import termios
 import time
 
 
@@ -21,6 +22,10 @@ master, slave = pty.openpty()
 child = None
 try:
     stdout_is_terminal = os.isatty(slave)
+    # Inspect the CLI's actual bytes before the terminal rewrites line endings.
+    attributes = termios.tcgetattr(slave)
+    attributes[1] &= ~termios.OPOST
+    termios.tcsetattr(slave, termios.TCSANOW, attributes)
     child = subprocess.Popen(
         [binary, command, title],
         env=environment,
