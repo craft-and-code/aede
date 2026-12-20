@@ -4,6 +4,10 @@ use aede_core::coverart::Kind;
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
+const MAX_CANDIDATES: usize = 4;
+const CANDIDATE_TTL_SECONDS: u32 = 600;
+const CANDIDATE_TTL: Duration = Duration::from_secs(CANDIDATE_TTL_SECONDS as u64);
+
 pub(crate) struct Candidate {
     id: String,
     actor: String,
@@ -17,8 +21,7 @@ pub(crate) struct Candidate {
 pub(crate) struct Candidates(VecDeque<Candidate>);
 impl Candidates {
     fn purge(&mut self) {
-        self.0
-            .retain(|row| row.created.elapsed() < Duration::from_secs(600));
+        self.0.retain(|row| row.created.elapsed() < CANDIDATE_TTL);
     }
     #[cfg(any(feature = "fetch", test))]
     fn stage(
@@ -44,12 +47,12 @@ impl Candidates {
                     "image/jpeg"
                 },
                 bytes: image.bytes,
-                ttl_seconds: 600,
+                ttl_seconds: CANDIDATE_TTL_SECONDS,
             },
             origin: logo.origin.clone(),
         };
         self.purge();
-        while self.0.len() >= 4 {
+        while self.0.len() >= MAX_CANDIDATES {
             self.0.pop_front();
         }
         self.0.push_back(Candidate {
@@ -65,10 +68,17 @@ impl Candidates {
     }
     fn restore(&mut self, candidate: Candidate) {
         self.purge();
-        while self.0.len() >= 4 {
+        if candidate.created.elapsed() >= CANDIDATE_TTL {
+            return;
+        }
+        // A failed confirmation must keep the original creation order.
+        let index = self
+            .0
+            .partition_point(|row| row.created <= candidate.created);
+        self.0.insert(index, candidate);
+        if self.0.len() > MAX_CANDIDATES {
             self.0.pop_front();
         }
-        self.0.push_back(candidate);
     }
     fn take(
         &mut self,
@@ -266,12 +276,10 @@ fn publish(
         return Err(invalid_query("artwork identity changed; search again"));
     }
     if reference.kind == EntityKind::Label {
-        if let Some(existing) = existing {
-            return Ok(Some(UpdateResult::Saved(existing)));
-        }
-        if !logo
-            .publish(&state.data_dir, identity)
-            .map_err(|_| storage_error())?
+        if existing.is_some()
+            || !logo
+                .publish(&state.data_dir, identity)
+                .map_err(|_| storage_error())?
         {
             return Err(error(
                 StatusCode::CONFLICT,

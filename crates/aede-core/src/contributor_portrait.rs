@@ -33,44 +33,70 @@ fn path(data_dir: &Path, mbid: &str) -> Option<PathBuf> {
         .map(|directory| directory.join("commons-portrait"))
 }
 
-fn open(data_dir: &Path, mbid: &str) -> Option<(Attribution, BufReader<File>)> {
-    let path = path(data_dir, mbid)?;
-    let metadata = fs::symlink_metadata(&path).ok()?;
+fn read_bundle(data_dir: &Path, mbid: &str) -> Result<Option<(Attribution, Vec<u8>)>, String> {
+    let path = path(data_dir, mbid).ok_or("portrait destination is unavailable")?;
+    let metadata = match fs::symlink_metadata(&path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(format!("could not inspect {}: {error}", path.display())),
+    };
+    let unreadable = || {
+        format!(
+            "{} already exists but the portrait bundle is unreadable",
+            path.display()
+        )
+    };
     if !metadata.is_file() || metadata.len() > MAX_HEADER + MAX_IMAGE {
-        return None;
+        return Err(unreadable());
     }
-    let mut reader = BufReader::new(File::open(path).ok()?);
+    let mut reader = BufReader::new(File::open(&path).map_err(|_| unreadable())?);
     let mut header = Vec::new();
     (&mut reader)
         .take(MAX_HEADER)
         .read_until(b'\n', &mut header)
-        .ok()?;
+        .map_err(|_| unreadable())?;
     if header.last() != Some(&b'\n') {
-        return None;
+        return Err(unreadable());
     }
-    Some((serde_json::from_slice(&header).ok()?, reader))
+    let credit = serde_json::from_slice(&header).map_err(|_| unreadable())?;
+    let mut bytes = Vec::new();
+    reader
+        .take(MAX_IMAGE + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| unreadable())?;
+    if bytes.len() as u64 > MAX_IMAGE {
+        return Err(unreadable());
+    }
+    Ok(Some((credit, bytes)))
 }
 
-/// Read the attribution without loading the raster.
+/// Read the attribution of a fully readable stored portrait.
+/// An occupied but unreadable destination requires recovery before import.
+pub fn stored_attribution(data_dir: &Path, mbid: &str) -> Result<Option<Attribution>, String> {
+    let Some((credit, bytes)) = read_bundle(data_dir, mbid)? else {
+        return Ok(None);
+    };
+    let unreadable = || "the existing contributor portrait is unreadable".to_owned();
+    let format = coverart::image_kind(&bytes).ok_or_else(unreadable)?;
+    crate::image::validate(&bytes, format).map_err(|_| unreadable())?;
+    Ok(Some(credit))
+}
+
+/// Read the attribution for a portrait the client can load.
 pub fn attribution(data_dir: &Path, mbid: &str) -> Option<Attribution> {
-    open(data_dir, mbid).map(|(attribution, _)| attribution)
+    stored_attribution(data_dir, mbid).ok().flatten()
 }
 
 /// Read and validate the retained raster, optionally scaled for display.
 pub fn image(data_dir: &Path, mbid: &str, size: Option<u32>) -> Option<coverart::RenderedImage> {
-    let (_, reader) = open(data_dir, mbid)?;
-    let mut bytes = Vec::new();
-    reader.take(MAX_IMAGE + 1).read_to_end(&mut bytes).ok()?;
-    if bytes.len() as u64 > MAX_IMAGE {
-        return None;
-    }
+    let (_, bytes) = read_bundle(data_dir, mbid).ok().flatten()?;
     coverart::render_image(&bytes, size).ok()
 }
 
 #[cfg(feature = "fetch")]
-pub(crate) use commons::filename_from_logo_link;
-#[cfg(feature = "fetch")]
 pub use commons::{Download, discover_filename, valid_filename};
+#[cfg(feature = "fetch")]
+pub(crate) use commons::{filename_from_logo_link, valid_logo_filename};
 
 #[cfg(feature = "fetch")]
 #[path = "contributor_portrait_commons.rs"]

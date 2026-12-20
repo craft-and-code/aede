@@ -404,6 +404,31 @@ fn album_artwork_keeps_one_cover_and_one_image_per_disc() {
 }
 
 #[test]
+fn repeated_album_pools_share_cover_ranking_and_preserve_every_disc() {
+    let group = "abcdefab-cdef-4abc-8def-abcdefabcdef";
+    let first = format!(
+        r#"{{"release_group_id":"{group}","albumcover":[{{"url":"first-cover","likes":"1"}}],"cdart":[{{"url":"disc-one","disc":"1"}},{{"url":"first-disc-two","disc":"2"}}]}}"#
+    );
+    let upper = group.to_ascii_uppercase();
+    let second = format!(
+        r#"{{"release_group_id":"{upper}","albumcover":[{{"url":"winning-cover","likes":"10"}}],"cdart":[{{"url":"winning-disc-two","disc":"02","likes":"1"}},{{"url":"disc-four","disc":"4"}}]}}"#
+    );
+    for (a, b) in [(&first, &second), (&second, &first)] {
+        let response = json(&format!(r#"{{"albums":[{a},{b}]}}"#));
+        let artwork = album_artwork(&response, group).unwrap();
+        assert_eq!(artwork.cover.as_deref(), Some("winning-cover"));
+        assert_eq!(
+            artwork.discs,
+            [
+                (1, "disc-one".to_owned()),
+                (2, "winning-disc-two".to_owned()),
+                (4, "disc-four".to_owned())
+            ]
+        );
+    }
+}
+
+#[test]
 fn v32_addresses_artist_and_label_by_their_musicbrainz_identifiers() {
     assert_eq!(
         lookup_url("artist-id", "key"),

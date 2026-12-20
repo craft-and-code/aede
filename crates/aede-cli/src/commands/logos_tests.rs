@@ -160,6 +160,13 @@ fn m1_failures_audit_partial_fanart_images_remain_counted_when_the_logo_fails() 
         include_bytes!("../../../aede-core/tests/fixtures/images/rgba.png")
     );
     assert_eq!(layer.reviews, reviews);
+    assert!(
+        layer.get(&identity, fanarttv::BANNER_SOURCE).is_some(),
+        "a completed banner keeps its receipt if another transfer fails"
+    );
+    if both_fail {
+        assert!(layer.get(&identity, fanarttv::BACKGROUND_SOURCE).is_none());
+    }
     if !deferred {
         assert!(!destination.join("logo.png").exists());
         assert_eq!(
@@ -216,6 +223,106 @@ fn m1_failures_audit_partial_fanart_images_remain_counted_when_the_logo_fails() 
     )
     .unwrap();
     assert_eq!(transport.asked, before, "completed artwork is reused");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn ordinary_fanart_runs_only_the_pending_families_in_a_shared_answer() {
+    struct Artwork {
+        asked: Vec<String>,
+    }
+    impl Ask for Artwork {
+        fn get_json(&mut self, url: &str) -> Result<aede_core::json::Json, Refusal> {
+            self.asked.push(url.into());
+            Ok(aede_core::json::parse(r#"{"mbid_id":"a1a1a1a1-1111-4111-8111-111111111111","artistbackground":[{"url":"https://images.example/background.png"}],"musicbanner":[{"url":"https://images.example/banner.png"}],"albums":[{"release_group_id":"f6f6f6f6-6666-4666-8666-666666666666","albumcover":[{"url":"https://images.example/cover.png"}],"cdart":[{"url":"https://images.example/disc.png","disc":"2"}]}]}"#).unwrap())
+        }
+        fn get_bytes(&mut self, url: &str) -> Result<Vec<u8>, Refusal> {
+            self.asked.push(url.into());
+            Ok(include_bytes!("../../../aede-core/tests/fixtures/images/rgba.png").to_vec())
+        }
+    }
+    let dir = sandbox("only_pending_families");
+    let mut catalog = one_album(&dir);
+    catalog.releases[0].release_group_mbid = None;
+    assert!(catalog.releases[0].release_group_id.is_some());
+    let artist = entity();
+    let album = EntityRef::of(&catalog, EntityKind::Release, 0).unwrap();
+    let mut sources = held();
+    for (entity, provider, id, facts) in [
+        (
+            &artist,
+            fanarttv::BACKGROUND_SOURCE,
+            "a1a1a1a1-1111-4111-8111-111111111111",
+            Facts::Artist(Default::default()),
+        ),
+        (
+            &album,
+            fanarttv::ALBUM_COVER_SOURCE,
+            "f6f6f6f6-6666-4666-8666-666666666666",
+            Facts::Release(Default::default()),
+        ),
+    ] {
+        sources.set(SourceRecord {
+            key: entity.key.clone(),
+            source: provider.into(),
+            source_id: Some(id.into()),
+            facts,
+            fetched_at: 4,
+            confidence: Confidence::Identified,
+        });
+    }
+    let before = sources.clone();
+    let path = aede_core::sources::sources_path(&dir);
+    aede_core::sources::save(&sources, &path).unwrap();
+    let asked = super::super::fetch::Asked {
+        names: &[],
+        scope: &super::super::fetch::EVERYTHING,
+        again: false,
+        dry_run: false,
+        size: super::super::covers::DEFAULT_SIZE,
+        size_requested: false,
+        images: false,
+        fanart: FanartOptions {
+            banner: true,
+            background: true,
+            album_cover: true,
+            cdart: true,
+            ..Default::default()
+        },
+        langs: vec!["en".into()],
+        key: None,
+        portrait_key: None,
+    };
+    let mut transport = Artwork { asked: vec![] };
+    run(
+        &catalog,
+        &mut transport,
+        &[],
+        &mut sources,
+        &path,
+        &dir,
+        Some("fixture-key"),
+        &asked,
+    )
+    .unwrap();
+    assert_eq!(transport.asked.len(), 3);
+    assert_eq!(
+        &transport.asked[1..],
+        [
+            "https://images.example/banner.png",
+            "https://images.example/disc.png"
+        ]
+    );
+    assert_eq!(
+        sources.get(&artist, fanarttv::BACKGROUND_SOURCE),
+        before.get(&artist, fanarttv::BACKGROUND_SOURCE)
+    );
+    assert_eq!(
+        sources.get(&album, fanarttv::ALBUM_COVER_SOURCE),
+        before.get(&album, fanarttv::ALBUM_COVER_SOURCE)
+    );
+    assert!(sources.get(&artist, fanarttv::BANNER_SOURCE).is_some());
+    assert!(sources.get(&album, fanarttv::CDART_SOURCE).is_some());
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -547,7 +654,7 @@ fn fanart_disc_images_keep_their_numbers_when_the_album_has_gaps() {
     fetch_album_artwork(
         &mut transport,
         &[],
-        &target,
+        &target.albums,
         &response,
         options,
         &mut report,
@@ -568,7 +675,7 @@ fn fanart_disc_images_keep_their_numbers_when_the_album_has_gaps() {
     fetch_album_artwork(
         &mut transport,
         &[],
-        &target,
+        &target.albums,
         &response,
         options,
         &mut report,
@@ -591,7 +698,7 @@ fn fanart_disc_images_keep_their_numbers_when_the_album_has_gaps() {
     fetch_album_artwork(
         &mut transport,
         &[],
-        &target,
+        &target.albums,
         &response,
         options,
         &mut report,
@@ -650,7 +757,7 @@ fn fanart_album_covers_reuse_existing_scanner_recognized_artwork_before_download
         fetch_album_artwork(
             &mut transport,
             &[],
-            &target,
+            &target.albums,
             &response,
             options,
             &mut report,
@@ -666,7 +773,7 @@ fn fanart_album_covers_reuse_existing_scanner_recognized_artwork_before_download
     fetch_album_artwork(
         &mut transport,
         &[],
-        &target,
+        &target.albums,
         &response,
         options,
         &mut report,
@@ -702,6 +809,48 @@ fn fanart_image_families_use_the_same_validation_and_preserve_existing_files() {
         assert_eq!(std::fs::read(path).expect("preserved"), png);
     }
     let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_failed_disc_transfer_keeps_the_completed_album_cover_receipt() {
+    struct Artwork;
+    impl Ask for Artwork {
+        fn get_json(&mut self, _: &str) -> Result<Json, Refusal> {
+            panic!("the metadata answer is already available")
+        }
+        fn get_bytes(&mut self, url: &str) -> Result<Vec<u8>, Refusal> {
+            if url.ends_with("/disc.png") {
+                return Err(Refusal::Failed("disc transfer failed".into()));
+            }
+            Ok(include_bytes!("../../../aede-core/tests/fixtures/images/rgba.png").to_vec())
+        }
+    }
+    let dir = sandbox("partial_album_artwork");
+    let catalog = one_album(&dir);
+    let release = &catalog.releases[0];
+    let album = AlbumTarget {
+        entity: EntityRef::of(&catalog, EntityKind::Release, release.id).unwrap(),
+        release_group: release.release_group_mbid.clone().unwrap(),
+        destination: PathBuf::from(&release.folder),
+        cover_allowed: true,
+        cdart_allowed: true,
+    };
+    let response = aede_core::json::parse(r#"{"albums":[{"release_group_id":"f6f6f6f6-6666-4666-8666-666666666666","albumcover":[{"url":"https://images.example/cover.png"}],"cdart":[{"url":"https://images.example/disc.png","disc":"1"}]}]}"#).unwrap();
+    let mut report = ExtraReport::default();
+    fetch_album_artwork(
+        &mut Artwork,
+        &[],
+        &[album],
+        &response,
+        all_options(),
+        &mut report,
+    )
+    .unwrap();
+    assert_eq!(report.written, 1);
+    assert_eq!(report.failed.len(), 1);
+    assert_eq!(report.completed.len(), 1);
+    assert_eq!(report.completed[0].source, fanarttv::ALBUM_COVER_SOURCE);
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 /// The test that owns this folder, for a name no other test can produce —
@@ -1021,7 +1170,7 @@ fn the_full_fanart_pass_revisits_an_old_logo_then_records_artist_and_album() {
         include_bytes!("../../../aede-core/tests/fixtures/images/rgba.png"),
     )
     .unwrap();
-    store_artwork(&mut layer, &list[0], all_options());
+    complete_empty_extra_families(&mut layer, &list[0], all_options());
     assert!(
         targets(
             &catalog,
@@ -1035,6 +1184,35 @@ fn the_full_fanart_pass_revisits_an_old_logo_then_records_artist_and_album() {
         .is_empty(),
         "a completed full-artwork lookup should not be repeated"
     );
+}
+
+fn complete_empty_extra_families(held: &mut Sources, target: &Target, options: FanartOptions) {
+    struct Empty;
+    impl Ask for Empty {
+        fn get_json(&mut self, _: &str) -> Result<Json, Refusal> {
+            Err(Refusal::Missing)
+        }
+        fn get_bytes(&mut self, _: &str) -> Result<Vec<u8>, Refusal> {
+            panic!("a missing artwork index supplies no image address")
+        }
+    }
+    let mut report = ExtraReport::default();
+    attempt(
+        &mut Empty,
+        &[],
+        target,
+        &target.albums,
+        "fixture-key",
+        FanartOptions {
+            logo: false,
+            ..options
+        },
+        &mut report,
+    )
+    .unwrap();
+    for receipt in report.completed {
+        held.set(receipt);
+    }
 }
 
 #[test]
@@ -1058,7 +1236,7 @@ fn completing_one_fanart_family_does_not_complete_the_others() {
         background_only,
     );
     assert_eq!(list.len(), 1);
-    store_artwork(&mut layer, &list[0], background_only);
+    complete_empty_extra_families(&mut layer, &list[0], background_only);
     assert!(
         targets(
             &catalog,
@@ -2151,6 +2329,7 @@ fn m1_audit_album_fanart_uses_only_admissible_release_group_selectors() {
         for mode in [
             "accepted",
             "exact",
+            "empty-group",
             "pending",
             "rejected",
             "edition",
@@ -2162,7 +2341,12 @@ fn m1_audit_album_fanart_uses_only_admissible_release_group_selectors() {
                 let mut catalog = one_album(&dir);
                 catalog.releases[0].release_group_mbid = Some(selector.into());
                 for group in &mut catalog.release_groups {
-                    group.mbid = selector.into();
+                    group.mbid = match mode {
+                        "conflicting-exact" => "retained-other-group",
+                        "empty-group" => "",
+                        _ => selector,
+                    }
+                    .into();
                 }
                 // Exact retained evidence is usable when no canonical local group
                 // was established. An established conflicting group still needs review.
@@ -2243,7 +2427,7 @@ fn m1_audit_album_fanart_uses_only_admissible_release_group_selectors() {
                     cdart: true,
                     ..Default::default()
                 };
-                let eligible = matches!(mode, "accepted" | "exact");
+                let eligible = matches!(mode, "accepted" | "exact" | "empty-group");
                 let list = targets(
                     &catalog,
                     &layer,
@@ -2988,7 +3172,7 @@ fn a_deleted_artwork_directory_reopens_a_known_positive_logo_without_forcing_met
             new: true,
         },
     );
-    store_artwork(&mut layer, &target, all_options());
+    complete_empty_extra_families(&mut layer, &target, all_options());
     assert!(
         targets(
             &catalog,

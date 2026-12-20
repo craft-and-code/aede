@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    contributor_portrait::{Download, filename_from_logo_link},
+    contributor_portrait::{Download, filename_from_logo_link, valid_logo_filename},
     fanarttv, http,
     json::Json,
     text, wikipedia,
@@ -105,7 +105,9 @@ impl Identity {
 
 fn edition_labels<'a>(response: &'a Json, key: &'a str) -> impl Iterator<Item = String> + 'a {
     musicbrainz::labels_of_release(response)
-        .filter(move |row| text::normalize(&row.name) == key)
+        .filter(move |row| {
+            text::SearchText::new(&row.name).is_some_and(|name| name.needle() == key)
+        })
         .filter_map(|row| row.mbid)
         .filter(|id| musicbrainz::valid_id(id))
         .map(|id| id.to_ascii_lowercase())
@@ -323,10 +325,18 @@ fn wikidata_logo(client: &mut http::Client, id: &str) -> Result<Option<Logo>, St
     let response = client
         .get_json(&wikipedia::entity_data_url(id))
         .map_err(|failure| failure.to_string())?;
-    wikipedia::validate_logo(&response, id)?;
-    wikipedia::logo_file(&response, id)
+    wikidata_logo_filename(&response, id)?
         .map(|filename| download_logo(&filename))
         .transpose()
+}
+
+fn wikidata_logo_filename(response: &Json, id: &str) -> Result<Option<String>, String> {
+    wikipedia::validate_logo(response, id)?;
+    Ok(wikipedia::logo_file_matching(
+        response,
+        id,
+        valid_logo_filename,
+    ))
 }
 
 fn download_logo(filename: &str) -> Result<Logo, String> {

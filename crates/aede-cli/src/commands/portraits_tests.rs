@@ -1068,6 +1068,56 @@ fn portrait_asked(again: bool) -> crate::commands::fetch::Asked<'static> {
     }
 }
 
+#[cfg(feature = "fetch")]
+#[test]
+fn contributor_portrait_targets_honor_credited_names_and_deduplicate_uuid_case() {
+    use aede_core::sources::{Membership, Side};
+
+    let dir = sandbox("contributor_portrait_alias");
+    let catalog = one_album(&dir);
+    let group_member = "abcdef01-2345-4678-9abc-abcdef012345";
+    let first = Membership {
+        relation_id: None,
+        role_id: None,
+        direction: None,
+        mbid: group_member.into(),
+        name: "Example Contributor".into(),
+        credited_as: None,
+        side: Side::Player,
+        kind: "member of band".into(),
+        attributes: vec![],
+        began: None,
+        ended: None,
+        over: None,
+    };
+    let second = Membership {
+        mbid: group_member.to_ascii_uppercase(),
+        credited_as: Some("Other Stage Name".into()),
+        ..first.clone()
+    };
+    let mut layer = held(None);
+    let Facts::Artist(facts) = &mut layer.records[0].facts else {
+        panic!("artist facts");
+    };
+    facts.members = vec![first, second];
+    let all = portrait_asked(false);
+    let name = ["Other Stage Name".to_string()];
+    let scoped = super::super::fetch::Asked {
+        names: &name,
+        ..portrait_asked(false)
+    };
+    let expected = std::collections::BTreeMap::from([(
+        group_member.to_string(),
+        "Example Contributor".to_string(),
+    )]);
+    assert_eq!(contributor_targets(&catalog, &layer, &dir, &all), expected);
+    assert_eq!(
+        contributor_targets(&catalog, &layer, &dir, &scoped),
+        expected
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 struct PortraitMetadata {
     doc: aede_core::json::Json,
     requested: Vec<String>,

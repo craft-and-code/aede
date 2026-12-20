@@ -206,6 +206,24 @@ struct Thumb {
     likes: u32,
 }
 
+impl Thumb {
+    fn from_row(row: &Json) -> Option<Self> {
+        let url = row.field_str("url").filter(|url| !url.is_empty())?;
+        let likes = row
+            .field_str("likes")
+            .and_then(|likes| likes.parse().ok())
+            .unwrap_or(0);
+        Some(Self { url, likes })
+    }
+
+    fn priority(&self, other: &Self) -> std::cmp::Ordering {
+        other
+            .likes
+            .cmp(&self.likes)
+            .then_with(|| self.url.cmp(&other.url))
+    }
+}
+
 /// The most liked image under `field`, or `None` when it is empty or absent.
 ///
 /// Ranked by `likes`, which is the only signal the service gives about which
@@ -218,15 +236,8 @@ fn best(response: &Json, field: &str) -> Option<Thumb> {
         .and_then(Json::as_arr)
         .unwrap_or(&[])
         .iter()
-        .filter_map(|row| {
-            let url = row.field_str("url").filter(|u| !u.is_empty())?;
-            let likes = row
-                .field_str("likes")
-                .and_then(|l| l.parse::<u32>().ok())
-                .unwrap_or(0);
-            Some(Thumb { url, likes })
-        })
-        .min_by(|a, b| b.likes.cmp(&a.likes).then_with(|| a.url.cmp(&b.url)))
+        .filter_map(Thumb::from_row)
+        .min_by(Thumb::priority)
 }
 
 /// The most liked portrait the service holds for this artist, or `None`.
@@ -279,7 +290,7 @@ pub fn background_url(response: &Json) -> Option<String> {
 }
 
 /// Fanart.tv artwork belonging to one MusicBrainz release group.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AlbumArtwork {
     /// The most liked album cover, when present.
     pub cover: Option<String>,
@@ -300,31 +311,31 @@ fn disc_number(row: &Json) -> Option<u32> {
 /// Disc art is not: disc one and disc two depict different objects, so the
 /// most-liked image for every distinct `disc` value is retained.
 pub fn album_artwork(response: &Json, release_group: &str) -> Option<AlbumArtwork> {
-    let album = response.get("albums")?.as_arr()?.iter().find(|album| {
-        album
-            .field_str("release_group_id")
-            .is_some_and(|id| crate::musicbrainz::same_id(&id, release_group))
-    })?;
-    let cover = best(album, "albumcover").map(|thumb| thumb.url);
+    let mut albums = response
+        .get("albums")?
+        .as_arr()?
+        .iter()
+        .filter(|album| {
+            album
+                .get("release_group_id")
+                .and_then(Json::as_str)
+                .is_some_and(|id| crate::musicbrainz::same_id(id, release_group))
+        })
+        .peekable();
+    albums.peek()?;
+    let cover = albums
+        .clone()
+        .filter_map(|album| best(album, "albumcover"))
+        .min_by(Thumb::priority)
+        .map(|thumb| thumb.url);
 
     let mut discs = std::collections::BTreeMap::<u32, Thumb>::new();
-    for row in album.get("cdart").and_then(Json::as_arr).unwrap_or(&[]) {
-        let Some(url) = row.field_str("url").filter(|url| !url.is_empty()) else {
+    for row in albums.flat_map(|album| album.get("cdart").and_then(Json::as_arr).unwrap_or(&[])) {
+        let (Some(disc), Some(candidate)) = (disc_number(row), Thumb::from_row(row)) else {
             continue;
         };
-        let Some(disc) = disc_number(row) else {
-            continue;
-        };
-        let likes = row
-            .field_str("likes")
-            .and_then(|likes| likes.parse::<u32>().ok())
-            .unwrap_or(0);
-        let candidate = Thumb { url, likes };
         match discs.get_mut(&disc) {
-            Some(current)
-                if candidate.likes > current.likes
-                    || (candidate.likes == current.likes && candidate.url < current.url) =>
-            {
+            Some(current) if candidate.priority(current).is_lt() => {
                 *current = candidate;
             }
             Some(_) => {}

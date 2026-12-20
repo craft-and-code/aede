@@ -66,7 +66,7 @@ use aede_core::sources::{
     self, Facts, LabelFacts, MusicBrainzReleaseIdentity, Picture, ReleaseFacts, SourceRecord,
 };
 use aede_core::user::EntityRef;
-use aede_core::{clock, fanarttv};
+use aede_core::{clock, fanarttv, json::Json, musicbrainz};
 
 use crate::ui;
 
@@ -89,6 +89,7 @@ struct Target {
     albums: Vec<AlbumTarget>,
 }
 
+#[derive(Clone)]
 struct AlbumTarget {
     entity: EntityRef,
     release_group: String,
@@ -124,6 +125,24 @@ enum Outcome {
 struct ExtraReport {
     written: usize,
     failed: Vec<String>,
+    completed: Vec<SourceRecord>,
+}
+
+impl ExtraReport {
+    fn complete(&mut self, entity: &EntityRef, source: &str, mbid: &str) {
+        self.completed.push(SourceRecord {
+            key: entity.key.clone(),
+            source: source.into(),
+            source_id: Some(mbid.into()),
+            fetched_at: clock::now_seconds(),
+            confidence: sources::Confidence::Identified,
+            facts: if entity.kind == EntityKind::Artist {
+                Facts::Artist(Default::default())
+            } else {
+                Facts::Release(ReleaseFacts::default())
+            },
+        });
+    }
 }
 
 fn excluded_names(selected: FanartOptions) -> Vec<&'static str> {
@@ -258,17 +277,66 @@ pub fn run(
         print!("\r  asking: {}/{}", done + 1, total);
         let _ = std::io::Write::flush(&mut std::io::stdout());
 
-        let selected = allowed_artist_options(
+        let selected = pending_artist_options(
             held,
             &target.entity,
             &target.mbid,
+            &target.destination,
             asked.again,
             asked.fanart,
         );
+        let retry_albums;
+        let albums = if retried && !asked.again {
+            retry_albums = target
+                .albums
+                .iter()
+                .cloned()
+                .map(|mut album| {
+                    album.cover_allowed = album.cover_allowed
+                        && artwork_pending(
+                            held,
+                            &album.entity,
+                            fanarttv::ALBUM_COVER_SOURCE,
+                            &album.release_group,
+                            false,
+                        );
+                    album.cdart_allowed = album.cdart_allowed
+                        && artwork_pending(
+                            held,
+                            &album.entity,
+                            fanarttv::CDART_SOURCE,
+                            &album.release_group,
+                            false,
+                        );
+                    album
+                })
+                .collect::<Vec<_>>();
+            &retry_albums
+        } else {
+            &target.albums
+        };
         // A later logo failure cannot erase files or errors from earlier families.
         let mut extras = ExtraReport::default();
-        let result = attempt(transport, backoff, target, key, selected, &mut extras);
-        let extras_complete = extras.failed.is_empty();
+        let result = attempt(
+            transport,
+            backoff,
+            target,
+            albums,
+            key,
+            selected,
+            &mut extras,
+        );
+        let mut changed = !extras.completed.is_empty();
+        for receipt in extras.completed {
+            held.set(receipt);
+        }
+        if let Ok(Some(outcome)) = &result {
+            store(held, target, outcome);
+            changed = true;
+        }
+        if changed {
+            sources::save(held, path)?;
+        }
         extras_written += extras.written;
         for why in extras.failed {
             failed += 1;
@@ -276,13 +344,6 @@ pub fn run(
         }
         match result {
             Ok(outcome) => {
-                if let Some(outcome) = &outcome {
-                    store(held, target, outcome);
-                }
-                if extras_complete {
-                    store_artwork(held, target, selected);
-                }
-                sources::save(held, path)?;
                 match outcome {
                     Some(Outcome::Written { new: true, .. }) => written += 1,
                     Some(Outcome::Written { new: false, .. }) => already += 1,
@@ -349,10 +410,6 @@ pub fn run(
 
 /// Asks about one artist and writes the logo if one turns up.
 ///
-/// A single function rather than a state machine, for the same reason
-/// `portraits::attempt` is one: a retry simply redoes the whole thing on the
-/// next pass through the queue.
-///
 /// Every selected artist image is read from the same metadata answer. Image
 /// download failures travel back separately from [`Outcome`] so a failure on
 /// one optional family never costs the logo this attempt can still write.
@@ -360,6 +417,7 @@ fn attempt(
     transport: &mut dyn Ask,
     backoff: &[std::time::Duration],
     target: &Target,
+    albums: &[AlbumTarget],
     key: &str,
     selected: FanartOptions,
     extras: &mut ExtraReport,
@@ -376,40 +434,51 @@ fn attempt(
         fanarttv::artist_response(response, &target.mbid).map_err(Refusal::Failed)?;
     }
 
-    if let Some(response) = &doc {
-        if selected.banner {
-            fetch_extra(
+    for (wanted, kind, source, url) in [
+        (
+            selected.banner,
+            Kind::Banner,
+            fanarttv::BANNER_SOURCE,
+            fanarttv::banner_url as fn(&Json) -> Option<String>,
+        ),
+        (
+            selected.background,
+            Kind::Background,
+            fanarttv::BACKGROUND_SOURCE,
+            fanarttv::background_url,
+        ),
+        (
+            selected.portrait,
+            Kind::Artist,
+            fanarttv::PORTRAIT_ARTWORK_SOURCE,
+            fanarttv::portrait_url,
+        ),
+    ] {
+        if wanted
+            && fetch_image(
                 transport,
                 backoff,
-                target,
-                Kind::Banner,
-                fanarttv::banner_url(response),
+                &target.destination,
+                kind,
+                (0, 1),
+                doc.as_ref().and_then(url),
                 extras,
-            )?;
+            )?
+        {
+            extras.complete(&target.entity, source, &target.mbid);
         }
-        if selected.background {
-            fetch_extra(
-                transport,
-                backoff,
-                target,
-                Kind::Background,
-                fanarttv::background_url(response),
-                extras,
-            )?;
-        }
-        if selected.portrait {
-            fetch_extra(
-                transport,
-                backoff,
-                target,
-                Kind::Artist,
-                fanarttv::portrait_url(response),
-                extras,
-            )?;
-        }
-        if selected.album_cover || selected.cdart {
-            fetch_album_artwork(transport, backoff, target, response, selected, extras)?;
-        }
+    }
+    if selected.album_cover || selected.cdart {
+        // A missing artist response also completes each of its pending album families.
+        let empty = Json::obj();
+        fetch_album_artwork(
+            transport,
+            backoff,
+            albums,
+            doc.as_ref().unwrap_or(&empty),
+            selected,
+            extras,
+        )?;
     }
 
     if !selected.logo {
@@ -426,72 +495,88 @@ fn attempt(
     Ok(Some(Outcome::Nothing))
 }
 
-fn fetch_extra(
+fn fetch_image(
     transport: &mut dyn Ask,
     backoff: &[std::time::Duration],
-    target: &Target,
+    folder: &Path,
     kind: Kind,
+    position: (usize, usize),
     url: Option<String>,
     report: &mut ExtraReport,
-) -> Result<(), Refusal> {
-    let Some(url) = url else { return Ok(()) };
-    if coverart::exists_beside(&target.destination, kind) {
-        return Ok(());
+) -> Result<bool, Refusal> {
+    let Some(url) = url else { return Ok(true) };
+    if coverart::exists_image(folder, kind, position) {
+        return Ok(true);
     }
-    let result = ask_bytes(transport, &url, backoff).and_then(|bytes| write(target, kind, &bytes));
+    let result = ask_bytes(transport, &url, backoff).and_then(|bytes| {
+        coverart::write_image(folder, kind, position, &bytes)
+            .map(|written| matches!(written, coverart::Written::New(_)))
+            .map_err(Refusal::Failed)
+    });
     match result {
-        Ok(true) => report.written += 1,
-        Ok(false) => {}
-        Err(why) if why.must_stop() => return Err(why),
-        Err(why) => report.failed.push(why.to_string()),
+        Ok(written) => {
+            report.written += usize::from(written);
+            Ok(true)
+        }
+        Err(why) if why.must_stop() => Err(why),
+        Err(why) => {
+            report.failed.push(why.to_string());
+            Ok(false)
+        }
     }
-    Ok(())
 }
 
 fn fetch_album_artwork(
     transport: &mut dyn Ask,
     backoff: &[std::time::Duration],
-    target: &Target,
-    response: &aede_core::json::Json,
+    albums: &[AlbumTarget],
+    response: &Json,
     selected: FanartOptions,
     report: &mut ExtraReport,
 ) -> Result<(), Refusal> {
-    for album in &target.albums {
-        let Some(artwork) = fanarttv::album_artwork(response, &album.release_group) else {
+    for album in albums {
+        let wants_cover = selected.album_cover && album.cover_allowed;
+        let wants_disc = selected.cdart && album.cdart_allowed;
+        if !wants_cover && !wants_disc {
             continue;
-        };
+        }
+        let artwork = fanarttv::album_artwork(response, &album.release_group).unwrap_or_default();
         let folder = coverart::extras_in(&album.destination);
-        let mut images = Vec::new();
-        if selected.album_cover
-            && album.cover_allowed
-            && aede_core::scan::cover_in(&album.destination).is_none()
-            && let Some(cover) = artwork.cover
-        {
-            images.push((Kind::Front, cover, (0, 1)));
-        }
-        if selected.cdart && album.cdart_allowed {
-            let last_disc = artwork.discs.last().map_or(1, |(disc, _)| *disc) as usize;
-            images.extend(
-                artwork
-                    .discs
-                    .into_iter()
-                    .map(|(disc, url)| (Kind::Media, url, (disc as usize - 1, last_disc))),
-            );
-        }
-        for (kind, url, position) in images {
-            if coverart::exists_image(&folder, kind, position) {
-                continue;
+        if wants_cover {
+            let complete = aede_core::scan::cover_in(&album.destination).is_some()
+                || fetch_image(
+                    transport,
+                    backoff,
+                    &folder,
+                    Kind::Front,
+                    (0, 1),
+                    artwork.cover,
+                    report,
+                )?;
+            if complete {
+                report.complete(
+                    &album.entity,
+                    fanarttv::ALBUM_COVER_SOURCE,
+                    &album.release_group,
+                );
             }
-            let result = ask_bytes(transport, &url, backoff).and_then(|bytes| {
-                coverart::write_image(&folder, kind, position, &bytes)
-                    .map(|written| matches!(written, coverart::Written::New(_)))
-                    .map_err(Refusal::Failed)
-            });
-            match result {
-                Ok(true) => report.written += 1,
-                Ok(false) => {}
-                Err(why) if why.must_stop() => return Err(why),
-                Err(why) => report.failed.push(why.to_string()),
+        }
+        if wants_disc {
+            let last_disc = artwork.discs.last().map_or(1, |(disc, _)| *disc) as usize;
+            let mut complete = true;
+            for (disc, url) in artwork.discs {
+                complete &= fetch_image(
+                    transport,
+                    backoff,
+                    &folder,
+                    Kind::Media,
+                    (disc as usize - 1, last_disc),
+                    Some(url),
+                    report,
+                )?;
+            }
+            if complete {
+                report.complete(&album.entity, fanarttv::CDART_SOURCE, &album.release_group);
             }
         }
     }
@@ -536,47 +621,6 @@ fn store(held: &mut sources::Sources, target: &Target, outcome: &Outcome) {
             ..Default::default()
         }),
     });
-}
-
-fn store_artwork(held: &mut sources::Sources, target: &Target, selected: FanartOptions) {
-    let now = clock::now_seconds();
-    for source in [
-        selected
-            .portrait
-            .then_some(fanarttv::PORTRAIT_ARTWORK_SOURCE),
-        selected.background.then_some(fanarttv::BACKGROUND_SOURCE),
-        selected.banner.then_some(fanarttv::BANNER_SOURCE),
-    ]
-    .into_iter()
-    .flatten()
-    {
-        held.set(SourceRecord {
-            key: target.entity.key.clone(),
-            source: source.to_string(),
-            source_id: Some(target.mbid.clone()),
-            fetched_at: now,
-            confidence: sources::Confidence::Identified,
-            facts: Facts::Artist(Default::default()),
-        });
-    }
-    for album in &target.albums {
-        for source in [
-            (selected.album_cover && album.cover_allowed).then_some(fanarttv::ALBUM_COVER_SOURCE),
-            (selected.cdart && album.cdart_allowed).then_some(fanarttv::CDART_SOURCE),
-        ]
-        .into_iter()
-        .flatten()
-        {
-            held.set(SourceRecord {
-                key: album.entity.key.clone(),
-                source: source.to_string(),
-                source_id: Some(album.release_group.clone()),
-                fetched_at: now,
-                confidence: sources::Confidence::Identified,
-                facts: Facts::Release(ReleaseFacts::default()),
-            });
-        }
-    }
 }
 
 /// How many artists this pass would ask about, if it ran now.
@@ -625,6 +669,8 @@ fn targets(
     selected: FanartOptions,
 ) -> Vec<Target> {
     let releases_by_artist = super::releases_by_album_artist(catalog);
+    let edition_sources =
+        (selected.album_cover || selected.cdart).then(|| held.edition_sources(catalog));
 
     let mut targets = Vec::new();
     for (entity, artist_row, _, mbid) in
@@ -647,112 +693,61 @@ fn targets(
             continue;
         };
 
+        let selected = pending_artist_options(held, &entity, mbid, &destination, again, selected);
         let albums = releases_by_artist
             .get(&artist_row.id)
             .into_iter()
             .flat_map(|releases| releases.iter().copied())
+            .filter(|_| edition_sources.is_some())
             .filter(|release| scope.has_release(release.id))
             .filter_map(|release| {
                 let album_entity = EntityRef::of(catalog, EntityKind::Release, release.id)?;
                 let release_group = release
                     .release_group_mbid
-                    .clone()
-                    .filter(|id| aede_core::musicbrainz::valid_id(id))
+                    .as_deref()
+                    .filter(|id| musicbrainz::valid_id(id))
                     .or_else(|| {
-                        held.get(&album_entity, sources::MUSICBRAINZ)
+                        release
+                            .release_group_id
+                            .and_then(|id| catalog.release_group(id))
+                            .map(|group| group.mbid.as_str())
+                            .filter(|id| musicbrainz::valid_id(id))
+                    })
+                    .or_else(|| {
+                        edition_sources
+                            .as_ref()?
+                            .get(release.id, sources::MUSICBRAINZ)
                             .filter(|record| held.is_trusted(catalog, record))
                             .and_then(SourceRecord::musicbrainz_release_identity)
                             .and_then(|identity| match identity {
                                 MusicBrainzReleaseIdentity::ReleaseGroup(group)
-                                    if aede_core::musicbrainz::valid_id(group) =>
+                                    if musicbrainz::valid_id(group) =>
                                 {
-                                    Some(group.to_string())
+                                    Some(group)
                                 }
                                 _ => None,
                             })
                     })?;
+                let pending = |source| {
+                    family_allowed(held, &album_entity, source, release_group, again)
+                        && artwork_pending(held, &album_entity, source, release_group, again)
+                };
                 Some(AlbumTarget {
-                    cover_allowed: family_allowed(
-                        held,
-                        &album_entity,
-                        fanarttv::ALBUM_COVER_SOURCE,
-                        &release_group,
-                        again,
-                    ),
-                    cdart_allowed: family_allowed(
-                        held,
-                        &album_entity,
-                        fanarttv::CDART_SOURCE,
-                        &release_group,
-                        again,
-                    ),
+                    cover_allowed: selected.album_cover && pending(fanarttv::ALBUM_COVER_SOURCE),
+                    cdart_allowed: selected.cdart && pending(fanarttv::CDART_SOURCE),
                     entity: album_entity,
-                    release_group,
+                    release_group: release_group.to_owned(),
                     destination: PathBuf::from(&release.folder),
                 })
             })
             .collect::<Vec<_>>();
 
-        let legacy_complete =
-            super::fetch::has_source_answer(held, &entity, fanarttv::ARTWORK_SOURCE, mbid);
-        let missing_known_logo = !coverart::exists_beside(&destination, Kind::Logo)
-            && held
-                .get(&entity, fanarttv::LOGO_SOURCE)
-                .is_some_and(|record| {
-                    record.matches_source_id(mbid)
-                        && matches!(&record.facts, Facts::Artist(facts) if facts.logo.is_some())
-                });
-        let selected = allowed_artist_options(held, &entity, mbid, again, selected);
-        let needs_logo = selected.logo
-            && (again
-                || missing_known_logo
-                || !super::fetch::has_source_answer(held, &entity, fanarttv::LOGO_SOURCE, mbid));
-        let needs_artist_art = [
-            (selected.portrait, fanarttv::PORTRAIT_ARTWORK_SOURCE),
-            (selected.background, fanarttv::BACKGROUND_SOURCE),
-            (selected.banner, fanarttv::BANNER_SOURCE),
-        ]
-        .into_iter()
-        .any(|(wanted, source)| {
-            let already_on_disk = source == fanarttv::BANNER_SOURCE
-                && coverart::exists_beside(&destination, Kind::Banner);
-            wanted
-                && (again
-                    || (!legacy_complete
-                        && !already_on_disk
-                        && !super::fetch::has_source_answer(held, &entity, source, mbid)))
-        });
-        let needs_album_art = albums.iter().any(|album| {
-            let legacy = super::fetch::has_source_answer(
-                held,
-                &album.entity,
-                fanarttv::ARTWORK_SOURCE,
-                &album.release_group,
-            );
-            [
-                (
-                    selected.album_cover && album.cover_allowed,
-                    fanarttv::ALBUM_COVER_SOURCE,
-                ),
-                (
-                    selected.cdart && album.cdart_allowed,
-                    fanarttv::CDART_SOURCE,
-                ),
-            ]
-            .into_iter()
-            .any(|(wanted, source)| {
-                wanted
-                    && (again
-                        || (!legacy
-                            && !super::fetch::has_source_answer(
-                                held,
-                                &album.entity,
-                                source,
-                                &album.release_group,
-                            )))
-            })
-        });
-        if !needs_logo && !needs_artist_art && !needs_album_art {
+        let needs_artist_art =
+            selected.logo || selected.portrait || selected.background || selected.banner;
+        let needs_album_art = albums
+            .iter()
+            .any(|album| album.cover_allowed || album.cdart_allowed);
+        if !needs_artist_art && !needs_album_art {
             continue;
         }
 
@@ -781,20 +776,47 @@ fn family_allowed(
             && (source == fanarttv::LOGO_SOURCE || !rejected(fanarttv::ARTWORK_SOURCE)))
 }
 
-fn allowed_artist_options(
+fn artwork_pending(
+    held: &sources::Sources,
+    entity: &EntityRef,
+    source: &str,
+    mbid: &str,
+    again: bool,
+) -> bool {
+    again
+        || (!super::fetch::has_source_answer(held, entity, source, mbid)
+            && !super::fetch::has_source_answer(held, entity, fanarttv::ARTWORK_SOURCE, mbid))
+}
+
+fn pending_artist_options(
     held: &sources::Sources,
     entity: &EntityRef,
     mbid: &str,
+    destination: &Path,
     again: bool,
     selected: FanartOptions,
 ) -> FanartOptions {
     let allowed = |source| family_allowed(held, entity, source, mbid, again);
+    let pending = |source| allowed(source) && artwork_pending(held, entity, source, mbid, again);
+    let missing_known_logo = !coverart::exists_beside(destination, Kind::Logo)
+        && held
+            .get(entity, fanarttv::LOGO_SOURCE)
+            .is_some_and(|record| {
+                record.matches_source_id(mbid)
+                    && matches!(&record.facts, Facts::Artist(facts) if facts.logo.is_some())
+            });
     FanartOptions {
-        logo: selected.logo && allowed(fanarttv::LOGO_SOURCE),
-        banner: selected.banner && allowed(fanarttv::BANNER_SOURCE),
-        background: selected.background && allowed(fanarttv::BACKGROUND_SOURCE),
+        logo: selected.logo
+            && allowed(fanarttv::LOGO_SOURCE)
+            && (again
+                || missing_known_logo
+                || !super::fetch::has_source_answer(held, entity, fanarttv::LOGO_SOURCE, mbid)),
+        banner: selected.banner
+            && pending(fanarttv::BANNER_SOURCE)
+            && (again || !coverart::exists_beside(destination, Kind::Banner)),
+        background: selected.background && pending(fanarttv::BACKGROUND_SOURCE),
         portrait: selected.portrait
-            && allowed(fanarttv::PORTRAIT_ARTWORK_SOURCE)
+            && pending(fanarttv::PORTRAIT_ARTWORK_SOURCE)
             && allowed(fanarttv::SOURCE),
         ..selected
     }

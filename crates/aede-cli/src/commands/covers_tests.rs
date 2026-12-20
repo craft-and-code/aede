@@ -183,6 +183,68 @@ fn m1_audit_cover_lookup_uses_a_valid_group_when_the_edition_selector_is_unusabl
 }
 
 #[test]
+fn cover_lookup_can_use_the_group_from_the_catalogue_graph() {
+    let dir = sandbox("cover_graph_group");
+    let mut catalog = library(&dir, false, None);
+    let group = "abcdef01-2345-4678-9abc-abcdef012345";
+    catalog.releases[0].mbid = None;
+    catalog.releases[0].release_group_mbid = Some("unreadable group tag".into());
+    catalog.releases[0].release_group_id = Some(0);
+    catalog.release_groups.push(aede_core::model::ReleaseGroup {
+        id: 0,
+        title: "Kind of Blue".into(),
+        key: "kind of blue".into(),
+        mbid: group.into(),
+        release_ids: vec![0],
+    });
+    let targets = targets(&catalog, &Sources::default());
+    assert_eq!(targets.len(), 1);
+    assert_eq!(targets[0].index_url(), coverart::index_url(group));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_cover_accepts_one_trusted_former_disc_answer_but_refuses_ambiguous_evidence() {
+    let dir = sandbox("cover_former_disc");
+    let mut catalog = library(&dir, false, None);
+    catalog.releases[0].mbid = None;
+    let entity = EntityRef::of(&catalog, EntityKind::Release, 0).unwrap();
+    let edition = "abcdef01-2345-4678-9abc-abcdef012345";
+    let record = SourceRecord {
+        key: format!("{}/Disc 1", entity.key),
+        source: sources::MUSICBRAINZ.into(),
+        source_id: Some(edition.into()),
+        fetched_at: 1,
+        confidence: Confidence::Identified,
+        facts: Facts::Release(ReleaseFacts {
+            edition_mbid: Some(edition.into()),
+            ..Default::default()
+        }),
+    };
+    let mut held = Sources::default();
+    held.set(record.clone());
+    let selected = targets(&catalog, &held);
+    assert_eq!(selected.len(), 1);
+    assert_eq!(
+        selected[0].index_url(),
+        coverart::release_index_url(edition)
+    );
+
+    let competing = "22222222-2222-4222-8222-222222222222";
+    held.set(SourceRecord {
+        key: format!("{}/Disc 2", entity.key),
+        source_id: Some(competing.into()),
+        facts: Facts::Release(ReleaseFacts {
+            edition_mbid: Some(competing.into()),
+            ..Default::default()
+        }),
+        ..record
+    });
+    assert!(targets(&catalog, &held).is_empty());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn m1_audit_unusable_cover_selectors_do_not_create_completed_absences_or_replace_receipts() {
     for origin in ["local", "retained-group", "retained-edition"] {
         for again in [false, true] {
@@ -746,6 +808,76 @@ fn a_cover_deleted_since_it_was_fetched_comes_back_from_the_stored_address() {
         std::fs::read(cover_in(&dir)).expect("a cover on disk"),
         JPEG
     );
+}
+
+#[test]
+fn a_missing_cached_cover_address_reopens_its_index_without_losing_valid_evidence() {
+    let expired = "https://coverartarchive.org/x/retired.jpg";
+    let replacement = "https://coverartarchive.org/x/1-1200.jpg";
+    for (mode, index, bytes, written, expected_address) in [
+        (
+            "recovered",
+            INDEX,
+            Some(Ok(JPEG.to_vec())),
+            true,
+            replacement,
+        ),
+        (
+            "retry_replacement",
+            INDEX,
+            Some(Err(Refusal::Failed("transfer interrupted".into()))),
+            false,
+            replacement,
+        ),
+        (
+            "unreadable_index",
+            r#"{"images":null}"#,
+            None,
+            false,
+            expired,
+        ),
+    ] {
+        let dir = sandbox(mode);
+        let catalog = library(&dir, false, None);
+        let mut held = Sources::default();
+        let target = targets(&catalog, &held).remove(0);
+        store(&mut held, &target, Some(expired.into()));
+        let path = sources::sources_path(&dir);
+        sources::save(&held, &path).unwrap();
+        let before = std::fs::read(&path).unwrap();
+        let mut transport = Canned::new(
+            vec![Ok(index.into())],
+            std::iter::once(Err(Refusal::Missing))
+                .chain(bytes)
+                .collect(),
+        );
+        run(
+            &catalog,
+            &mut transport,
+            &[],
+            &mut held,
+            &path,
+            &asked(Size::Thumbnail(1200), false, false),
+        )
+        .unwrap();
+
+        let mut expected = vec![expired.to_string(), target.url.clone()];
+        if expected_address == replacement {
+            expected.push(replacement.into());
+        } else {
+            assert_eq!(std::fs::read(&path).unwrap(), before);
+        }
+        assert_eq!(transport.asked, expected, "{mode}");
+        let saved = sources::load_all(&path).unwrap().unwrap();
+        let record = saved.get(&target.entity, coverart::SOURCE).unwrap();
+        assert_eq!(record.source_id.as_deref(), Some(target.url.as_str()));
+        let Facts::Release(facts) = &record.facts else {
+            panic!("expected release facts")
+        };
+        assert_eq!(facts.cover_art.as_deref(), Some(expected_address));
+        assert_eq!(cover_in(&dir).exists(), written, "{mode}");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }
 
 #[test]
@@ -1601,6 +1733,114 @@ fn a_partial_artwork_download_resumes_only_its_missing_images() {
         "finished artwork stays finished"
     );
     let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_failed_artwork_page_does_not_delay_the_other_pages_until_the_retry() {
+    let dir = sandbox("failed_booklet_page");
+    let catalog = library(&dir, false, Some("cover.jpg"));
+    let mut layer = Sources::default();
+    let path = sources::sources_path(&dir);
+    let mut first = Canned::new(
+        vec![Ok(INDEX_ALL.into())],
+        vec![Ok(JPEG.to_vec()), Err(Refusal::Missing), Ok(JPEG.to_vec())],
+    );
+    run(
+        &catalog,
+        &mut first,
+        &[],
+        &mut layer,
+        &path,
+        &asked(DEFAULT_SIZE, true, false),
+    )
+    .unwrap();
+    let extras = coverart::extras_in(std::path::Path::new(&catalog.releases[0].folder));
+    assert!(extras.join("back.jpg").is_file());
+    assert!(!extras.join("booklet-01.jpg").exists());
+    assert!(extras.join("booklet-02.jpg").is_file());
+    let entity = EntityRef::of(&catalog, EntityKind::Release, 0).unwrap();
+    assert!(layer.get(&entity, ARTWORK_SOURCE).is_none());
+    let mut retry = Canned::new(vec![Ok(INDEX_ALL.into())], vec![Ok(JPEG.to_vec())]);
+    run(
+        &catalog,
+        &mut retry,
+        &[],
+        &mut layer,
+        &path,
+        &asked(DEFAULT_SIZE, true, false),
+    )
+    .unwrap();
+    assert_eq!(
+        retry.asked,
+        [
+            coverart::release_index_url("59211ea4-1111-4111-8111-111111111111"),
+            "https://x/3-1200.jpg".into(),
+        ]
+    );
+    assert!(extras.join("booklet-01.jpg").is_file());
+    assert!(layer.get(&entity, ARTWORK_SOURCE).is_some());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_failed_repair_reopens_an_existing_artwork_completion_without_removing_its_review() {
+    let dir = sandbox("repair_completed_artwork");
+    let catalog = library(&dir, false, Some("cover.jpg"));
+    let entity = EntityRef::of(&catalog, EntityKind::Release, 0).unwrap();
+    let lookup = coverart::release_index_url("59211ea4-1111-4111-8111-111111111111");
+    let report = SourceRecord {
+        key: entity.key.clone(),
+        source: ARTWORK_SOURCE.into(),
+        source_id: Some(lookup.clone()),
+        fetched_at: 4,
+        confidence: Confidence::Identified,
+        facts: Facts::Release(Default::default()),
+    };
+    let review = sources::SourceReview {
+        entity: entity.clone(),
+        source: ARTWORK_SOURCE.into(),
+        source_id: Some(lookup),
+        decision: sources::ReviewDecision::Accepted,
+        reviewed_at: 5,
+    };
+    let mut held = Sources::default();
+    held.set(report);
+    held.set_review(review.clone());
+    let path = sources::sources_path(&dir);
+    sources::save(&held, &path).unwrap();
+    let extras = coverart::extras_in(std::path::Path::new(&catalog.releases[0].folder));
+    std::fs::create_dir(&extras).unwrap();
+    for existing in ["back.jpg", "booklet-02.jpg"] {
+        std::fs::write(extras.join(existing), JPEG).unwrap();
+    }
+
+    let mut full = asked(DEFAULT_SIZE, true, false);
+    full.again = true;
+    let mut failed = Canned::new(
+        vec![Ok(INDEX_ALL.into())],
+        vec![Err(Refusal::TooManyRequests)],
+    );
+    assert!(run(&catalog, &mut failed, &[], &mut held, &path, &full).is_err());
+    let mut held = sources::load_all(&path).unwrap().unwrap();
+    assert!(held.get(&entity, ARTWORK_SOURCE).is_none());
+    assert_eq!(held.reviews, std::slice::from_ref(&review));
+
+    let mut retry = Canned::new(vec![Ok(INDEX_ALL.into())], vec![Ok(JPEG.to_vec())]);
+    run(
+        &catalog,
+        &mut retry,
+        &[],
+        &mut held,
+        &path,
+        &asked(DEFAULT_SIZE, true, false),
+    )
+    .unwrap();
+    assert_eq!(retry.asked.len(), 2);
+    assert_eq!(retry.asked[1], "https://x/3-1200.jpg");
+    assert!(extras.join("booklet-01.jpg").is_file());
+    assert!(held.get(&entity, ARTWORK_SOURCE).is_some());
+    assert_eq!(held.reviews, [review]);
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]

@@ -201,7 +201,7 @@ fn is_front(image: &Json) -> bool {
                 types
                     .iter()
                     .filter_map(Json::as_str)
-                    .any(|t| t.eq_ignore_ascii_case("front"))
+                    .any(|kind| Kind::parse(kind) == Kind::Front)
             })
 }
 
@@ -428,7 +428,7 @@ pub fn write_beside(folder: &std::path::Path, bytes: &[u8]) -> Result<std::path:
 pub enum Written {
     /// Written, at this path.
     New(std::path::PathBuf),
-    /// A file of that name was already there, and nothing overwrites.
+    /// A file already occupied this image position in a supported format.
     Already(std::path::PathBuf),
 }
 
@@ -451,10 +451,18 @@ pub fn exists_beside(folder: &std::path::Path, kind: Kind) -> bool {
 /// a repeated pass can resume a partial booklet without downloading its saved
 /// pages again.
 pub fn exists_image(folder: &std::path::Path, kind: Kind, where_: (usize, usize)) -> bool {
-    let (index, of) = where_;
+    existing_image(folder, kind, where_).is_some()
+}
+
+fn existing_image(
+    folder: &std::path::Path,
+    kind: Kind,
+    (index, of): (usize, usize),
+) -> Option<std::path::PathBuf> {
     ["jpg", "png"]
-        .iter()
-        .any(|format| folder.join(image_name(kind, format, index, of)).is_file())
+        .into_iter()
+        .map(|format| folder.join(image_name(kind, format, index, of)))
+        .find(|path| path.is_file())
 }
 
 /// Publish validated image data without treating a non-file blocker as a saved image.
@@ -510,6 +518,13 @@ pub fn write_image(
         std::fs::create_dir_all(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
     }
     let path = folder.join(image_name(kind, format, index, of));
+    if let Some(existing) = existing_image(folder, kind, where_) {
+        return Ok(Written::Already(if path.is_file() {
+            path
+        } else {
+            existing
+        }));
+    }
     match write_new_image_file(&path, bytes) {
         Ok(true) => Ok(Written::New(path)),
         Ok(false) => Ok(Written::Already(path)),
@@ -533,7 +548,13 @@ pub fn images(response: &Json, size: Size) -> Vec<(Kind, Front)> {
             false => row
                 .get("types")
                 .and_then(Json::as_arr)
-                .and_then(|types| types.iter().find_map(Json::as_str).map(Kind::parse))
+                .and_then(|types| {
+                    types
+                        .iter()
+                        .filter_map(Json::as_str)
+                        .map(Kind::parse)
+                        .find(|kind| *kind != Kind::Other)
+                })
                 .unwrap_or(Kind::Other),
         };
         if let Some(found) = at_size(row, size) {

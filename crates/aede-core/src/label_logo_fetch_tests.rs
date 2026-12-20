@@ -53,6 +53,38 @@ fn exact_edition_keeps_the_matching_label_credit_and_detects_homonyms() {
 }
 
 #[test]
+fn exact_edition_keeps_symbolic_label_credits_distinct() {
+    let response = crate::json::parse(
+        r#"{"label-info":[
+        {"label":{"name":"???","id":"11111111-1111-4111-8111-111111111111"}},
+        {"label":{"name":"!!!","id":"22222222-2222-4222-8222-222222222222"}}
+    ]}"#,
+    )
+    .unwrap();
+    let key = text::SearchText::new("!!!").unwrap().into_key();
+    assert_eq!(
+        edition_labels(&response, &key).collect::<Vec<_>>(),
+        ["22222222-2222-4222-8222-222222222222"]
+    );
+}
+
+#[test]
+fn an_unsupported_preferred_wikidata_logo_leaves_a_supported_normal_logo_available() {
+    let response = crate::json::parse(
+        r#"{"entities":{"Q1":{"claims":{"P154":[
+        {"rank":"preferred","mainsnak":{"datavalue":{"value":"Original TIFF.tiff"}}},
+        {"rank":"normal","mainsnak":{"datavalue":{"value":"Example.svg"}}},
+        {"rank":"normal","mainsnak":{"datavalue":{"value":"Second logo.png"}}}
+    ]}}}}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        wikidata_logo_filename(&response, "Q1").unwrap().as_deref(),
+        Some("Example.svg")
+    );
+}
+
+#[test]
 fn exact_logo_ignores_photos_historical_links_and_spoofed_file_urls() {
     let response = crate::json::parse(r#"{"relations":[
         {"type":"image","url":{"resource":"https://commons.wikimedia.org/wiki/File:Portrait.jpg"}},

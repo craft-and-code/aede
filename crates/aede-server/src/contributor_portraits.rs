@@ -106,13 +106,23 @@ async fn import(
         require_contributor(state, guard.as_ref().ok_or_else(unavailable)?, &id)
     })
     .await?;
-    if let Some(attribution) = portraits::attribution(&state.data_dir, &mbid) {
-        return Ok(Json(Some(attribution)));
-    }
     static IMPORT_SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
     let permit = IMPORT_SLOTS.try_acquire().map_err(|_| inspection::busy())?;
     tokio::task::spawn_blocking(move || {
         let _permit = permit;
+        if let Some(attribution) =
+            portraits::stored_attribution(&state.data_dir, &mbid).map_err(|failure| {
+                eprintln!("Contributor portrait storage check failed: {failure}");
+                error(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "contributor_portrait_storage",
+                    "the existing contributor portrait is unreadable",
+                )
+            })?
+        {
+            auth::confirm_access(&state, &identity)?;
+            return Ok(Json(Some(attribution)));
+        }
         let filename = match parameters.filename {
             Some(filename) => filename,
             None => {

@@ -14,9 +14,11 @@ fn m1_audit_archive_thumbnail_fallback_supplies_the_server_cache_before_a_day_lo
             self.requested.push("index".into());
             Ok(Some(aede_core::json::parse(&format!(r#"{{"images":[{{"front":true,"approved":true,"thumbnails":{{"{}":"https://archive.org/download/front-{}.png"}}}}]}}"#, self.width, self.width)).unwrap()))
         }
-        fn image(&mut self, url: &str) -> Result<Vec<u8>, String> {
+        fn image(&mut self, url: &str) -> Result<Option<Vec<u8>>, String> {
             self.requested.push(url.into());
-            Ok(include_bytes!("../../aede-core/tests/fixtures/images/rgba.png").to_vec())
+            Ok(Some(
+                include_bytes!("../../aede-core/tests/fixtures/images/rgba.png").to_vec(),
+            ))
         }
     }
     for width in [250, 1200] {
@@ -68,13 +70,15 @@ fn malformed_artwork_types_are_errors_and_a_corrected_index_remains_retrievable(
                 r#"{{"images":[{{"types":{types},"image":"https://archive.org/download/cover.png"}}]}}"#
             )).unwrap()))
         }
-        fn image(&mut self, _: &str) -> Result<Vec<u8>, String> {
+        fn image(&mut self, _: &str) -> Result<Option<Vec<u8>>, String> {
             assert!(
                 self.valid,
                 "malformed classification cannot start an image transfer"
             );
             self.images += 1;
-            Ok(include_bytes!("../../aede-core/tests/fixtures/images/rgba.png").to_vec())
+            Ok(Some(
+                include_bytes!("../../aede-core/tests/fixtures/images/rgba.png").to_vec(),
+            ))
         }
     }
     let fixture = Fixture::new();
@@ -111,10 +115,10 @@ impl Archive for Fake {
             .unwrap(),
         ))
     }
-    fn image(&mut self, url: &str) -> Result<Vec<u8>, String> {
+    fn image(&mut self, url: &str) -> Result<Option<Vec<u8>>, String> {
         assert!(url.starts_with("https://"));
         self.calls += 1;
-        Ok(self.bytes.to_vec())
+        Ok(Some(self.bytes.to_vec()))
     }
 }
 #[test]
@@ -144,7 +148,7 @@ fn archive_http_addresses_are_upgraded_without_allowing_foreign_authorities() {
 fn curated_front_bytes_do_not_depend_on_an_archive_json_index() {
     struct Direct;
     impl Archive for Direct {
-        fn direct_front(&mut self, _: &str) -> Result<Option<Vec<u8>>, String> {
+        fn direct_front(&mut self, _: &str, _: Size) -> Result<Option<Vec<u8>>, String> {
             Ok(Some(
                 include_bytes!("../../aede-core/tests/fixtures/images/rgba.png").to_vec(),
             ))
@@ -152,7 +156,7 @@ fn curated_front_bytes_do_not_depend_on_an_archive_json_index() {
         fn index(&mut self, _: &str) -> Result<Option<Json>, String> {
             panic!("the index must not be needed")
         }
-        fn image(&mut self, _: &str) -> Result<Vec<u8>, String> {
+        fn image(&mut self, _: &str) -> Result<Option<Vec<u8>>, String> {
             panic!("the front has already been fetched")
         }
     }
@@ -171,6 +175,124 @@ fn curated_front_bytes_do_not_depend_on_an_archive_json_index() {
             .is_some()
     );
 }
+
+#[test]
+fn a_broken_curated_thumbnail_can_use_the_original() {
+    struct Direct(Vec<Size>);
+    impl Archive for Direct {
+        fn direct_front(&mut self, _: &str, size: Size) -> Result<Option<Vec<u8>>, String> {
+            self.0.push(size);
+            let bytes: &[u8] = match size {
+                Size::Thumbnail(_) => b"broken image",
+                Size::Original => include_bytes!("../../aede-core/tests/fixtures/images/rgba.png"),
+            };
+            Ok(Some(bytes.to_vec()))
+        }
+        fn index(&mut self, _: &str) -> Result<Option<Json>, String> {
+            panic!("a valid original avoids the index request")
+        }
+        fn image(&mut self, _: &str) -> Result<Option<Vec<u8>>, String> {
+            panic!("a valid original avoids another image request")
+        }
+    }
+    let fixture = Fixture::new();
+    let mut archive = Direct(Vec::new());
+    assert!(
+        obtain(&fixture.0.data_dir, GROUP, &mut archive)
+            .unwrap()
+            .is_some()
+    );
+    assert_eq!(archive.0, [Size::Thumbnail(500), Size::Original]);
+    assert!(cached(&fixture.0.data_dir, GROUP).unwrap().is_some());
+}
+
+#[test]
+fn a_broken_or_missing_index_thumbnail_can_use_the_original_from_the_same_front() {
+    const THUMBNAIL: &str = "https://archive.org/download/thumbnail.png";
+    const ORIGINAL: &str = "https://archive.org/download/original.png";
+    const PNG: &[u8] = include_bytes!("../../aede-core/tests/fixtures/images/rgba.png");
+    struct Indexed {
+        requested: Vec<String>,
+        thumbnail: Result<Option<Vec<u8>>, String>,
+    }
+    impl Archive for Indexed {
+        fn index(&mut self, _: &str) -> Result<Option<Json>, String> {
+            Ok(Some(aede_core::json::parse(&format!(
+                r#"{{"images":[
+                    {{"front":true,"approved":false,"image":"https://archive.org/rejected.png"}},
+                    {{"front":true,"approved":true,"image":"{ORIGINAL}","thumbnails":{{"500":"{THUMBNAIL}"}}}}
+                ]}}"#
+            )).unwrap()))
+        }
+        fn image(&mut self, url: &str) -> Result<Option<Vec<u8>>, String> {
+            self.requested.push(url.into());
+            match url {
+                THUMBNAIL => self.thumbnail.clone(),
+                ORIGINAL => Ok(Some(PNG.to_vec())),
+                _ => panic!("unexpected image {url}"),
+            }
+        }
+    }
+    for thumbnail in [Some(PNG[..8].to_vec()), None] {
+        let fixture = Fixture::new();
+        let mut broken = Indexed {
+            requested: Vec::new(),
+            thumbnail: Ok(thumbnail),
+        };
+        let result = obtain(&fixture.0.data_dir, GROUP, &mut broken)
+            .unwrap()
+            .unwrap();
+        assert_eq!(broken.requested, [THUMBNAIL, ORIGINAL]);
+        assert_eq!(result.bytes, PNG);
+        assert_eq!(
+            cached(&fixture.0.data_dir, GROUP).unwrap().unwrap().bytes,
+            PNG
+        );
+    }
+
+    let fixture = Fixture::new();
+    let mut limited = Indexed {
+        requested: Vec::new(),
+        thumbnail: Err("HTTP 429".into()),
+    };
+    assert_eq!(
+        obtain(&fixture.0.data_dir, GROUP, &mut limited).unwrap_err(),
+        "HTTP 429"
+    );
+    assert_eq!(limited.requested, [THUMBNAIL]);
+    assert!(cached(&fixture.0.data_dir, GROUP).unwrap().is_none());
+}
+
+#[test]
+fn a_broken_curated_front_without_index_art_is_an_error_not_an_absence() {
+    struct Broken;
+    impl Archive for Broken {
+        fn direct_front(&mut self, _: &str, size: Size) -> Result<Option<Vec<u8>>, String> {
+            Ok((size == Size::Thumbnail(500)).then(|| b"broken image".to_vec()))
+        }
+        fn index(&mut self, _: &str) -> Result<Option<Json>, String> {
+            Ok(Some(aede_core::json::parse(r#"{"images":[]}"#).unwrap()))
+        }
+        fn image(&mut self, _: &str) -> Result<Option<Vec<u8>>, String> {
+            panic!("the index has no image address")
+        }
+    }
+    let fixture = Fixture::new();
+    assert!(obtain(&fixture.0.data_dir, GROUP, &mut Broken).is_err());
+    assert!(cached(&fixture.0.data_dir, GROUP).unwrap().is_none());
+}
+
+#[test]
+fn missing_cover_receipts_share_the_same_uuid_case_and_expiration() {
+    let mut network = Network::default();
+    let uppercase = GROUP.to_ascii_uppercase();
+    network.remember_absence(&uppercase, 100);
+    assert!(network.recently_absent(GROUP, 101));
+    assert!(network.recently_absent(&uppercase, 101));
+    assert_eq!(network.absent.len(), 1);
+    assert!(!network.recently_absent(GROUP, 100 + 86_400));
+}
+
 #[test]
 fn missing_covers_cache_validated_images_and_refuse_invalid_targets_without_touching_music() {
     let fixture = Fixture::new();

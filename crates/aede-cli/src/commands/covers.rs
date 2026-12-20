@@ -90,11 +90,19 @@ struct Target {
     /// is still the answer. Fetching it directly costs **one** request instead
     /// of two and asks the service nothing it has already been asked.
     known: bool,
+    /// The current edition/group index when a trusted saved image address goes stale.
+    index_after_miss: Option<String>,
     /// Whether the front image is wanted: `false` for an album that has a cover
     /// already and is only in the list because `--images` wants the rest.
     cover: bool,
     /// Extra images are independently requested and reviewed.
     extras: bool,
+}
+
+impl Target {
+    fn index_url(&self) -> &str {
+        self.index_after_miss.as_deref().unwrap_or(&self.url)
+    }
 }
 
 /// The pass.
@@ -138,7 +146,7 @@ pub fn run(
             ui::long_duration(least * 2)
         ),
         false => println!(
-            "  {} without a cover, one or two requests each, {} to {}",
+            "  {} without a cover, usually one or two requests each, {} to {}",
             ui::plural(targets.len(), "album"),
             ui::long_duration(least),
             ui::long_duration(least * 2)
@@ -179,13 +187,16 @@ pub fn run(
         print!("\r  asking: {}/{}", done + 1, total);
         let _ = std::io::Write::flush(&mut std::io::stdout());
 
-        // A known address is the image, so there is nothing to look up.
+        // A working saved address needs no index. A missing image can be
+        // looked up again when we still know the edition or release group.
         if target.known {
             match download(transport, backoff, &target.url, &target.folder) {
                 Ok(new) => {
                     written += usize::from(new);
                     done += 1;
+                    continue;
                 }
+                Err(Refusal::Missing) if target.index_after_miss.is_some() => {}
                 Err(why) if why.must_stop() => return Err(why.into()),
                 Err(why) if defer(&mut pending, target, retried, &why) => {
                     continue;
@@ -194,12 +205,12 @@ pub fn run(
                     failed += 1;
                     done += 1;
                     super::fetch::report_failed(&target.title, &why);
+                    continue;
                 }
             }
-            continue;
         }
 
-        let index = match ask_with_backoff(transport, &target.url, backoff) {
+        let index = match ask_with_backoff(transport, target.index_url(), backoff) {
             Ok(index) => index,
             Err(why) if why.must_stop() => return Err(why.into()),
             Err(why) if defer(&mut pending, target, retried, &why) => {
@@ -246,14 +257,21 @@ pub fn run(
         // front download fails still has a booklet worth keeping, and asking
         // the archive twice for the same document to avoid that would be rude.
         if target.extras {
-            match download_others(
-                transport,
-                backoff,
-                &index,
-                size,
-                &target.folder,
-                &mut extras,
-            ) {
+            let folder = coverart::extras_in(std::path::Path::new(&target.folder));
+            let missing = missing_extras(&index, size, &folder);
+            // Reopen a completed pass before repairing lost files so any
+            // interruption leaves an ordinary retry possible.
+            if !missing.is_empty()
+                && let Some(previous) = held.records.iter().position(|record| {
+                    record.source == ARTWORK_SOURCE
+                        && record.entity() == target.entity
+                        && record.matches_source_id(target.index_url())
+                })
+            {
+                held.records.remove(previous);
+                sources::save(held, path)?;
+            }
+            match download_others(transport, backoff, &missing, &folder, &mut extras) {
                 Ok(()) => {
                     store_artwork(held, target);
                     sources::save(held, path)?;
@@ -279,12 +297,13 @@ pub fn run(
             continue;
         };
 
-        // A new index has disproved an earlier miss. Keep the address even
-        // when the transfer fails, so a normal run can retry the image rather
-        // than skipping the album on the strength of that old negative answer.
-        if held.get(&target.entity, coverart::SOURCE).is_some_and(
-            |record| matches!(&record.facts, Facts::Release(facts) if facts.cover_art.is_none()),
-        ) {
+        // Once the index replaces a missing address, keep its new address even
+        // if the transfer fails so the next run can retry the new image directly.
+        if (target.known && target.url != front.url)
+            || held.get(&target.entity, coverart::SOURCE).is_some_and(
+                |record| matches!(&record.facts, Facts::Release(facts) if facts.cover_art.is_none()),
+            )
+        {
             store(held, target, Some(front.url.clone()));
             sources::save(held, path)?;
         }
@@ -349,40 +368,61 @@ fn download(
         .map_err(Refusal::Failed)
 }
 
-/// Downloads every image of an index that is not the front.
-///
-/// Into `artwork/`, under names that say what each one is. A picture already on
-/// disk is not downloaded twice and is not counted. Only a completed family
-/// skips a later run; an interrupted family returns here for its missing files.
+struct Extra {
+    kind: coverart::Kind,
+    position: (usize, usize),
+    url: String,
+}
+
+fn missing_extras(
+    index: &aede_core::json::Json,
+    size: Size,
+    folder: &std::path::Path,
+) -> Vec<Extra> {
+    let rest: Vec<_> = coverart::images(index, size)
+        .into_iter()
+        .filter(|(kind, _)| *kind != coverart::Kind::Front)
+        .collect();
+    let kinds: Vec<_> = rest.iter().map(|(kind, _)| *kind).collect();
+    rest.into_iter()
+        .zip(coverart::positions(&kinds))
+        .filter_map(|((kind, image), position)| {
+            (!coverart::exists_image(folder, kind, position)).then_some(Extra {
+                kind,
+                position,
+                url: image.url,
+            })
+        })
+        .collect()
+}
+
 /// Count each publication immediately so a later failure cannot hide it.
 fn download_others(
     transport: &mut dyn Ask,
     backoff: &[std::time::Duration],
-    index: &aede_core::json::Json,
-    size: Size,
-    folder: &str,
+    missing: &[Extra],
+    folder: &std::path::Path,
     written: &mut usize,
 ) -> Result<(), Refusal> {
-    let all = coverart::images(index, size);
-    let rest: Vec<(coverart::Kind, coverart::Front)> = all
-        .into_iter()
-        .filter(|(kind, _)| *kind != coverart::Kind::Front)
-        .collect();
-    let kinds: Vec<coverart::Kind> = rest.iter().map(|(kind, _)| *kind).collect();
-    let places = coverart::positions(&kinds);
-    let into = coverart::extras_in(std::path::Path::new(folder));
-
-    for ((kind, image), where_) in rest.iter().zip(places) {
-        if coverart::exists_image(&into, *kind, where_) {
+    let mut failure = None;
+    for image in missing {
+        if coverart::exists_image(folder, image.kind, image.position) {
             continue;
         }
-        let bytes = ask_bytes(transport, &image.url, backoff)?;
-        match coverart::write_image(&into, *kind, where_, &bytes).map_err(Refusal::Failed)? {
-            coverart::Written::New(_) => *written += 1,
-            coverart::Written::Already(_) => {}
+        let output = ask_bytes(transport, &image.url, backoff).and_then(|bytes| {
+            coverart::write_image(folder, image.kind, image.position, &bytes)
+                .map_err(Refusal::Failed)
+        });
+        match output {
+            Ok(coverart::Written::New(_)) => *written += 1,
+            Ok(coverart::Written::Already(_)) => {}
+            Err(error) if error.must_stop() => return Err(error),
+            Err(error) => {
+                failure.get_or_insert(error);
+            }
         }
     }
-    Ok(())
+    failure.map_or(Ok(()), Err)
 }
 
 /// Files what the archive answered, including when the answer was nothing.
@@ -392,7 +432,7 @@ fn store(held: &mut sources::Sources, target: &Target, cover: Option<String>) {
         source: coverart::SOURCE.to_string(),
         // The namespaced index identifies the question, even for an empty
         // answer. An edition and a release group can use the same UUID.
-        source_id: Some(target.url.clone()),
+        source_id: Some(target.index_url().to_owned()),
         fetched_at: clock::now_seconds(),
         // Asked by identifier, through a link the catalog or MusicBrainz
         // supplied: nothing here was matched by name.
@@ -408,7 +448,7 @@ fn store_artwork(held: &mut sources::Sources, target: &Target) {
     held.set(SourceRecord {
         key: target.entity.key.clone(),
         source: ARTWORK_SOURCE.to_string(),
-        source_id: Some(target.url.clone()),
+        source_id: Some(target.index_url().to_owned()),
         fetched_at: clock::now_seconds(),
         confidence: sources::Confidence::Identified,
         facts: Facts::Release(ReleaseFacts::default()),
@@ -463,6 +503,7 @@ fn survey(
         asked: 0,
         rejected: 0,
     };
+    let answers = held.edition_sources(catalog);
     for release in &catalog.releases {
         // Out of the folders asked about: not counted into any of the five
         // either, for the reason the lyrics pass gives — the counts explain
@@ -500,35 +541,41 @@ fn survey(
         // Prefer the local edition over a group or trusted source fallback.
         // Resolve this before reusing a receipt: the entity's folder key does
         // not change when its MusicBrainz identity is corrected.
-        let lookup = match release
+        let lookup = release
             .mbid
             .as_deref()
             .filter(|id| musicbrainz::valid_id(id))
-        {
-            Some(edition) => Some(coverart::release_index_url(edition)),
-            None => release
-                .release_group_mbid
-                .as_deref()
-                .filter(|id| musicbrainz::valid_id(id))
-                .map(MusicBrainzReleaseIdentity::ReleaseGroup)
-                .or_else(|| {
-                    held.get(&entity, sources::MUSICBRAINZ)
-                        .filter(|record| held.is_trusted(catalog, record))
-                        .and_then(SourceRecord::musicbrainz_release_identity)
-                        .filter(|identity| match identity {
-                            MusicBrainzReleaseIdentity::Edition(id)
-                            | MusicBrainzReleaseIdentity::ReleaseGroup(id) => {
-                                musicbrainz::valid_id(id)
-                            }
-                        })
-                })
-                .map(|identity| match identity {
-                    MusicBrainzReleaseIdentity::Edition(edition) => {
-                        coverart::release_index_url(edition)
-                    }
-                    MusicBrainzReleaseIdentity::ReleaseGroup(group) => coverart::index_url(group),
-                }),
-        };
+            .map(MusicBrainzReleaseIdentity::Edition)
+            .or_else(|| {
+                release
+                    .release_group_mbid
+                    .as_deref()
+                    .filter(|id| musicbrainz::valid_id(id))
+                    .or_else(|| {
+                        release
+                            .release_group_id
+                            .and_then(|id| catalog.release_group(id))
+                            .map(|group| group.mbid.as_str())
+                            .filter(|id| musicbrainz::valid_id(id))
+                    })
+                    .map(MusicBrainzReleaseIdentity::ReleaseGroup)
+            })
+            .or_else(|| {
+                answers
+                    .get(release.id, sources::MUSICBRAINZ)
+                    .filter(|record| held.is_trusted(catalog, record))
+                    .and_then(SourceRecord::musicbrainz_release_identity)
+                    .filter(|identity| match identity {
+                        MusicBrainzReleaseIdentity::Edition(id)
+                        | MusicBrainzReleaseIdentity::ReleaseGroup(id) => musicbrainz::valid_id(id),
+                    })
+            })
+            .map(|identity| match identity {
+                MusicBrainzReleaseIdentity::Edition(edition) => {
+                    coverart::release_index_url(edition)
+                }
+                MusicBrainzReleaseIdentity::ReleaseGroup(group) => coverart::index_url(group),
+            });
         let same_lookup = |record: &SourceRecord| {
             // A legacy answer without its lookup identity must be confirmed
             // once when a current selector exists. With no selector, a trusted
@@ -590,6 +637,7 @@ fn survey(
                         folder: release.folder.clone(),
                         url,
                         known: true,
+                        index_after_miss: lookup,
                         cover: true,
                         extras: false,
                     });
@@ -612,6 +660,7 @@ fn survey(
             folder: release.folder.clone(),
             url,
             known: false,
+            index_after_miss: None,
             cover,
             extras: extras_allowed,
         });

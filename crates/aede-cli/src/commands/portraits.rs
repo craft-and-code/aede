@@ -122,16 +122,28 @@ enum Outcome {
     },
 }
 
-/// Fetch attributed Commons portraits for credited identities without relying on a name search.
 #[cfg(feature = "fetch")]
-pub(super) fn run_contributors(
+fn contributor_targets(
     catalog: &Catalog,
     held: &sources::Sources,
     data_dir: &Path,
     asked: &super::fetch::Asked,
-) -> Res {
-    use aede_core::{contributor_portrait as portraits, http::Client, musicbrainz};
+) -> std::collections::BTreeMap<String, String> {
+    use aede_core::{contributor_portrait as portraits, musicbrainz};
+
     let mut targets = std::collections::BTreeMap::new();
+    let mut consider = |id: String, name: String, aliases: &[String]| {
+        if musicbrainz::valid_id(&id)
+            && (super::fetch::reaches(asked.names, &[&name])
+                || aliases
+                    .iter()
+                    .any(|alias| super::fetch::reaches(asked.names, &[alias])))
+        {
+            targets
+                .entry(musicbrainz::id_key(&id).into_owned())
+                .or_insert(name);
+        }
+    };
     for artist in aede_core::contributors::sourced(catalog, held) {
         if asked.scope.is_empty()
             || artist
@@ -145,7 +157,7 @@ pub(super) fn run_contributors(
                     .any(|&track| asked.scope.has_track(track))
             })
         {
-            targets.insert(artist.mbid, artist.name);
+            consider(artist.mbid, artist.name, &artist.names);
         }
     }
     for link in held
@@ -157,9 +169,8 @@ pub(super) fn run_contributors(
             .artist(link.artist_id)
             .is_some_and(|artist| asked.scope.has_artist(&artist.key))
         {
-            targets
-                .entry(link.membership.mbid)
-                .or_insert(link.membership.name);
+            let member = link.membership;
+            consider(member.mbid, member.name, member.credited_as.as_slice());
         }
     }
     let credited_artists: std::collections::BTreeSet<_> = catalog
@@ -181,14 +192,23 @@ pub(super) fn run_contributors(
                 .and_then(|identity| identity.mbid)
         });
         if let Some(mbid) = mbid {
-            targets.entry(mbid).or_insert_with(|| artist.name.clone());
+            consider(mbid, artist.name.clone(), &artist.aliases);
         }
     }
-    targets.retain(|id, name| {
-        musicbrainz::valid_id(id)
-            && super::fetch::reaches(asked.names, &[name])
-            && portraits::attribution(data_dir, id).is_none()
-    });
+    targets.retain(|id, _| portraits::attribution(data_dir, id).is_none());
+    targets
+}
+
+/// Fetch attributed Commons portraits for credited identities without relying on a name search.
+#[cfg(feature = "fetch")]
+pub(super) fn run_contributors(
+    catalog: &Catalog,
+    held: &sources::Sources,
+    data_dir: &Path,
+    asked: &super::fetch::Asked,
+) -> Res {
+    use aede_core::{contributor_portrait as portraits, http::Client, musicbrainz};
+    let targets = contributor_targets(catalog, held, data_dir, asked);
     if targets.is_empty() {
         return Ok(());
     }
@@ -218,8 +238,11 @@ pub(super) fn run_contributors(
     };
     report(0, 0);
     for (index, (mbid, name)) in targets.into_iter().enumerate() {
-        match portraits::discover_filename(&mut client, &mbid, None).and_then(|filename| {
-            filename
+        match portraits::stored_attribution(data_dir, &mbid).and_then(|existing| {
+            if existing.is_some() {
+                return Ok(Some(false));
+            }
+            portraits::discover_filename(&mut client, &mbid, None)?
                 .map(|filename| portraits::Download::fetch(&filename)?.publish(data_dir, &mbid))
                 .transpose()
         }) {

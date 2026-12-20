@@ -50,12 +50,20 @@ fn discover_filename_with(
     };
     let response = get(&wikipedia::entity_data_url(&id)).map_err(|failure| failure.to_string())?;
     wikipedia::validate_portrait(&response, &id)?;
-    Ok(wikipedia::portrait_file(&response, &id).filter(|file| valid_filename(file)))
+    Ok(wikipedia::portrait_file_matching(
+        &response,
+        &id,
+        valid_filename,
+    ))
 }
 
 /// Accept a single Commons JPEG or PNG filename, without a path or namespace.
 pub fn valid_filename(filename: &str) -> bool {
     valid_media_filename(filename, false)
+}
+
+pub(crate) fn valid_logo_filename(filename: &str) -> bool {
+    valid_media_filename(filename, true)
 }
 
 fn valid_media_filename(filename: &str, svg: bool) -> bool {
@@ -94,7 +102,7 @@ pub(crate) fn filename_from_logo_link(link: &str) -> Option<String> {
         });
     }
     let name = String::from_utf8(decoded).ok()?;
-    valid_media_filename(&name, true).then_some(name)
+    valid_logo_filename(&name).then_some(name)
 }
 
 /// A fully decoded and validated portrait ready to be saved.
@@ -137,22 +145,44 @@ impl Download {
         let response = client
             .get_json(&url)
             .map_err(|failure| failure.to_string())?;
-        let (attribution, url, format, size) = media_details(&response, svg).ok_or(
+        Self::from_response(&response, svg, |url, limit| {
+            client.get_bytes_limited(url, limit)
+        })
+    }
+
+    fn from_response(
+        response: &Json,
+        svg: bool,
+        mut get: impl FnMut(&str, u64) -> Result<Vec<u8>, crate::http::Error>,
+    ) -> Result<Self, String> {
+        let (attribution, media) = media_details(response, svg).ok_or(
             "Commons did not provide a supported image with verifiable attribution and license",
         )?;
-        let bytes = client
-            .get_bytes_limited(url, size.unwrap_or(MAX_IMAGE))
-            .map_err(|failure| failure.to_string())?;
-        if size.is_some_and(|size| bytes.len() as u64 != size)
-            || coverart::image_kind(&bytes) != Some(format)
-        {
-            return Err("Commons image did not match its description".into());
+        let mut failure = "Commons did not provide a readable image".to_owned();
+        for image in media {
+            let bytes = match get(image.url, image.size.unwrap_or(MAX_IMAGE)) {
+                Ok(bytes) => bytes,
+                Err(
+                    error @ (crate::http::Error::Status(404 | 410)
+                    | crate::http::Error::BodyTooLarge(_)),
+                ) => {
+                    failure = error.to_string();
+                    continue;
+                }
+                Err(error) => return Err(error.to_string()),
+            };
+            if image.size.is_some_and(|size| bytes.len() as u64 != size)
+                || coverart::image_kind(&bytes) != Some(image.format)
+            {
+                failure = "Commons image did not match its description".into();
+                continue;
+            }
+            match crate::image::validate(&bytes, image.format) {
+                Ok(()) => return Ok(Self { attribution, bytes }),
+                Err(error) => failure = error,
+            }
         }
-        let validated = coverart::render_image(&bytes, None)?;
-        Ok(Self {
-            attribution,
-            bytes: validated.bytes,
-        })
+        Err(failure)
     }
 
     /// Publish the source image and attribution together without replacing another import.
@@ -170,50 +200,70 @@ impl Download {
                 .ok_or("portrait destination has no directory")?,
         )
         .map_err(|failure| failure.to_string())?;
-        coverart::write_new_image_file(&path, &bytes)
+        let written = coverart::write_new_image_file(&path, &bytes)?;
+        if !written && image(data_dir, mbid, None).is_none() {
+            return Err(format!(
+                "{} already exists but the portrait bundle is unreadable",
+                path.display()
+            ));
+        }
+        Ok(written)
     }
 }
 
-#[cfg(test)]
-fn details(response: &Json) -> Option<(Attribution, &str, &'static str, Option<u64>)> {
-    media_details(response, false)
+struct Media<'a> {
+    url: &'a str,
+    format: &'static str,
+    size: Option<u64>,
 }
 
-fn media_details(
-    response: &Json,
-    svg: bool,
-) -> Option<(Attribution, &str, &'static str, Option<u64>)> {
+fn media_details(response: &Json, svg: bool) -> Option<(Attribution, Vec<Media<'_>>)> {
     let page = response.get("query")?.get("pages")?.as_arr()?.first()?;
     let title = page.get("title")?.as_str()?.strip_prefix("File:")?;
     if !valid_media_filename(title, svg) {
         return None;
     }
     let image = page.get("imageinfo")?.as_arr()?.first()?;
-    let size = image.get("size")?.as_u64()?;
+    let mime = image.get("mime")?.as_str()?;
+    let original_format = raster_format(mime);
+    let thumbnail_format = match (mime, image.get("thumbmime")) {
+        ("image/svg+xml", Some(value)) if svg && value.as_str() == Some("image/png") => Some("png"),
+        (_, Some(value)) if original_format.is_some() && !matches!(value, Json::Null) => {
+            value.as_str().and_then(raster_format)
+        }
+        _ => original_format,
+    };
     let thumbnail = image
         .get("thumburl")
         .and_then(Json::as_str)
         .and_then(|url| media_url(url, THUMBNAILS).or_else(|| media_url(url, UPLOADS)));
-    let (url, size) = if let Some(url) = thumbnail {
-        (url, None)
-    } else {
-        if !(1..=MAX_IMAGE).contains(&size) {
-            return None;
-        }
-        (media_url(image.get("url")?.as_str()?, UPLOADS)?, Some(size))
-    };
-    let mime = image.get("mime")?.as_str()?;
-    let format = match (mime, svg && thumbnail.is_some()) {
-        ("image/svg+xml", true)
-            if image.get("thumbmime").and_then(Json::as_str) == Some("image/png") =>
-        {
-            "png"
-        }
-
-        ("image/jpeg", _) => "jpg",
-        ("image/png", _) => "png",
-        _ => return None,
-    };
+    let mut media = Vec::new();
+    if let Some((url, format)) = thumbnail.zip(thumbnail_format) {
+        media.push(Media {
+            url,
+            format,
+            size: None,
+        });
+    }
+    if let Some(format) = original_format
+        && let Some(size) = image
+            .field_u64("size")
+            .filter(|size| (1..=MAX_IMAGE).contains(size))
+        && let Some(url) = image
+            .get("url")
+            .and_then(Json::as_str)
+            .and_then(|url| media_url(url, UPLOADS))
+        && media.first().is_none_or(|thumbnail| thumbnail.url != url)
+    {
+        media.push(Media {
+            url,
+            format,
+            size: Some(size),
+        });
+    }
+    if media.is_empty() {
+        return None;
+    }
     let metadata = image.get("extmetadata")?;
     let value = |key| metadata.get(key)?.get("value")?.as_str();
     let license = value("LicenseShortName")?;
@@ -231,9 +281,9 @@ fn media_details(
         None => return None,
     };
     let author = value("Attribution")
-        .filter(|author| !author.trim().is_empty())
-        .or_else(|| value("Artist"))?;
-    let author = plain_credit(author);
+        .map(plain_credit)
+        .filter(|author| !author.is_empty())
+        .or_else(|| value("Artist").map(plain_credit))?;
     if author.is_empty() || author.len() > 1024 {
         return None;
     }
@@ -245,10 +295,16 @@ fn media_details(
             license: license.to_owned(),
             license_url,
         },
-        url,
-        format,
-        size,
+        media,
     ))
+}
+
+fn raster_format(mime: &str) -> Option<&'static str> {
+    match mime {
+        "image/jpeg" => Some("jpg"),
+        "image/png" => Some("png"),
+        _ => None,
+    }
 }
 
 fn cc_path(url: &str) -> Option<&str> {

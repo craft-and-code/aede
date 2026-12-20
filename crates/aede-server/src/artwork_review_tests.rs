@@ -103,6 +103,118 @@ fn candidate_retention_is_bounded_expires_and_never_crosses_owners_or_image_fami
 }
 
 #[test]
+fn failed_confirmations_keep_creation_order_and_expired_candidates_cannot_evict_previews() {
+    let graph = Catalog {
+        artists: vec![aede_core::model::Artist {
+            id: 0,
+            key: "example".into(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let reference = EntityRef::new(EntityKind::Artist, "example");
+    let stage = |candidates: &mut Candidates| {
+        candidates
+            .stage(
+                "alice",
+                &reference,
+                "portrait",
+                Identity::artist(&graph, &Default::default(), 0).unwrap(),
+                Logo::manual(png()).unwrap(),
+            )
+            .unwrap();
+    };
+    let mut candidates = Candidates::default();
+    for _ in 0..MAX_CANDIDATES {
+        stage(&mut candidates);
+    }
+    let oldest = candidates.0.front().unwrap().id.clone();
+    let mut retry = candidates
+        .take("alice", &reference, "portrait", &oldest)
+        .unwrap();
+    retry.created = Instant::now() - Duration::from_secs(30);
+    candidates.restore(retry);
+    assert_eq!(candidates.0.front().unwrap().id, oldest);
+    stage(&mut candidates);
+    assert!(
+        candidates
+            .take("alice", &reference, "portrait", &oldest)
+            .is_err()
+    );
+
+    let oldest = candidates.0.front().unwrap().id.clone();
+    let mut expired = candidates
+        .take("alice", &reference, "portrait", &oldest)
+        .unwrap();
+    expired.created = Instant::now() - CANDIDATE_TTL - Duration::from_secs(1);
+    stage(&mut candidates);
+    let next = candidates.0.front().unwrap().id.clone();
+    candidates.restore(expired);
+    assert_eq!(candidates.0.len(), MAX_CANDIDATES);
+    assert_eq!(candidates.0.front().unwrap().id, next);
+}
+
+#[test]
+fn confirming_a_label_candidate_reports_a_conflict_if_a_logo_was_added() {
+    let fixture = Fixture::new();
+    let access = auth::SocketIdentity {
+        administrative: true,
+        ..Default::default()
+    };
+    let actor = "installation";
+    let reference = EntityRef::new(EntityKind::Label, "atlantic");
+    let (identity, original) = target(&fixture.0, &reference).unwrap();
+    assert!(original.is_none());
+    let preview = fixture
+        .0
+        .artwork_candidates
+        .lock()
+        .unwrap()
+        .stage(
+            actor,
+            &reference,
+            "logo",
+            identity,
+            Logo::discogs(7, png()).unwrap(),
+        )
+        .unwrap();
+    let UpdateResult::Candidate { candidate, .. } = preview else {
+        panic!("expected a candidate");
+    };
+
+    let (identity, _) = target(&fixture.0, &reference).unwrap();
+    assert!(
+        Logo::manual(png())
+            .unwrap()
+            .publish(&fixture.0.data_dir, &identity)
+            .unwrap()
+    );
+    let review = |accept| {
+        let body = json!({
+            "reference": reference.to_token(),
+            "kind": "logo",
+            "candidate": candidate,
+            "accept": accept,
+        });
+        run(
+            &fixture.0,
+            &access,
+            actor,
+            &reference,
+            serde_json::from_value(body).unwrap(),
+        )
+    };
+    let failure = review(true).err().unwrap();
+    assert_eq!(failure.status, StatusCode::CONFLICT);
+    assert_eq!(failure.code, "artwork_exists");
+    assert_eq!(
+        identity.retained_origin(&fixture.0.data_dir),
+        Some(Origin::Manual)
+    );
+    assert!(review(false).unwrap().is_none());
+}
+
+#[test]
 fn contradictory_preview_flags_are_refused_before_provider_access() {
     let state = crate::test_support::sample_state();
     for (kind, fields) in [

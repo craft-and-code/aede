@@ -269,14 +269,17 @@ fn m1_audit_archive_images_with_supported_thumbnails_survive_other_requested_siz
 
 #[test]
 fn a_front_tag_after_another_type_still_places_the_image_beside_the_music() {
-    let doc = json(
-        r#"{"images":[{"front":false,"types":["Booklet","Front"],"image":"https://x/front.jpg"}]}"#,
-    );
-    assert_eq!(images(&doc, Size::Original)[0].0, Kind::Front);
-    assert_eq!(
-        front(&doc, Size::Original).expect("front").url,
-        "https://x/front.jpg"
-    );
+    for front_type in ["Front", " fRoNt "] {
+        let doc = json(&format!(
+            r#"{{"images":[{{"front":false,"types":["Booklet","{front_type}"],"image":"https://x/front.jpg"}}]}}"#
+        ));
+        validate_index(&doc).unwrap();
+        assert_eq!(images(&doc, Size::Original)[0].0, Kind::Front);
+        assert_eq!(
+            front(&doc, Size::Original).expect("front").url,
+            "https://x/front.jpg"
+        );
+    }
 }
 
 #[test]
@@ -511,6 +514,23 @@ fn every_image_of_an_index_comes_back_with_what_it_is_of() {
 }
 
 #[test]
+fn unknown_classifications_do_not_hide_booklet_and_back_types() {
+    let index = json(
+        r#"{"images":[
+            {"types":["Other","Booklet"],"image":"https://x/page.jpg"},
+            {"types":["Sticker"," Back ","Booklet"],"image":"https://x/back.jpg"},
+            {"types":["Raw","Sticker"],"image":"https://x/untagged.jpg"}
+        ]}"#,
+    );
+    validate_index(&index).unwrap();
+    let kinds: Vec<_> = images(&index, Size::Original)
+        .into_iter()
+        .map(|(kind, _)| kind)
+        .collect();
+    assert_eq!(kinds, [Kind::Booklet, Kind::Back, Kind::Other]);
+}
+
+#[test]
 fn what_is_not_the_cover_goes_one_level_down() {
     // The whole reason the subfolder exists: `scan::cover_in` takes any image
     // in a folder for a candidate cover, so a `back.jpg` beside the music
@@ -579,6 +599,29 @@ fn existing_numbered_images_are_found_under_either_supported_extension() {
     assert!(!exists_image(dir, Kind::Booklet, (0, 1)));
     write_image(dir, Kind::Booklet, (1, 2), png).expect("second page");
     assert!(exists_image(dir, Kind::Booklet, (1, 2)));
+}
+
+#[test]
+fn writing_a_numbered_image_reuses_an_existing_page_in_the_other_format() {
+    let folder = ImageFolder::new();
+    let dir = folder.path();
+    for (index, original_format, original, alternate_format, alternate) in
+        [(0, "jpg", JPEG, "png", PNG), (1, "png", PNG, "jpg", JPEG)]
+    {
+        let position = (index, 2);
+        let existing = dir.join(image_name(Kind::Booklet, original_format, index, 2));
+        let duplicate = dir.join(image_name(Kind::Booklet, alternate_format, index, 2));
+        assert_eq!(
+            write_image(dir, Kind::Booklet, position, original).unwrap(),
+            Written::New(existing.clone())
+        );
+        assert_eq!(
+            write_image(dir, Kind::Booklet, position, alternate).unwrap(),
+            Written::Already(existing.clone())
+        );
+        assert_eq!(std::fs::read(existing).unwrap(), original);
+        assert!(!duplicate.exists());
+    }
 }
 
 #[test]
