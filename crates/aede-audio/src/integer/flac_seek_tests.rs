@@ -85,3 +85,56 @@ fn complete_md5_failure_does_not_relabel_valid_frame_structure_as_a_suffix() {
         crate::integrity::Verdict::Failed
     );
 }
+#[test]
+fn complete_md5_can_be_read_without_a_stored_signature() {
+    let mut bytes = include_bytes!("../../tests/fixtures/format-parity/stereo32.flac").to_vec();
+    let expected: [u8; 16] = bytes[26..42].try_into().unwrap();
+    assert_ne!(expected, [0; 16]);
+    bytes[26..42].fill(0);
+    let source = crate::test_support::Wave::new(&[], 1);
+    std::fs::write(&source.0, &bytes).unwrap();
+    assert_eq!(
+        super::compute_flac_md5(&source.0, &|| false).unwrap(),
+        expected
+    );
+    assert_eq!(std::fs::read(&source.0).unwrap(), bytes);
+    assert!(super::compute_flac_md5(&source.0, &|| true).is_err());
+
+    bytes.pop();
+    std::fs::write(&source.0, &bytes).unwrap();
+    assert!(super::compute_flac_md5(&source.0, &|| false).is_err());
+}
+
+#[cfg(feature = "flac-encode")]
+#[test]
+fn shared_encoder_preserves_the_original_32_bit_pcm_and_writes_its_md5() {
+    use std::io::{Seek, SeekFrom, Write};
+
+    let mut bytes = include_bytes!("../../tests/fixtures/format-parity/stereo32.flac").to_vec();
+    let expected: [u8; 16] = bytes[26..42].try_into().unwrap();
+    bytes[26..42].fill(0);
+    let source = crate::test_support::Wave::new(&[], 1);
+    std::fs::write(&source.0, &bytes).unwrap();
+    let target = crate::test_support::Wave::new(&[], 1);
+    let mut output = std::fs::File::create(&target.0).unwrap();
+    output.write_all(b"fLaC\x80\0\0\x22").unwrap();
+    output.write_all(&[0; 34]).unwrap();
+    let streaminfo = super::reencode_flac_frames(
+        std::fs::File::open(&source.0).unwrap(),
+        &mut output,
+        &|| false,
+    )
+    .unwrap();
+    output.seek(SeekFrom::Start(8)).unwrap();
+    output.write_all(&streaminfo).unwrap();
+    drop(output);
+
+    assert_eq!(streaminfo[18..], expected);
+    assert_eq!(
+        super::compute_flac_md5(&target.0, &|| false).unwrap(),
+        expected
+    );
+    let decoded = FlacDecoder::<i32>::open(&target.0).unwrap().unwrap();
+    assert_eq!(decoded.bits_per_sample, 32);
+    assert_eq!(std::fs::read(&source.0).unwrap(), bytes);
+}

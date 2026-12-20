@@ -11,4 +11,7 @@ int aede_flac_encoder_streaminfo(void *, uint8_t *, size_t);
 int aede_flac_encoder_push(void *, const int32_t *, size_t, AedeFlacPacket, void *);
 int aede_flac_encoder_finish(void *, AedeFlacPacket, void *);
 void aede_flac_encoder_free(void *);
+/* File encoding uses the original channel stride and returns final STREAMINFO after finish. */
+void *aede_flac_source_encoder_new(unsigned rate, unsigned channels, unsigned bits);
+int aede_flac_source_encoder_push(void *, const int32_t *, size_t, AedeFlacPacket, void *);
 #endif

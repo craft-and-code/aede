@@ -46,7 +46,7 @@ mod aiff_layout;
 #[path = "decode_flac_layout.rs"]
 mod flac_layout;
 #[path = "decode_flac_native.rs"]
-mod flac_native;
+pub(crate) mod flac_native;
 #[cfg(feature = "dsp")]
 #[path = "decode_flac_seek.rs"]
 pub(crate) mod flac_seek;

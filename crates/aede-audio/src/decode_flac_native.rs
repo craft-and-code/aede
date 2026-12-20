@@ -24,14 +24,25 @@ unsafe extern "C" {
     ) -> i32;
 }
 
-pub(super) struct ReferenceDecoder {
+pub(crate) struct ReferenceDecoder {
     params: CodecParameters,
     streaminfo: [u8; 34],
     output: AudioBuffer<i32>,
     raw: Vec<i32>,
-    hash: Md5,
+    hash: Option<Md5>,
     expected: Option<[u8; 16]>,
     failed: bool,
+}
+
+impl ReferenceDecoder {
+    #[cfg(feature = "dsp")]
+    pub(crate) fn enable_md5(&mut self) {
+        self.hash.get_or_insert_with(Md5::default);
+    }
+
+    pub(crate) fn decoded_md5(&self) -> Option<[u8; 16]> {
+        self.hash.as_ref().map(Md5::md5)
+    }
 }
 
 pub(super) fn parameters(input: &CodecParameters) -> Result<CodecParameters> {
@@ -104,13 +115,14 @@ impl Decoder for ReferenceDecoder {
         let digest: [u8; 16] = streaminfo[18..34]
             .try_into()
             .map_err(|_| Error::DecodeError("invalid FLAC MD5"))?;
+        let expected = (options.verify && digest != [0; 16]).then_some(digest);
         Ok(Self {
             params,
             streaminfo,
             output: AudioBuffer::new(maximum as u64, SignalSpec::new(rate, channels)),
             raw: vec![0; maximum * count as usize],
-            hash: Md5::default(),
-            expected: (options.verify && digest != [0; 16]).then_some(digest),
+            hash: expected.map(|_| Md5::default()),
+            expected,
             failed: false,
         })
     }
@@ -123,7 +135,9 @@ impl Decoder for ReferenceDecoder {
     fn reset(&mut self) {
         if !self.failed {
             self.output.clear();
-            self.hash = Md5::default();
+            if let Some(hash) = &mut self.hash {
+                *hash = Md5::default();
+            }
         }
     }
     fn decode(&mut self, packet: &Packet) -> Result<AudioBufferRef<'_>> {
@@ -165,8 +179,8 @@ impl Decoder for ReferenceDecoder {
             .enumerate()
         {
             for (channel, sample) in frame.iter().enumerate() {
-                if self.expected.is_some() {
-                    self.hash.process_buf_bytes(&sample.to_le_bytes()[..width]);
+                if let Some(hash) = &mut self.hash {
+                    hash.process_buf_bytes(&sample.to_le_bytes()[..width]);
                 }
                 self.output.chan_mut(channel)[i] = sample.wrapping_shl(32 - bits);
             }
@@ -178,7 +192,9 @@ impl Decoder for ReferenceDecoder {
             verify_ok: if self.failed {
                 Some(false)
             } else {
-                self.expected.map(|expected| self.hash.md5() == expected)
+                self.expected
+                    .zip(self.decoded_md5())
+                    .map(|(expected, actual)| actual == expected)
             },
         }
     }

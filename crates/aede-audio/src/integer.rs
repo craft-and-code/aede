@@ -12,7 +12,9 @@ use wav::IntegerWavStream;
 mod error;
 mod flac;
 mod wav;
-pub use flac::FlacDecoder;
+pub use flac::{FlacDecoder, compute_flac_md5};
+#[cfg(feature = "flac-encode")]
+pub use flac::{FlacReencodeError, reencode_flac_frames};
 
 /// Decode native FLAC or PCM WAV without converting the source to floating PCM.
 ///
