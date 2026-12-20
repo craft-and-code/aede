@@ -27,7 +27,7 @@
 <a href=#27 id=27 data-nosnippet>27</a>    selected: <span class="kw-2">&amp;</span>EntityRef,
 <a href=#28 id=28 data-nosnippet>28</a>) -&gt; <span class="prelude-ty">Result</span>&lt;(), ApiError&gt; {
 <a href=#29 id=29 data-nosnippet>29</a>    admit(state, principal)<span class="question-mark">?</span>;
-<a href=#30 id=30 data-nosnippet>30</a>    <span class="kw">let </span>(_guard, catalog, data) = personal::locked_personal(state)<span class="question-mark">?</span>;
+<a href=#30 id=30 data-nosnippet>30</a>    <span class="kw">let </span>(_guard, catalog, data) = personal::locked_personal_read(state)<span class="question-mark">?</span>;
 <a href=#31 id=31 data-nosnippet>31</a>    <span class="kw">let </span>canonical = selected
 <a href=#32 id=32 data-nosnippet>32</a>        .resolve(<span class="kw-2">&amp;</span>catalog)
 <a href=#33 id=33 data-nosnippet>33</a>        .and_then(|id| EntityRef::of(<span class="kw-2">&amp;</span>catalog, EntityKind::Track, id))
@@ -102,7 +102,7 @@
 <a href=#102 id=102 data-nosnippet>102</a>        };
 <a href=#103 id=103 data-nosnippet>103</a>        <span class="kw">if </span>selection.omit_hidden {
 <a href=#104 id=104 data-nosnippet>104</a>            <span class="comment">// Keep the completed catalogue/user snapshot so moved omissions are reconciled.
-<a href=#105 id=105 data-nosnippet>105</a>            </span><span class="kw">let </span>(_guard, catalog, data) = personal::locked_personal(<span class="kw-2">&amp;</span>to_read)<span class="question-mark">?</span>;
+<a href=#105 id=105 data-nosnippet>105</a>            </span><span class="kw">let </span>(_guard, catalog, data) = personal::locked_personal_read(<span class="kw-2">&amp;</span>to_read)<span class="question-mark">?</span>;
 <a href=#106 id=106 data-nosnippet>106</a>            <span class="kw">let </span>policy = user::AlbumSelection::new(<span class="kw-2">&amp;</span>data, <span class="kw-2">&amp;</span>principal.owner);
 <a href=#107 id=107 data-nosnippet>107</a>            <span class="kw">return </span>plan_for(<span class="kw-2">&amp;</span>catalog, <span class="prelude-val">Some</span>(<span class="kw-2">&amp;</span>policy));
 <a href=#108 id=108 data-nosnippet>108</a>        }
@@ -132,220 +132,240 @@
 <a href=#132 id=132 data-nosnippet>132</a>) -&gt; <span class="prelude-ty">Result</span>&lt;Value, ApiError&gt; {
 <a href=#133 id=133 data-nosnippet>133</a>    <span class="kw">let </span><span class="kw-2">mut </span>omitted = Vec::new();
 <a href=#134 id=134 data-nosnippet>134</a>    <span class="kw">let </span><span class="kw-2">mut </span>tracks = Vec::new();
-<a href=#135 id=135 data-nosnippet>135</a>    <span class="kw">let </span><span class="kw-2">mut </span>seen = std::collections::BTreeSet::new();
-<a href=#136 id=136 data-nosnippet>136</a>    <span class="kw">for </span>(token, reference) <span class="kw">in </span>tokens.iter().zip(references) {
-<a href=#137 id=137 data-nosnippet>137</a>        <span class="kw">let </span>id = reference.resolve(catalog).ok_or_else(unavailable)<span class="question-mark">?</span>;
-<a href=#138 id=138 data-nosnippet>138</a>        <span class="kw">if </span>!seen.insert(id) {
-<a href=#139 id=139 data-nosnippet>139</a>            <span class="kw">return </span><span class="prelude-val">Err</span>(invalid_query(<span class="string">"duplicate track reference"</span>));
-<a href=#140 id=140 data-nosnippet>140</a>        }
-<a href=#141 id=141 data-nosnippet>141</a>        <span class="kw">let </span>canonical = EntityRef::of(catalog, EntityKind::Track, id).ok_or_else(unavailable)<span class="question-mark">?</span>;
-<a href=#142 id=142 data-nosnippet>142</a>        <span class="kw">if </span>policy.is_some_and(|policy| !policy.includes(<span class="kw-2">&amp;</span>canonical, <span class="prelude-val">None</span>)) {
-<a href=#143 id=143 data-nosnippet>143</a>            omitted.push(token.clone());
-<a href=#144 id=144 data-nosnippet>144</a>        } <span class="kw">else </span>{
-<a href=#145 id=145 data-nosnippet>145</a>            <span class="kw">if </span>target.is_some_and(|target| {
-<a href=#146 id=146 data-nosnippet>146</a>                !<span class="macro">matches!</span>(
-<a href=#147 id=147 data-nosnippet>147</a>                    target,
-<a href=#148 id=148 data-nosnippet>148</a>                    copy::transcode::Target::Flac | copy::transcode::Target::Wav
-<a href=#149 id=149 data-nosnippet>149</a>                )
-<a href=#150 id=150 data-nosnippet>150</a>            }) &amp;&amp; catalog.track(id).is_some_and(|track| track.sacd.is_some())
-<a href=#151 id=151 data-nosnippet>151</a>            {
-<a href=#152 id=152 data-nosnippet>152</a>                <span class="kw">return </span><span class="prelude-val">Err</span>(invalid_query(
-<a href=#153 id=153 data-nosnippet>153</a>                    <span class="string">"SACD tracks export as DFF or explicit PCM24 FLAC/WAV"</span>,
-<a href=#154 id=154 data-nosnippet>154</a>                ));
-<a href=#155 id=155 data-nosnippet>155</a>            }
-<a href=#156 id=156 data-nosnippet>156</a>            tracks.push(id);
-<a href=#157 id=157 data-nosnippet>157</a>        }
-<a href=#158 id=158 data-nosnippet>158</a>    }
-<a href=#159 id=159 data-nosnippet>159</a>    <span class="kw">let </span>recipe = Recipe {
-<a href=#160 id=160 data-nosnippet>160</a>        dsd_pcm_rate: Default::default(),
-<a href=#161 id=161 data-nosnippet>161</a>        extras,
-<a href=#162 id=162 data-nosnippet>162</a>        restrict_names: <span class="bool-val">true</span>,
-<a href=#163 id=163 data-nosnippet>163</a>        convert: <span class="prelude-val">None</span>,
-<a href=#164 id=164 data-nosnippet>164</a>        quality: <span class="prelude-val">None</span>,
-<a href=#165 id=165 data-nosnippet>165</a>    };
-<a href=#166 id=166 data-nosnippet>166</a>    <span class="kw">let </span>plan = copy::plan(catalog, <span class="kw-2">&amp;</span>tracks, <span class="kw-2">&amp;</span>recipe);
-<a href=#167 id=167 data-nosnippet>167</a>    <span class="kw">if </span>!plan.rejected.is_empty() || !plan.rootless.is_empty() {
-<a href=#168 id=168 data-nosnippet>168</a>        <span class="kw">return </span><span class="prelude-val">Err</span>(unavailable());
-<a href=#169 id=169 data-nosnippet>169</a>    }
-<a href=#170 id=170 data-nosnippet>170</a>    <span class="kw">let </span><span class="kw-2">mut </span>rows = Vec::new();
-<a href=#171 id=171 data-nosnippet>171</a>    <span class="kw">let </span><span class="kw-2">mut </span>anchors = Vec::new();
-<a href=#172 id=172 data-nosnippet>172</a>    <span class="kw">for </span>(token, reference) <span class="kw">in </span>tokens.iter().zip(references) {
-<a href=#173 id=173 data-nosnippet>173</a>        <span class="kw">if </span>omitted.contains(token) {
-<a href=#174 id=174 data-nosnippet>174</a>            <span class="kw">continue</span>;
-<a href=#175 id=175 data-nosnippet>175</a>        }
-<a href=#176 id=176 data-nosnippet>176</a>        <span class="kw">let </span>source =
-<a href=#177 id=177 data-nosnippet>177</a>            playback_api::source_from_catalog(catalog, reference).map_err(|<span class="kw">_</span>| unavailable())<span class="question-mark">?</span>;
-<a href=#178 id=178 data-nosnippet>178</a>        <span class="kw">if </span>target == <span class="prelude-val">Some</span>(copy::transcode::Target::Wav)
-<a href=#179 id=179 data-nosnippet>179</a>            &amp;&amp; <span class="kw">let </span><span class="prelude-val">Some</span>(sacd) = source.sacd
-<a href=#180 id=180 data-nosnippet>180</a>        {
-<a href=#181 id=181 data-nosnippet>181</a>            copy::sacd_wave_size_with_rate(
-<a href=#182 id=182 data-nosnippet>182</a>                sacd,
-<a href=#183 id=183 data-nosnippet>183</a>                source.file.properties.channels,
-<a href=#184 id=184 data-nosnippet>184</a>                recipe.dsd_pcm_rate,
-<a href=#185 id=185 data-nosnippet>185</a>            )
-<a href=#186 id=186 data-nosnippet>186</a>            .map_err(invalid_query)<span class="question-mark">?</span>;
-<a href=#187 id=187 data-nosnippet>187</a>        }
-<a href=#188 id=188 data-nosnippet>188</a>        <span class="kw">let </span>item = plan
-<a href=#189 id=189 data-nosnippet>189</a>            .items
-<a href=#190 id=190 data-nosnippet>190</a>            .iter()
-<a href=#191 id=191 data-nosnippet>191</a>            .find(|item| item.source_key().as_deref() == <span class="prelude-val">Some</span>(source.reference.key.as_str()))
-<a href=#192 id=192 data-nosnippet>192</a>            .ok_or_else(unavailable)<span class="question-mark">?</span>;
-<a href=#193 id=193 data-nosnippet>193</a>        copy::validate_source(<span class="kw-2">&amp;</span>source.path).map_err(|<span class="kw">_</span>| unavailable())<span class="question-mark">?</span>;
-<a href=#194 id=194 data-nosnippet>194</a>        <span class="kw">let </span>components: Vec&lt;<span class="kw">_</span>&gt; = item
-<a href=#195 id=195 data-nosnippet>195</a>            .relative
-<a href=#196 id=196 data-nosnippet>196</a>            .components()
-<a href=#197 id=197 data-nosnippet>197</a>            .map(|part| {
-<a href=#198 id=198 data-nosnippet>198</a>                part.as_os_str()
-<a href=#199 id=199 data-nosnippet>199</a>                    .to_str()
-<a href=#200 id=200 data-nosnippet>200</a>                    .map(str::to_owned)
-<a href=#201 id=201 data-nosnippet>201</a>                    .ok_or_else(unavailable)
-<a href=#202 id=202 data-nosnippet>202</a>            })
-<a href=#203 id=203 data-nosnippet>203</a>            .collect::&lt;<span class="prelude-ty">Result</span>&lt;<span class="kw">_</span>, <span class="kw">_</span>&gt;&gt;()<span class="question-mark">?</span>;
-<a href=#204 id=204 data-nosnippet>204</a>        <span class="kw">let </span>key: Vec&lt;<span class="kw">_</span>&gt; = components
-<a href=#205 id=205 data-nosnippet>205</a>            .iter()
-<a href=#206 id=206 data-nosnippet>206</a>            .map(|part| copy::names::portable_key(part))
-<a href=#207 id=207 data-nosnippet>207</a>            .collect();
-<a href=#208 id=208 data-nosnippet>208</a>        <span class="kw">let </span>output = copy::staged_output_path(<span class="kw-2">&amp;</span>source.file, <span class="kw-2">&amp;</span>components.join(<span class="string">"/"</span>), target)
-<a href=#209 id=209 data-nosnippet>209</a>            .map_err(invalid_query)<span class="question-mark">?</span>;
-<a href=#210 id=210 data-nosnippet>210</a>        <span class="kw">let </span>output_components: Vec&lt;<span class="kw">_</span>&gt; = output
-<a href=#211 id=211 data-nosnippet>211</a>            .components()
-<a href=#212 id=212 data-nosnippet>212</a>            .map(|part| {
-<a href=#213 id=213 data-nosnippet>213</a>                part.as_os_str()
-<a href=#214 id=214 data-nosnippet>214</a>                    .to_str()
-<a href=#215 id=215 data-nosnippet>215</a>                    .map(str::to_owned)
-<a href=#216 id=216 data-nosnippet>216</a>                    .ok_or_else(unavailable)
-<a href=#217 id=217 data-nosnippet>217</a>            })
-<a href=#218 id=218 data-nosnippet>218</a>            .collect::&lt;<span class="prelude-ty">Result</span>&lt;<span class="kw">_</span>, <span class="kw">_</span>&gt;&gt;()<span class="question-mark">?</span>;
-<a href=#219 id=219 data-nosnippet>219</a>        <span class="kw">let </span>output_key: Vec&lt;<span class="kw">_</span>&gt; = output_components
-<a href=#220 id=220 data-nosnippet>220</a>            .iter()
-<a href=#221 id=221 data-nosnippet>221</a>            .map(|part| copy::names::portable_key(part))
-<a href=#222 id=222 data-nosnippet>222</a>            .collect();
-<a href=#223 id=223 data-nosnippet>223</a>        anchors.push((token.clone(), source.path.clone(), item.relative.clone()));
-<a href=#224 id=224 data-nosnippet>224</a>        rows.push(<span class="macro">json!</span>({<span class="string">"reference"</span>:token,<span class="string">"components"</span>:components,<span class="string">"key"</span>:key,<span class="string">"output_components"</span>:output_components,<span class="string">"output_key"</span>:output_key,<span class="string">"bytes"</span>:item.size,<span class="string">"stamp"</span>:<span class="kw">crate</span>::subsonic::media::source_stamp(<span class="kw-2">&amp;</span>source)}));
-<a href=#225 id=225 data-nosnippet>225</a>    }
-<a href=#226 id=226 data-nosnippet>226</a>    <span class="kw">let </span><span class="kw-2">mut </span>answer =
-<a href=#227 id=227 data-nosnippet>227</a>        <span class="macro">json!</span>({<span class="string">"version"</span>:<span class="number">1</span>,<span class="string">"scanned_at"</span>:catalog.scanned_at,<span class="string">"items"</span>:rows,<span class="string">"roots"</span>:catalog.roots});
-<a href=#228 id=228 data-nosnippet>228</a>    <span class="kw">if </span>extras == Extras::All {
-<a href=#229 id=229 data-nosnippet>229</a>        answer[<span class="string">"extras"</span>] = companion_plan(catalog, data_dir, <span class="kw-2">&amp;</span>plan.items, <span class="kw-2">&amp;</span>anchors)<span class="question-mark">?</span>;
-<a href=#230 id=230 data-nosnippet>230</a>    }
-<a href=#231 id=231 data-nosnippet>231</a>    <span class="kw">if </span>policy.is_some() {
-<a href=#232 id=232 data-nosnippet>232</a>        answer[<span class="string">"omitted_references"</span>] = <span class="macro">json!</span>(omitted);
-<a href=#233 id=233 data-nosnippet>233</a>    }
-<a href=#234 id=234 data-nosnippet>234</a>    <span class="prelude-val">Ok</span>(answer)
-<a href=#235 id=235 data-nosnippet>235</a>}
-<a href=#236 id=236 data-nosnippet>236</a>
-<a href=#237 id=237 data-nosnippet>237</a><span class="doccomment">/// The shared copy planner owns file selection and naming; folder reads retain revocable identities.
-<a href=#238 id=238 data-nosnippet>238</a></span><span class="kw">fn </span>companion_plan(
-<a href=#239 id=239 data-nosnippet>239</a>    catalog: <span class="kw-2">&amp;</span>Catalog,
-<a href=#240 id=240 data-nosnippet>240</a>    data_dir: <span class="kw-2">&amp;</span>std::path::Path,
-<a href=#241 id=241 data-nosnippet>241</a>    items: <span class="kw-2">&amp;</span>[copy::Item],
-<a href=#242 id=242 data-nosnippet>242</a>    anchors: <span class="kw-2">&amp;</span>[(String, std::path::PathBuf, std::path::PathBuf)],
-<a href=#243 id=243 data-nosnippet>243</a>) -&gt; <span class="prelude-ty">Result</span>&lt;Value, ApiError&gt; {
-<a href=#244 id=244 data-nosnippet>244</a>    <span class="kw">let </span><span class="kw-2">mut </span>excluded = catalog.excluded.clone();
-<a href=#245 id=245 data-nosnippet>245</a>    <span class="kw">let </span>private = std::path::absolute(data_dir).map_err(|<span class="kw">_</span>| unavailable())<span class="question-mark">?</span>;
-<a href=#246 id=246 data-nosnippet>246</a>    excluded.push(private.to_string_lossy().into_owned());
-<a href=#247 id=247 data-nosnippet>247</a>    <span class="kw">let </span>scope =
-<a href=#248 id=248 data-nosnippet>248</a>        aede_core::folders::Scope::new(<span class="kw-2">&amp;</span>catalog.roots, <span class="kw-2">&amp;</span>excluded).map_err(|<span class="kw">_</span>| unavailable())<span class="question-mark">?</span>;
-<a href=#249 id=249 data-nosnippet>249</a>    <span class="kw">let </span><span class="kw-2">mut </span>rows = Vec::new();
-<a href=#250 id=250 data-nosnippet>250</a>    <span class="kw">for </span>item <span class="kw">in </span>items
-<a href=#251 id=251 data-nosnippet>251</a>        .iter()
-<a href=#252 id=252 data-nosnippet>252</a>        <span class="comment">// A streamed export may stage a single original. A playlist requires
-<a href=#253 id=253 data-nosnippet>253</a>        // the complete selection for the copy engine to rewrite its paths.
-<a href=#254 id=254 data-nosnippet>254</a>        </span>.filter(|item| item.kind != copy::ItemKind::Audio &amp;&amp; !item.is_playlist())
-<a href=#255 id=255 data-nosnippet>255</a>    {
-<a href=#256 id=256 data-nosnippet>256</a>        <span class="kw">if </span>rows.len() &gt;= <span class="number">2048 </span>{
-<a href=#257 id=257 data-nosnippet>257</a>            <span class="kw">return </span><span class="prelude-val">Err</span>(invalid_query(<span class="string">"too many companion files in one export plan"</span>));
-<a href=#258 id=258 data-nosnippet>258</a>        }
-<a href=#259 id=259 data-nosnippet>259</a>        <span class="kw">let </span>(anchor, <span class="kw">_</span>, <span class="kw">_</span>) = anchors
-<a href=#260 id=260 data-nosnippet>260</a>            .iter()
-<a href=#261 id=261 data-nosnippet>261</a>            .find(|(<span class="kw">_</span>, source, relative)| {
-<a href=#262 id=262 data-nosnippet>262</a>                source.parent().is_some_and(|folder| {
-<a href=#263 id=263 data-nosnippet>263</a>                    item.source
-<a href=#264 id=264 data-nosnippet>264</a>                        .strip_prefix(folder)
-<a href=#265 id=265 data-nosnippet>265</a>                        .is_ok_and(|rest| rest.components().count() &lt;= <span class="number">2</span>)
-<a href=#266 id=266 data-nosnippet>266</a>                }) &amp;&amp; relative.parent().is_some_and(|folder| {
-<a href=#267 id=267 data-nosnippet>267</a>                    item.relative
-<a href=#268 id=268 data-nosnippet>268</a>                        .strip_prefix(folder)
-<a href=#269 id=269 data-nosnippet>269</a>                        .is_ok_and(|rest| rest.components().count() &lt;= <span class="number">2</span>)
-<a href=#270 id=270 data-nosnippet>270</a>                })
-<a href=#271 id=271 data-nosnippet>271</a>            })
-<a href=#272 id=272 data-nosnippet>272</a>            .ok_or_else(unavailable)<span class="question-mark">?</span>;
-<a href=#273 id=273 data-nosnippet>273</a>        <span class="kw">let </span>(id, <span class="kw">_</span>) = scope
-<a href=#274 id=274 data-nosnippet>274</a>            .selector_for_path(<span class="kw-2">&amp;</span>item.source)
-<a href=#275 id=275 data-nosnippet>275</a>            .map_err(|<span class="kw">_</span>| unavailable())<span class="question-mark">?
-<a href=#276 id=276 data-nosnippet>276</a>            </span>.ok_or_else(unavailable)<span class="question-mark">?</span>;
-<a href=#277 id=277 data-nosnippet>277</a>        <span class="kw">let </span>chunk = scope.read_chunk(<span class="kw-2">&amp;</span>id, <span class="number">0</span>, <span class="prelude-val">None</span>).map_err(|<span class="kw">_</span>| unavailable())<span class="question-mark">?</span>;
-<a href=#278 id=278 data-nosnippet>278</a>        <span class="kw">if </span>chunk.size != item.size {
-<a href=#279 id=279 data-nosnippet>279</a>            <span class="kw">return </span><span class="prelude-val">Err</span>(unavailable());
-<a href=#280 id=280 data-nosnippet>280</a>        }
-<a href=#281 id=281 data-nosnippet>281</a>        <span class="kw">let </span>components: Vec&lt;<span class="kw">_</span>&gt; = item
-<a href=#282 id=282 data-nosnippet>282</a>            .relative
-<a href=#283 id=283 data-nosnippet>283</a>            .components()
-<a href=#284 id=284 data-nosnippet>284</a>            .map(|part| {
-<a href=#285 id=285 data-nosnippet>285</a>                part.as_os_str()
-<a href=#286 id=286 data-nosnippet>286</a>                    .to_str()
-<a href=#287 id=287 data-nosnippet>287</a>                    .map(str::to_owned)
-<a href=#288 id=288 data-nosnippet>288</a>                    .ok_or_else(unavailable)
-<a href=#289 id=289 data-nosnippet>289</a>            })
-<a href=#290 id=290 data-nosnippet>290</a>            .collect::&lt;<span class="prelude-ty">Result</span>&lt;<span class="kw">_</span>, <span class="kw">_</span>&gt;&gt;()<span class="question-mark">?</span>;
-<a href=#291 id=291 data-nosnippet>291</a>        <span class="kw">let </span>key: Vec&lt;<span class="kw">_</span>&gt; = components
-<a href=#292 id=292 data-nosnippet>292</a>            .iter()
-<a href=#293 id=293 data-nosnippet>293</a>            .map(|part| copy::names::portable_key(part))
-<a href=#294 id=294 data-nosnippet>294</a>            .collect();
-<a href=#295 id=295 data-nosnippet>295</a>        rows.push(<span class="macro">json!</span>({<span class="string">"anchor"</span>:anchor,<span class="string">"id"</span>:id,<span class="string">"revision"</span>:chunk.revision,<span class="string">"bytes"</span>:chunk.size,<span class="string">"components"</span>:components,<span class="string">"key"</span>:key}));
-<a href=#296 id=296 data-nosnippet>296</a>    }
-<a href=#297 id=297 data-nosnippet>297</a>    <span class="prelude-val">Ok</span>(<span class="macro">json!</span>(rows))
-<a href=#298 id=298 data-nosnippet>298</a>}
-<a href=#299 id=299 data-nosnippet>299</a>
-<a href=#300 id=300 data-nosnippet>300</a><span class="attr">#[derive(Deserialize)]
-<a href=#301 id=301 data-nosnippet>301</a>#[serde(deny_unknown_fields)]
-<a href=#302 id=302 data-nosnippet>302</a></span><span class="kw">struct </span>Original {
-<a href=#303 id=303 data-nosnippet>303</a>    stamp: String,
-<a href=#304 id=304 data-nosnippet>304</a>    <span class="attr">#[serde(rename = <span class="string">"ref"</span>)]
-<a href=#305 id=305 data-nosnippet>305</a>    </span>reference: String,
-<a href=#306 id=306 data-nosnippet>306</a>    <span class="attr">#[serde(default)]
-<a href=#307 id=307 data-nosnippet>307</a>    </span>omit_hidden: bool,
-<a href=#308 id=308 data-nosnippet>308</a>}
-<a href=#309 id=309 data-nosnippet>309</a><span class="kw">async fn </span>original(State(state): State&lt;ApiState&gt;, request: Request) -&gt; <span class="prelude-ty">Result</span>&lt;Response, ApiError&gt; {
-<a href=#310 id=310 data-nosnippet>310</a>    <span class="kw">let </span>principal = auth::request_principal(<span class="kw-2">&amp;</span>request)<span class="question-mark">?</span>;
-<a href=#311 id=311 data-nosnippet>311</a>    <span class="kw">let </span>Query(query): Query&lt;Original&gt; = Query::try_from_uri(request.uri())
-<a href=#312 id=312 data-nosnippet>312</a>        .map_err(|<span class="kw">_</span>| invalid_query(<span class="string">"invalid original reference"</span>))<span class="question-mark">?</span>;
-<a href=#313 id=313 data-nosnippet>313</a>    <span class="kw">let </span>reference = track_reference(<span class="kw-2">&amp;</span>query.reference)<span class="question-mark">?</span>;
-<a href=#314 id=314 data-nosnippet>314</a>    <span class="kw">let </span>headers: HeaderMap = request.headers().clone();
-<a href=#315 id=315 data-nosnippet>315</a>    <span class="kw">let </span>to_check = state.clone();
-<a href=#316 id=316 data-nosnippet>316</a>    <span class="kw">let </span>captured = principal.clone();
-<a href=#317 id=317 data-nosnippet>317</a>    <span class="kw">let </span>selected = reference.clone();
-<a href=#318 id=318 data-nosnippet>318</a>    parental::blocking(<span class="kw-2">&amp;</span>state, <span class="kw">move </span>|| {
-<a href=#319 id=319 data-nosnippet>319</a>        <span class="kw">if </span>query.omit_hidden {
-<a href=#320 id=320 data-nosnippet>320</a>            admit_selected(<span class="kw-2">&amp;</span>to_check, <span class="kw-2">&amp;</span>captured, <span class="kw-2">&amp;</span>selected)
-<a href=#321 id=321 data-nosnippet>321</a>        } <span class="kw">else </span>{
-<a href=#322 id=322 data-nosnippet>322</a>            admit(<span class="kw-2">&amp;</span>to_check, <span class="kw-2">&amp;</span>captured)
-<a href=#323 id=323 data-nosnippet>323</a>        }
-<a href=#324 id=324 data-nosnippet>324</a>    })
-<a href=#325 id=325 data-nosnippet>325</a>    .<span class="kw">await</span><span class="question-mark">?</span>;
-<a href=#326 id=326 data-nosnippet>326</a>    <span class="kw">let </span>identity = <span class="kw">if </span>query.omit_hidden {
-<a href=#327 id=327 data-nosnippet>327</a>        subsonic::media::MediaIdentity::SelectedExport {
-<a href=#328 id=328 data-nosnippet>328</a>            principal,
-<a href=#329 id=329 data-nosnippet>329</a>            track: reference.clone(),
-<a href=#330 id=330 data-nosnippet>330</a>        }
-<a href=#331 id=331 data-nosnippet>331</a>    } <span class="kw">else </span>{
-<a href=#332 id=332 data-nosnippet>332</a>        subsonic::media::MediaIdentity::Session(principal)
-<a href=#333 id=333 data-nosnippet>333</a>    };
-<a href=#334 id=334 data-nosnippet>334</a>    subsonic::media::response_for(state, identity, reference, headers, <span class="bool-val">true</span>, <span class="prelude-val">Some</span>(query.stamp))
-<a href=#335 id=335 data-nosnippet>335</a>        .<span class="kw">await
-<a href=#336 id=336 data-nosnippet>336</a>        </span>.map_err(|<span class="kw">_</span>| {
-<a href=#337 id=337 data-nosnippet>337</a>            error(
-<a href=#338 id=338 data-nosnippet>338</a>                StatusCode::CONFLICT,
-<a href=#339 id=339 data-nosnippet>339</a>                <span class="string">"export_unavailable"</span>,
-<a href=#340 id=340 data-nosnippet>340</a>                <span class="string">"original audio is unavailable or authorization changed; refresh and retry"</span>,
-<a href=#341 id=341 data-nosnippet>341</a>            )
-<a href=#342 id=342 data-nosnippet>342</a>        })
-<a href=#343 id=343 data-nosnippet>343</a>}
-<a href=#344 id=344 data-nosnippet>344</a>
-<a href=#345 id=345 data-nosnippet>345</a><span class="attr">#[cfg(test)]
-<a href=#346 id=346 data-nosnippet>346</a>#[path = <span class="string">"exports_tests.rs"</span>]
-<a href=#347 id=347 data-nosnippet>347</a></span><span class="kw">mod </span>tests;
-<a href=#348 id=348 data-nosnippet>348</a>
-<a href=#349 id=349 data-nosnippet>349</a><span class="attr">#[cfg(test)]
-<a href=#350 id=350 data-nosnippet>350</a>#[path = <span class="string">"exports_visibility_tests.rs"</span>]
-<a href=#351 id=351 data-nosnippet>351</a></span><span class="kw">mod </span>visibility_tests;</code></pre></div></section></main></body></html>
+<a href=#135 id=135 data-nosnippet>135</a>    <span class="kw">let </span><span class="kw-2">mut </span>originals = Vec::new();
+<a href=#136 id=136 data-nosnippet>136</a>    <span class="kw">let </span><span class="kw-2">mut </span>seen = std::collections::BTreeSet::new();
+<a href=#137 id=137 data-nosnippet>137</a>    <span class="kw">for </span>(token, reference) <span class="kw">in </span>tokens.iter().zip(references) {
+<a href=#138 id=138 data-nosnippet>138</a>        <span class="kw">let </span>id = reference.resolve(catalog).ok_or_else(unavailable)<span class="question-mark">?</span>;
+<a href=#139 id=139 data-nosnippet>139</a>        <span class="kw">if </span>!seen.insert(id) {
+<a href=#140 id=140 data-nosnippet>140</a>            <span class="kw">return </span><span class="prelude-val">Err</span>(invalid_query(<span class="string">"duplicate track reference"</span>));
+<a href=#141 id=141 data-nosnippet>141</a>        }
+<a href=#142 id=142 data-nosnippet>142</a>        <span class="kw">let </span>canonical = EntityRef::of(catalog, EntityKind::Track, id).ok_or_else(unavailable)<span class="question-mark">?</span>;
+<a href=#143 id=143 data-nosnippet>143</a>        <span class="kw">if </span>policy.is_some_and(|policy| !policy.includes(<span class="kw-2">&amp;</span>canonical, <span class="prelude-val">None</span>)) {
+<a href=#144 id=144 data-nosnippet>144</a>            omitted.push(token.clone());
+<a href=#145 id=145 data-nosnippet>145</a>            <span class="kw">continue</span>;
+<a href=#146 id=146 data-nosnippet>146</a>        }
+<a href=#147 id=147 data-nosnippet>147</a>        <span class="kw">let </span>source =
+<a href=#148 id=148 data-nosnippet>148</a>            playback_api::source_from_catalog(catalog, reference).map_err(|<span class="kw">_</span>| unavailable())<span class="question-mark">?</span>;
+<a href=#149 id=149 data-nosnippet>149</a>        <span class="kw">if </span>source.sacd.is_some()
+<a href=#150 id=150 data-nosnippet>150</a>            &amp;&amp; target.is_some_and(|target| {
+<a href=#151 id=151 data-nosnippet>151</a>                !<span class="macro">matches!</span>(
+<a href=#152 id=152 data-nosnippet>152</a>                    target,
+<a href=#153 id=153 data-nosnippet>153</a>                    copy::transcode::Target::Flac | copy::transcode::Target::Wav
+<a href=#154 id=154 data-nosnippet>154</a>                )
+<a href=#155 id=155 data-nosnippet>155</a>            })
+<a href=#156 id=156 data-nosnippet>156</a>        {
+<a href=#157 id=157 data-nosnippet>157</a>            <span class="kw">return </span><span class="prelude-val">Err</span>(invalid_query(
+<a href=#158 id=158 data-nosnippet>158</a>                <span class="string">"SACD tracks export as DFF or explicit PCM24 FLAC/WAV"</span>,
+<a href=#159 id=159 data-nosnippet>159</a>            ));
+<a href=#160 id=160 data-nosnippet>160</a>        }
+<a href=#161 id=161 data-nosnippet>161</a>        <span class="kw">let </span>stamp = subsonic::media::source_stamp(<span class="kw-2">&amp;</span>source).map_err(|<span class="kw">_</span>| {
+<a href=#162 id=162 data-nosnippet>162</a>            error(
+<a href=#163 id=163 data-nosnippet>163</a>                StatusCode::CONFLICT,
+<a href=#164 id=164 data-nosnippet>164</a>                <span class="string">"export_unavailable"</span>,
+<a href=#165 id=165 data-nosnippet>165</a>                <span class="string">"the original audio has changed or is unavailable; refresh the catalogue"</span>,
+<a href=#166 id=166 data-nosnippet>166</a>            )
+<a href=#167 id=167 data-nosnippet>167</a>        })<span class="question-mark">?</span>;
+<a href=#168 id=168 data-nosnippet>168</a>        tracks.push(id);
+<a href=#169 id=169 data-nosnippet>169</a>        originals.push((token, source, stamp));
+<a href=#170 id=170 data-nosnippet>170</a>    }
+<a href=#171 id=171 data-nosnippet>171</a>    <span class="kw">let </span>recipe = Recipe {
+<a href=#172 id=172 data-nosnippet>172</a>        dsd_pcm_rate: Default::default(),
+<a href=#173 id=173 data-nosnippet>173</a>        extras,
+<a href=#174 id=174 data-nosnippet>174</a>        restrict_names: <span class="bool-val">true</span>,
+<a href=#175 id=175 data-nosnippet>175</a>        convert: <span class="prelude-val">None</span>,
+<a href=#176 id=176 data-nosnippet>176</a>        quality: <span class="prelude-val">None</span>,
+<a href=#177 id=177 data-nosnippet>177</a>    };
+<a href=#178 id=178 data-nosnippet>178</a>    <span class="kw">let </span>companion_excluded = <span class="kw">if </span>extras == Extras::All {
+<a href=#179 id=179 data-nosnippet>179</a>        <span class="kw">let </span>private = std::path::absolute(data_dir).map_err(|<span class="kw">_</span>| unavailable())<span class="question-mark">?</span>;
+<a href=#180 id=180 data-nosnippet>180</a>        <span class="kw">let </span>private = private.canonicalize().unwrap_or(private);
+<a href=#181 id=181 data-nosnippet>181</a>        <span class="kw">let </span><span class="kw-2">mut </span>excluded = catalog.excluded.clone();
+<a href=#182 id=182 data-nosnippet>182</a>        excluded.push(private.to_str().ok_or_else(unavailable)<span class="question-mark">?</span>.to_owned());
+<a href=#183 id=183 data-nosnippet>183</a>        <span class="prelude-val">Some</span>(excluded)
+<a href=#184 id=184 data-nosnippet>184</a>    } <span class="kw">else </span>{
+<a href=#185 id=185 data-nosnippet>185</a>        <span class="prelude-val">None
+<a href=#186 id=186 data-nosnippet>186</a>    </span>};
+<a href=#187 id=187 data-nosnippet>187</a>    <span class="kw">let </span>plan = copy::plan_streamed_originals(
+<a href=#188 id=188 data-nosnippet>188</a>        catalog,
+<a href=#189 id=189 data-nosnippet>189</a>        <span class="kw-2">&amp;</span>tracks,
+<a href=#190 id=190 data-nosnippet>190</a>        <span class="kw-2">&amp;</span>recipe,
+<a href=#191 id=191 data-nosnippet>191</a>        companion_excluded.as_deref().unwrap_or(<span class="kw-2">&amp;</span>catalog.excluded),
+<a href=#192 id=192 data-nosnippet>192</a>    );
+<a href=#193 id=193 data-nosnippet>193</a>    <span class="kw">if </span>!plan.rejected.is_empty() || !plan.rootless.is_empty() {
+<a href=#194 id=194 data-nosnippet>194</a>        <span class="kw">return </span><span class="prelude-val">Err</span>(unavailable());
+<a href=#195 id=195 data-nosnippet>195</a>    }
+<a href=#196 id=196 data-nosnippet>196</a>    <span class="kw">let </span><span class="kw-2">mut </span>rows = Vec::new();
+<a href=#197 id=197 data-nosnippet>197</a>    <span class="kw">let </span><span class="kw-2">mut </span>anchors = Vec::new();
+<a href=#198 id=198 data-nosnippet>198</a>    <span class="kw">for </span>(token, source, stamp) <span class="kw">in </span>originals {
+<a href=#199 id=199 data-nosnippet>199</a>        <span class="kw">if </span>target == <span class="prelude-val">Some</span>(copy::transcode::Target::Wav)
+<a href=#200 id=200 data-nosnippet>200</a>            &amp;&amp; <span class="kw">let </span><span class="prelude-val">Some</span>(sacd) = source.sacd
+<a href=#201 id=201 data-nosnippet>201</a>        {
+<a href=#202 id=202 data-nosnippet>202</a>            copy::sacd_wave_size_with_rate(
+<a href=#203 id=203 data-nosnippet>203</a>                sacd,
+<a href=#204 id=204 data-nosnippet>204</a>                source.file.properties.channels,
+<a href=#205 id=205 data-nosnippet>205</a>                recipe.dsd_pcm_rate,
+<a href=#206 id=206 data-nosnippet>206</a>            )
+<a href=#207 id=207 data-nosnippet>207</a>            .map_err(invalid_query)<span class="question-mark">?</span>;
+<a href=#208 id=208 data-nosnippet>208</a>        }
+<a href=#209 id=209 data-nosnippet>209</a>        <span class="kw">let </span>item = plan
+<a href=#210 id=210 data-nosnippet>210</a>            .items
+<a href=#211 id=211 data-nosnippet>211</a>            .iter()
+<a href=#212 id=212 data-nosnippet>212</a>            .find(|item| item.source_key().as_deref() == <span class="prelude-val">Some</span>(source.reference.key.as_str()))
+<a href=#213 id=213 data-nosnippet>213</a>            .ok_or_else(unavailable)<span class="question-mark">?</span>;
+<a href=#214 id=214 data-nosnippet>214</a>        <span class="kw">let </span>components: Vec&lt;<span class="kw">_</span>&gt; = item
+<a href=#215 id=215 data-nosnippet>215</a>            .relative
+<a href=#216 id=216 data-nosnippet>216</a>            .components()
+<a href=#217 id=217 data-nosnippet>217</a>            .map(|part| {
+<a href=#218 id=218 data-nosnippet>218</a>                part.as_os_str()
+<a href=#219 id=219 data-nosnippet>219</a>                    .to_str()
+<a href=#220 id=220 data-nosnippet>220</a>                    .map(str::to_owned)
+<a href=#221 id=221 data-nosnippet>221</a>                    .ok_or_else(unavailable)
+<a href=#222 id=222 data-nosnippet>222</a>            })
+<a href=#223 id=223 data-nosnippet>223</a>            .collect::&lt;<span class="prelude-ty">Result</span>&lt;<span class="kw">_</span>, <span class="kw">_</span>&gt;&gt;()<span class="question-mark">?</span>;
+<a href=#224 id=224 data-nosnippet>224</a>        <span class="kw">let </span>key: Vec&lt;<span class="kw">_</span>&gt; = components
+<a href=#225 id=225 data-nosnippet>225</a>            .iter()
+<a href=#226 id=226 data-nosnippet>226</a>            .map(|part| copy::names::portable_key(part))
+<a href=#227 id=227 data-nosnippet>227</a>            .collect();
+<a href=#228 id=228 data-nosnippet>228</a>        <span class="kw">let </span>output = copy::staged_output_path(<span class="kw-2">&amp;</span>source.file, <span class="kw-2">&amp;</span>components.join(<span class="string">"/"</span>), target)
+<a href=#229 id=229 data-nosnippet>229</a>            .map_err(invalid_query)<span class="question-mark">?</span>;
+<a href=#230 id=230 data-nosnippet>230</a>        <span class="kw">let </span>output_components: Vec&lt;<span class="kw">_</span>&gt; = output
+<a href=#231 id=231 data-nosnippet>231</a>            .components()
+<a href=#232 id=232 data-nosnippet>232</a>            .map(|part| {
+<a href=#233 id=233 data-nosnippet>233</a>                part.as_os_str()
+<a href=#234 id=234 data-nosnippet>234</a>                    .to_str()
+<a href=#235 id=235 data-nosnippet>235</a>                    .map(str::to_owned)
+<a href=#236 id=236 data-nosnippet>236</a>                    .ok_or_else(unavailable)
+<a href=#237 id=237 data-nosnippet>237</a>            })
+<a href=#238 id=238 data-nosnippet>238</a>            .collect::&lt;<span class="prelude-ty">Result</span>&lt;<span class="kw">_</span>, <span class="kw">_</span>&gt;&gt;()<span class="question-mark">?</span>;
+<a href=#239 id=239 data-nosnippet>239</a>        <span class="kw">let </span>output_key: Vec&lt;<span class="kw">_</span>&gt; = output_components
+<a href=#240 id=240 data-nosnippet>240</a>            .iter()
+<a href=#241 id=241 data-nosnippet>241</a>            .map(|part| copy::names::portable_key(part))
+<a href=#242 id=242 data-nosnippet>242</a>            .collect();
+<a href=#243 id=243 data-nosnippet>243</a>        anchors.push((token.clone(), source.path.clone(), item.relative.clone()));
+<a href=#244 id=244 data-nosnippet>244</a>        rows.push(<span class="macro">json!</span>({<span class="string">"reference"</span>:token,<span class="string">"components"</span>:components,<span class="string">"key"</span>:key,<span class="string">"output_components"</span>:output_components,<span class="string">"output_key"</span>:output_key,<span class="string">"bytes"</span>:item.size,<span class="string">"stamp"</span>:stamp}));
+<a href=#245 id=245 data-nosnippet>245</a>    }
+<a href=#246 id=246 data-nosnippet>246</a>    <span class="kw">let </span><span class="kw-2">mut </span>answer =
+<a href=#247 id=247 data-nosnippet>247</a>        <span class="macro">json!</span>({<span class="string">"version"</span>:<span class="number">1</span>,<span class="string">"scanned_at"</span>:catalog.scanned_at,<span class="string">"items"</span>:rows,<span class="string">"roots"</span>:catalog.roots});
+<a href=#248 id=248 data-nosnippet>248</a>    <span class="kw">if let </span><span class="prelude-val">Some</span>(excluded) = companion_excluded {
+<a href=#249 id=249 data-nosnippet>249</a>        answer[<span class="string">"extras"</span>] = companion_plan(catalog, <span class="kw-2">&amp;</span>excluded, <span class="kw-2">&amp;</span>plan.items, <span class="kw-2">&amp;</span>anchors)<span class="question-mark">?</span>;
+<a href=#250 id=250 data-nosnippet>250</a>    }
+<a href=#251 id=251 data-nosnippet>251</a>    <span class="kw">if </span>policy.is_some() {
+<a href=#252 id=252 data-nosnippet>252</a>        answer[<span class="string">"omitted_references"</span>] = <span class="macro">json!</span>(omitted);
+<a href=#253 id=253 data-nosnippet>253</a>    }
+<a href=#254 id=254 data-nosnippet>254</a>    <span class="prelude-val">Ok</span>(answer)
+<a href=#255 id=255 data-nosnippet>255</a>}
+<a href=#256 id=256 data-nosnippet>256</a>
+<a href=#257 id=257 data-nosnippet>257</a><span class="doccomment">/// The shared copy planner owns file selection and naming; folder reads retain revocable identities.
+<a href=#258 id=258 data-nosnippet>258</a></span><span class="kw">fn </span>companion_plan(
+<a href=#259 id=259 data-nosnippet>259</a>    catalog: <span class="kw-2">&amp;</span>Catalog,
+<a href=#260 id=260 data-nosnippet>260</a>    excluded: <span class="kw-2">&amp;</span>[String],
+<a href=#261 id=261 data-nosnippet>261</a>    items: <span class="kw-2">&amp;</span>[copy::Item],
+<a href=#262 id=262 data-nosnippet>262</a>    anchors: <span class="kw-2">&amp;</span>[(String, std::path::PathBuf, std::path::PathBuf)],
+<a href=#263 id=263 data-nosnippet>263</a>) -&gt; <span class="prelude-ty">Result</span>&lt;Value, ApiError&gt; {
+<a href=#264 id=264 data-nosnippet>264</a>    <span class="kw">let </span>scope =
+<a href=#265 id=265 data-nosnippet>265</a>        aede_core::folders::Scope::new(<span class="kw-2">&amp;</span>catalog.roots, excluded).map_err(|<span class="kw">_</span>| unavailable())<span class="question-mark">?</span>;
+<a href=#266 id=266 data-nosnippet>266</a>    <span class="kw">let </span><span class="kw-2">mut </span>rows = Vec::new();
+<a href=#267 id=267 data-nosnippet>267</a>    <span class="kw">for </span>item <span class="kw">in </span>items
+<a href=#268 id=268 data-nosnippet>268</a>        .iter()
+<a href=#269 id=269 data-nosnippet>269</a>        .filter(|item| item.kind != copy::ItemKind::Audio)
+<a href=#270 id=270 data-nosnippet>270</a>    {
+<a href=#271 id=271 data-nosnippet>271</a>        <span class="kw">if </span>rows.len() &gt;= <span class="number">2048 </span>{
+<a href=#272 id=272 data-nosnippet>272</a>            <span class="kw">return </span><span class="prelude-val">Err</span>(invalid_query(<span class="string">"too many companion files in one export plan"</span>));
+<a href=#273 id=273 data-nosnippet>273</a>        }
+<a href=#274 id=274 data-nosnippet>274</a>        <span class="kw">let </span>(anchor, <span class="kw">_</span>, <span class="kw">_</span>) = anchors
+<a href=#275 id=275 data-nosnippet>275</a>            .iter()
+<a href=#276 id=276 data-nosnippet>276</a>            .filter(|(<span class="kw">_</span>, source, relative)| {
+<a href=#277 id=277 data-nosnippet>277</a>                source.parent().is_some_and(|folder| {
+<a href=#278 id=278 data-nosnippet>278</a>                    item.source
+<a href=#279 id=279 data-nosnippet>279</a>                        .strip_prefix(folder)
+<a href=#280 id=280 data-nosnippet>280</a>                        .is_ok_and(|rest| rest.components().count() &lt;= <span class="number">2</span>)
+<a href=#281 id=281 data-nosnippet>281</a>                }) &amp;&amp; relative.parent().is_some_and(|folder| {
+<a href=#282 id=282 data-nosnippet>282</a>                    item.relative
+<a href=#283 id=283 data-nosnippet>283</a>                        .strip_prefix(folder)
+<a href=#284 id=284 data-nosnippet>284</a>                        .is_ok_and(|rest| rest.components().count() &lt;= <span class="number">2</span>)
+<a href=#285 id=285 data-nosnippet>285</a>                })
+<a href=#286 id=286 data-nosnippet>286</a>            })
+<a href=#287 id=287 data-nosnippet>287</a>            .min_by_key(|(<span class="kw">_</span>, source, <span class="kw">_</span>)| std::cmp::Reverse(source.components().count()))
+<a href=#288 id=288 data-nosnippet>288</a>            .ok_or_else(unavailable)<span class="question-mark">?</span>;
+<a href=#289 id=289 data-nosnippet>289</a>        <span class="kw">let </span>(id, <span class="kw">_</span>) = scope
+<a href=#290 id=290 data-nosnippet>290</a>            .selector_for_path(<span class="kw-2">&amp;</span>item.source)
+<a href=#291 id=291 data-nosnippet>291</a>            .map_err(|<span class="kw">_</span>| unavailable())<span class="question-mark">?
+<a href=#292 id=292 data-nosnippet>292</a>            </span>.ok_or_else(unavailable)<span class="question-mark">?</span>;
+<a href=#293 id=293 data-nosnippet>293</a>        <span class="kw">let </span>(size, revision) = scope.file_revision(<span class="kw-2">&amp;</span>id).map_err(|<span class="kw">_</span>| unavailable())<span class="question-mark">?</span>;
+<a href=#294 id=294 data-nosnippet>294</a>        <span class="kw">if </span>size != item.size {
+<a href=#295 id=295 data-nosnippet>295</a>            <span class="kw">return </span><span class="prelude-val">Err</span>(unavailable());
+<a href=#296 id=296 data-nosnippet>296</a>        }
+<a href=#297 id=297 data-nosnippet>297</a>        <span class="kw">let </span>components: Vec&lt;<span class="kw">_</span>&gt; = item
+<a href=#298 id=298 data-nosnippet>298</a>            .relative
+<a href=#299 id=299 data-nosnippet>299</a>            .components()
+<a href=#300 id=300 data-nosnippet>300</a>            .map(|part| {
+<a href=#301 id=301 data-nosnippet>301</a>                part.as_os_str()
+<a href=#302 id=302 data-nosnippet>302</a>                    .to_str()
+<a href=#303 id=303 data-nosnippet>303</a>                    .map(str::to_owned)
+<a href=#304 id=304 data-nosnippet>304</a>                    .ok_or_else(unavailable)
+<a href=#305 id=305 data-nosnippet>305</a>            })
+<a href=#306 id=306 data-nosnippet>306</a>            .collect::&lt;<span class="prelude-ty">Result</span>&lt;<span class="kw">_</span>, <span class="kw">_</span>&gt;&gt;()<span class="question-mark">?</span>;
+<a href=#307 id=307 data-nosnippet>307</a>        <span class="kw">let </span>key: Vec&lt;<span class="kw">_</span>&gt; = components
+<a href=#308 id=308 data-nosnippet>308</a>            .iter()
+<a href=#309 id=309 data-nosnippet>309</a>            .map(|part| copy::names::portable_key(part))
+<a href=#310 id=310 data-nosnippet>310</a>            .collect();
+<a href=#311 id=311 data-nosnippet>311</a>        rows.push(<span class="macro">json!</span>({<span class="string">"anchor"</span>:anchor,<span class="string">"id"</span>:id,<span class="string">"revision"</span>:revision,<span class="string">"bytes"</span>:size,<span class="string">"components"</span>:components,<span class="string">"key"</span>:key}));
+<a href=#312 id=312 data-nosnippet>312</a>    }
+<a href=#313 id=313 data-nosnippet>313</a>    <span class="prelude-val">Ok</span>(<span class="macro">json!</span>(rows))
+<a href=#314 id=314 data-nosnippet>314</a>}
+<a href=#315 id=315 data-nosnippet>315</a>
+<a href=#316 id=316 data-nosnippet>316</a><span class="attr">#[derive(Deserialize)]
+<a href=#317 id=317 data-nosnippet>317</a>#[serde(deny_unknown_fields)]
+<a href=#318 id=318 data-nosnippet>318</a></span><span class="kw">struct </span>Original {
+<a href=#319 id=319 data-nosnippet>319</a>    stamp: String,
+<a href=#320 id=320 data-nosnippet>320</a>    <span class="attr">#[serde(rename = <span class="string">"ref"</span>)]
+<a href=#321 id=321 data-nosnippet>321</a>    </span>reference: String,
+<a href=#322 id=322 data-nosnippet>322</a>    <span class="attr">#[serde(default)]
+<a href=#323 id=323 data-nosnippet>323</a>    </span>omit_hidden: bool,
+<a href=#324 id=324 data-nosnippet>324</a>}
+<a href=#325 id=325 data-nosnippet>325</a><span class="kw">async fn </span>original(State(state): State&lt;ApiState&gt;, request: Request) -&gt; <span class="prelude-ty">Result</span>&lt;Response, ApiError&gt; {
+<a href=#326 id=326 data-nosnippet>326</a>    <span class="kw">let </span>principal = auth::request_principal(<span class="kw-2">&amp;</span>request)<span class="question-mark">?</span>;
+<a href=#327 id=327 data-nosnippet>327</a>    <span class="kw">let </span>Query(query): Query&lt;Original&gt; = Query::try_from_uri(request.uri())
+<a href=#328 id=328 data-nosnippet>328</a>        .map_err(|<span class="kw">_</span>| invalid_query(<span class="string">"invalid original reference"</span>))<span class="question-mark">?</span>;
+<a href=#329 id=329 data-nosnippet>329</a>    <span class="kw">let </span>reference = track_reference(<span class="kw-2">&amp;</span>query.reference)<span class="question-mark">?</span>;
+<a href=#330 id=330 data-nosnippet>330</a>    <span class="kw">let </span>headers: HeaderMap = request.headers().clone();
+<a href=#331 id=331 data-nosnippet>331</a>    personal::empty_body(<span class="kw-2">&amp;</span>personal::body(request).<span class="kw">await</span><span class="question-mark">?</span>)<span class="question-mark">?</span>;
+<a href=#332 id=332 data-nosnippet>332</a>    <span class="kw">let </span>to_check = state.clone();
+<a href=#333 id=333 data-nosnippet>333</a>    <span class="kw">let </span>captured = principal.clone();
+<a href=#334 id=334 data-nosnippet>334</a>    <span class="kw">let </span>selected = reference.clone();
+<a href=#335 id=335 data-nosnippet>335</a>    parental::blocking(<span class="kw-2">&amp;</span>state, <span class="kw">move </span>|| {
+<a href=#336 id=336 data-nosnippet>336</a>        <span class="kw">if </span>query.omit_hidden {
+<a href=#337 id=337 data-nosnippet>337</a>            admit_selected(<span class="kw-2">&amp;</span>to_check, <span class="kw-2">&amp;</span>captured, <span class="kw-2">&amp;</span>selected)
+<a href=#338 id=338 data-nosnippet>338</a>        } <span class="kw">else </span>{
+<a href=#339 id=339 data-nosnippet>339</a>            admit(<span class="kw-2">&amp;</span>to_check, <span class="kw-2">&amp;</span>captured)
+<a href=#340 id=340 data-nosnippet>340</a>        }
+<a href=#341 id=341 data-nosnippet>341</a>    })
+<a href=#342 id=342 data-nosnippet>342</a>    .<span class="kw">await</span><span class="question-mark">?</span>;
+<a href=#343 id=343 data-nosnippet>343</a>    <span class="kw">let </span>identity = <span class="kw">if </span>query.omit_hidden {
+<a href=#344 id=344 data-nosnippet>344</a>        subsonic::media::MediaIdentity::SelectedExport {
+<a href=#345 id=345 data-nosnippet>345</a>            principal,
+<a href=#346 id=346 data-nosnippet>346</a>            track: reference.clone(),
+<a href=#347 id=347 data-nosnippet>347</a>        }
+<a href=#348 id=348 data-nosnippet>348</a>    } <span class="kw">else </span>{
+<a href=#349 id=349 data-nosnippet>349</a>        subsonic::media::MediaIdentity::Session(principal)
+<a href=#350 id=350 data-nosnippet>350</a>    };
+<a href=#351 id=351 data-nosnippet>351</a>    subsonic::media::response_for(state, identity, reference, headers, <span class="bool-val">true</span>, <span class="prelude-val">Some</span>(query.stamp))
+<a href=#352 id=352 data-nosnippet>352</a>        .<span class="kw">await
+<a href=#353 id=353 data-nosnippet>353</a>        </span>.map_err(|failure| {
+<a href=#354 id=354 data-nosnippet>354</a>            <span class="kw">if </span>failure.code == <span class="number">10 </span>{
+<a href=#355 id=355 data-nosnippet>355</a>                <span class="kw">return </span>invalid_query(failure.message);
+<a href=#356 id=356 data-nosnippet>356</a>            }
+<a href=#357 id=357 data-nosnippet>357</a>            error(
+<a href=#358 id=358 data-nosnippet>358</a>                StatusCode::CONFLICT,
+<a href=#359 id=359 data-nosnippet>359</a>                <span class="string">"export_unavailable"</span>,
+<a href=#360 id=360 data-nosnippet>360</a>                <span class="string">"original audio is unavailable or authorization changed; refresh and retry"</span>,
+<a href=#361 id=361 data-nosnippet>361</a>            )
+<a href=#362 id=362 data-nosnippet>362</a>        })
+<a href=#363 id=363 data-nosnippet>363</a>}
+<a href=#364 id=364 data-nosnippet>364</a>
+<a href=#365 id=365 data-nosnippet>365</a><span class="attr">#[cfg(test)]
+<a href=#366 id=366 data-nosnippet>366</a>#[path = <span class="string">"exports_tests.rs"</span>]
+<a href=#367 id=367 data-nosnippet>367</a></span><span class="kw">mod </span>tests;
+<a href=#368 id=368 data-nosnippet>368</a>
+<a href=#369 id=369 data-nosnippet>369</a><span class="attr">#[cfg(test)]
+<a href=#370 id=370 data-nosnippet>370</a>#[path = <span class="string">"exports_visibility_tests.rs"</span>]
+<a href=#371 id=371 data-nosnippet>371</a></span><span class="kw">mod </span>visibility_tests;</code></pre></div></section></main></body></html>

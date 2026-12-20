@@ -15,6 +15,7 @@
   --data-urlencode &#x27;q=Miles Davis&#x27; --data-urlencode &#x27;comments=false&#x27;
 </code></pre>
 <p>Returns HTTP 200 with a ranked page. Each item contains <code>kind,reference,name,context,found_in</code>. <code>kind</code> identifies the entity type; <code>context</code> provides a human-readable explanation. <code>found_in:&quot;name&quot;</code> is a name match. With <code>comments=true</code>, matching <strong>stored file-tag comments</strong> are appended with <code>found_in:&quot;comment&quot;</code>; these are not your personal Markdown notes. A track can appear twice if both its name and comment match. A nullable reference should be handled rather than treated as an array index.</p>
+<p>A comment result carries the first matching value from the selected track&#x27;s stored comments, including tracks inside disc images.</p>
 <p>An empty/oversized <code>q</code>, an unsupported parameter, duplicate parameters or comments other than literal true/false returns <code>400 invalid_query</code>; no matches yields an empty page. <code>429 inspection_busy</code> means retry after other inspections finish.</p>
 <h3 id="head-apiv1search">HEAD /api/v1/search<a class="heading-link" href="#head-apiv1search" aria-label="HEAD /api/v1/search">#</a></h3>
 <p>Uses the same required query and performs the same validation/search, returning status/headers only. Example: <code>curl -I &#x27;http://127.0.0.1:8787/api/v1/search?q=Miles&#x27;</code>.</p>

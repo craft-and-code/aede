@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"enum":["Prepared"],"fn":["admit_held","advance_selection","before_open","drive","frame_at_ms","milliseconds","play_selection","prepare"],"struct":["Counter","Progress","Visit"],"trait":["Transport"]};
+window.SIDEBAR_ITEMS = {"enum":["Prepared"],"fn":["admit_held","advance_selection","before_open","drive","milliseconds","play_selection","prepare","relative_seek_frame"],"struct":["Counter","Progress","Visit"],"trait":["Transport"]};

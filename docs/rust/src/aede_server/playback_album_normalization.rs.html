@@ -36,7 +36,7 @@
 <a href=#36 id=36 data-nosnippet>36</a>            <span class="kw">return </span><span class="prelude-val">Err</span>(StreamFailure::SOURCE_CHANGED);
 <a href=#37 id=37 data-nosnippet>37</a>        }
 <a href=#38 id=38 data-nosnippet>38</a>        <span class="kw">for </span>(source, file) <span class="kw">in </span><span class="self">self</span>.sources.iter().zip(<span class="kw-2">&amp;</span><span class="self">self</span>.files) {
-<a href=#39 id=39 data-nosnippet>39</a>            validate_source(source)<span class="question-mark">?</span>;
+<a href=#39 id=39 data-nosnippet>39</a>            validate_playback_source(source)<span class="question-mark">?</span>;
 <a href=#40 id=40 data-nosnippet>40</a>            <span class="kw">let </span>current = aede_core::playback::loudness::identity_with_rate(
 <a href=#41 id=41 data-nosnippet>41</a>                <span class="kw-2">&amp;</span>source.path,
 <a href=#42 id=42 data-nosnippet>42</a>                file.selection,
@@ -208,7 +208,7 @@
 <a href=#208 id=208 data-nosnippet>208</a>                current().map_err(|<span class="kw">_</span>| reason.get().unwrap_or(FAILED))<span class="question-mark">?</span>;
 <a href=#209 id=209 data-nosnippet>209</a>                <span class="kw">let </span>files = programme.iter().map(|source| {
 <a href=#210 id=210 data-nosnippet>210</a>                    current().map_err(|<span class="kw">_</span>| reason.get().unwrap_or(FAILED))<span class="question-mark">?</span>;
-<a href=#211 id=211 data-nosnippet>211</a>                    validate_source(source)<span class="question-mark">?</span>;
+<a href=#211 id=211 data-nosnippet>211</a>                    validate_playback_source(source)<span class="question-mark">?</span>;
 <a href=#212 id=212 data-nosnippet>212</a>                    <span class="kw">let </span>file = aede_core::playback::loudness::identity_with_rate(<span class="kw-2">&amp;</span>source.path, source.sacd, options, rate)
 <a href=#213 id=213 data-nosnippet>213</a>                        .map_err(|<span class="kw">_</span>| StreamFailure::SOURCE_CHANGED)<span class="question-mark">?</span>;
 <a href=#214 id=214 data-nosnippet>214</a>                    advance();

@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"fn":["read","read_pictures","video_snapshot"],"struct":["Prepared","Snapshot"],"type":["Fields"]};
+window.SIDEBAR_ITEMS = {"fn":["read","read_pictures","valid_text_values","video_snapshot"],"struct":["Prepared","Snapshot"],"type":["Fields"]};

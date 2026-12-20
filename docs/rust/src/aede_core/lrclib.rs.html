@@ -139,17 +139,22 @@
 <a href=#139 id=139 data-nosnippet>139</a>/// is [`Found::Nothing`]; an error object is refused rather than counted as an
 <a href=#140 id=140 data-nosnippet>140</a>/// ordinary miss. HTTP 404 must be handled by the caller before this parser.
 <a href=#141 id=141 data-nosnippet>141</a></span><span class="kw">pub fn </span>read_checked(value: <span class="kw-2">&amp;</span>Json) -&gt; <span class="prelude-ty">Result</span>&lt;Found, String&gt; {
-<a href=#142 id=142 data-nosnippet>142</a>    <span class="kw">if </span>value.field_optional_bool(<span class="string">"instrumental"</span>).is_none() {
-<a href=#143 id=143 data-nosnippet>143</a>        <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="string">"LRCLIB returned no valid instrumental flag"</span>.to_string());
-<a href=#144 id=144 data-nosnippet>144</a>    }
-<a href=#145 id=145 data-nosnippet>145</a>    <span class="kw">for </span>field <span class="kw">in </span>[<span class="string">"plainLyrics"</span>, <span class="string">"syncedLyrics"</span>] {
-<a href=#146 id=146 data-nosnippet>146</a>        <span class="kw">if </span>!<span class="macro">matches!</span>(value.get(field), <span class="prelude-val">Some</span>(Json::Str(<span class="kw">_</span>) | Json::Null)) {
-<a href=#147 id=147 data-nosnippet>147</a>            <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="macro">format!</span>(<span class="string">"LRCLIB returned no valid {field} field"</span>));
-<a href=#148 id=148 data-nosnippet>148</a>        }
+<a href=#142 id=142 data-nosnippet>142</a>    validate_answer(value)<span class="question-mark">?</span>;
+<a href=#143 id=143 data-nosnippet>143</a>    <span class="prelude-val">Ok</span>(read(value))
+<a href=#144 id=144 data-nosnippet>144</a>}
+<a href=#145 id=145 data-nosnippet>145</a>
+<a href=#146 id=146 data-nosnippet>146</a><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>validate_answer(value: <span class="kw-2">&amp;</span>Json) -&gt; <span class="prelude-ty">Result</span>&lt;(), String&gt; {
+<a href=#147 id=147 data-nosnippet>147</a>    <span class="kw">if </span>value.field_optional_bool(<span class="string">"instrumental"</span>).is_none() {
+<a href=#148 id=148 data-nosnippet>148</a>        <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="string">"LRCLIB returned no valid instrumental flag"</span>.to_string());
 <a href=#149 id=149 data-nosnippet>149</a>    }
-<a href=#150 id=150 data-nosnippet>150</a>    <span class="prelude-val">Ok</span>(read(value))
-<a href=#151 id=151 data-nosnippet>151</a>}
-<a href=#152 id=152 data-nosnippet>152</a>
-<a href=#153 id=153 data-nosnippet>153</a><span class="attr">#[cfg(test)]
-<a href=#154 id=154 data-nosnippet>154</a>#[path = <span class="string">"lrclib_tests.rs"</span>]
-<a href=#155 id=155 data-nosnippet>155</a></span><span class="kw">mod </span>tests;</code></pre></div></section></main></body></html>
+<a href=#150 id=150 data-nosnippet>150</a>    <span class="kw">for </span>field <span class="kw">in </span>[<span class="string">"plainLyrics"</span>, <span class="string">"syncedLyrics"</span>] {
+<a href=#151 id=151 data-nosnippet>151</a>        <span class="kw">if </span>!<span class="macro">matches!</span>(value.get(field), <span class="prelude-val">Some</span>(Json::Str(<span class="kw">_</span>) | Json::Null)) {
+<a href=#152 id=152 data-nosnippet>152</a>            <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="macro">format!</span>(<span class="string">"LRCLIB returned no valid {field} field"</span>));
+<a href=#153 id=153 data-nosnippet>153</a>        }
+<a href=#154 id=154 data-nosnippet>154</a>    }
+<a href=#155 id=155 data-nosnippet>155</a>    <span class="prelude-val">Ok</span>(())
+<a href=#156 id=156 data-nosnippet>156</a>}
+<a href=#157 id=157 data-nosnippet>157</a>
+<a href=#158 id=158 data-nosnippet>158</a><span class="attr">#[cfg(test)]
+<a href=#159 id=159 data-nosnippet>159</a>#[path = <span class="string">"lrclib_tests.rs"</span>]
+<a href=#160 id=160 data-nosnippet>160</a></span><span class="kw">mod </span>tests;</code></pre></div></section></main></body></html>

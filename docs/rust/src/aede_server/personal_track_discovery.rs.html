@@ -283,7 +283,7 @@
 <a href=#283 id=283 data-nosnippet>283</a>    bounded_text(<span class="kw-2">&amp;</span>query.reference, <span class="string">"ref"</span>, MAX_REFERENCE_BYTES)<span class="question-mark">?</span>;
 <a href=#284 id=284 data-nosnippet>284</a>    spawn_personal(state.inspection_slots.clone(), <span class="kw">move </span>|| {
 <a href=#285 id=285 data-nosnippet>285</a>        owner.admit(<span class="kw-2">&amp;</span>state, ())<span class="question-mark">?</span>;
-<a href=#286 id=286 data-nosnippet>286</a>        <span class="kw">let </span>(guard, catalog, data) = locked_personal(<span class="kw-2">&amp;</span>state)<span class="question-mark">?</span>;
+<a href=#286 id=286 data-nosnippet>286</a>        <span class="kw">let </span>(guard, catalog, data) = locked_personal_read(<span class="kw-2">&amp;</span>state)<span class="question-mark">?</span>;
 <a href=#287 id=287 data-nosnippet>287</a>        <span class="kw">let </span>id = <span class="kw">crate</span>::catalog::filter_reference(<span class="kw-2">&amp;</span>catalog, <span class="kw-2">&amp;</span>query.reference, EntityKind::Track)<span class="question-mark">?</span>;
 <a href=#288 id=288 data-nosnippet>288</a>        <span class="kw">let </span>seed = catalog.track(id).ok_or_else(unavailable)<span class="question-mark">?</span>;
 <a href=#289 id=289 data-nosnippet>289</a>        <span class="kw">let </span>sources = <span class="kw">if </span>parental::filters_catalogue(<span class="kw-2">&amp;</span>state) {

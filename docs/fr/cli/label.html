@@ -11,6 +11,7 @@
 <p>label ouvre les parutions/artistes locaux et précise si l’identité vient d’un tag, d’une recherche exacte, d’une proposition de nom ou d’un conflit. Propositions/conflits ne deviennent pas silencieusement confiance ; review décide.</p>
 <p>À la différence des pages locales ordinaires, label peut vérifier un profil Discogs nécessaire à l’ouverture. --offline interdit le réseau ; --online demande une vérification fraîche et est incompatible avec --offline. Le texte garde son attribution et liens de labels/artistes ; les tags ne changent pas.</p>
 <p>CSV/JSON/M3U exportent les pistes locales liées, pas tout le profil externe. Utiliser l’identité précise devant les homonymes. fetch --labels récupère les identités MusicBrainz ; le profil Discogs est un recours contextuel sans texte Wikipedia.</p>
+<p>La fiche affiche le texte des biographies Wikipédia et Discogs jugées fiables. Pour une biographie en attente de revue, rejetée ou liée à une autre identité, elle conserve la provenance et le statut. Un lien Discogs mémorisé mais inutilisable peut être actualisé à partir de l’identité MusicBrainz vérifiée du label.</p>
 <h2 id="syntaxe-et-arguments">Syntaxe et arguments<a class="heading-link" href="#syntaxe-et-arguments" aria-label="Syntaxe et arguments">#</a></h2>
 <pre><code class="language-text">aede label &lt;name&gt; [--offline]
 </code></pre>

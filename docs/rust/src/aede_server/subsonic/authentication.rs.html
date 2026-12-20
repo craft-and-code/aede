@@ -218,7 +218,7 @@
 <a href=#218 id=218 data-nosnippet>218</a>    <span class="prelude-val">Ok</span>(accounts)
 <a href=#219 id=219 data-nosnippet>219</a>}
 <a href=#220 id=220 data-nosnippet>220</a>
-<a href=#221 id=221 data-nosnippet>221</a><span class="doccomment">/// Confirm the current key and policy under a personal-data writer lock.
+<a href=#221 id=221 data-nosnippet>221</a><span class="doccomment">/// Confirm the current key and policy under a personal-data reader or writer lock.
 <a href=#222 id=222 data-nosnippet>222</a></span><span class="kw">pub</span>(<span class="kw">super</span>) <span class="kw">fn </span>recheck_blocking(state: <span class="kw-2">&amp;</span>ApiState, identity: <span class="kw-2">&amp;</span>Identity) -&gt; <span class="prelude-ty">Result</span>&lt;(), ProtocolError&gt; {
 <a href=#223 id=223 data-nosnippet>223</a>    <span class="kw">let </span>accounts = auth::load_accounts(state)
 <a href=#224 id=224 data-nosnippet>224</a>        .map_err(|<span class="kw">_</span>| unavailable())<span class="question-mark">?

@@ -145,7 +145,7 @@
 <a href=#145 id=145 data-nosnippet>145</a>        EntityKind::Release =&gt; {
 <a href=#146 id=146 data-nosnippet>146</a>            <span class="kw">let </span>release = catalog.release(id)<span class="question-mark">?</span>;
 <a href=#147 id=147 data-nosnippet>147</a>            <span class="kw">let </span>opens_only_this_release = |query| {
-<a href=#148 id=148 data-nosnippet>148</a>                <span class="kw">let </span>(releases, <span class="kw">_</span>) = catalog.find_releases(query);
+<a href=#148 id=148 data-nosnippet>148</a>                <span class="kw">let </span>(releases, <span class="kw">_</span>) = <span class="kw">super</span>::album::albums_matching(catalog, query);
 <a href=#149 id=149 data-nosnippet>149</a>                <span class="macro">matches!</span>(releases.as_slice(), [found] <span class="kw">if </span>found.id == id)
 <a href=#150 id=150 data-nosnippet>150</a>            };
 <a href=#151 id=151 data-nosnippet>151</a>            <span class="kw">let </span>identity = release
@@ -174,7 +174,7 @@
 <a href=#174 id=174 data-nosnippet>174</a>        EntityKind::Work =&gt; (<span class="string">"work"</span>, catalog.work(id)<span class="question-mark">?</span>.mbid.clone()),
 <a href=#175 id=175 data-nosnippet>175</a>        EntityKind::ReleaseGroup =&gt; (<span class="string">"release-group"</span>, catalog.release_group(id)<span class="question-mark">?</span>.mbid.clone()),
 <a href=#176 id=176 data-nosnippet>176</a>        EntityKind::Label =&gt; (<span class="string">"label"</span>, catalog.label(id)<span class="question-mark">?</span>.name.clone()),
-<a href=#177 id=177 data-nosnippet>177</a>        EntityKind::Genre =&gt; (<span class="string">"genre"</span>, catalog.genres.get(id <span class="kw">as </span>usize)<span class="question-mark">?</span>.name.clone()),
+<a href=#177 id=177 data-nosnippet>177</a>        EntityKind::Genre =&gt; (<span class="string">"genre"</span>, catalog.genre(id)<span class="question-mark">?</span>.name.clone()),
 <a href=#178 id=178 data-nosnippet>178</a>    };
 <a href=#179 id=179 data-nosnippet>179</a>    <span class="prelude-val">Some</span>(entity_command(command, <span class="kw-2">&amp;</span>value))
 <a href=#180 id=180 data-nosnippet>180</a>}

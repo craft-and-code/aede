@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"fn":["album_json","counts","counts_json","edition_counts","file_for_recording","show_album","show_credits","summary_json"],"struct":["EditionCounts"]};
+window.SIDEBAR_ITEMS = {"fn":["album_json","counts","counts_json","edition_counts","file_for_recording","matching_albums","show_album","show_credits","summary_json"],"struct":["EditionCounts"]};

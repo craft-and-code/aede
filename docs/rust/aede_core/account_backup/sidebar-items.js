@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"constant":["MAX_BYTES"],"fn":["capture","for_owner","from_json","prepare","to_json"],"struct":["Archive"]};
+window.SIDEBAR_ITEMS = {"constant":["MAX_BYTES"],"fn":["capture","for_owner","from_json","prepare","stage_replacement","to_json"],"struct":["Archive"]};

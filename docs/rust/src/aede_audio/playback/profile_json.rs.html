@@ -326,5 +326,5 @@
 <a href=#326 id=326 data-nosnippet>326</a>    <span class="kw">if </span>text.len() &gt; MAX_PROFILE_BYTES {
 <a href=#327 id=327 data-nosnippet>327</a>        <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="string">"Playback profile exceeds its size budget."</span>.into());
 <a href=#328 id=328 data-nosnippet>328</a>    }
-<a href=#329 id=329 data-nosnippet>329</a>    serde_json::from_str(text).map_err(|<span class="kw">_</span>| <span class="string">"Invalid playback profile JSON."</span>.to_string())
+<a href=#329 id=329 data-nosnippet>329</a>    <span class="kw">super</span>::UniqueProfileJson::parse(text).map_err(|e| <span class="macro">format!</span>(<span class="string">"Invalid playback profile JSON: {e}"</span>))
 <a href=#330 id=330 data-nosnippet>330</a>}</code></pre></div></section></main></body></html>

@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"enum":["LoudnessError"],"struct":["LoudnessProgramme","Measurement"]};
+window.SIDEBAR_ITEMS = {"constant":["MEASURED_LUFS_RANGE"],"enum":["LoudnessError"],"struct":["LoudnessProgramme","Measurement"]};

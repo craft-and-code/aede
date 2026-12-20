@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"fn":["catalogue_weight","country_buckets","page","print_buckets","print_roles","ranking_to_json","role_counts","show_stats","stats_to_json","where_it_lives"]};
+window.SIDEBAR_ITEMS = {"fn":["catalogue_weight","page","print_buckets","print_roles","ranking_to_json","role_counts","show_stats","stats_to_json","where_it_lives"]};

@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"enum":["Action"],"fn":["character_action"],"struct":["Controls","KeyParser"]};
+window.SIDEBAR_ITEMS = {"constant":["ESCAPE_BYTE_TIMEOUT"],"enum":["Action","Escape","WaitResult"],"fn":["character_action"],"struct":["Controls","KeyParser"]};

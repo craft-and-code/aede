@@ -37,7 +37,7 @@
 <a href=#37 id=37 data-nosnippet>37</a>    work_mbids: BTreeMap&lt;String, String&gt;,
 <a href=#38 id=38 data-nosnippet>38</a>}
 <a href=#39 id=39 data-nosnippet>39</a>
-<a href=#40 id=40 data-nosnippet>40</a><span class="doccomment">/// Group trusted source credits into stable, non-local artist identities.
+<a href=#40 id=40 data-nosnippet>40</a><span class="doccomment">/// Group active trusted source credits into stable, non-local artist identities.
 <a href=#41 id=41 data-nosnippet>41</a></span><span class="kw">pub fn </span>sourced(catalog: <span class="kw-2">&amp;</span>Catalog, sources: <span class="kw-2">&amp;</span>Sources) -&gt; Vec&lt;SourcedContributor&gt; {
 <a href=#42 id=42 data-nosnippet>42</a>    <span class="kw">let </span>artists = <span class="kw">crate</span>::credit_artists::CreditArtists::new(catalog, sources);
 <a href=#43 id=43 data-nosnippet>43</a>    <span class="kw">let </span>local_mbids: BTreeSet&lt;<span class="kw">_</span>&gt; = catalog
@@ -70,7 +70,7 @@
 <a href=#70 id=70 data-nosnippet>70</a>    <span class="kw">for </span>link <span class="kw">in </span>sources
 <a href=#71 id=71 data-nosnippet>71</a>        .credit_links(catalog)
 <a href=#72 id=72 data-nosnippet>72</a>        .into_iter()
-<a href=#73 id=73 data-nosnippet>73</a>        .filter(|link| link.trusted)
+<a href=#73 id=73 data-nosnippet>73</a>        .filter(|link| link.trusted &amp;&amp; !link.excluded)
 <a href=#74 id=74 data-nosnippet>74</a>    {
 <a href=#75 id=75 data-nosnippet>75</a>        <span class="kw">let </span>mbid = link.credit.artist_mbid.trim();
 <a href=#76 id=76 data-nosnippet>76</a>        <span class="kw">if </span>mbid.is_empty() || !include(mbid) {
@@ -124,7 +124,7 @@
 <a href=#124 id=124 data-nosnippet>124</a>    <span class="kw">for </span>link <span class="kw">in </span>sources
 <a href=#125 id=125 data-nosnippet>125</a>        .edition_credit_links(catalog)
 <a href=#126 id=126 data-nosnippet>126</a>        .into_iter()
-<a href=#127 id=127 data-nosnippet>127</a>        .filter(|link| link.trusted)
+<a href=#127 id=127 data-nosnippet>127</a>        .filter(|link| link.trusted &amp;&amp; !link.excluded)
 <a href=#128 id=128 data-nosnippet>128</a>    {
 <a href=#129 id=129 data-nosnippet>129</a>        <span class="kw">let </span>mbid = link.credit.artist_mbid.trim();
 <a href=#130 id=130 data-nosnippet>130</a>        <span class="kw">if </span>mbid.is_empty() || !include(mbid) {
@@ -182,16 +182,16 @@
 <a href=#182 id=182 data-nosnippet>182</a><span class="doccomment">/// Match a sourced contributor by canonical or credited-as spelling.
 <a href=#183 id=183 data-nosnippet>183</a>/// Callers that select by MusicBrainz identity compare [`SourcedContributor::mbid`] directly.
 <a href=#184 id=184 data-nosnippet>184</a></span><span class="kw">pub fn </span>matches_name(contributor: <span class="kw-2">&amp;</span>SourcedContributor, query: <span class="kw-2">&amp;</span>str, exact: bool) -&gt; bool {
-<a href=#185 id=185 data-nosnippet>185</a>    <span class="kw">let </span>wanted = text::normalize(query);
-<a href=#186 id=186 data-nosnippet>186</a>    !wanted.is_empty()
-<a href=#187 id=187 data-nosnippet>187</a>        &amp;&amp; contributor.names.iter().any(|name| {
-<a href=#188 id=188 data-nosnippet>188</a>            <span class="kw">let </span>key = text::normalize(name);
-<a href=#189 id=189 data-nosnippet>189</a>            <span class="kw">if </span>exact {
-<a href=#190 id=190 data-nosnippet>190</a>                key == wanted
-<a href=#191 id=191 data-nosnippet>191</a>            } <span class="kw">else </span>{
-<a href=#192 id=192 data-nosnippet>192</a>                key.contains(<span class="kw-2">&amp;</span>wanted)
-<a href=#193 id=193 data-nosnippet>193</a>            }
-<a href=#194 id=194 data-nosnippet>194</a>        })
+<a href=#185 id=185 data-nosnippet>185</a>    <span class="kw">let </span><span class="prelude-val">Some</span>(wanted) = text::SearchText::new(query) <span class="kw">else </span>{
+<a href=#186 id=186 data-nosnippet>186</a>        <span class="kw">return </span><span class="bool-val">false</span>;
+<a href=#187 id=187 data-nosnippet>187</a>    };
+<a href=#188 id=188 data-nosnippet>188</a>    contributor.names.iter().any(|name| {
+<a href=#189 id=189 data-nosnippet>189</a>        <span class="kw">if </span>exact {
+<a href=#190 id=190 data-nosnippet>190</a>            wanted.matches_exactly(name)
+<a href=#191 id=191 data-nosnippet>191</a>        } <span class="kw">else </span>{
+<a href=#192 id=192 data-nosnippet>192</a>            wanted.occurs_in(name)
+<a href=#193 id=193 data-nosnippet>193</a>        }
+<a href=#194 id=194 data-nosnippet>194</a>    })
 <a href=#195 id=195 data-nosnippet>195</a>}
 <a href=#196 id=196 data-nosnippet>196</a>
 <a href=#197 id=197 data-nosnippet>197</a><span class="attr">#[cfg(test)]

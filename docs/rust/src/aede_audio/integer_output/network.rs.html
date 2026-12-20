@@ -10,7 +10,7 @@
 <a href=#10 id=10 data-nosnippet>10</a>    pending: Vec&lt;i32&gt;,
 <a href=#11 id=11 data-nosnippet>11</a>    offset: usize,
 <a href=#12 id=12 data-nosnippet>12</a>    sealed: bool,
-<a href=#13 id=13 data-nosnippet>13</a>    failed: bool,
+<a href=#13 id=13 data-nosnippet>13</a>    failure: <span class="prelude-ty">Option</span>&lt;String&gt;,
 <a href=#14 id=14 data-nosnippet>14</a>}
 <a href=#15 id=15 data-nosnippet>15</a><span class="kw">impl </span>NetworkOutput {
 <a href=#16 id=16 data-nosnippet>16</a>    <span class="kw">pub fn </span>open(context: Context, device: <span class="kw-2">&amp;</span>str, settings: Settings) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="self">Self</span>, String&gt; {
@@ -24,7 +24,7 @@
 <a href=#24 id=24 data-nosnippet>24</a>            pending: Vec::new(),
 <a href=#25 id=25 data-nosnippet>25</a>            offset: <span class="number">0</span>,
 <a href=#26 id=26 data-nosnippet>26</a>            sealed: <span class="bool-val">false</span>,
-<a href=#27 id=27 data-nosnippet>27</a>            failed: <span class="bool-val">false</span>,
+<a href=#27 id=27 data-nosnippet>27</a>            failure: <span class="prelude-val">None</span>,
 <a href=#28 id=28 data-nosnippet>28</a>        })
 <a href=#29 id=29 data-nosnippet>29</a>    }
 <a href=#30 id=30 data-nosnippet>30</a>    <span class="kw">pub fn </span>context(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; <span class="kw-2">&amp;</span>Context {
@@ -36,97 +36,112 @@
 <a href=#36 id=36 data-nosnippet>36</a>        <span class="self">self</span>.offset &lt; <span class="self">self</span>.pending.len()
 <a href=#37 id=37 data-nosnippet>37</a>    }
 <a href=#38 id=38 data-nosnippet>38</a>    <span class="kw">pub fn </span>receive(<span class="kw-2">&amp;mut </span><span class="self">self</span>, bytes: <span class="kw-2">&amp;</span>[u8]) -&gt; <span class="prelude-ty">Result</span>&lt;(), String&gt; {
-<a href=#39 id=39 data-nosnippet>39</a>        <span class="kw">let </span>result = (|| {
-<a href=#40 id=40 data-nosnippet>40</a>            <span class="kw">if </span><span class="self">self</span>.failed || <span class="self">self</span>.sealed || <span class="self">self</span>.pending() {
-<a href=#41 id=41 data-nosnippet>41</a>                <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="string">"integer packet cannot replace pending or sealed data"</span>.into());
-<a href=#42 id=42 data-nosnippet>42</a>            }
-<a href=#43 id=43 data-nosnippet>43</a>            <span class="self">self</span>.pending = <span class="self">self</span>.receiver.receive(bytes)<span class="question-mark">?</span>;
-<a href=#44 id=44 data-nosnippet>44</a>            <span class="self">self</span>.offset = <span class="number">0</span>;
-<a href=#45 id=45 data-nosnippet>45</a>            <span class="self">self</span>.pump()
-<a href=#46 id=46 data-nosnippet>46</a>        })();
-<a href=#47 id=47 data-nosnippet>47</a>        <span class="self">self</span>.check_result(result)
-<a href=#48 id=48 data-nosnippet>48</a>    }
-<a href=#49 id=49 data-nosnippet>49</a>    <span class="kw">fn </span>pump(<span class="kw-2">&amp;mut </span><span class="self">self</span>) -&gt; <span class="prelude-ty">Result</span>&lt;(), String&gt; {
-<a href=#50 id=50 data-nosnippet>50</a>        <span class="kw">if </span><span class="self">self</span>.pending() {
-<a href=#51 id=51 data-nosnippet>51</a>            <span class="self">self</span>.offset += <span class="self">self</span>.output.write(<span class="kw-2">&amp;</span><span class="self">self</span>.pending[<span class="self">self</span>.offset..])<span class="question-mark">?</span>;
-<a href=#52 id=52 data-nosnippet>52</a>        }
-<a href=#53 id=53 data-nosnippet>53</a>        <span class="prelude-val">Ok</span>(())
-<a href=#54 id=54 data-nosnippet>54</a>    }
-<a href=#55 id=55 data-nosnippet>55</a>    <span class="doccomment">/// Only a complete SDK wire comparison may close the native source queue.
-<a href=#56 id=56 data-nosnippet>56</a>    </span><span class="kw">pub fn </span>finish(<span class="kw-2">&amp;mut </span><span class="self">self</span>, eof: <span class="kw-2">&amp;</span>Value) -&gt; <span class="prelude-ty">Result</span>&lt;(), String&gt; {
-<a href=#57 id=57 data-nosnippet>57</a>        <span class="kw">let </span>result = (|| {
-<a href=#58 id=58 data-nosnippet>58</a>            <span class="kw">if </span><span class="self">self</span>.failed || <span class="self">self</span>.sealed || <span class="self">self</span>.pending() {
-<a href=#59 id=59 data-nosnippet>59</a>                <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="string">"integer EOF precedes complete submission"</span>.into());
-<a href=#60 id=60 data-nosnippet>60</a>            }
-<a href=#61 id=61 data-nosnippet>61</a>            <span class="self">self</span>.receiver.finish(eof)<span class="question-mark">?</span>;
-<a href=#62 id=62 data-nosnippet>62</a>            <span class="kw">if </span><span class="self">self</span>.output.snapshot().supplied_frames != <span class="self">self</span>.receiver.frames() {
-<a href=#63 id=63 data-nosnippet>63</a>                <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="string">"integer native source coverage mismatch"</span>.into());
-<a href=#64 id=64 data-nosnippet>64</a>            }
-<a href=#65 id=65 data-nosnippet>65</a>            <span class="self">self</span>.output.finish()<span class="question-mark">?</span>;
-<a href=#66 id=66 data-nosnippet>66</a>            <span class="self">self</span>.sealed = <span class="bool-val">true</span>;
-<a href=#67 id=67 data-nosnippet>67</a>            <span class="prelude-val">Ok</span>(())
-<a href=#68 id=68 data-nosnippet>68</a>        })();
-<a href=#69 id=69 data-nosnippet>69</a>        <span class="self">self</span>.check_result(result)
-<a href=#70 id=70 data-nosnippet>70</a>    }
-<a href=#71 id=71 data-nosnippet>71</a>    <span class="kw">pub fn </span>poll_admitted(
-<a href=#72 id=72 data-nosnippet>72</a>        <span class="kw-2">&amp;mut </span><span class="self">self</span>,
-<a href=#73 id=73 data-nosnippet>73</a>        current: <span class="kw">impl </span>Fn() -&gt; <span class="prelude-ty">Result</span>&lt;(), String&gt;,
-<a href=#74 id=74 data-nosnippet>74</a>    ) -&gt; <span class="prelude-ty">Result</span>&lt;Snapshot, String&gt; {
-<a href=#75 id=75 data-nosnippet>75</a>        <span class="kw">let </span>result = (|| {
-<a href=#76 id=76 data-nosnippet>76</a>            <span class="kw">if </span><span class="self">self</span>.failed {
-<a href=#77 id=77 data-nosnippet>77</a>                <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="string">"integer visit has failed"</span>.into());
-<a href=#78 id=78 data-nosnippet>78</a>            }
-<a href=#79 id=79 data-nosnippet>79</a>            current()<span class="question-mark">?</span>;
-<a href=#80 id=80 data-nosnippet>80</a>            <span class="self">self</span>.pump()<span class="question-mark">?</span>;
-<a href=#81 id=81 data-nosnippet>81</a>            <span class="kw">let </span><span class="kw-2">mut </span>state = <span class="self">self</span>.output.poll_admitted(current)<span class="question-mark">?</span>;
-<a href=#82 id=82 data-nosnippet>82</a>            state.completed &amp;= <span class="self">self</span>.sealed &amp;&amp; <span class="self">self</span>.receiver.verified();
-<a href=#83 id=83 data-nosnippet>83</a>            <span class="prelude-val">Ok</span>(state)
-<a href=#84 id=84 data-nosnippet>84</a>        })();
-<a href=#85 id=85 data-nosnippet>85</a>        <span class="self">self</span>.check_result(result)
-<a href=#86 id=86 data-nosnippet>86</a>    }
-<a href=#87 id=87 data-nosnippet>87</a>    <span class="doccomment">/// Source frames handed to the native callback, independently of received or queued frames.
-<a href=#88 id=88 data-nosnippet>88</a>    </span><span class="kw">pub fn </span>consumed_frames(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; u64 {
-<a href=#89 id=89 data-nosnippet>89</a>        <span class="self">self</span>.output.snapshot().consumed_frames
-<a href=#90 id=90 data-nosnippet>90</a>    }
-<a href=#91 id=91 data-nosnippet>91</a>    <span class="doccomment">/// Source frames safe to ACK for this epoch. Hold its final frame until
-<a href=#92 id=92 data-nosnippet>92</a>    /// wire proof, native drain and restoration succeed, including on seek/stop.
-<a href=#93 id=93 data-nosnippet>93</a>    </span><span class="kw">pub fn </span>acknowledgeable_frames(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; u64 {
-<a href=#94 id=94 data-nosnippet>94</a>        <span class="kw">let </span>state = <span class="self">self</span>.snapshot();
-<a href=#95 id=95 data-nosnippet>95</a>        <span class="kw">if </span>state.completed {
-<a href=#96 id=96 data-nosnippet>96</a>            state.consumed_frames
-<a href=#97 id=97 data-nosnippet>97</a>        } <span class="kw">else </span>{
-<a href=#98 id=98 data-nosnippet>98</a>            state.consumed_frames.saturating_sub(<span class="number">1</span>)
-<a href=#99 id=99 data-nosnippet>99</a>        }
-<a href=#100 id=100 data-nosnippet>100</a>    }
-<a href=#101 id=101 data-nosnippet>101</a>    <span class="kw">pub fn </span>received_verified(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; bool {
-<a href=#102 id=102 data-nosnippet>102</a>        !<span class="self">self</span>.failed &amp;&amp; <span class="self">self</span>.receiver.verified()
-<a href=#103 id=103 data-nosnippet>103</a>    }
-<a href=#104 id=104 data-nosnippet>104</a>    <span class="kw">pub fn </span>snapshot(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; Snapshot {
-<a href=#105 id=105 data-nosnippet>105</a>        <span class="kw">let </span><span class="kw-2">mut </span>s = <span class="self">self</span>.output.snapshot();
-<a href=#106 id=106 data-nosnippet>106</a>        s.completed &amp;= <span class="self">self</span>.sealed &amp;&amp; <span class="self">self</span>.received_verified();
-<a href=#107 id=107 data-nosnippet>107</a>        s
-<a href=#108 id=108 data-nosnippet>108</a>    }
-<a href=#109 id=109 data-nosnippet>109</a>    <span class="kw">pub fn </span>pause(<span class="kw-2">&amp;</span><span class="self">self</span>, paused: bool) {
-<a href=#110 id=110 data-nosnippet>110</a>        <span class="self">self</span>.output.pause(paused);
-<a href=#111 id=111 data-nosnippet>111</a>    }
-<a href=#112 id=112 data-nosnippet>112</a>    <span class="kw">pub fn </span>close(<span class="kw-2">&amp;mut </span><span class="self">self</span>) -&gt; <span class="prelude-ty">Result</span>&lt;(), String&gt; {
-<a href=#113 id=113 data-nosnippet>113</a>        <span class="self">self</span>.output.close()
-<a href=#114 id=114 data-nosnippet>114</a>    }
-<a href=#115 id=115 data-nosnippet>115</a>    <span class="kw">fn </span>check_result&lt;T&gt;(<span class="kw-2">&amp;mut </span><span class="self">self</span>, result: <span class="prelude-ty">Result</span>&lt;T, String&gt;) -&gt; <span class="prelude-ty">Result</span>&lt;T, String&gt; {
-<a href=#116 id=116 data-nosnippet>116</a>        <span class="kw">match </span>result {
-<a href=#117 id=117 data-nosnippet>117</a>            <span class="prelude-val">Ok</span>(value) =&gt; <span class="prelude-val">Ok</span>(value),
-<a href=#118 id=118 data-nosnippet>118</a>            <span class="prelude-val">Err</span>(error) =&gt; {
-<a href=#119 id=119 data-nosnippet>119</a>                <span class="self">self</span>.failed = <span class="bool-val">true</span>;
-<a href=#120 id=120 data-nosnippet>120</a>                <span class="kw">match </span><span class="self">self</span>.output.close() {
-<a href=#121 id=121 data-nosnippet>121</a>                    <span class="prelude-val">Ok</span>(()) =&gt; <span class="prelude-val">Err</span>(error),
-<a href=#122 id=122 data-nosnippet>122</a>                    <span class="prelude-val">Err</span>(cleanup) <span class="kw">if </span>cleanup == error =&gt; <span class="prelude-val">Err</span>(error),
-<a href=#123 id=123 data-nosnippet>123</a>                    <span class="prelude-val">Err</span>(cleanup) =&gt; <span class="prelude-val">Err</span>(<span class="macro">format!</span>(<span class="string">"{error}; {cleanup}"</span>)),
-<a href=#124 id=124 data-nosnippet>124</a>                }
-<a href=#125 id=125 data-nosnippet>125</a>            }
-<a href=#126 id=126 data-nosnippet>126</a>        }
-<a href=#127 id=127 data-nosnippet>127</a>    }
-<a href=#128 id=128 data-nosnippet>128</a>}
-<a href=#129 id=129 data-nosnippet>129</a>
-<a href=#130 id=130 data-nosnippet>130</a><span class="attr">#[cfg(test)]
-<a href=#131 id=131 data-nosnippet>131</a>#[path = <span class="string">"network_tests.rs"</span>]
-<a href=#132 id=132 data-nosnippet>132</a></span><span class="kw">mod </span>tests;</code></pre></div></section></main></body></html>
+<a href=#39 id=39 data-nosnippet>39</a>        <span class="self">self</span>.check_failure()<span class="question-mark">?</span>;
+<a href=#40 id=40 data-nosnippet>40</a>        <span class="kw">let </span>result = (|| {
+<a href=#41 id=41 data-nosnippet>41</a>            <span class="kw">if </span><span class="self">self</span>.sealed || <span class="self">self</span>.pending() {
+<a href=#42 id=42 data-nosnippet>42</a>                <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="string">"integer packet cannot replace pending or sealed data"</span>.into());
+<a href=#43 id=43 data-nosnippet>43</a>            }
+<a href=#44 id=44 data-nosnippet>44</a>            <span class="self">self</span>.pending = <span class="self">self</span>.receiver.receive(bytes)<span class="question-mark">?</span>;
+<a href=#45 id=45 data-nosnippet>45</a>            <span class="self">self</span>.offset = <span class="number">0</span>;
+<a href=#46 id=46 data-nosnippet>46</a>            <span class="self">self</span>.pump()
+<a href=#47 id=47 data-nosnippet>47</a>        })();
+<a href=#48 id=48 data-nosnippet>48</a>        <span class="self">self</span>.check_result(result)
+<a href=#49 id=49 data-nosnippet>49</a>    }
+<a href=#50 id=50 data-nosnippet>50</a>    <span class="kw">fn </span>pump(<span class="kw-2">&amp;mut </span><span class="self">self</span>) -&gt; <span class="prelude-ty">Result</span>&lt;(), String&gt; {
+<a href=#51 id=51 data-nosnippet>51</a>        <span class="kw">if </span><span class="self">self</span>.pending() {
+<a href=#52 id=52 data-nosnippet>52</a>            <span class="self">self</span>.offset += <span class="self">self</span>.output.write(<span class="kw-2">&amp;</span><span class="self">self</span>.pending[<span class="self">self</span>.offset..])<span class="question-mark">?</span>;
+<a href=#53 id=53 data-nosnippet>53</a>        }
+<a href=#54 id=54 data-nosnippet>54</a>        <span class="prelude-val">Ok</span>(())
+<a href=#55 id=55 data-nosnippet>55</a>    }
+<a href=#56 id=56 data-nosnippet>56</a>    <span class="doccomment">/// Only a complete SDK wire comparison may close the native source queue.
+<a href=#57 id=57 data-nosnippet>57</a>    </span><span class="kw">pub fn </span>finish(<span class="kw-2">&amp;mut </span><span class="self">self</span>, eof: <span class="kw-2">&amp;</span>Value) -&gt; <span class="prelude-ty">Result</span>&lt;(), String&gt; {
+<a href=#58 id=58 data-nosnippet>58</a>        <span class="self">self</span>.check_failure()<span class="question-mark">?</span>;
+<a href=#59 id=59 data-nosnippet>59</a>        <span class="kw">let </span>result = (|| {
+<a href=#60 id=60 data-nosnippet>60</a>            <span class="kw">if </span><span class="self">self</span>.sealed || <span class="self">self</span>.pending() {
+<a href=#61 id=61 data-nosnippet>61</a>                <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="string">"integer EOF precedes complete submission"</span>.into());
+<a href=#62 id=62 data-nosnippet>62</a>            }
+<a href=#63 id=63 data-nosnippet>63</a>            <span class="self">self</span>.receiver.finish(eof)<span class="question-mark">?</span>;
+<a href=#64 id=64 data-nosnippet>64</a>            <span class="kw">if </span><span class="self">self</span>.output.snapshot().supplied_frames != <span class="self">self</span>.receiver.frames() {
+<a href=#65 id=65 data-nosnippet>65</a>                <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="string">"integer native source coverage mismatch"</span>.into());
+<a href=#66 id=66 data-nosnippet>66</a>            }
+<a href=#67 id=67 data-nosnippet>67</a>            <span class="self">self</span>.output.finish()<span class="question-mark">?</span>;
+<a href=#68 id=68 data-nosnippet>68</a>            <span class="self">self</span>.sealed = <span class="bool-val">true</span>;
+<a href=#69 id=69 data-nosnippet>69</a>            <span class="prelude-val">Ok</span>(())
+<a href=#70 id=70 data-nosnippet>70</a>        })();
+<a href=#71 id=71 data-nosnippet>71</a>        <span class="self">self</span>.check_result(result)
+<a href=#72 id=72 data-nosnippet>72</a>    }
+<a href=#73 id=73 data-nosnippet>73</a>    <span class="kw">pub fn </span>poll_admitted(
+<a href=#74 id=74 data-nosnippet>74</a>        <span class="kw-2">&amp;mut </span><span class="self">self</span>,
+<a href=#75 id=75 data-nosnippet>75</a>        current: <span class="kw">impl </span>Fn() -&gt; <span class="prelude-ty">Result</span>&lt;(), String&gt;,
+<a href=#76 id=76 data-nosnippet>76</a>    ) -&gt; <span class="prelude-ty">Result</span>&lt;Snapshot, String&gt; {
+<a href=#77 id=77 data-nosnippet>77</a>        <span class="self">self</span>.check_failure()<span class="question-mark">?</span>;
+<a href=#78 id=78 data-nosnippet>78</a>        <span class="kw">let </span>prepared = current().and_then(|()| <span class="self">self</span>.pump());
+<a href=#79 id=79 data-nosnippet>79</a>        <span class="self">self</span>.check_result(prepared)<span class="question-mark">?</span>;
+<a href=#80 id=80 data-nosnippet>80</a>        <span class="comment">// The native poll retires its own output on failure and reports cleanup.
+<a href=#81 id=81 data-nosnippet>81</a>        </span><span class="kw">let </span><span class="kw-2">mut </span>state = <span class="self">self
+<a href=#82 id=82 data-nosnippet>82</a>            </span>.output
+<a href=#83 id=83 data-nosnippet>83</a>            .poll_admitted(current)
+<a href=#84 id=84 data-nosnippet>84</a>            .map_err(|error| <span class="self">self</span>.remember_failure(error))<span class="question-mark">?</span>;
+<a href=#85 id=85 data-nosnippet>85</a>        state.completed &amp;= <span class="self">self</span>.sealed &amp;&amp; <span class="self">self</span>.receiver.verified();
+<a href=#86 id=86 data-nosnippet>86</a>        <span class="prelude-val">Ok</span>(state)
+<a href=#87 id=87 data-nosnippet>87</a>    }
+<a href=#88 id=88 data-nosnippet>88</a>    <span class="doccomment">/// Source frames handed to the native callback, independently of received or queued frames.
+<a href=#89 id=89 data-nosnippet>89</a>    </span><span class="kw">pub fn </span>consumed_frames(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; u64 {
+<a href=#90 id=90 data-nosnippet>90</a>        <span class="self">self</span>.output.snapshot().consumed_frames
+<a href=#91 id=91 data-nosnippet>91</a>    }
+<a href=#92 id=92 data-nosnippet>92</a>    <span class="doccomment">/// Source frames safe to ACK for this epoch. Hold its final frame until
+<a href=#93 id=93 data-nosnippet>93</a>    /// wire proof, native drain and restoration succeed, including on seek/stop.
+<a href=#94 id=94 data-nosnippet>94</a>    </span><span class="kw">pub fn </span>acknowledgeable_frames(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; u64 {
+<a href=#95 id=95 data-nosnippet>95</a>        <span class="kw">let </span>state = <span class="self">self</span>.snapshot();
+<a href=#96 id=96 data-nosnippet>96</a>        <span class="kw">if </span>state.completed {
+<a href=#97 id=97 data-nosnippet>97</a>            state.consumed_frames
+<a href=#98 id=98 data-nosnippet>98</a>        } <span class="kw">else </span>{
+<a href=#99 id=99 data-nosnippet>99</a>            state.consumed_frames.saturating_sub(<span class="number">1</span>)
+<a href=#100 id=100 data-nosnippet>100</a>        }
+<a href=#101 id=101 data-nosnippet>101</a>    }
+<a href=#102 id=102 data-nosnippet>102</a>    <span class="kw">pub fn </span>received_verified(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; bool {
+<a href=#103 id=103 data-nosnippet>103</a>        <span class="self">self</span>.failure.is_none() &amp;&amp; <span class="self">self</span>.receiver.verified()
+<a href=#104 id=104 data-nosnippet>104</a>    }
+<a href=#105 id=105 data-nosnippet>105</a>    <span class="kw">pub fn </span>snapshot(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; Snapshot {
+<a href=#106 id=106 data-nosnippet>106</a>        <span class="kw">let </span><span class="kw-2">mut </span>snapshot = <span class="self">self</span>.output.snapshot();
+<a href=#107 id=107 data-nosnippet>107</a>        snapshot.completed &amp;= <span class="self">self</span>.sealed &amp;&amp; <span class="self">self</span>.received_verified();
+<a href=#108 id=108 data-nosnippet>108</a>        <span class="kw">if let </span><span class="prelude-val">Some</span>(error) = <span class="kw-2">&amp;</span><span class="self">self</span>.failure {
+<a href=#109 id=109 data-nosnippet>109</a>            snapshot.error = <span class="prelude-val">Some</span>(error.clone());
+<a href=#110 id=110 data-nosnippet>110</a>        }
+<a href=#111 id=111 data-nosnippet>111</a>        snapshot
+<a href=#112 id=112 data-nosnippet>112</a>    }
+<a href=#113 id=113 data-nosnippet>113</a>    <span class="kw">pub fn </span>pause(<span class="kw-2">&amp;</span><span class="self">self</span>, paused: bool) {
+<a href=#114 id=114 data-nosnippet>114</a>        <span class="self">self</span>.output.pause(paused);
+<a href=#115 id=115 data-nosnippet>115</a>    }
+<a href=#116 id=116 data-nosnippet>116</a>    <span class="kw">pub fn </span>close(<span class="kw-2">&amp;mut </span><span class="self">self</span>) -&gt; <span class="prelude-ty">Result</span>&lt;(), String&gt; {
+<a href=#117 id=117 data-nosnippet>117</a>        <span class="self">self</span>.output.close()
+<a href=#118 id=118 data-nosnippet>118</a>    }
+<a href=#119 id=119 data-nosnippet>119</a>    <span class="kw">fn </span>check_failure(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; <span class="prelude-ty">Result</span>&lt;(), String&gt; {
+<a href=#120 id=120 data-nosnippet>120</a>        <span class="self">self</span>.failure
+<a href=#121 id=121 data-nosnippet>121</a>            .as_ref()
+<a href=#122 id=122 data-nosnippet>122</a>            .map_or(<span class="prelude-val">Ok</span>(()), |error| <span class="prelude-val">Err</span>(error.clone()))
+<a href=#123 id=123 data-nosnippet>123</a>    }
+<a href=#124 id=124 data-nosnippet>124</a>    <span class="kw">fn </span>check_result&lt;T&gt;(<span class="kw-2">&amp;mut </span><span class="self">self</span>, result: <span class="prelude-ty">Result</span>&lt;T, String&gt;) -&gt; <span class="prelude-ty">Result</span>&lt;T, String&gt; {
+<a href=#125 id=125 data-nosnippet>125</a>        <span class="kw">match </span>result {
+<a href=#126 id=126 data-nosnippet>126</a>            <span class="prelude-val">Ok</span>(value) =&gt; <span class="prelude-val">Ok</span>(value),
+<a href=#127 id=127 data-nosnippet>127</a>            <span class="prelude-val">Err</span>(error) =&gt; {
+<a href=#128 id=128 data-nosnippet>128</a>                <span class="kw">let </span>error = <span class="kw">match </span><span class="self">self</span>.output.close() {
+<a href=#129 id=129 data-nosnippet>129</a>                    <span class="prelude-val">Ok</span>(()) =&gt; error,
+<a href=#130 id=130 data-nosnippet>130</a>                    <span class="prelude-val">Err</span>(cleanup) <span class="kw">if </span>cleanup == error =&gt; error,
+<a href=#131 id=131 data-nosnippet>131</a>                    <span class="prelude-val">Err</span>(cleanup) =&gt; <span class="macro">format!</span>(<span class="string">"{error}; {cleanup}"</span>),
+<a href=#132 id=132 data-nosnippet>132</a>                };
+<a href=#133 id=133 data-nosnippet>133</a>                <span class="prelude-val">Err</span>(<span class="self">self</span>.remember_failure(error))
+<a href=#134 id=134 data-nosnippet>134</a>            }
+<a href=#135 id=135 data-nosnippet>135</a>        }
+<a href=#136 id=136 data-nosnippet>136</a>    }
+<a href=#137 id=137 data-nosnippet>137</a>    <span class="kw">fn </span>remember_failure(<span class="kw-2">&amp;mut </span><span class="self">self</span>, error: String) -&gt; String {
+<a href=#138 id=138 data-nosnippet>138</a>        <span class="self">self</span>.pending.clear();
+<a href=#139 id=139 data-nosnippet>139</a>        <span class="self">self</span>.offset = <span class="number">0</span>;
+<a href=#140 id=140 data-nosnippet>140</a>        <span class="self">self</span>.failure = <span class="prelude-val">Some</span>(error.clone());
+<a href=#141 id=141 data-nosnippet>141</a>        error
+<a href=#142 id=142 data-nosnippet>142</a>    }
+<a href=#143 id=143 data-nosnippet>143</a>}
+<a href=#144 id=144 data-nosnippet>144</a>
+<a href=#145 id=145 data-nosnippet>145</a><span class="attr">#[cfg(test)]
+<a href=#146 id=146 data-nosnippet>146</a>#[path = <span class="string">"network_tests.rs"</span>]
+<a href=#147 id=147 data-nosnippet>147</a></span><span class="kw">mod </span>tests;</code></pre></div></section></main></body></html>

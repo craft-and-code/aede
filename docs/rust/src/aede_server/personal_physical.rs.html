@@ -189,7 +189,7 @@
 <a href=#189 id=189 data-nosnippet>189</a>    {
 <a href=#190 id=190 data-nosnippet>190</a>        <span class="kw">return </span><span class="prelude-val">Err</span>(invalid_query(<span class="string">"invalid physical collection filter"</span>));
 <a href=#191 id=191 data-nosnippet>191</a>    }
-<a href=#192 id=192 data-nosnippet>192</a>    <span class="kw">let </span>q = text::normalize(<span class="kw-2">&amp;</span>filter.q);
+<a href=#192 id=192 data-nosnippet>192</a>    <span class="kw">let </span>query = text::SearchText::new(<span class="kw-2">&amp;</span>filter.q);
 <a href=#193 id=193 data-nosnippet>193</a>    <span class="kw">let </span><span class="kw-2">mut </span>selected: Vec&lt;<span class="kw">_</span>&gt; = rows
 <a href=#194 id=194 data-nosnippet>194</a>        .iter()
 <a href=#195 id=195 data-nosnippet>195</a>        .filter(|r| {
@@ -202,8 +202,8 @@
 <a href=#202 id=202 data-nosnippet>202</a>                    .parent
 <a href=#203 id=203 data-nosnippet>203</a>                    .as_ref()
 <a href=#204 id=204 data-nosnippet>204</a>                    .is_none_or(|p| r.item.parent.as_deref() == <span class="prelude-val">Some</span>(p))
-<a href=#205 id=205 data-nosnippet>205</a>                &amp;&amp; (q.is_empty()
-<a href=#206 id=206 data-nosnippet>206</a>                    || text::normalize(<span class="kw-2">&amp;</span><span class="macro">format!</span>(
+<a href=#205 id=205 data-nosnippet>205</a>                &amp;&amp; query.as_ref().is_none_or(|query| {
+<a href=#206 id=206 data-nosnippet>206</a>                    query.occurs_in(<span class="kw-2">&amp;</span><span class="macro">format!</span>(
 <a href=#207 id=207 data-nosnippet>207</a>                        <span class="string">"{} {} {} {} {}"</span>,
 <a href=#208 id=208 data-nosnippet>208</a>                        r.item.artist,
 <a href=#209 id=209 data-nosnippet>209</a>                        r.item.title,
@@ -211,7 +211,7 @@
 <a href=#211 id=211 data-nosnippet>211</a>                        r.item.barcode,
 <a href=#212 id=212 data-nosnippet>212</a>                        r.item.tags.join(<span class="string">" "</span>)
 <a href=#213 id=213 data-nosnippet>213</a>                    ))
-<a href=#214 id=214 data-nosnippet>214</a>                    .contains(<span class="kw-2">&amp;</span>q))
+<a href=#214 id=214 data-nosnippet>214</a>                })
 <a href=#215 id=215 data-nosnippet>215</a>        })
 <a href=#216 id=216 data-nosnippet>216</a>        .collect();
 <a href=#217 id=217 data-nosnippet>217</a>    selected.sort_by(|a, b| {

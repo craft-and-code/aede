@@ -138,13 +138,13 @@
 <a href=#138 id=138 data-nosnippet>138</a><span class="kw">use </span>models::<span class="kw-2">*</span>;
 <a href=#139 id=139 data-nosnippet>139</a><span class="kw">use </span>query::<span class="kw-2">*</span>;
 <a href=#140 id=140 data-nosnippet>140</a><span class="kw">use </span>routing::<span class="kw-2">*</span>;
-<a href=#141 id=141 data-nosnippet>141</a><span class="kw">pub use </span>runtime::{
-<a href=#142 id=142 data-nosnippet>142</a>    DesktopControl, serve, serve_with_desktop_control, serve_with_desktop_tls, serve_with_options,
-<a href=#143 id=143 data-nosnippet>143</a>    serve_with_owner_lease,
-<a href=#144 id=144 data-nosnippet>144</a>};
-<a href=#145 id=145 data-nosnippet>145</a><span class="kw">use </span>runtime::{refresh_catalog, storage_stamp};
+<a href=#141 id=141 data-nosnippet>141</a><span class="kw">use </span>runtime::storage_stamp;
+<a href=#142 id=142 data-nosnippet>142</a><span class="kw">pub use </span>runtime::{
+<a href=#143 id=143 data-nosnippet>143</a>    DesktopControl, serve, serve_with_desktop_control, serve_with_desktop_tls, serve_with_options,
+<a href=#144 id=144 data-nosnippet>144</a>    serve_with_owner_lease,
+<a href=#145 id=145 data-nosnippet>145</a>};
 <a href=#146 id=146 data-nosnippet>146</a><span class="attr">#[cfg(test)]
-<a href=#147 id=147 data-nosnippet>147</a></span><span class="kw">use </span>runtime::{run_http, stamp};
+<a href=#147 id=147 data-nosnippet>147</a></span><span class="kw">use </span>runtime::{refresh_catalog, run_http, stamp};
 <a href=#148 id=148 data-nosnippet>148</a><span class="kw">use </span>security::<span class="kw-2">*</span>;
 <a href=#149 id=149 data-nosnippet>149</a><span class="kw">use </span>state::<span class="kw-2">*</span>;
 <a href=#150 id=150 data-nosnippet>150</a><span class="kw">pub use </span>tls::DesktopTls;

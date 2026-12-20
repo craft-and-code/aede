@@ -263,45 +263,55 @@
 <a href=#263 id=263 data-nosnippet>263</a>        std::str::from_utf8(<span class="kw-2">&amp;</span>bytes).map_err(|<span class="kw">_</span>| StoreError::Invalid(<span class="string">"invalid integrity UTF-8"</span>))<span class="question-mark">?</span>,
 <a href=#264 id=264 data-nosnippet>264</a>    )
 <a href=#265 id=265 data-nosnippet>265</a>    .map_err(StoreError::Parse)<span class="question-mark">?</span>;
-<a href=#266 id=266 data-nosnippet>266</a>    from_json(<span class="kw-2">&amp;</span>value).map(<span class="prelude-val">Some</span>)
+<a href=#266 id=266 data-nosnippet>266</a>    decode(<span class="kw-2">&amp;</span>value).map(<span class="prelude-val">Some</span>)
 <a href=#267 id=267 data-nosnippet>267</a>}
 <a href=#268 id=268 data-nosnippet>268</a><span class="doccomment">/// Serialize references unchanged into an independently versioned document.
 <a href=#269 id=269 data-nosnippet>269</a></span><span class="kw">pub fn </span>to_json(held: <span class="kw-2">&amp;</span>Store) -&gt; <span class="prelude-ty">Result</span>&lt;Json, StoreError&gt; {
-<a href=#270 id=270 data-nosnippet>270</a>    held.validate()
-<a href=#271 id=271 data-nosnippet>271</a>        .map_err(|<span class="kw">_</span>| StoreError::Invalid(<span class="string">"invalid integrity evidence"</span>))<span class="question-mark">?</span>;
-<a href=#272 id=272 data-nosnippet>272</a>    <span class="kw">let </span><span class="kw-2">mut </span>value = serde_json::to_value(held)
-<a href=#273 id=273 data-nosnippet>273</a>        .map_err(|<span class="kw">_</span>| StoreError::Invalid(<span class="string">"invalid integrity evidence"</span>))<span class="question-mark">?</span>;
-<a href=#274 id=274 data-nosnippet>274</a>    value[<span class="string">"format_version"</span>] = <span class="number">1u32</span>.into();
-<a href=#275 id=275 data-nosnippet>275</a>    <span class="kw">let </span>bytes = value.to_string();
-<a href=#276 id=276 data-nosnippet>276</a>    <span class="kw">if </span>bytes.len() &gt; MAX_BYTES {
-<a href=#277 id=277 data-nosnippet>277</a>        <span class="kw">return </span><span class="prelude-val">Err</span>(StoreError::Invalid(<span class="string">"integrity evidence exceeds 64 MiB"</span>));
-<a href=#278 id=278 data-nosnippet>278</a>    }
-<a href=#279 id=279 data-nosnippet>279</a>    <span class="kw">crate</span>::json::parse(<span class="kw-2">&amp;</span>bytes).map_err(StoreError::Parse)
-<a href=#280 id=280 data-nosnippet>280</a>}
-<a href=#281 id=281 data-nosnippet>281</a><span class="doccomment">/// Parse a portable reference document, refusing unknown versions and malformed hashes.
-<a href=#282 id=282 data-nosnippet>282</a></span><span class="kw">pub fn </span>from_json(value: <span class="kw-2">&amp;</span>Json) -&gt; <span class="prelude-ty">Result</span>&lt;Store, StoreError&gt; {
-<a href=#283 id=283 data-nosnippet>283</a>    <span class="kw">if </span>value.field_u32(<span class="string">"format_version"</span>) != <span class="prelude-val">Some</span>(<span class="number">1</span>) {
-<a href=#284 id=284 data-nosnippet>284</a>        <span class="kw">return </span><span class="prelude-val">Err</span>(StoreError::Invalid(
-<a href=#285 id=285 data-nosnippet>285</a>            <span class="string">"unsupported integrity evidence version"</span>,
-<a href=#286 id=286 data-nosnippet>286</a>        ));
-<a href=#287 id=287 data-nosnippet>287</a>    }
-<a href=#288 id=288 data-nosnippet>288</a>    <span class="kw">let </span><span class="kw-2">mut </span>raw: serde_json::Value = serde_json::from_str(<span class="kw-2">&amp;</span>value.to_string_compact())
-<a href=#289 id=289 data-nosnippet>289</a>        .map_err(|<span class="kw">_</span>| StoreError::Invalid(<span class="string">"invalid integrity evidence"</span>))<span class="question-mark">?</span>;
-<a href=#290 id=290 data-nosnippet>290</a>    raw.as_object_mut()
-<a href=#291 id=291 data-nosnippet>291</a>        .ok_or(StoreError::Invalid(<span class="string">"invalid integrity evidence"</span>))<span class="question-mark">?
-<a href=#292 id=292 data-nosnippet>292</a>        </span>.remove(<span class="string">"format_version"</span>);
-<a href=#293 id=293 data-nosnippet>293</a>    <span class="kw">let </span>held: Store = serde_json::from_value(raw)
-<a href=#294 id=294 data-nosnippet>294</a>        .map_err(|<span class="kw">_</span>| StoreError::Invalid(<span class="string">"invalid integrity evidence"</span>))<span class="question-mark">?</span>;
-<a href=#295 id=295 data-nosnippet>295</a>    held.validate()
-<a href=#296 id=296 data-nosnippet>296</a>        .map_err(|<span class="kw">_</span>| StoreError::Invalid(<span class="string">"invalid integrity evidence"</span>))<span class="question-mark">?</span>;
-<a href=#297 id=297 data-nosnippet>297</a>    <span class="prelude-val">Ok</span>(held)
-<a href=#298 id=298 data-nosnippet>298</a>}
-<a href=#299 id=299 data-nosnippet>299</a><span class="doccomment">/// Publish only under the caller's short data writer lock.
-<a href=#300 id=300 data-nosnippet>300</a></span><span class="kw">pub fn </span>save(held: <span class="kw-2">&amp;</span>Store, data: <span class="kw-2">&amp;</span>Path) -&gt; <span class="prelude-ty">Result</span>&lt;(), StoreError&gt; {
-<a href=#301 id=301 data-nosnippet>301</a>    <span class="kw">crate</span>::atomic_file::write(<span class="kw-2">&amp;</span>path(data), to_json(held)<span class="question-mark">?</span>.to_string_compact().as_bytes())<span class="question-mark">?</span>;
-<a href=#302 id=302 data-nosnippet>302</a>    <span class="prelude-val">Ok</span>(())
-<a href=#303 id=303 data-nosnippet>303</a>}
-<a href=#304 id=304 data-nosnippet>304</a>
-<a href=#305 id=305 data-nosnippet>305</a><span class="attr">#[cfg(test)]
-<a href=#306 id=306 data-nosnippet>306</a>#[path = <span class="string">"integrity_store_tests.rs"</span>]
-<a href=#307 id=307 data-nosnippet>307</a></span><span class="kw">mod </span>tests;</code></pre></div></section></main></body></html>
+<a href=#270 id=270 data-nosnippet>270</a>    <span class="kw">crate</span>::json::parse(<span class="kw-2">&amp;</span>encode(held)<span class="question-mark">?</span>).map_err(StoreError::Parse)
+<a href=#271 id=271 data-nosnippet>271</a>}
+<a href=#272 id=272 data-nosnippet>272</a>
+<a href=#273 id=273 data-nosnippet>273</a><span class="kw">fn </span>encode(held: <span class="kw-2">&amp;</span>Store) -&gt; <span class="prelude-ty">Result</span>&lt;String, StoreError&gt; {
+<a href=#274 id=274 data-nosnippet>274</a>    held.validate()
+<a href=#275 id=275 data-nosnippet>275</a>        .map_err(|<span class="kw">_</span>| StoreError::Invalid(<span class="string">"invalid integrity evidence"</span>))<span class="question-mark">?</span>;
+<a href=#276 id=276 data-nosnippet>276</a>    <span class="kw">let </span><span class="kw-2">mut </span>value = serde_json::to_value(held)
+<a href=#277 id=277 data-nosnippet>277</a>        .map_err(|<span class="kw">_</span>| StoreError::Invalid(<span class="string">"invalid integrity evidence"</span>))<span class="question-mark">?</span>;
+<a href=#278 id=278 data-nosnippet>278</a>    value[<span class="string">"format_version"</span>] = <span class="number">1u32</span>.into();
+<a href=#279 id=279 data-nosnippet>279</a>    <span class="kw">let </span>bytes = value.to_string();
+<a href=#280 id=280 data-nosnippet>280</a>    <span class="kw">if </span>bytes.len() &gt; MAX_BYTES {
+<a href=#281 id=281 data-nosnippet>281</a>        <span class="kw">return </span><span class="prelude-val">Err</span>(StoreError::Invalid(<span class="string">"integrity evidence exceeds 64 MiB"</span>));
+<a href=#282 id=282 data-nosnippet>282</a>    }
+<a href=#283 id=283 data-nosnippet>283</a>    <span class="prelude-val">Ok</span>(bytes)
+<a href=#284 id=284 data-nosnippet>284</a>}
+<a href=#285 id=285 data-nosnippet>285</a><span class="doccomment">/// Parse a portable reference document and require that it fit the persistent store.
+<a href=#286 id=286 data-nosnippet>286</a></span><span class="kw">pub fn </span>from_json(value: <span class="kw-2">&amp;</span>Json) -&gt; <span class="prelude-ty">Result</span>&lt;Store, StoreError&gt; {
+<a href=#287 id=287 data-nosnippet>287</a>    <span class="kw">let </span>held = decode(value)<span class="question-mark">?</span>;
+<a href=#288 id=288 data-nosnippet>288</a>    encode(<span class="kw-2">&amp;</span>held)<span class="question-mark">?</span>;
+<a href=#289 id=289 data-nosnippet>289</a>    <span class="prelude-val">Ok</span>(held)
+<a href=#290 id=290 data-nosnippet>290</a>}
+<a href=#291 id=291 data-nosnippet>291</a>
+<a href=#292 id=292 data-nosnippet>292</a><span class="kw">fn </span>decode(value: <span class="kw-2">&amp;</span>Json) -&gt; <span class="prelude-ty">Result</span>&lt;Store, StoreError&gt; {
+<a href=#293 id=293 data-nosnippet>293</a>    <span class="kw">if </span>value.field_u32(<span class="string">"format_version"</span>) != <span class="prelude-val">Some</span>(<span class="number">1</span>) {
+<a href=#294 id=294 data-nosnippet>294</a>        <span class="kw">return </span><span class="prelude-val">Err</span>(StoreError::Invalid(
+<a href=#295 id=295 data-nosnippet>295</a>            <span class="string">"unsupported integrity evidence version"</span>,
+<a href=#296 id=296 data-nosnippet>296</a>        ));
+<a href=#297 id=297 data-nosnippet>297</a>    }
+<a href=#298 id=298 data-nosnippet>298</a>    <span class="kw">let </span><span class="kw-2">mut </span>raw: serde_json::Value = serde_json::from_str(<span class="kw-2">&amp;</span>value.to_string_compact())
+<a href=#299 id=299 data-nosnippet>299</a>        .map_err(|<span class="kw">_</span>| StoreError::Invalid(<span class="string">"invalid integrity evidence"</span>))<span class="question-mark">?</span>;
+<a href=#300 id=300 data-nosnippet>300</a>    raw.as_object_mut()
+<a href=#301 id=301 data-nosnippet>301</a>        .ok_or(StoreError::Invalid(<span class="string">"invalid integrity evidence"</span>))<span class="question-mark">?
+<a href=#302 id=302 data-nosnippet>302</a>        </span>.remove(<span class="string">"format_version"</span>);
+<a href=#303 id=303 data-nosnippet>303</a>    <span class="kw">let </span>held: Store = serde_json::from_value(raw)
+<a href=#304 id=304 data-nosnippet>304</a>        .map_err(|<span class="kw">_</span>| StoreError::Invalid(<span class="string">"invalid integrity evidence"</span>))<span class="question-mark">?</span>;
+<a href=#305 id=305 data-nosnippet>305</a>    held.validate()
+<a href=#306 id=306 data-nosnippet>306</a>        .map_err(|<span class="kw">_</span>| StoreError::Invalid(<span class="string">"invalid integrity evidence"</span>))<span class="question-mark">?</span>;
+<a href=#307 id=307 data-nosnippet>307</a>    <span class="prelude-val">Ok</span>(held)
+<a href=#308 id=308 data-nosnippet>308</a>}
+<a href=#309 id=309 data-nosnippet>309</a><span class="doccomment">/// Publish only under the caller's short data writer lock.
+<a href=#310 id=310 data-nosnippet>310</a></span><span class="kw">pub fn </span>save(held: <span class="kw-2">&amp;</span>Store, data: <span class="kw-2">&amp;</span>Path) -&gt; <span class="prelude-ty">Result</span>&lt;(), StoreError&gt; {
+<a href=#311 id=311 data-nosnippet>311</a>    <span class="kw">crate</span>::atomic_file::write(<span class="kw-2">&amp;</span>path(data), encode(held)<span class="question-mark">?</span>.as_bytes())<span class="question-mark">?</span>;
+<a href=#312 id=312 data-nosnippet>312</a>    <span class="prelude-val">Ok</span>(())
+<a href=#313 id=313 data-nosnippet>313</a>}
+<a href=#314 id=314 data-nosnippet>314</a>
+<a href=#315 id=315 data-nosnippet>315</a><span class="attr">#[cfg(test)]
+<a href=#316 id=316 data-nosnippet>316</a>#[path = <span class="string">"integrity_store_tests.rs"</span>]
+<a href=#317 id=317 data-nosnippet>317</a></span><span class="kw">mod </span>tests;</code></pre></div></section></main></body></html>

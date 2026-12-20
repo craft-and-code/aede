@@ -37,10 +37,10 @@
 <a href=#37 id=37 data-nosnippet>37</a>                .copied()
 <a href=#38 id=38 data-nosnippet>38</a>                .fold(<span class="number">0.0_f64</span>, f64::max);
 <a href=#39 id=39 data-nosnippet>39</a>            <span class="kw">let </span>full = (level.clamp(<span class="number">0.0</span>, <span class="number">1.0</span>) * HEIGHT <span class="kw">as </span>f64).round() <span class="kw">as </span>usize;
-<a href=#40 id=40 data-nosnippet>40</a>            <span class="kw">let </span>marker = (peak.clamp(<span class="number">0.0</span>, <span class="number">1.0</span>) * HEIGHT <span class="kw">as </span>f64) <span class="kw">as </span>usize;
+<a href=#40 id=40 data-nosnippet>40</a>            <span class="kw">let </span>marker = peak.clamp(<span class="number">0.0</span>, <span class="number">1.0</span>) * HEIGHT <span class="kw">as </span>f64;
 <a href=#41 id=41 data-nosnippet>41</a>            <span class="kw">let </span>(symbol, code) = <span class="kw">if </span>from_bottom &lt; full {
 <a href=#42 id=42 data-nosnippet>42</a>                (<span class="string">'▆'</span>, ACCENT_SGR)
-<a href=#43 id=43 data-nosnippet>43</a>            } <span class="kw">else if </span>peak &gt; <span class="number">0.0 </span>&amp;&amp; from_bottom == marker.min(HEIGHT - <span class="number">1</span>) {
+<a href=#43 id=43 data-nosnippet>43</a>            } <span class="kw">else if </span>marker &gt;= <span class="number">0.5 </span>&amp;&amp; from_bottom == (marker <span class="kw">as </span>usize).min(HEIGHT - <span class="number">1</span>) {
 <a href=#44 id=44 data-nosnippet>44</a>                (<span class="string">'▔'</span>, <span class="string">"0"</span>)
 <a href=#45 id=45 data-nosnippet>45</a>            } <span class="kw">else </span>{
 <a href=#46 id=46 data-nosnippet>46</a>                (<span class="string">' '</span>, <span class="string">"0"</span>)

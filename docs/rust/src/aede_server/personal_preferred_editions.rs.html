@@ -102,8 +102,8 @@
 <a href=#102 id=102 data-nosnippet>102</a>                .track_ids
 <a href=#103 id=103 data-nosnippet>103</a>                .iter()
 <a href=#104 id=104 data-nosnippet>104</a>                .filter_map(|<span class="kw-2">&amp;</span>id| catalog.track(id))
-<a href=#105 id=105 data-nosnippet>105</a>                .filter_map(|track| catalog.file(track.file_id))
-<a href=#106 id=106 data-nosnippet>106</a>                .map(|file| file.properties.codec.as_str())
+<a href=#105 id=105 data-nosnippet>105</a>                .filter_map(|track| catalog.track_properties(track))
+<a href=#106 id=106 data-nosnippet>106</a>                .map(|properties| properties.codec.as_str())
 <a href=#107 id=107 data-nosnippet>107</a>                .filter(|format| !format.is_empty())
 <a href=#108 id=108 data-nosnippet>108</a>                .collect();
 <a href=#109 id=109 data-nosnippet>109</a>            <span class="kw">let </span>format = (!formats.is_empty()).then(|| {
@@ -133,7 +133,7 @@
 <a href=#133 id=133 data-nosnippet>133</a>    <span class="kw">let </span>reference = anchor(<span class="kw-2">&amp;</span>parsed_query(query)<span class="question-mark">?</span>.reference)<span class="question-mark">?</span>;
 <a href=#134 id=134 data-nosnippet>134</a>    spawn_personal(state.inspection_slots.clone(), <span class="kw">move </span>|| {
 <a href=#135 id=135 data-nosnippet>135</a>        owner.admit(<span class="kw-2">&amp;</span>state, ())<span class="question-mark">?</span>;
-<a href=#136 id=136 data-nosnippet>136</a>        <span class="kw">let </span>(_guard, catalog, data) = locked_personal(<span class="kw-2">&amp;</span>state)<span class="question-mark">?</span>;
+<a href=#136 id=136 data-nosnippet>136</a>        <span class="kw">let </span>(_guard, catalog, data) = locked_personal_read(<span class="kw-2">&amp;</span>state)<span class="question-mark">?</span>;
 <a href=#137 id=137 data-nosnippet>137</a>        owner.admit(
 <a href=#138 id=138 data-nosnippet>138</a>            <span class="kw-2">&amp;</span>state,
 <a href=#139 id=139 data-nosnippet>139</a>            Json(document(<span class="kw-2">&amp;</span>catalog, <span class="kw-2">&amp;</span>data, <span class="kw-2">&amp;</span>owner.id, <span class="kw-2">&amp;</span>reference)<span class="question-mark">?</span>),

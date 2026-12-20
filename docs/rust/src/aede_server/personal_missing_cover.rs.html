@@ -21,7 +21,7 @@
 <a href=#21 id=21 data-nosnippet>21</a>    {
 <a href=#22 id=22 data-nosnippet>22</a>        <span class="kw">return </span><span class="prelude-val">Err</span>(invalid_query(<span class="string">"invalid missing-album selector"</span>));
 <a href=#23 id=23 data-nosnippet>23</a>    }
-<a href=#24 id=24 data-nosnippet>24</a>    <span class="kw">let </span>(_lock, catalog, data) = locked_personal(state)<span class="question-mark">?</span>;
+<a href=#24 id=24 data-nosnippet>24</a>    <span class="kw">let </span>(_lock, catalog, data) = locked_personal_read(state)<span class="question-mark">?</span>;
 <a href=#25 id=25 data-nosnippet>25</a>    owner.recheck(state)<span class="question-mark">?</span>;
 <a href=#26 id=26 data-nosnippet>26</a>    <span class="kw">let </span>sources = <span class="kw">crate</span>::inspection::held_sources(state)<span class="question-mark">?</span>;
 <a href=#27 id=27 data-nosnippet>27</a>    <span class="kw">if </span>!rows(<span class="kw-2">&amp;</span>catalog, <span class="kw-2">&amp;</span>sources, <span class="kw-2">&amp;</span>data, <span class="kw-2">&amp;</span>owner.id, <span class="bool-val">true</span>)<span class="question-mark">?

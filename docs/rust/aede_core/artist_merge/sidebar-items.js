@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"fn":["remove","set"],"struct":["Change"]};
+window.SIDEBAR_ITEMS = {"fn":["pending_scan","remove","set"],"struct":["Change"]};

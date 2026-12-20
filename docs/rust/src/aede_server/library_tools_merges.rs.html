@@ -23,58 +23,59 @@
 <a href=#23 id=23 data-nosnippet>23</a>    personal::no_query(<span class="kw-2">&amp;</span>request)<span class="question-mark">?</span>;
 <a href=#24 id=24 data-nosnippet>24</a>    personal::empty_body(<span class="kw-2">&amp;</span>personal::body(request).<span class="kw">await</span><span class="question-mark">?</span>)<span class="question-mark">?</span>;
 <a href=#25 id=25 data-nosnippet>25</a>    inspection::inspect(state, <span class="kw">move </span>|state| {
-<a href=#26 id=26 data-nosnippet>26</a>        <span class="kw">let </span>held = held(state, <span class="kw-2">&amp;</span>access)<span class="question-mark">?</span>;
-<a href=#27 id=27 data-nosnippet>27</a>        <span class="kw">let </span>items = held
-<a href=#28 id=28 data-nosnippet>28</a>            .personal
-<a href=#29 id=29 data-nosnippet>29</a>            .same_artist
-<a href=#30 id=30 data-nosnippet>30</a>            .iter()
-<a href=#31 id=31 data-nosnippet>31</a>            .filter(|row| row.owner == user::LOCAL_USER)
-<a href=#32 id=32 data-nosnippet>32</a>            .map(|rule| {
-<a href=#33 id=33 data-nosnippet>33</a>                <span class="macro">value!</span>({<span class="string">"spelling"</span>:rule.spelling,<span class="string">"filed_as"</span>:rule.filed_as,
-<a href=#34 id=34 data-nosnippet>34</a>                <span class="string">"pending_scan"</span>:held.catalog.artists.iter().any(|a|a.key==rule.spelling)})
-<a href=#35 id=35 data-nosnippet>35</a>            })
-<a href=#36 id=36 data-nosnippet>36</a>            .collect::&lt;Vec&lt;<span class="kw">_</span>&gt;&gt;();
-<a href=#37 id=37 data-nosnippet>37</a>        confirm(state, <span class="kw-2">&amp;</span>access)<span class="question-mark">?</span>;
-<a href=#38 id=38 data-nosnippet>38</a>        <span class="prelude-val">Ok</span>(<span class="macro">value!</span>({<span class="string">"revision"</span>:revision(<span class="kw-2">&amp;</span>held),<span class="string">"items"</span>:items}))
-<a href=#39 id=39 data-nosnippet>39</a>    })
-<a href=#40 id=40 data-nosnippet>40</a>    .<span class="kw">await
-<a href=#41 id=41 data-nosnippet>41</a></span>}
-<a href=#42 id=42 data-nosnippet>42</a><span class="kw">async fn </span>edit(State(state): State&lt;ApiState&gt;, request: Request) -&gt; <span class="prelude-ty">Result</span>&lt;Json&lt;Value&gt;, ApiError&gt; {
-<a href=#43 id=43 data-nosnippet>43</a>    <span class="kw">let </span>access = access(<span class="kw-2">&amp;</span>state, <span class="kw-2">&amp;</span>request)<span class="question-mark">?</span>;
-<a href=#44 id=44 data-nosnippet>44</a>    personal::no_query(<span class="kw-2">&amp;</span>request)<span class="question-mark">?</span>;
-<a href=#45 id=45 data-nosnippet>45</a>    <span class="kw">let </span>edit: Edit = personal::json_body(request).<span class="kw">await</span><span class="question-mark">?</span>;
-<a href=#46 id=46 data-nosnippet>46</a>    inspection::inspect(state, <span class="kw">move </span>|state| {
-<a href=#47 id=47 data-nosnippet>47</a>        <span class="kw">let </span><span class="kw-2">mut </span>held = held(state, <span class="kw-2">&amp;</span>access)<span class="question-mark">?</span>;
-<a href=#48 id=48 data-nosnippet>48</a>        <span class="kw">let </span>missing = <span class="kw">match </span>edit {
-<a href=#49 id=49 data-nosnippet>49</a>            Edit::Set {
-<a href=#50 id=50 data-nosnippet>50</a>                spelling,
-<a href=#51 id=51 data-nosnippet>51</a>                filed_as,
-<a href=#52 id=52 data-nosnippet>52</a>                revision,
-<a href=#53 id=53 data-nosnippet>53</a>            } =&gt; {
-<a href=#54 id=54 data-nosnippet>54</a>                checked_revision(<span class="kw-2">&amp;</span>held, <span class="kw-2">&amp;</span>revision)<span class="question-mark">?</span>;
-<a href=#55 id=55 data-nosnippet>55</a>                text(<span class="kw-2">&amp;</span>spelling, <span class="number">512</span>)<span class="question-mark">?</span>;
-<a href=#56 id=56 data-nosnippet>56</a>                text(<span class="kw-2">&amp;</span>filed_as, <span class="number">512</span>)<span class="question-mark">?</span>;
-<a href=#57 id=57 data-nosnippet>57</a>                aede_core::artist_merge::set(
-<a href=#58 id=58 data-nosnippet>58</a>                    <span class="kw-2">&amp;</span>held.catalog,
-<a href=#59 id=59 data-nosnippet>59</a>                    <span class="kw-2">&amp;mut </span>held.personal,
-<a href=#60 id=60 data-nosnippet>60</a>                    <span class="kw-2">&amp;</span>spelling,
-<a href=#61 id=61 data-nosnippet>61</a>                    <span class="kw-2">&amp;</span>filed_as,
-<a href=#62 id=62 data-nosnippet>62</a>                )
-<a href=#63 id=63 data-nosnippet>63</a>                .map_err(refused)<span class="question-mark">?
-<a href=#64 id=64 data-nosnippet>64</a>                </span>.missing
-<a href=#65 id=65 data-nosnippet>65</a>            }
-<a href=#66 id=66 data-nosnippet>66</a>            Edit::Remove { spelling, revision } =&gt; {
-<a href=#67 id=67 data-nosnippet>67</a>                checked_revision(<span class="kw-2">&amp;</span>held, <span class="kw-2">&amp;</span>revision)<span class="question-mark">?</span>;
-<a href=#68 id=68 data-nosnippet>68</a>                text(<span class="kw-2">&amp;</span>spelling, <span class="number">512</span>)<span class="question-mark">?</span>;
-<a href=#69 id=69 data-nosnippet>69</a>                <span class="kw">if </span>!aede_core::artist_merge::remove(<span class="kw-2">&amp;mut </span>held.personal, <span class="kw-2">&amp;</span>spelling) {
-<a href=#70 id=70 data-nosnippet>70</a>                    <span class="kw">return </span><span class="prelude-val">Err</span>(changed());
-<a href=#71 id=71 data-nosnippet>71</a>                }
-<a href=#72 id=72 data-nosnippet>72</a>                Vec::new()
-<a href=#73 id=73 data-nosnippet>73</a>            }
-<a href=#74 id=74 data-nosnippet>74</a>        };
-<a href=#75 id=75 data-nosnippet>75</a>        confirm(state, <span class="kw-2">&amp;</span>access)<span class="question-mark">?</span>;
-<a href=#76 id=76 data-nosnippet>76</a>        user::save(<span class="kw-2">&amp;</span>held.personal, <span class="kw-2">&amp;</span>user::user_path(<span class="kw-2">&amp;</span>state.data_dir)).map_err(|<span class="kw">_</span>| storage())<span class="question-mark">?</span>;
-<a href=#77 id=77 data-nosnippet>77</a>        <span class="prelude-val">Ok</span>(<span class="macro">value!</span>({<span class="string">"saved"</span>:<span class="bool-val">true</span>,<span class="string">"scan_required"</span>:<span class="bool-val">true</span>,<span class="string">"unknown_names"</span>:missing}))
-<a href=#78 id=78 data-nosnippet>78</a>    })
-<a href=#79 id=79 data-nosnippet>79</a>    .<span class="kw">await
-<a href=#80 id=80 data-nosnippet>80</a></span>}</code></pre></div></section></main></body></html>
+<a href=#26 id=26 data-nosnippet>26</a>        <span class="kw">let </span>held = held_read(state, <span class="kw-2">&amp;</span>access)<span class="question-mark">?</span>;
+<a href=#27 id=27 data-nosnippet>27</a>        <span class="kw">let </span>pending = aede_core::artist_merge::pending_scan(<span class="kw-2">&amp;</span>held.catalog, <span class="kw-2">&amp;</span>held.personal);
+<a href=#28 id=28 data-nosnippet>28</a>        <span class="kw">let </span>items = held
+<a href=#29 id=29 data-nosnippet>29</a>            .personal
+<a href=#30 id=30 data-nosnippet>30</a>            .same_artist
+<a href=#31 id=31 data-nosnippet>31</a>            .iter()
+<a href=#32 id=32 data-nosnippet>32</a>            .filter(|row| row.owner == user::LOCAL_USER)
+<a href=#33 id=33 data-nosnippet>33</a>            .map(|rule| {
+<a href=#34 id=34 data-nosnippet>34</a>                <span class="macro">value!</span>({<span class="string">"spelling"</span>:rule.spelling,<span class="string">"filed_as"</span>:rule.filed_as,
+<a href=#35 id=35 data-nosnippet>35</a>                <span class="string">"pending_scan"</span>:pending.contains(rule.spelling.as_str())})
+<a href=#36 id=36 data-nosnippet>36</a>            })
+<a href=#37 id=37 data-nosnippet>37</a>            .collect::&lt;Vec&lt;<span class="kw">_</span>&gt;&gt;();
+<a href=#38 id=38 data-nosnippet>38</a>        confirm(state, <span class="kw-2">&amp;</span>access)<span class="question-mark">?</span>;
+<a href=#39 id=39 data-nosnippet>39</a>        <span class="prelude-val">Ok</span>(<span class="macro">value!</span>({<span class="string">"revision"</span>:revision(<span class="kw-2">&amp;</span>held),<span class="string">"items"</span>:items}))
+<a href=#40 id=40 data-nosnippet>40</a>    })
+<a href=#41 id=41 data-nosnippet>41</a>    .<span class="kw">await
+<a href=#42 id=42 data-nosnippet>42</a></span>}
+<a href=#43 id=43 data-nosnippet>43</a><span class="kw">async fn </span>edit(State(state): State&lt;ApiState&gt;, request: Request) -&gt; <span class="prelude-ty">Result</span>&lt;Json&lt;Value&gt;, ApiError&gt; {
+<a href=#44 id=44 data-nosnippet>44</a>    <span class="kw">let </span>access = access(<span class="kw-2">&amp;</span>state, <span class="kw-2">&amp;</span>request)<span class="question-mark">?</span>;
+<a href=#45 id=45 data-nosnippet>45</a>    personal::no_query(<span class="kw-2">&amp;</span>request)<span class="question-mark">?</span>;
+<a href=#46 id=46 data-nosnippet>46</a>    <span class="kw">let </span>edit: Edit = personal::json_body(request).<span class="kw">await</span><span class="question-mark">?</span>;
+<a href=#47 id=47 data-nosnippet>47</a>    inspection::inspect(state, <span class="kw">move </span>|state| {
+<a href=#48 id=48 data-nosnippet>48</a>        <span class="kw">let </span><span class="kw-2">mut </span>held = held(state, <span class="kw-2">&amp;</span>access)<span class="question-mark">?</span>;
+<a href=#49 id=49 data-nosnippet>49</a>        <span class="kw">let </span>missing = <span class="kw">match </span>edit {
+<a href=#50 id=50 data-nosnippet>50</a>            Edit::Set {
+<a href=#51 id=51 data-nosnippet>51</a>                spelling,
+<a href=#52 id=52 data-nosnippet>52</a>                filed_as,
+<a href=#53 id=53 data-nosnippet>53</a>                revision,
+<a href=#54 id=54 data-nosnippet>54</a>            } =&gt; {
+<a href=#55 id=55 data-nosnippet>55</a>                checked_revision(<span class="kw-2">&amp;</span>held, <span class="kw-2">&amp;</span>revision)<span class="question-mark">?</span>;
+<a href=#56 id=56 data-nosnippet>56</a>                text(<span class="kw-2">&amp;</span>spelling, <span class="number">512</span>)<span class="question-mark">?</span>;
+<a href=#57 id=57 data-nosnippet>57</a>                text(<span class="kw-2">&amp;</span>filed_as, <span class="number">512</span>)<span class="question-mark">?</span>;
+<a href=#58 id=58 data-nosnippet>58</a>                aede_core::artist_merge::set(
+<a href=#59 id=59 data-nosnippet>59</a>                    <span class="kw-2">&amp;</span>held.catalog,
+<a href=#60 id=60 data-nosnippet>60</a>                    <span class="kw-2">&amp;mut </span>held.personal,
+<a href=#61 id=61 data-nosnippet>61</a>                    <span class="kw-2">&amp;</span>spelling,
+<a href=#62 id=62 data-nosnippet>62</a>                    <span class="kw-2">&amp;</span>filed_as,
+<a href=#63 id=63 data-nosnippet>63</a>                )
+<a href=#64 id=64 data-nosnippet>64</a>                .map_err(refused)<span class="question-mark">?
+<a href=#65 id=65 data-nosnippet>65</a>                </span>.missing
+<a href=#66 id=66 data-nosnippet>66</a>            }
+<a href=#67 id=67 data-nosnippet>67</a>            Edit::Remove { spelling, revision } =&gt; {
+<a href=#68 id=68 data-nosnippet>68</a>                checked_revision(<span class="kw-2">&amp;</span>held, <span class="kw-2">&amp;</span>revision)<span class="question-mark">?</span>;
+<a href=#69 id=69 data-nosnippet>69</a>                text(<span class="kw-2">&amp;</span>spelling, <span class="number">512</span>)<span class="question-mark">?</span>;
+<a href=#70 id=70 data-nosnippet>70</a>                <span class="kw">if </span>!aede_core::artist_merge::remove(<span class="kw-2">&amp;mut </span>held.personal, <span class="kw-2">&amp;</span>spelling) {
+<a href=#71 id=71 data-nosnippet>71</a>                    <span class="kw">return </span><span class="prelude-val">Err</span>(changed());
+<a href=#72 id=72 data-nosnippet>72</a>                }
+<a href=#73 id=73 data-nosnippet>73</a>                Vec::new()
+<a href=#74 id=74 data-nosnippet>74</a>            }
+<a href=#75 id=75 data-nosnippet>75</a>        };
+<a href=#76 id=76 data-nosnippet>76</a>        confirm(state, <span class="kw-2">&amp;</span>access)<span class="question-mark">?</span>;
+<a href=#77 id=77 data-nosnippet>77</a>        user::save(<span class="kw-2">&amp;</span>held.personal, <span class="kw-2">&amp;</span>user::user_path(<span class="kw-2">&amp;</span>state.data_dir)).map_err(|<span class="kw">_</span>| storage())<span class="question-mark">?</span>;
+<a href=#78 id=78 data-nosnippet>78</a>        <span class="prelude-val">Ok</span>(<span class="macro">value!</span>({<span class="string">"saved"</span>:<span class="bool-val">true</span>,<span class="string">"scan_required"</span>:<span class="bool-val">true</span>,<span class="string">"unknown_names"</span>:missing}))
+<a href=#79 id=79 data-nosnippet>79</a>    })
+<a href=#80 id=80 data-nosnippet>80</a>    .<span class="kw">await
+<a href=#81 id=81 data-nosnippet>81</a></span>}</code></pre></div></section></main></body></html>

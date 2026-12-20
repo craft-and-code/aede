@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"constant":["MAX_PENDING"],"struct":["CommandTarget","PlaybackTimeline","Position","Visit"]};
+window.SIDEBAR_ITEMS = {"constant":["MAX_PENDING"],"struct":["CommandTarget","EstimatedPcmClock","PlaybackTimeline","Position","SourceOffset","Visit"]};

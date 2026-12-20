@@ -15,6 +15,7 @@
   --data-urlencode &#x27;q=Miles Davis&#x27; --data-urlencode &#x27;comments=false&#x27;
 </code></pre>
 <p>Renvoie HTTP 200 et une page classée par pertinence. Chaque résultat contient <code>kind,reference,name,context,found_in</code>. <code>kind</code> indique le type d’entité ; <code>context</code> apporte une explication lisible. <code>found_in:&quot;name&quot;</code> signale un nom. Avec <code>comments=true</code>, les <strong>commentaires de tags de fichiers</strong> correspondants sont ajoutés avec <code>found_in:&quot;comment&quot;</code> ; ce ne sont pas vos notes Markdown personnelles. Une piste peut apparaître deux fois si son nom et son commentaire correspondent. Un client doit gérer une référence null plutôt que l’assimiler à un indice.</p>
+<p>Un résultat de commentaire contient le premier commentaire enregistré qui correspond à la recherche pour cette piste, y compris pour les pistes dans une image disque.</p>
 <p>Un <code>q</code> vide/trop long, un paramètre inconnu/répété ou une valeur comments autre que true/false produit <code>400 invalid_query</code>. Aucun résultat donne une page vide. <code>429 inspection_busy</code> invite à attendre la fin d’autres inspections.</p>
 <h3 id="head-apiv1search">HEAD /api/v1/search<a class="heading-link" href="#head-apiv1search" aria-label="HEAD /api/v1/search">#</a></h3>
 <p>Même query obligatoire et mêmes validation/recherche, avec statut/en-têtes seulement : <code>curl -I &#x27;http://127.0.0.1:8787/api/v1/search?q=Miles&#x27;</code>.</p>

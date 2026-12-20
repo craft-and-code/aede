@@ -1,7 +1,7 @@
 <!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="generator" content="rustdoc"><meta name="description" content="Source of the Rust file `crates/aede-cli/src/commands/presets.rs`."><title>presets.rs - source</title><script>if(window.location.protocol!=="file:")document.head.insertAdjacentHTML("beforeend","SourceSerif4-Regular-6b053e98.ttf.woff2,FiraSans-Italic-81dc35de.woff2,FiraSans-Regular-0fe48ade.woff2,FiraSans-MediumItalic-ccf7e434.woff2,FiraSans-Medium-e1aa3f0a.woff2,SourceCodePro-Regular-8badfe75.ttf.woff2,SourceCodePro-Semibold-aa29a496.ttf.woff2".split(",").map(f=>`<link rel="preload" as="font" type="font/woff2" crossorigin href="../../../static.files/${f}">`).join(""))</script><link rel="stylesheet" href="../../../static.files/normalize-9960930a.css"><link rel="stylesheet" href="../../../static.files/rustdoc-84e720fa.css"><meta name="rustdoc-vars" data-root-path="../../../" data-static-root-path="../../../static.files/" data-current-crate="aede" data-themes="" data-resource-suffix="" data-rustdoc-version="1.89.0 (29483883e 2025-08-04)" data-channel="1.89.0" data-search-js="search-92309212.js" data-settings-js="settings-5514c975.js" ><script src="../../../static.files/storage-4e99c027.js"></script><script defer src="../../../static.files/src-script-813739b1.js"></script><script defer src="../../../src-files.js"></script><script defer src="../../../static.files/main-fd3af306.js"></script><noscript><link rel="stylesheet" href="../../../static.files/noscript-32bb7600.css"></noscript><link rel="alternate icon" type="image/png" href="../../../static.files/favicon-32x32-6580c154.png"><link rel="icon" type="image/svg+xml" href="../../../static.files/favicon-044be391.svg"></head><body class="rustdoc src"><!--[if lte IE 11]><div class="warning">This old browser is unsupported and will most likely display funky things.</div><![endif]--><nav class="sidebar"><div class="src-sidebar-title"><h2>Files</h2></div></nav><div class="sidebar-resizer" title="Drag to resize sidebar"></div><main><rustdoc-search></rustdoc-search><section id="main-content" class="content"><div class="main-heading"><h1><div class="sub-heading">aede/commands/</div>presets.rs</h1><rustdoc-toolbar></rustdoc-toolbar></div><div class="example-wrap digits-3"><pre class="rust"><code><a href=#1 id=1 data-nosnippet>1</a><span class="doccomment">//! Local renderer presets; catalogue locks/accounts never own this library.
 <a href=#2 id=2 data-nosnippet>2</a></span><span class="kw">use </span><span class="kw">super</span>::Res;
 <a href=#3 id=3 data-nosnippet>3</a><span class="kw">use </span><span class="kw">crate</span>::args::Args;
-<a href=#4 id=4 data-nosnippet>4</a><span class="kw">use </span>aede_audio::playback::PresetStore <span class="kw">as </span>Store;
+<a href=#4 id=4 data-nosnippet>4</a><span class="kw">use </span>aede_audio::playback::{PresetStore <span class="kw">as </span>Store, UniqueProfileJson};
 <a href=#5 id=5 data-nosnippet>5</a><span class="kw">use </span>aede_core::json::{<span class="self">self</span>, Json};
 <a href=#6 id=6 data-nosnippet>6</a><span class="kw">use </span>std::{fs, io::Read, path::Path};
 <a href=#7 id=7 data-nosnippet>7</a><span class="kw">fn </span>bounded(path: <span class="kw-2">&amp;</span>Path, limit: usize) -&gt; <span class="prelude-ty">Result</span>&lt;String, Box&lt;<span class="kw">dyn </span>std::error::Error&gt;&gt; {
@@ -119,67 +119,72 @@
 <a href=#119 id=119 data-nosnippet>119</a>            <span class="kw">let </span>profile=aede_audio::playback::PlaybackProfile::load(Path::new(path))<span class="question-mark">?</span>.document()<span class="question-mark">?</span>;
 <a href=#120 id=120 data-nosnippet>120</a>            request.set(<span class="kw">if </span>verb == <span class="string">"save" </span>{ <span class="string">"name" </span>} <span class="kw">else </span>{ <span class="string">"id" </span>},(<span class="kw-2">*</span>name).into()); request.set(<span class="string">"profile"</span>,json::parse(<span class="kw-2">&amp;</span>profile.to_string())<span class="question-mark">?</span>);
 <a href=#121 id=121 data-nosnippet>121</a>        },
-<a href=#122 id=122 data-nosnippet>122</a>        [<span class="string">"import"</span>,path] =&gt; { request.set(<span class="string">"document"</span>,json::parse(<span class="kw-2">&amp;</span>bounded(Path::new(path),aede_audio::playback::MAX_PRESET_DOCUMENT_BYTES)<span class="question-mark">?</span>)<span class="question-mark">?</span>); },
-<a href=#123 id=123 data-nosnippet>123</a>        [<span class="string">"import-autoeq"</span>,name,path] =&gt; {
-<a href=#124 id=124 data-nosnippet>124</a>            <span class="kw">let </span>text=bounded(Path::new(path),aede_audio::playback::MAX_AUTOEQ_BYTES)<span class="question-mark">?</span>;
-<a href=#125 id=125 data-nosnippet>125</a>            <span class="kw">let </span>profile=store.profile(<span class="string">"builtin-protected"</span>)<span class="question-mark">?</span>.import_autoeq(<span class="kw-2">&amp;</span>text,<span class="number">0</span>,aede_audio::playback::CorrectionMetadata {name:<span class="prelude-val">Some</span>((<span class="kw-2">*</span>name).into()),..Default::default()},<span class="bool-val">false</span>)<span class="question-mark">?</span>;
-<a href=#126 id=126 data-nosnippet>126</a>            request.set(<span class="string">"name"</span>,(<span class="kw-2">*</span>name).into());request.set(<span class="string">"profile"</span>,json::parse(<span class="kw-2">&amp;</span>profile.document()<span class="question-mark">?</span>.to_string())<span class="question-mark">?</span>);
+<a href=#122 id=122 data-nosnippet>122</a>        [<span class="string">"import"</span>, path] =&gt; {
+<a href=#123 id=123 data-nosnippet>123</a>            <span class="kw">let </span>text = bounded(Path::new(path), aede_audio::playback::MAX_PRESET_DOCUMENT_BYTES)<span class="question-mark">?</span>;
+<a href=#124 id=124 data-nosnippet>124</a>            <span class="comment">// Validate the original keys before converting to the CLI's request representation.
+<a href=#125 id=125 data-nosnippet>125</a>            </span>UniqueProfileJson::parse(<span class="kw-2">&amp;</span>text)<span class="question-mark">?</span>;
+<a href=#126 id=126 data-nosnippet>126</a>            request.set(<span class="string">"document"</span>, json::parse(<span class="kw-2">&amp;</span>text)<span class="question-mark">?</span>);
 <a href=#127 id=127 data-nosnippet>127</a>        },
-<a href=#128 id=128 data-nosnippet>128</a>        <span class="kw">_</span>=&gt;<span class="kw">return </span><span class="prelude-val">Err</span>(<span class="string">"Use presets list | save NAME --dsp-profile FILE | replace ID --dsp-profile FILE --yes | copy ID NAME | rename ID NAME | delete ID --yes | import FILE | import-autoeq NAME FILE | search-autoeq QUERY [OFFSET] | refresh-autoeq QUERY [OFFSET] | download-autoeq REVISION ID NAME | export ID | profile ID | inspect ID RATE"</span>.into()),
-<a href=#129 id=129 data-nosnippet>129</a>    }
-<a href=#130 id=130 data-nosnippet>130</a>    <span class="kw">if </span><span class="macro">matches!</span>(verb, <span class="string">"delete" </span>| <span class="string">"replace"</span>) &amp;&amp; !args.has(<span class="string">"yes"</span>) {
-<a href=#131 id=131 data-nosnippet>131</a>        <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="string">"Deleting or replacing a preset requires --yes"</span>.into());
-<a href=#132 id=132 data-nosnippet>132</a>    }
-<a href=#133 id=133 data-nosnippet>133</a>    <span class="kw">if </span><span class="macro">matches!</span>(
-<a href=#134 id=134 data-nosnippet>134</a>        action,
-<a href=#135 id=135 data-nosnippet>135</a>        <span class="string">"save" </span>| <span class="string">"replace" </span>| <span class="string">"duplicate" </span>| <span class="string">"rename" </span>| <span class="string">"delete" </span>| <span class="string">"import"
-<a href=#136 id=136 data-nosnippet>136</a>    </span>) {
-<a href=#137 id=137 data-nosnippet>137</a>        <span class="kw">let </span>state = json::parse(<span class="kw-2">&amp;</span>store.execute(<span class="string">"{\"action\":\"list\"}"</span>)<span class="question-mark">?</span>)<span class="question-mark">?</span>;
-<a href=#138 id=138 data-nosnippet>138</a>        request.set(
-<a href=#139 id=139 data-nosnippet>139</a>            <span class="string">"revision"</span>,
-<a href=#140 id=140 data-nosnippet>140</a>            state
-<a href=#141 id=141 data-nosnippet>141</a>                .get(<span class="string">"revision"</span>)
-<a href=#142 id=142 data-nosnippet>142</a>                .ok_or(<span class="string">"Missing library revision"</span>)<span class="question-mark">?
-<a href=#143 id=143 data-nosnippet>143</a>                </span>.clone(),
-<a href=#144 id=144 data-nosnippet>144</a>        );
-<a href=#145 id=145 data-nosnippet>145</a>    }
-<a href=#146 id=146 data-nosnippet>146</a>    <span class="kw">let </span>result = json::parse(<span class="kw-2">&amp;</span>store.execute(<span class="kw-2">&amp;</span>request.to_string_compact())<span class="question-mark">?</span>)<span class="question-mark">?</span>;
-<a href=#147 id=147 data-nosnippet>147</a>    <span class="kw">if </span><span class="macro">matches!</span>(verb, <span class="string">"export" </span>| <span class="string">"profile"</span>) {
-<a href=#148 id=148 data-nosnippet>148</a>        <span class="macro">println!</span>(
-<a href=#149 id=149 data-nosnippet>149</a>            <span class="string">"{}"</span>,
-<a href=#150 id=150 data-nosnippet>150</a>            result
-<a href=#151 id=151 data-nosnippet>151</a>                .get(<span class="kw">if </span>verb == <span class="string">"export" </span>{
-<a href=#152 id=152 data-nosnippet>152</a>                    <span class="string">"document"
-<a href=#153 id=153 data-nosnippet>153</a>                </span>} <span class="kw">else </span>{
-<a href=#154 id=154 data-nosnippet>154</a>                    <span class="string">"profile"
-<a href=#155 id=155 data-nosnippet>155</a>                </span>})
-<a href=#156 id=156 data-nosnippet>156</a>                .ok_or(<span class="string">"Missing preset document"</span>)<span class="question-mark">?
-<a href=#157 id=157 data-nosnippet>157</a>                </span>.to_string_pretty()
-<a href=#158 id=158 data-nosnippet>158</a>        );
-<a href=#159 id=159 data-nosnippet>159</a>    } <span class="kw">else if </span>args.has(<span class="string">"json"</span>) {
-<a href=#160 id=160 data-nosnippet>160</a>        <span class="macro">println!</span>(<span class="string">"{}"</span>, result.to_string_pretty());
-<a href=#161 id=161 data-nosnippet>161</a>    } <span class="kw">else if </span>verb == <span class="string">"list" </span>{
-<a href=#162 id=162 data-nosnippet>162</a>        <span class="kw">for </span>preset <span class="kw">in </span>result
-<a href=#163 id=163 data-nosnippet>163</a>            .get(<span class="string">"presets"</span>)
-<a href=#164 id=164 data-nosnippet>164</a>            .and_then(Json::as_arr)
-<a href=#165 id=165 data-nosnippet>165</a>            .ok_or(<span class="string">"Missing presets"</span>)<span class="question-mark">?
-<a href=#166 id=166 data-nosnippet>166</a>        </span>{
-<a href=#167 id=167 data-nosnippet>167</a>            <span class="macro">println!</span>(
-<a href=#168 id=168 data-nosnippet>168</a>                <span class="string">"{}\t{}{}"</span>,
-<a href=#169 id=169 data-nosnippet>169</a>                preset.field_str(<span class="string">"id"</span>).unwrap_or_default(),
-<a href=#170 id=170 data-nosnippet>170</a>                preset.field_str(<span class="string">"name"</span>).unwrap_or_default(),
-<a href=#171 id=171 data-nosnippet>171</a>                <span class="kw">if </span>preset.field_bool(<span class="string">"readonly"</span>) {
-<a href=#172 id=172 data-nosnippet>172</a>                    <span class="string">" (built-in)"
-<a href=#173 id=173 data-nosnippet>173</a>                </span>} <span class="kw">else </span>{
-<a href=#174 id=174 data-nosnippet>174</a>                    <span class="string">""
-<a href=#175 id=175 data-nosnippet>175</a>                </span>}
-<a href=#176 id=176 data-nosnippet>176</a>            );
-<a href=#177 id=177 data-nosnippet>177</a>        }
-<a href=#178 id=178 data-nosnippet>178</a>    } <span class="kw">else </span>{
-<a href=#179 id=179 data-nosnippet>179</a>        <span class="macro">println!</span>(
-<a href=#180 id=180 data-nosnippet>180</a>            <span class="string">"Preset library updated (revision {})."</span>,
-<a href=#181 id=181 data-nosnippet>181</a>            result.field_u64(<span class="string">"revision"</span>).ok_or(<span class="string">"Missing revision"</span>)<span class="question-mark">?
-<a href=#182 id=182 data-nosnippet>182</a>        </span>);
-<a href=#183 id=183 data-nosnippet>183</a>    }
-<a href=#184 id=184 data-nosnippet>184</a>    <span class="prelude-val">Ok</span>(())
-<a href=#185 id=185 data-nosnippet>185</a>}</code></pre></div></section></main></body></html>
+<a href=#128 id=128 data-nosnippet>128</a>        [<span class="string">"import-autoeq"</span>,name,path] =&gt; {
+<a href=#129 id=129 data-nosnippet>129</a>            <span class="kw">let </span>text=bounded(Path::new(path),aede_audio::playback::MAX_AUTOEQ_BYTES)<span class="question-mark">?</span>;
+<a href=#130 id=130 data-nosnippet>130</a>            <span class="kw">let </span>profile=store.profile(<span class="string">"builtin-protected"</span>)<span class="question-mark">?</span>.import_autoeq(<span class="kw-2">&amp;</span>text,<span class="number">0</span>,aede_audio::playback::CorrectionMetadata {name:<span class="prelude-val">Some</span>((<span class="kw-2">*</span>name).into()),..Default::default()},<span class="bool-val">false</span>)<span class="question-mark">?</span>;
+<a href=#131 id=131 data-nosnippet>131</a>            request.set(<span class="string">"name"</span>,(<span class="kw-2">*</span>name).into());request.set(<span class="string">"profile"</span>,json::parse(<span class="kw-2">&amp;</span>profile.document()<span class="question-mark">?</span>.to_string())<span class="question-mark">?</span>);
+<a href=#132 id=132 data-nosnippet>132</a>        },
+<a href=#133 id=133 data-nosnippet>133</a>        <span class="kw">_</span>=&gt;<span class="kw">return </span><span class="prelude-val">Err</span>(<span class="string">"Use presets list | save NAME --dsp-profile FILE | replace ID --dsp-profile FILE --yes | copy ID NAME | rename ID NAME | delete ID --yes | import FILE | import-autoeq NAME FILE | search-autoeq QUERY [OFFSET] | refresh-autoeq QUERY [OFFSET] | download-autoeq REVISION ID NAME | export ID | profile ID | inspect ID RATE"</span>.into()),
+<a href=#134 id=134 data-nosnippet>134</a>    }
+<a href=#135 id=135 data-nosnippet>135</a>    <span class="kw">if </span><span class="macro">matches!</span>(verb, <span class="string">"delete" </span>| <span class="string">"replace"</span>) &amp;&amp; !args.has(<span class="string">"yes"</span>) {
+<a href=#136 id=136 data-nosnippet>136</a>        <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="string">"Deleting or replacing a preset requires --yes"</span>.into());
+<a href=#137 id=137 data-nosnippet>137</a>    }
+<a href=#138 id=138 data-nosnippet>138</a>    <span class="kw">if </span><span class="macro">matches!</span>(
+<a href=#139 id=139 data-nosnippet>139</a>        action,
+<a href=#140 id=140 data-nosnippet>140</a>        <span class="string">"save" </span>| <span class="string">"replace" </span>| <span class="string">"duplicate" </span>| <span class="string">"rename" </span>| <span class="string">"delete" </span>| <span class="string">"import"
+<a href=#141 id=141 data-nosnippet>141</a>    </span>) {
+<a href=#142 id=142 data-nosnippet>142</a>        <span class="kw">let </span>state = json::parse(<span class="kw-2">&amp;</span>store.execute(<span class="string">"{\"action\":\"list\"}"</span>)<span class="question-mark">?</span>)<span class="question-mark">?</span>;
+<a href=#143 id=143 data-nosnippet>143</a>        request.set(
+<a href=#144 id=144 data-nosnippet>144</a>            <span class="string">"revision"</span>,
+<a href=#145 id=145 data-nosnippet>145</a>            state
+<a href=#146 id=146 data-nosnippet>146</a>                .get(<span class="string">"revision"</span>)
+<a href=#147 id=147 data-nosnippet>147</a>                .ok_or(<span class="string">"Missing library revision"</span>)<span class="question-mark">?
+<a href=#148 id=148 data-nosnippet>148</a>                </span>.clone(),
+<a href=#149 id=149 data-nosnippet>149</a>        );
+<a href=#150 id=150 data-nosnippet>150</a>    }
+<a href=#151 id=151 data-nosnippet>151</a>    <span class="kw">let </span>result = json::parse(<span class="kw-2">&amp;</span>store.execute(<span class="kw-2">&amp;</span>request.to_string_compact())<span class="question-mark">?</span>)<span class="question-mark">?</span>;
+<a href=#152 id=152 data-nosnippet>152</a>    <span class="kw">if </span><span class="macro">matches!</span>(verb, <span class="string">"export" </span>| <span class="string">"profile"</span>) {
+<a href=#153 id=153 data-nosnippet>153</a>        <span class="macro">println!</span>(
+<a href=#154 id=154 data-nosnippet>154</a>            <span class="string">"{}"</span>,
+<a href=#155 id=155 data-nosnippet>155</a>            result
+<a href=#156 id=156 data-nosnippet>156</a>                .get(<span class="kw">if </span>verb == <span class="string">"export" </span>{
+<a href=#157 id=157 data-nosnippet>157</a>                    <span class="string">"document"
+<a href=#158 id=158 data-nosnippet>158</a>                </span>} <span class="kw">else </span>{
+<a href=#159 id=159 data-nosnippet>159</a>                    <span class="string">"profile"
+<a href=#160 id=160 data-nosnippet>160</a>                </span>})
+<a href=#161 id=161 data-nosnippet>161</a>                .ok_or(<span class="string">"Missing preset document"</span>)<span class="question-mark">?
+<a href=#162 id=162 data-nosnippet>162</a>                </span>.to_string_pretty()
+<a href=#163 id=163 data-nosnippet>163</a>        );
+<a href=#164 id=164 data-nosnippet>164</a>    } <span class="kw">else if </span>args.has(<span class="string">"json"</span>) {
+<a href=#165 id=165 data-nosnippet>165</a>        <span class="macro">println!</span>(<span class="string">"{}"</span>, result.to_string_pretty());
+<a href=#166 id=166 data-nosnippet>166</a>    } <span class="kw">else if </span>verb == <span class="string">"list" </span>{
+<a href=#167 id=167 data-nosnippet>167</a>        <span class="kw">for </span>preset <span class="kw">in </span>result
+<a href=#168 id=168 data-nosnippet>168</a>            .get(<span class="string">"presets"</span>)
+<a href=#169 id=169 data-nosnippet>169</a>            .and_then(Json::as_arr)
+<a href=#170 id=170 data-nosnippet>170</a>            .ok_or(<span class="string">"Missing presets"</span>)<span class="question-mark">?
+<a href=#171 id=171 data-nosnippet>171</a>        </span>{
+<a href=#172 id=172 data-nosnippet>172</a>            <span class="macro">println!</span>(
+<a href=#173 id=173 data-nosnippet>173</a>                <span class="string">"{}\t{}{}"</span>,
+<a href=#174 id=174 data-nosnippet>174</a>                preset.field_str(<span class="string">"id"</span>).unwrap_or_default(),
+<a href=#175 id=175 data-nosnippet>175</a>                preset.field_str(<span class="string">"name"</span>).unwrap_or_default(),
+<a href=#176 id=176 data-nosnippet>176</a>                <span class="kw">if </span>preset.field_bool(<span class="string">"readonly"</span>) {
+<a href=#177 id=177 data-nosnippet>177</a>                    <span class="string">" (built-in)"
+<a href=#178 id=178 data-nosnippet>178</a>                </span>} <span class="kw">else </span>{
+<a href=#179 id=179 data-nosnippet>179</a>                    <span class="string">""
+<a href=#180 id=180 data-nosnippet>180</a>                </span>}
+<a href=#181 id=181 data-nosnippet>181</a>            );
+<a href=#182 id=182 data-nosnippet>182</a>        }
+<a href=#183 id=183 data-nosnippet>183</a>    } <span class="kw">else </span>{
+<a href=#184 id=184 data-nosnippet>184</a>        <span class="macro">println!</span>(
+<a href=#185 id=185 data-nosnippet>185</a>            <span class="string">"Preset library updated (revision {})."</span>,
+<a href=#186 id=186 data-nosnippet>186</a>            result.field_u64(<span class="string">"revision"</span>).ok_or(<span class="string">"Missing revision"</span>)<span class="question-mark">?
+<a href=#187 id=187 data-nosnippet>187</a>        </span>);
+<a href=#188 id=188 data-nosnippet>188</a>    }
+<a href=#189 id=189 data-nosnippet>189</a>    <span class="prelude-val">Ok</span>(())
+<a href=#190 id=190 data-nosnippet>190</a>}</code></pre></div></section></main></body></html>

@@ -284,7 +284,7 @@
 <a href=#284 id=284 data-nosnippet>284</a>    <span class="kw">if </span>edge.weight &gt; <span class="number">1 </span>{
 <a href=#285 id=285 data-nosnippet>285</a>        <span class="macro">println!</span>(<span class="string">"  Weight      {}"</span>, edge.weight);
 <a href=#286 id=286 data-nosnippet>286</a>    }
-<a href=#287 id=287 data-nosnippet>287</a>    <span class="kw">if let </span><span class="prelude-val">Some</span>(source_id) = <span class="kw-2">&amp;</span>edge.reference.source_id {
+<a href=#287 id=287 data-nosnippet>287</a>    <span class="kw">if let </span><span class="prelude-val">Some</span>(source_id) = edge.reference.provider_source_id() {
 <a href=#288 id=288 data-nosnippet>288</a>        <span class="macro">println!</span>(<span class="string">"  Source ID   {}"</span>, ui::literal(source_id));
 <a href=#289 id=289 data-nosnippet>289</a>    }
 <a href=#290 id=290 data-nosnippet>290</a>    <span class="kw">if let </span><span class="prelude-val">Some</span>(type_id) = <span class="kw-2">&amp;</span>edge.relationship_type_id {

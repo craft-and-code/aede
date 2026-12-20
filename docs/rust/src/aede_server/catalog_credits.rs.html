@@ -148,63 +148,64 @@
 <a href=#148 id=148 data-nosnippet>148</a>    <span class="kw">let </span>release = catalog.release(id).ok_or_else(unavailable)<span class="question-mark">?</span>;
 <a href=#149 id=149 data-nosnippet>149</a>    <span class="kw">let </span>reference = EntityRef::of(catalog, EntityKind::Release, id).ok_or_else(unavailable)<span class="question-mark">?</span>;
 <a href=#150 id=150 data-nosnippet>150</a>    <span class="kw">let </span>first_release = sources
-<a href=#151 id=151 data-nosnippet>151</a>        .get(<span class="kw-2">&amp;</span>reference, sources::MUSICBRAINZ)
-<a href=#152 id=152 data-nosnippet>152</a>        .filter(|record| sources.is_trusted(catalog, record))
-<a href=#153 id=153 data-nosnippet>153</a>        .and_then(|record| <span class="kw">match </span><span class="kw-2">&amp;</span>record.facts {
-<a href=#154 id=154 data-nosnippet>154</a>            Facts::Release(facts) =&gt; facts
-<a href=#155 id=155 data-nosnippet>155</a>                .first_released
-<a href=#156 id=156 data-nosnippet>156</a>                .as_deref()
-<a href=#157 id=157 data-nosnippet>157</a>                .map(|date| <span class="macro">json!</span>({<span class="string">"date"</span>: date, <span class="string">"source"</span>: record.source})),
-<a href=#158 id=158 data-nosnippet>158</a>            <span class="kw">_ </span>=&gt; <span class="prelude-val">None</span>,
-<a href=#159 id=159 data-nosnippet>159</a>        });
-<a href=#160 id=160 data-nosnippet>160</a>    <span class="kw">let </span>links = sources.edition_credit_links_for(catalog, <span class="kw-2">&amp;</span>reference);
-<a href=#161 id=161 data-nosnippet>161</a>    <span class="kw">let </span>external = external_rows(
-<a href=#162 id=162 data-nosnippet>162</a>        catalog,
-<a href=#163 id=163 data-nosnippet>163</a>        sources,
-<a href=#164 id=164 data-nosnippet>164</a>        EntityKind::Release,
-<a href=#165 id=165 data-nosnippet>165</a>        <span class="prelude-val">Some</span>(id),
-<a href=#166 id=166 data-nosnippet>166</a>        links
-<a href=#167 id=167 data-nosnippet>167</a>            .iter()
-<a href=#168 id=168 data-nosnippet>168</a>            .filter(|link| link.release_id == id &amp;&amp; link.trusted &amp;&amp; !link.excluded)
-<a href=#169 id=169 data-nosnippet>169</a>            .map(|link| (<span class="kw-2">&amp;</span>link.credit, link.source.as_str(), link.fetched_at, <span class="prelude-val">None</span>)),
-<a href=#170 id=170 data-nosnippet>170</a>    );
-<a href=#171 id=171 data-nosnippet>171</a>    <span class="kw">let </span>credit_status = <span class="kw">if </span>external.is_empty() {
-<a href=#172 id=172 data-nosnippet>172</a>        <span class="kw">match </span>aede_core::credit_coverage::edition(catalog, sources, id)
-<a href=#173 id=173 data-nosnippet>173</a>            .map(|coverage| coverage.status)
-<a href=#174 id=174 data-nosnippet>174</a>        {
-<a href=#175 id=175 data-nosnippet>175</a>            <span class="prelude-val">Some</span>(aede_core::credit_coverage::CreditStatus::Credited) =&gt; <span class="string">"hidden"</span>,
-<a href=#176 id=176 data-nosnippet>176</a>            <span class="prelude-val">Some</span>(status) =&gt; status.as_str(),
-<a href=#177 id=177 data-nosnippet>177</a>            <span class="prelude-val">None </span>=&gt; <span class="string">"unidentified"</span>,
-<a href=#178 id=178 data-nosnippet>178</a>        }
-<a href=#179 id=179 data-nosnippet>179</a>    } <span class="kw">else </span>{
-<a href=#180 id=180 data-nosnippet>180</a>        <span class="string">"credited"
-<a href=#181 id=181 data-nosnippet>181</a>    </span>};
-<a href=#182 id=182 data-nosnippet>182</a>    <span class="prelude-val">Ok</span>(<span class="macro">json!</span>({
-<a href=#183 id=183 data-nosnippet>183</a>        <span class="string">"date"</span>: release.date, <span class="string">"first_release"</span>: first_release, <span class="string">"media"</span>: release.media,
-<a href=#184 id=184 data-nosnippet>184</a>        <span class="string">"catalog_number"</span>: release.catalog_number, <span class="string">"barcode"</span>: release.barcode,
-<a href=#185 id=185 data-nosnippet>185</a>        <span class="string">"release_mbid"</span>: release.mbid, <span class="string">"release_group_mbid"</span>: release.release_group_mbid,
-<a href=#186 id=186 data-nosnippet>186</a>        <span class="string">"credits"</span>: <span class="kw">crate</span>::catalog::local_credits(catalog, EntityKind::Release, id)<span class="question-mark">?</span>,
-<a href=#187 id=187 data-nosnippet>187</a>        <span class="string">"external_credits"</span>: external, <span class="string">"credit_status"</span>: credit_status,
-<a href=#188 id=188 data-nosnippet>188</a>    }))
-<a href=#189 id=189 data-nosnippet>189</a>}
-<a href=#190 id=190 data-nosnippet>190</a>
-<a href=#191 id=191 data-nosnippet>191</a><span class="kw">pub</span>(<span class="kw">super</span>) <span class="kw">fn </span>edition_with_coverage(
-<a href=#192 id=192 data-nosnippet>192</a>    catalog: <span class="kw-2">&amp;</span>Catalog,
-<a href=#193 id=193 data-nosnippet>193</a>    sources: <span class="kw-2">&amp;</span>Sources,
-<a href=#194 id=194 data-nosnippet>194</a>    requested: <span class="kw-2">&amp;</span>EntityRef,
-<a href=#195 id=195 data-nosnippet>195</a>) -&gt; <span class="prelude-ty">Result</span>&lt;Value, ApiError&gt; {
-<a href=#196 id=196 data-nosnippet>196</a>    <span class="kw">use </span>aede_core::credit_coverage;
-<a href=#197 id=197 data-nosnippet>197</a>    <span class="kw">let </span><span class="kw-2">mut </span>row = for_edition(catalog, sources, requested)<span class="question-mark">?</span>;
-<a href=#198 id=198 data-nosnippet>198</a>    <span class="kw">let </span>id = requested.resolve(catalog).ok_or_else(unavailable)<span class="question-mark">?</span>;
-<a href=#199 id=199 data-nosnippet>199</a>    <span class="kw">if let </span>(<span class="prelude-val">Some</span>(edition), <span class="prelude-val">Some</span>(recordings)) = (
-<a href=#200 id=200 data-nosnippet>200</a>        credit_coverage::edition(catalog, sources, id),
-<a href=#201 id=201 data-nosnippet>201</a>        credit_coverage::release_recordings(catalog, sources, id),
-<a href=#202 id=202 data-nosnippet>202</a>    ) {
-<a href=#203 id=203 data-nosnippet>203</a>        row[<span class="string">"credit_coverage"</span>] = <span class="macro">json!</span>({
-<a href=#204 id=204 data-nosnippet>204</a>            <span class="string">"recordings"</span>: recordings,
-<a href=#205 id=205 data-nosnippet>205</a>            <span class="string">"edition_status"</span>: edition.status.as_str(),
-<a href=#206 id=206 data-nosnippet>206</a>            <span class="string">"manual_edition_credits"</span>: edition.manual_credits,
-<a href=#207 id=207 data-nosnippet>207</a>        });
-<a href=#208 id=208 data-nosnippet>208</a>    }
-<a href=#209 id=209 data-nosnippet>209</a>    <span class="prelude-val">Ok</span>(row)
-<a href=#210 id=210 data-nosnippet>210</a>}</code></pre></div></section></main></body></html>
+<a href=#151 id=151 data-nosnippet>151</a>        .edition_sources_for(catalog, id)
+<a href=#152 id=152 data-nosnippet>152</a>        .get(id, sources::MUSICBRAINZ)
+<a href=#153 id=153 data-nosnippet>153</a>        .filter(|record| sources.is_trusted(catalog, record))
+<a href=#154 id=154 data-nosnippet>154</a>        .and_then(|record| <span class="kw">match </span><span class="kw-2">&amp;</span>record.facts {
+<a href=#155 id=155 data-nosnippet>155</a>            Facts::Release(facts) =&gt; facts
+<a href=#156 id=156 data-nosnippet>156</a>                .first_released
+<a href=#157 id=157 data-nosnippet>157</a>                .as_deref()
+<a href=#158 id=158 data-nosnippet>158</a>                .map(|date| <span class="macro">json!</span>({<span class="string">"date"</span>: date, <span class="string">"source"</span>: record.source})),
+<a href=#159 id=159 data-nosnippet>159</a>            <span class="kw">_ </span>=&gt; <span class="prelude-val">None</span>,
+<a href=#160 id=160 data-nosnippet>160</a>        });
+<a href=#161 id=161 data-nosnippet>161</a>    <span class="kw">let </span>links = sources.edition_credit_links_for(catalog, <span class="kw-2">&amp;</span>reference);
+<a href=#162 id=162 data-nosnippet>162</a>    <span class="kw">let </span>external = external_rows(
+<a href=#163 id=163 data-nosnippet>163</a>        catalog,
+<a href=#164 id=164 data-nosnippet>164</a>        sources,
+<a href=#165 id=165 data-nosnippet>165</a>        EntityKind::Release,
+<a href=#166 id=166 data-nosnippet>166</a>        <span class="prelude-val">Some</span>(id),
+<a href=#167 id=167 data-nosnippet>167</a>        links
+<a href=#168 id=168 data-nosnippet>168</a>            .iter()
+<a href=#169 id=169 data-nosnippet>169</a>            .filter(|link| link.release_id == id &amp;&amp; link.trusted &amp;&amp; !link.excluded)
+<a href=#170 id=170 data-nosnippet>170</a>            .map(|link| (<span class="kw-2">&amp;</span>link.credit, link.source.as_str(), link.fetched_at, <span class="prelude-val">None</span>)),
+<a href=#171 id=171 data-nosnippet>171</a>    );
+<a href=#172 id=172 data-nosnippet>172</a>    <span class="kw">let </span>credit_status = <span class="kw">if </span>external.is_empty() {
+<a href=#173 id=173 data-nosnippet>173</a>        <span class="kw">match </span>aede_core::credit_coverage::edition(catalog, sources, id)
+<a href=#174 id=174 data-nosnippet>174</a>            .map(|coverage| coverage.status)
+<a href=#175 id=175 data-nosnippet>175</a>        {
+<a href=#176 id=176 data-nosnippet>176</a>            <span class="prelude-val">Some</span>(aede_core::credit_coverage::CreditStatus::Credited) =&gt; <span class="string">"hidden"</span>,
+<a href=#177 id=177 data-nosnippet>177</a>            <span class="prelude-val">Some</span>(status) =&gt; status.as_str(),
+<a href=#178 id=178 data-nosnippet>178</a>            <span class="prelude-val">None </span>=&gt; <span class="string">"unidentified"</span>,
+<a href=#179 id=179 data-nosnippet>179</a>        }
+<a href=#180 id=180 data-nosnippet>180</a>    } <span class="kw">else </span>{
+<a href=#181 id=181 data-nosnippet>181</a>        <span class="string">"credited"
+<a href=#182 id=182 data-nosnippet>182</a>    </span>};
+<a href=#183 id=183 data-nosnippet>183</a>    <span class="prelude-val">Ok</span>(<span class="macro">json!</span>({
+<a href=#184 id=184 data-nosnippet>184</a>        <span class="string">"date"</span>: release.date, <span class="string">"first_release"</span>: first_release, <span class="string">"media"</span>: release.media,
+<a href=#185 id=185 data-nosnippet>185</a>        <span class="string">"catalog_number"</span>: release.catalog_number, <span class="string">"barcode"</span>: release.barcode,
+<a href=#186 id=186 data-nosnippet>186</a>        <span class="string">"release_mbid"</span>: release.mbid, <span class="string">"release_group_mbid"</span>: release.release_group_mbid,
+<a href=#187 id=187 data-nosnippet>187</a>        <span class="string">"credits"</span>: <span class="kw">crate</span>::catalog::local_credits(catalog, EntityKind::Release, id)<span class="question-mark">?</span>,
+<a href=#188 id=188 data-nosnippet>188</a>        <span class="string">"external_credits"</span>: external, <span class="string">"credit_status"</span>: credit_status,
+<a href=#189 id=189 data-nosnippet>189</a>    }))
+<a href=#190 id=190 data-nosnippet>190</a>}
+<a href=#191 id=191 data-nosnippet>191</a>
+<a href=#192 id=192 data-nosnippet>192</a><span class="kw">pub</span>(<span class="kw">super</span>) <span class="kw">fn </span>edition_with_coverage(
+<a href=#193 id=193 data-nosnippet>193</a>    catalog: <span class="kw-2">&amp;</span>Catalog,
+<a href=#194 id=194 data-nosnippet>194</a>    sources: <span class="kw-2">&amp;</span>Sources,
+<a href=#195 id=195 data-nosnippet>195</a>    requested: <span class="kw-2">&amp;</span>EntityRef,
+<a href=#196 id=196 data-nosnippet>196</a>) -&gt; <span class="prelude-ty">Result</span>&lt;Value, ApiError&gt; {
+<a href=#197 id=197 data-nosnippet>197</a>    <span class="kw">use </span>aede_core::credit_coverage;
+<a href=#198 id=198 data-nosnippet>198</a>    <span class="kw">let </span><span class="kw-2">mut </span>row = for_edition(catalog, sources, requested)<span class="question-mark">?</span>;
+<a href=#199 id=199 data-nosnippet>199</a>    <span class="kw">let </span>id = requested.resolve(catalog).ok_or_else(unavailable)<span class="question-mark">?</span>;
+<a href=#200 id=200 data-nosnippet>200</a>    <span class="kw">if let </span>(<span class="prelude-val">Some</span>(edition), <span class="prelude-val">Some</span>(recordings)) = (
+<a href=#201 id=201 data-nosnippet>201</a>        credit_coverage::edition(catalog, sources, id),
+<a href=#202 id=202 data-nosnippet>202</a>        credit_coverage::release_recordings(catalog, sources, id),
+<a href=#203 id=203 data-nosnippet>203</a>    ) {
+<a href=#204 id=204 data-nosnippet>204</a>        row[<span class="string">"credit_coverage"</span>] = <span class="macro">json!</span>({
+<a href=#205 id=205 data-nosnippet>205</a>            <span class="string">"recordings"</span>: recordings,
+<a href=#206 id=206 data-nosnippet>206</a>            <span class="string">"edition_status"</span>: edition.status.as_str(),
+<a href=#207 id=207 data-nosnippet>207</a>            <span class="string">"manual_edition_credits"</span>: edition.manual_credits,
+<a href=#208 id=208 data-nosnippet>208</a>        });
+<a href=#209 id=209 data-nosnippet>209</a>    }
+<a href=#210 id=210 data-nosnippet>210</a>    <span class="prelude-val">Ok</span>(row)
+<a href=#211 id=211 data-nosnippet>211</a>}</code></pre></div></section></main></body></html>

@@ -17,7 +17,7 @@
 <a href=#17 id=17 data-nosnippet>17</a>    // `sources_held` answers that with an empty store rather than an error,
 <a href=#18 id=18 data-nosnippet>18</a>    // so a library that has never fetched simply shows no countries at all,
 <a href=#19 id=19 data-nosnippet>19</a>    // the same way `by_decade` shows nothing for an untagged library.
-<a href=#20 id=20 data-nosnippet>20</a>    </span><span class="kw">let </span>countries = country_buckets(<span class="kw-2">&amp;</span>catalog, <span class="kw-2">&amp;</span><span class="kw">super</span>::sources_held(args)<span class="question-mark">?</span>);
+<a href=#20 id=20 data-nosnippet>20</a>    </span><span class="kw">let </span>countries = stats::country_buckets(<span class="kw-2">&amp;</span>catalog, <span class="kw-2">&amp;</span><span class="kw">super</span>::sources_held(args)<span class="question-mark">?</span>);
 <a href=#21 id=21 data-nosnippet>21</a>
 <a href=#22 id=22 data-nosnippet>22</a>    <span class="kw">if </span>args.has(<span class="string">"json"</span>) {
 <a href=#23 id=23 data-nosnippet>23</a>        <span class="macro">println!</span>(
@@ -236,213 +236,196 @@
 <a href=#236 id=236 data-nosnippet>236</a>        .fold(<span class="number">0</span>, u64::saturating_add)
 <a href=#237 id=237 data-nosnippet>237</a>}
 <a href=#238 id=238 data-nosnippet>238</a>
-<a href=#239 id=239 data-nosnippet>239</a><span class="doccomment">/// Artists grouped by where MusicBrainz says they are from, most first.
-<a href=#240 id=240 data-nosnippet>240</a>///
-<a href=#241 id=241 data-nosnippet>241</a>/// A [`stats::Bucket`] rather than a table of its own: it is one more
-<a href=#242 id=242 data-nosnippet>242</a>/// breakdown of the same shape as `by_codec` or `by_decade`, and reusing
-<a href=#243 id=243 data-nosnippet>243</a>/// [`print_buckets`] is what keeps it looking like one instead of like a
-<a href=#244 id=244 data-nosnippet>244</a>/// feature bolted on afterward.
-<a href=#245 id=245 data-nosnippet>245</a></span><span class="kw">fn </span>country_buckets(catalog: <span class="kw-2">&amp;</span>Catalog, held: <span class="kw-2">&amp;</span>aede_core::sources::Sources) -&gt; Vec&lt;stats::Bucket&gt; {
-<a href=#246 id=246 data-nosnippet>246</a>    aede_core::places::countries(catalog, held)
-<a href=#247 id=247 data-nosnippet>247</a>        .into_iter()
-<a href=#248 id=248 data-nosnippet>248</a>        .map(|place| stats::Bucket {
-<a href=#249 id=249 data-nosnippet>249</a>            label: place.name,
-<a href=#250 id=250 data-nosnippet>250</a>            count: place.artists.len(),
-<a href=#251 id=251 data-nosnippet>251</a>            bytes: <span class="number">0</span>,
-<a href=#252 id=252 data-nosnippet>252</a>        })
-<a href=#253 id=253 data-nosnippet>253</a>        .collect()
-<a href=#254 id=254 data-nosnippet>254</a>}
-<a href=#255 id=255 data-nosnippet>255</a>
-<a href=#256 id=256 data-nosnippet>256</a><span class="kw">fn </span>print_buckets(
-<a href=#257 id=257 data-nosnippet>257</a>    title: <span class="kw-2">&amp;</span>str,
-<a href=#258 id=258 data-nosnippet>258</a>    column: <span class="kw-2">&amp;</span>str,
-<a href=#259 id=259 data-nosnippet>259</a>    buckets: <span class="kw-2">&amp;</span>[stats::Bucket],
-<a href=#260 id=260 data-nosnippet>260</a>    with_size: bool,
-<a href=#261 id=261 data-nosnippet>261</a>    window: Window,
-<a href=#262 id=262 data-nosnippet>262</a>) {
-<a href=#263 id=263 data-nosnippet>263</a>    <span class="kw">if </span>buckets.is_empty() {
-<a href=#264 id=264 data-nosnippet>264</a>        <span class="kw">return</span>;
-<a href=#265 id=265 data-nosnippet>265</a>    }
-<a href=#266 id=266 data-nosnippet>266</a>    <span class="macro">println!</span>(<span class="string">"{}"</span>, ui::section(title));
-<a href=#267 id=267 data-nosnippet>267</a>    announce_window(window, buckets.len(), <span class="string">"category"</span>);
-<a href=#268 id=268 data-nosnippet>268</a>    <span class="kw">let </span>headers: Vec&lt;<span class="kw-2">&amp;</span>str&gt; = <span class="kw">if </span>with_size {
-<a href=#269 id=269 data-nosnippet>269</a>        <span class="macro">vec!</span>[column, <span class="string">"Count"</span>, <span class="string">"Size"</span>, <span class="string">""</span>]
-<a href=#270 id=270 data-nosnippet>270</a>    } <span class="kw">else </span>{
-<a href=#271 id=271 data-nosnippet>271</a>        <span class="macro">vec!</span>[column, <span class="string">"Count"</span>, <span class="string">""</span>]
-<a href=#272 id=272 data-nosnippet>272</a>    };
-<a href=#273 id=273 data-nosnippet>273</a>    <span class="kw">let </span><span class="kw-2">mut </span>t = Table::new(<span class="kw-2">&amp;</span>headers).align(<span class="number">1</span>, Align::Right);
-<a href=#274 id=274 data-nosnippet>274</a>    <span class="kw">if </span>with_size {
-<a href=#275 id=275 data-nosnippet>275</a>        t = t.align(<span class="number">2</span>, Align::Right);
-<a href=#276 id=276 data-nosnippet>276</a>    }
-<a href=#277 id=277 data-nosnippet>277</a>    <span class="kw">let </span>max = buckets.iter().map(|b| b.count).max().unwrap_or(<span class="number">0</span>);
-<a href=#278 id=278 data-nosnippet>278</a>    <span class="kw">for </span>bucket <span class="kw">in </span>page(buckets, window) {
-<a href=#279 id=279 data-nosnippet>279</a>        <span class="kw">let </span><span class="kw-2">mut </span>row = <span class="macro">vec!</span>[ui::literal(<span class="kw-2">&amp;</span>bucket.label), bucket.count.to_string()];
-<a href=#280 id=280 data-nosnippet>280</a>        <span class="kw">if </span>with_size {
-<a href=#281 id=281 data-nosnippet>281</a>            row.push(text::format_size(bucket.bytes));
+<a href=#239 id=239 data-nosnippet>239</a><span class="kw">fn </span>print_buckets(
+<a href=#240 id=240 data-nosnippet>240</a>    title: <span class="kw-2">&amp;</span>str,
+<a href=#241 id=241 data-nosnippet>241</a>    column: <span class="kw-2">&amp;</span>str,
+<a href=#242 id=242 data-nosnippet>242</a>    buckets: <span class="kw-2">&amp;</span>[stats::Bucket],
+<a href=#243 id=243 data-nosnippet>243</a>    with_size: bool,
+<a href=#244 id=244 data-nosnippet>244</a>    window: Window,
+<a href=#245 id=245 data-nosnippet>245</a>) {
+<a href=#246 id=246 data-nosnippet>246</a>    <span class="kw">if </span>buckets.is_empty() {
+<a href=#247 id=247 data-nosnippet>247</a>        <span class="kw">return</span>;
+<a href=#248 id=248 data-nosnippet>248</a>    }
+<a href=#249 id=249 data-nosnippet>249</a>    <span class="macro">println!</span>(<span class="string">"{}"</span>, ui::section(title));
+<a href=#250 id=250 data-nosnippet>250</a>    announce_window(window, buckets.len(), <span class="string">"category"</span>);
+<a href=#251 id=251 data-nosnippet>251</a>    <span class="kw">let </span>headers: Vec&lt;<span class="kw-2">&amp;</span>str&gt; = <span class="kw">if </span>with_size {
+<a href=#252 id=252 data-nosnippet>252</a>        <span class="macro">vec!</span>[column, <span class="string">"Count"</span>, <span class="string">"Size"</span>, <span class="string">""</span>]
+<a href=#253 id=253 data-nosnippet>253</a>    } <span class="kw">else </span>{
+<a href=#254 id=254 data-nosnippet>254</a>        <span class="macro">vec!</span>[column, <span class="string">"Count"</span>, <span class="string">""</span>]
+<a href=#255 id=255 data-nosnippet>255</a>    };
+<a href=#256 id=256 data-nosnippet>256</a>    <span class="kw">let </span><span class="kw-2">mut </span>t = Table::new(<span class="kw-2">&amp;</span>headers).align(<span class="number">1</span>, Align::Right);
+<a href=#257 id=257 data-nosnippet>257</a>    <span class="kw">if </span>with_size {
+<a href=#258 id=258 data-nosnippet>258</a>        t = t.align(<span class="number">2</span>, Align::Right);
+<a href=#259 id=259 data-nosnippet>259</a>    }
+<a href=#260 id=260 data-nosnippet>260</a>    <span class="kw">let </span>max = buckets.iter().map(|b| b.count).max().unwrap_or(<span class="number">0</span>);
+<a href=#261 id=261 data-nosnippet>261</a>    <span class="kw">for </span>bucket <span class="kw">in </span>page(buckets, window) {
+<a href=#262 id=262 data-nosnippet>262</a>        <span class="kw">let </span><span class="kw-2">mut </span>row = <span class="macro">vec!</span>[ui::literal(<span class="kw-2">&amp;</span>bucket.label), bucket.count.to_string()];
+<a href=#263 id=263 data-nosnippet>263</a>        <span class="kw">if </span>with_size {
+<a href=#264 id=264 data-nosnippet>264</a>            row.push(text::format_size(bucket.bytes));
+<a href=#265 id=265 data-nosnippet>265</a>        }
+<a href=#266 id=266 data-nosnippet>266</a>        row.push(ui::bar(bucket.count, max, <span class="number">20</span>));
+<a href=#267 id=267 data-nosnippet>267</a>        t.push(row);
+<a href=#268 id=268 data-nosnippet>268</a>    }
+<a href=#269 id=269 data-nosnippet>269</a>    <span class="macro">print!</span>(<span class="string">"{}"</span>, t.render());
+<a href=#270 id=270 data-nosnippet>270</a>}
+<a href=#271 id=271 data-nosnippet>271</a>
+<a href=#272 id=272 data-nosnippet>272</a><span class="doccomment">/// Who is credited how, over the whole catalog.
+<a href=#273 id=273 data-nosnippet>273</a>///
+<a href=#274 id=274 data-nosnippet>274</a>/// `main` and `album` are left out: they are on every track and every release
+<a href=#275 id=275 data-nosnippet>275</a>/// by construction, and would say nothing about the library. What is left is
+<a href=#276 id=276 data-nosnippet>276</a>/// exactly what `aede artists --role &lt;role&gt;` can be asked for.
+<a href=#277 id=277 data-nosnippet>277</a></span><span class="kw">fn </span>role_counts(catalog: <span class="kw-2">&amp;</span>Catalog) -&gt; Vec&lt;(<span class="kw-2">&amp;</span>str, usize, usize)&gt; {
+<a href=#278 id=278 data-nosnippet>278</a>    <span class="kw">let </span><span class="kw-2">mut </span>rows: Vec&lt;(<span class="kw-2">&amp;</span>str, usize, usize)&gt; = Vec::new();
+<a href=#279 id=279 data-nosnippet>279</a>    <span class="kw">for </span>role <span class="kw">in </span>catalog.roles_in_use() {
+<a href=#280 id=280 data-nosnippet>280</a>        <span class="kw">if </span>role == <span class="string">"main" </span>|| role == <span class="string">"album" </span>{
+<a href=#281 id=281 data-nosnippet>281</a>            <span class="kw">continue</span>;
 <a href=#282 id=282 data-nosnippet>282</a>        }
-<a href=#283 id=283 data-nosnippet>283</a>        row.push(ui::bar(bucket.count, max, <span class="number">20</span>));
-<a href=#284 id=284 data-nosnippet>284</a>        t.push(row);
-<a href=#285 id=285 data-nosnippet>285</a>    }
-<a href=#286 id=286 data-nosnippet>286</a>    <span class="macro">print!</span>(<span class="string">"{}"</span>, t.render());
-<a href=#287 id=287 data-nosnippet>287</a>}
-<a href=#288 id=288 data-nosnippet>288</a>
-<a href=#289 id=289 data-nosnippet>289</a><span class="doccomment">/// Who is credited how, over the whole catalog.
-<a href=#290 id=290 data-nosnippet>290</a>///
-<a href=#291 id=291 data-nosnippet>291</a>/// `main` and `album` are left out: they are on every track and every release
-<a href=#292 id=292 data-nosnippet>292</a>/// by construction, and would say nothing about the library. What is left is
-<a href=#293 id=293 data-nosnippet>293</a>/// exactly what `aede artists --role &lt;role&gt;` can be asked for.
-<a href=#294 id=294 data-nosnippet>294</a></span><span class="kw">fn </span>role_counts(catalog: <span class="kw-2">&amp;</span>Catalog) -&gt; Vec&lt;(<span class="kw-2">&amp;</span>str, usize, usize)&gt; {
-<a href=#295 id=295 data-nosnippet>295</a>    <span class="kw">let </span><span class="kw-2">mut </span>rows: Vec&lt;(<span class="kw-2">&amp;</span>str, usize, usize)&gt; = Vec::new();
-<a href=#296 id=296 data-nosnippet>296</a>    <span class="kw">for </span>role <span class="kw">in </span>catalog.roles_in_use() {
-<a href=#297 id=297 data-nosnippet>297</a>        <span class="kw">if </span>role == <span class="string">"main" </span>|| role == <span class="string">"album" </span>{
-<a href=#298 id=298 data-nosnippet>298</a>            <span class="kw">continue</span>;
-<a href=#299 id=299 data-nosnippet>299</a>        }
-<a href=#300 id=300 data-nosnippet>300</a>        <span class="kw">let </span>artists = catalog.artists_in_role(role);
-<a href=#301 id=301 data-nosnippet>301</a>        <span class="kw">let </span>credits: usize = artists.iter().map(|(<span class="kw">_</span>, n)| n).sum();
-<a href=#302 id=302 data-nosnippet>302</a>        rows.push((role, artists.len(), credits));
-<a href=#303 id=303 data-nosnippet>303</a>    }
-<a href=#304 id=304 data-nosnippet>304</a>    rows.sort_by(|a, b| b.<span class="number">2</span>.cmp(<span class="kw-2">&amp;</span>a.<span class="number">2</span>).then_with(|| a.<span class="number">0</span>.cmp(b.<span class="number">0</span>)));
-<a href=#305 id=305 data-nosnippet>305</a>    rows
-<a href=#306 id=306 data-nosnippet>306</a>}
-<a href=#307 id=307 data-nosnippet>307</a>
-<a href=#308 id=308 data-nosnippet>308</a><span class="kw">fn </span>print_roles(catalog: <span class="kw-2">&amp;</span>Catalog, window: Window) {
-<a href=#309 id=309 data-nosnippet>309</a>    <span class="kw">let </span>rows = role_counts(catalog);
-<a href=#310 id=310 data-nosnippet>310</a>    <span class="kw">if </span>rows.is_empty() {
-<a href=#311 id=311 data-nosnippet>311</a>        <span class="macro">println!</span>(<span class="string">"{}"</span>, ui::section(<span class="string">"Roles"</span>));
-<a href=#312 id=312 data-nosnippet>312</a>        <span class="macro">println!</span>(
-<a href=#313 id=313 data-nosnippet>313</a>            <span class="string">"  {}"</span>,
-<a href=#314 id=314 data-nosnippet>314</a>            ui::dim(<span class="string">"no credit beyond the main artists: the files carry no"</span>)
-<a href=#315 id=315 data-nosnippet>315</a>        );
-<a href=#316 id=316 data-nosnippet>316</a>        <span class="macro">println!</span>(
-<a href=#317 id=317 data-nosnippet>317</a>            <span class="string">"  {}"</span>,
-<a href=#318 id=318 data-nosnippet>318</a>            ui::dim(<span class="string">"composer, producer or performer tag to build them from"</span>)
-<a href=#319 id=319 data-nosnippet>319</a>        );
-<a href=#320 id=320 data-nosnippet>320</a>        <span class="kw">return</span>;
-<a href=#321 id=321 data-nosnippet>321</a>    }
-<a href=#322 id=322 data-nosnippet>322</a>    <span class="macro">println!</span>(<span class="string">"{}"</span>, ui::section(<span class="string">"Roles"</span>));
-<a href=#323 id=323 data-nosnippet>323</a>    announce_window(window, rows.len(), <span class="string">"role"</span>);
-<a href=#324 id=324 data-nosnippet>324</a>    <span class="kw">let </span><span class="kw-2">mut </span>t = Table::new(<span class="kw-2">&amp;</span>[<span class="string">"Role"</span>, <span class="string">"Artists"</span>, <span class="string">"Credits"</span>])
-<a href=#325 id=325 data-nosnippet>325</a>        .align(<span class="number">1</span>, Align::Right)
-<a href=#326 id=326 data-nosnippet>326</a>        .align(<span class="number">2</span>, Align::Right);
-<a href=#327 id=327 data-nosnippet>327</a>    <span class="kw">for </span>(role, artists, credits) <span class="kw">in </span>page(<span class="kw-2">&amp;</span>rows, window) {
-<a href=#328 id=328 data-nosnippet>328</a>        t.push(<span class="macro">vec!</span>[
-<a href=#329 id=329 data-nosnippet>329</a>            ui::literal(<span class="kw-2">&amp;</span><span class="kw">super</span>::role_label(role)),
-<a href=#330 id=330 data-nosnippet>330</a>            artists.to_string(),
-<a href=#331 id=331 data-nosnippet>331</a>            credits.to_string(),
-<a href=#332 id=332 data-nosnippet>332</a>        ]);
-<a href=#333 id=333 data-nosnippet>333</a>    }
-<a href=#334 id=334 data-nosnippet>334</a>    <span class="macro">print!</span>(<span class="string">"{}"</span>, t.render());
-<a href=#335 id=335 data-nosnippet>335</a>    <span class="macro">println!</span>(
-<a href=#336 id=336 data-nosnippet>336</a>        <span class="string">"  {}"</span>,
-<a href=#337 id=337 data-nosnippet>337</a>        ui::dim(<span class="string">"aede artists --role &lt;role&gt; lists the people behind one of them"</span>)
-<a href=#338 id=338 data-nosnippet>338</a>    );
-<a href=#339 id=339 data-nosnippet>339</a>}
-<a href=#340 id=340 data-nosnippet>340</a>
-<a href=#341 id=341 data-nosnippet>341</a><span class="kw">fn </span>stats_to_json(
-<a href=#342 id=342 data-nosnippet>342</a>    catalog: <span class="kw-2">&amp;</span>Catalog,
-<a href=#343 id=343 data-nosnippet>343</a>    s: <span class="kw-2">&amp;</span>stats::Stats,
-<a href=#344 id=344 data-nosnippet>344</a>    countries: <span class="kw-2">&amp;</span>[stats::Bucket],
-<a href=#345 id=345 data-nosnippet>345</a>    window: Window,
-<a href=#346 id=346 data-nosnippet>346</a>) -&gt; Json {
-<a href=#347 id=347 data-nosnippet>347</a>    <span class="kw">let </span><span class="kw-2">mut </span>root = Json::obj();
-<a href=#348 id=348 data-nosnippet>348</a>    root.set(<span class="string">"files"</span>, s.files.into());
-<a href=#349 id=349 data-nosnippet>349</a>    root.set(<span class="string">"tracks"</span>, s.tracks.into());
-<a href=#350 id=350 data-nosnippet>350</a>    root.set(<span class="string">"albums"</span>, s.releases.into());
-<a href=#351 id=351 data-nosnippet>351</a>    root.set(<span class="string">"compilations"</span>, s.compilations.into());
-<a href=#352 id=352 data-nosnippet>352</a>    root.set(<span class="string">"artists"</span>, s.artists.into());
-<a href=#353 id=353 data-nosnippet>353</a>    root.set(<span class="string">"album_artists"</span>, s.album_artists.into());
-<a href=#354 id=354 data-nosnippet>354</a>    root.set(<span class="string">"labels"</span>, s.labels.into());
-<a href=#355 id=355 data-nosnippet>355</a>    root.set(<span class="string">"genres"</span>, s.genres.into());
-<a href=#356 id=356 data-nosnippet>356</a>    root.set(<span class="string">"duration_ms"</span>, Json::Unsigned(s.total_duration_ms));
-<a href=#357 id=357 data-nosnippet>357</a>    root.set(<span class="string">"bytes"</span>, Json::Unsigned(s.total_bytes));
-<a href=#358 id=358 data-nosnippet>358</a>    root.set(<span class="string">"tracks_without_album"</span>, s.orphan_tracks.into());
-<a href=#359 id=359 data-nosnippet>359</a>
-<a href=#360 id=360 data-nosnippet>360</a>    <span class="kw">let </span>buckets = |list: <span class="kw-2">&amp;</span>[stats::Bucket]| {
-<a href=#361 id=361 data-nosnippet>361</a>        Json::Arr(
-<a href=#362 id=362 data-nosnippet>362</a>            page(list, window)
-<a href=#363 id=363 data-nosnippet>363</a>                .map(|b| {
-<a href=#364 id=364 data-nosnippet>364</a>                    <span class="kw">let </span><span class="kw-2">mut </span>o = Json::obj();
-<a href=#365 id=365 data-nosnippet>365</a>                    o.set(<span class="string">"label"</span>, b.label.clone().into());
-<a href=#366 id=366 data-nosnippet>366</a>                    o.set(<span class="string">"count"</span>, b.count.into());
-<a href=#367 id=367 data-nosnippet>367</a>                    o.set(<span class="string">"bytes"</span>, Json::Unsigned(b.bytes));
-<a href=#368 id=368 data-nosnippet>368</a>                    o
-<a href=#369 id=369 data-nosnippet>369</a>                })
-<a href=#370 id=370 data-nosnippet>370</a>                .collect(),
-<a href=#371 id=371 data-nosnippet>371</a>        )
-<a href=#372 id=372 data-nosnippet>372</a>    };
-<a href=#373 id=373 data-nosnippet>373</a>    <span class="comment">// The credit vocabulary, so a client can build a role picker from what the
-<a href=#374 id=374 data-nosnippet>374</a>    // library actually holds rather than from a list frozen in its own code.
-<a href=#375 id=375 data-nosnippet>375</a>    </span>root.set(
-<a href=#376 id=376 data-nosnippet>376</a>        <span class="string">"roles"</span>,
-<a href=#377 id=377 data-nosnippet>377</a>        Json::Arr(
-<a href=#378 id=378 data-nosnippet>378</a>            role_counts(catalog)
-<a href=#379 id=379 data-nosnippet>379</a>                .into_iter()
-<a href=#380 id=380 data-nosnippet>380</a>                .skip(window.offset)
-<a href=#381 id=381 data-nosnippet>381</a>                .take(window.limit)
-<a href=#382 id=382 data-nosnippet>382</a>                .map(|(role, artists, credits)| {
-<a href=#383 id=383 data-nosnippet>383</a>                    <span class="kw">let </span><span class="kw-2">mut </span>o = Json::obj();
-<a href=#384 id=384 data-nosnippet>384</a>                    o.set(<span class="string">"role"</span>, role.to_string().into());
-<a href=#385 id=385 data-nosnippet>385</a>                    o.set(<span class="string">"artists"</span>, artists.into());
-<a href=#386 id=386 data-nosnippet>386</a>                    o.set(<span class="string">"credits"</span>, credits.into());
-<a href=#387 id=387 data-nosnippet>387</a>                    o
-<a href=#388 id=388 data-nosnippet>388</a>                })
-<a href=#389 id=389 data-nosnippet>389</a>                .collect(),
-<a href=#390 id=390 data-nosnippet>390</a>        ),
-<a href=#391 id=391 data-nosnippet>391</a>    );
-<a href=#392 id=392 data-nosnippet>392</a>
-<a href=#393 id=393 data-nosnippet>393</a>    root.set(<span class="string">"by_codec"</span>, buckets(<span class="kw-2">&amp;</span>s.by_codec));
-<a href=#394 id=394 data-nosnippet>394</a>    root.set(<span class="string">"by_quality"</span>, buckets(<span class="kw-2">&amp;</span>s.by_quality));
-<a href=#395 id=395 data-nosnippet>395</a>    root.set(<span class="string">"by_sample_rate"</span>, buckets(<span class="kw-2">&amp;</span>s.by_sample_rate));
-<a href=#396 id=396 data-nosnippet>396</a>    root.set(<span class="string">"by_decade"</span>, buckets(<span class="kw-2">&amp;</span>s.by_decade));
-<a href=#397 id=397 data-nosnippet>397</a>    root.set(<span class="string">"by_country"</span>, buckets(countries));
-<a href=#398 id=398 data-nosnippet>398</a>
-<a href=#399 id=399 data-nosnippet>399</a>    <span class="kw">let </span><span class="kw-2">mut </span>completeness = Json::obj();
-<a href=#400 id=400 data-nosnippet>400</a>    completeness.set(<span class="string">"covers"</span>, s.cover_ratio.into());
-<a href=#401 id=401 data-nosnippet>401</a>    completeness.set(<span class="string">"years"</span>, s.year_ratio.into());
-<a href=#402 id=402 data-nosnippet>402</a>    completeness.set(<span class="string">"genres"</span>, s.genre_ratio.into());
-<a href=#403 id=403 data-nosnippet>403</a>    completeness.set(<span class="string">"mbid"</span>, s.mbid_ratio.into());
-<a href=#404 id=404 data-nosnippet>404</a>    root.set(<span class="string">"completeness"</span>, completeness);
-<a href=#405 id=405 data-nosnippet>405</a>
-<a href=#406 id=406 data-nosnippet>406</a>    <span class="kw">let </span><span class="kw-2">mut </span>top = Json::obj();
-<a href=#407 id=407 data-nosnippet>407</a>    <span class="kw">let </span>artist_name = |id| catalog.artist(id).map(|artist| artist.name.as_str());
-<a href=#408 id=408 data-nosnippet>408</a>    top.set(
-<a href=#409 id=409 data-nosnippet>409</a>        <span class="string">"artists"</span>,
-<a href=#410 id=410 data-nosnippet>410</a>        ranking_to_json(stats::top_artists(catalog, usize::MAX), window, artist_name),
-<a href=#411 id=411 data-nosnippet>411</a>    );
-<a href=#412 id=412 data-nosnippet>412</a>    top.set(
-<a href=#413 id=413 data-nosnippet>413</a>        <span class="string">"writers"</span>,
-<a href=#414 id=414 data-nosnippet>414</a>        ranking_to_json(stats::top_writers(catalog, usize::MAX), window, artist_name),
-<a href=#415 id=415 data-nosnippet>415</a>    );
-<a href=#416 id=416 data-nosnippet>416</a>    top.set(
-<a href=#417 id=417 data-nosnippet>417</a>        <span class="string">"genres"</span>,
-<a href=#418 id=418 data-nosnippet>418</a>        ranking_to_json(stats::top_genres(catalog, usize::MAX), window, |id| {
-<a href=#419 id=419 data-nosnippet>419</a>            catalog.genre(id).map(|genre| genre.name.as_str())
-<a href=#420 id=420 data-nosnippet>420</a>        }),
-<a href=#421 id=421 data-nosnippet>421</a>    );
-<a href=#422 id=422 data-nosnippet>422</a>    root.set(<span class="string">"top"</span>, top);
-<a href=#423 id=423 data-nosnippet>423</a>    root
-<a href=#424 id=424 data-nosnippet>424</a>}
-<a href=#425 id=425 data-nosnippet>425</a>
-<a href=#426 id=426 data-nosnippet>426</a><span class="kw">fn </span>ranking_to_json&lt;<span class="lifetime">'a</span>&gt;(
-<a href=#427 id=427 data-nosnippet>427</a>    ranking: Vec&lt;(Id, usize)&gt;,
-<a href=#428 id=428 data-nosnippet>428</a>    window: Window,
-<a href=#429 id=429 data-nosnippet>429</a>    name: <span class="kw">impl </span>Fn(Id) -&gt; <span class="prelude-ty">Option</span>&lt;<span class="kw-2">&amp;</span><span class="lifetime">'a </span>str&gt;,
-<a href=#430 id=430 data-nosnippet>430</a>) -&gt; Json {
-<a href=#431 id=431 data-nosnippet>431</a>    Json::Arr(
-<a href=#432 id=432 data-nosnippet>432</a>        ranking
-<a href=#433 id=433 data-nosnippet>433</a>            .into_iter()
-<a href=#434 id=434 data-nosnippet>434</a>            .skip(window.offset)
-<a href=#435 id=435 data-nosnippet>435</a>            .take(window.limit)
-<a href=#436 id=436 data-nosnippet>436</a>            .map(|(id, tracks)| {
-<a href=#437 id=437 data-nosnippet>437</a>                <span class="kw">let </span><span class="kw-2">mut </span>row = Json::obj();
-<a href=#438 id=438 data-nosnippet>438</a>                row.set(<span class="string">"name"</span>, name(id).unwrap_or_default().into());
-<a href=#439 id=439 data-nosnippet>439</a>                row.set(<span class="string">"tracks"</span>, tracks.into());
-<a href=#440 id=440 data-nosnippet>440</a>                row
-<a href=#441 id=441 data-nosnippet>441</a>            })
-<a href=#442 id=442 data-nosnippet>442</a>            .collect(),
-<a href=#443 id=443 data-nosnippet>443</a>    )
-<a href=#444 id=444 data-nosnippet>444</a>}
-<a href=#445 id=445 data-nosnippet>445</a>
-<a href=#446 id=446 data-nosnippet>446</a><span class="attr">#[cfg(test)]
-<a href=#447 id=447 data-nosnippet>447</a>#[path = <span class="string">"stats_tests.rs"</span>]
-<a href=#448 id=448 data-nosnippet>448</a></span><span class="kw">mod </span>tests;</code></pre></div></section></main></body></html>
+<a href=#283 id=283 data-nosnippet>283</a>        <span class="kw">let </span>artists = catalog.artists_in_role(role);
+<a href=#284 id=284 data-nosnippet>284</a>        <span class="kw">let </span>credits: usize = artists.iter().map(|(<span class="kw">_</span>, n)| n).sum();
+<a href=#285 id=285 data-nosnippet>285</a>        rows.push((role, artists.len(), credits));
+<a href=#286 id=286 data-nosnippet>286</a>    }
+<a href=#287 id=287 data-nosnippet>287</a>    rows.sort_by(|a, b| b.<span class="number">2</span>.cmp(<span class="kw-2">&amp;</span>a.<span class="number">2</span>).then_with(|| a.<span class="number">0</span>.cmp(b.<span class="number">0</span>)));
+<a href=#288 id=288 data-nosnippet>288</a>    rows
+<a href=#289 id=289 data-nosnippet>289</a>}
+<a href=#290 id=290 data-nosnippet>290</a>
+<a href=#291 id=291 data-nosnippet>291</a><span class="kw">fn </span>print_roles(catalog: <span class="kw-2">&amp;</span>Catalog, window: Window) {
+<a href=#292 id=292 data-nosnippet>292</a>    <span class="kw">let </span>rows = role_counts(catalog);
+<a href=#293 id=293 data-nosnippet>293</a>    <span class="kw">if </span>rows.is_empty() {
+<a href=#294 id=294 data-nosnippet>294</a>        <span class="macro">println!</span>(<span class="string">"{}"</span>, ui::section(<span class="string">"Roles"</span>));
+<a href=#295 id=295 data-nosnippet>295</a>        <span class="macro">println!</span>(
+<a href=#296 id=296 data-nosnippet>296</a>            <span class="string">"  {}"</span>,
+<a href=#297 id=297 data-nosnippet>297</a>            ui::dim(<span class="string">"no credit beyond the main artists: the files carry no"</span>)
+<a href=#298 id=298 data-nosnippet>298</a>        );
+<a href=#299 id=299 data-nosnippet>299</a>        <span class="macro">println!</span>(
+<a href=#300 id=300 data-nosnippet>300</a>            <span class="string">"  {}"</span>,
+<a href=#301 id=301 data-nosnippet>301</a>            ui::dim(<span class="string">"composer, producer or performer tag to build them from"</span>)
+<a href=#302 id=302 data-nosnippet>302</a>        );
+<a href=#303 id=303 data-nosnippet>303</a>        <span class="kw">return</span>;
+<a href=#304 id=304 data-nosnippet>304</a>    }
+<a href=#305 id=305 data-nosnippet>305</a>    <span class="macro">println!</span>(<span class="string">"{}"</span>, ui::section(<span class="string">"Roles"</span>));
+<a href=#306 id=306 data-nosnippet>306</a>    announce_window(window, rows.len(), <span class="string">"role"</span>);
+<a href=#307 id=307 data-nosnippet>307</a>    <span class="kw">let </span><span class="kw-2">mut </span>t = Table::new(<span class="kw-2">&amp;</span>[<span class="string">"Role"</span>, <span class="string">"Artists"</span>, <span class="string">"Credits"</span>])
+<a href=#308 id=308 data-nosnippet>308</a>        .align(<span class="number">1</span>, Align::Right)
+<a href=#309 id=309 data-nosnippet>309</a>        .align(<span class="number">2</span>, Align::Right);
+<a href=#310 id=310 data-nosnippet>310</a>    <span class="kw">for </span>(role, artists, credits) <span class="kw">in </span>page(<span class="kw-2">&amp;</span>rows, window) {
+<a href=#311 id=311 data-nosnippet>311</a>        t.push(<span class="macro">vec!</span>[
+<a href=#312 id=312 data-nosnippet>312</a>            ui::literal(<span class="kw-2">&amp;</span><span class="kw">super</span>::role_label(role)),
+<a href=#313 id=313 data-nosnippet>313</a>            artists.to_string(),
+<a href=#314 id=314 data-nosnippet>314</a>            credits.to_string(),
+<a href=#315 id=315 data-nosnippet>315</a>        ]);
+<a href=#316 id=316 data-nosnippet>316</a>    }
+<a href=#317 id=317 data-nosnippet>317</a>    <span class="macro">print!</span>(<span class="string">"{}"</span>, t.render());
+<a href=#318 id=318 data-nosnippet>318</a>    <span class="macro">println!</span>(
+<a href=#319 id=319 data-nosnippet>319</a>        <span class="string">"  {}"</span>,
+<a href=#320 id=320 data-nosnippet>320</a>        ui::dim(<span class="string">"aede artists --role &lt;role&gt; lists the people behind one of them"</span>)
+<a href=#321 id=321 data-nosnippet>321</a>    );
+<a href=#322 id=322 data-nosnippet>322</a>}
+<a href=#323 id=323 data-nosnippet>323</a>
+<a href=#324 id=324 data-nosnippet>324</a><span class="kw">fn </span>stats_to_json(
+<a href=#325 id=325 data-nosnippet>325</a>    catalog: <span class="kw-2">&amp;</span>Catalog,
+<a href=#326 id=326 data-nosnippet>326</a>    s: <span class="kw-2">&amp;</span>stats::Stats,
+<a href=#327 id=327 data-nosnippet>327</a>    countries: <span class="kw-2">&amp;</span>[stats::Bucket],
+<a href=#328 id=328 data-nosnippet>328</a>    window: Window,
+<a href=#329 id=329 data-nosnippet>329</a>) -&gt; Json {
+<a href=#330 id=330 data-nosnippet>330</a>    <span class="kw">let </span><span class="kw-2">mut </span>root = Json::obj();
+<a href=#331 id=331 data-nosnippet>331</a>    root.set(<span class="string">"files"</span>, s.files.into());
+<a href=#332 id=332 data-nosnippet>332</a>    root.set(<span class="string">"tracks"</span>, s.tracks.into());
+<a href=#333 id=333 data-nosnippet>333</a>    root.set(<span class="string">"albums"</span>, s.releases.into());
+<a href=#334 id=334 data-nosnippet>334</a>    root.set(<span class="string">"compilations"</span>, s.compilations.into());
+<a href=#335 id=335 data-nosnippet>335</a>    root.set(<span class="string">"artists"</span>, s.artists.into());
+<a href=#336 id=336 data-nosnippet>336</a>    root.set(<span class="string">"album_artists"</span>, s.album_artists.into());
+<a href=#337 id=337 data-nosnippet>337</a>    root.set(<span class="string">"labels"</span>, s.labels.into());
+<a href=#338 id=338 data-nosnippet>338</a>    root.set(<span class="string">"genres"</span>, s.genres.into());
+<a href=#339 id=339 data-nosnippet>339</a>    root.set(<span class="string">"duration_ms"</span>, Json::Unsigned(s.total_duration_ms));
+<a href=#340 id=340 data-nosnippet>340</a>    root.set(<span class="string">"bytes"</span>, Json::Unsigned(s.total_bytes));
+<a href=#341 id=341 data-nosnippet>341</a>    root.set(<span class="string">"tracks_without_album"</span>, s.orphan_tracks.into());
+<a href=#342 id=342 data-nosnippet>342</a>
+<a href=#343 id=343 data-nosnippet>343</a>    <span class="kw">let </span>buckets = |list: <span class="kw-2">&amp;</span>[stats::Bucket]| {
+<a href=#344 id=344 data-nosnippet>344</a>        Json::Arr(
+<a href=#345 id=345 data-nosnippet>345</a>            page(list, window)
+<a href=#346 id=346 data-nosnippet>346</a>                .map(|b| {
+<a href=#347 id=347 data-nosnippet>347</a>                    <span class="kw">let </span><span class="kw-2">mut </span>o = Json::obj();
+<a href=#348 id=348 data-nosnippet>348</a>                    o.set(<span class="string">"label"</span>, b.label.clone().into());
+<a href=#349 id=349 data-nosnippet>349</a>                    o.set(<span class="string">"count"</span>, b.count.into());
+<a href=#350 id=350 data-nosnippet>350</a>                    o.set(<span class="string">"bytes"</span>, Json::Unsigned(b.bytes));
+<a href=#351 id=351 data-nosnippet>351</a>                    o
+<a href=#352 id=352 data-nosnippet>352</a>                })
+<a href=#353 id=353 data-nosnippet>353</a>                .collect(),
+<a href=#354 id=354 data-nosnippet>354</a>        )
+<a href=#355 id=355 data-nosnippet>355</a>    };
+<a href=#356 id=356 data-nosnippet>356</a>    <span class="comment">// The credit vocabulary, so a client can build a role picker from what the
+<a href=#357 id=357 data-nosnippet>357</a>    // library actually holds rather than from a list frozen in its own code.
+<a href=#358 id=358 data-nosnippet>358</a>    </span>root.set(
+<a href=#359 id=359 data-nosnippet>359</a>        <span class="string">"roles"</span>,
+<a href=#360 id=360 data-nosnippet>360</a>        Json::Arr(
+<a href=#361 id=361 data-nosnippet>361</a>            role_counts(catalog)
+<a href=#362 id=362 data-nosnippet>362</a>                .into_iter()
+<a href=#363 id=363 data-nosnippet>363</a>                .skip(window.offset)
+<a href=#364 id=364 data-nosnippet>364</a>                .take(window.limit)
+<a href=#365 id=365 data-nosnippet>365</a>                .map(|(role, artists, credits)| {
+<a href=#366 id=366 data-nosnippet>366</a>                    <span class="kw">let </span><span class="kw-2">mut </span>o = Json::obj();
+<a href=#367 id=367 data-nosnippet>367</a>                    o.set(<span class="string">"role"</span>, role.to_string().into());
+<a href=#368 id=368 data-nosnippet>368</a>                    o.set(<span class="string">"artists"</span>, artists.into());
+<a href=#369 id=369 data-nosnippet>369</a>                    o.set(<span class="string">"credits"</span>, credits.into());
+<a href=#370 id=370 data-nosnippet>370</a>                    o
+<a href=#371 id=371 data-nosnippet>371</a>                })
+<a href=#372 id=372 data-nosnippet>372</a>                .collect(),
+<a href=#373 id=373 data-nosnippet>373</a>        ),
+<a href=#374 id=374 data-nosnippet>374</a>    );
+<a href=#375 id=375 data-nosnippet>375</a>
+<a href=#376 id=376 data-nosnippet>376</a>    root.set(<span class="string">"by_codec"</span>, buckets(<span class="kw-2">&amp;</span>s.by_codec));
+<a href=#377 id=377 data-nosnippet>377</a>    root.set(<span class="string">"by_quality"</span>, buckets(<span class="kw-2">&amp;</span>s.by_quality));
+<a href=#378 id=378 data-nosnippet>378</a>    root.set(<span class="string">"by_sample_rate"</span>, buckets(<span class="kw-2">&amp;</span>s.by_sample_rate));
+<a href=#379 id=379 data-nosnippet>379</a>    root.set(<span class="string">"by_decade"</span>, buckets(<span class="kw-2">&amp;</span>s.by_decade));
+<a href=#380 id=380 data-nosnippet>380</a>    root.set(<span class="string">"by_country"</span>, buckets(countries));
+<a href=#381 id=381 data-nosnippet>381</a>
+<a href=#382 id=382 data-nosnippet>382</a>    <span class="kw">let </span><span class="kw-2">mut </span>completeness = Json::obj();
+<a href=#383 id=383 data-nosnippet>383</a>    completeness.set(<span class="string">"covers"</span>, s.cover_ratio.into());
+<a href=#384 id=384 data-nosnippet>384</a>    completeness.set(<span class="string">"years"</span>, s.year_ratio.into());
+<a href=#385 id=385 data-nosnippet>385</a>    completeness.set(<span class="string">"genres"</span>, s.genre_ratio.into());
+<a href=#386 id=386 data-nosnippet>386</a>    completeness.set(<span class="string">"mbid"</span>, s.mbid_ratio.into());
+<a href=#387 id=387 data-nosnippet>387</a>    root.set(<span class="string">"completeness"</span>, completeness);
+<a href=#388 id=388 data-nosnippet>388</a>
+<a href=#389 id=389 data-nosnippet>389</a>    <span class="kw">let </span><span class="kw-2">mut </span>top = Json::obj();
+<a href=#390 id=390 data-nosnippet>390</a>    <span class="kw">let </span>artist_name = |id| catalog.artist(id).map(|artist| artist.name.as_str());
+<a href=#391 id=391 data-nosnippet>391</a>    top.set(
+<a href=#392 id=392 data-nosnippet>392</a>        <span class="string">"artists"</span>,
+<a href=#393 id=393 data-nosnippet>393</a>        ranking_to_json(stats::top_artists(catalog, usize::MAX), window, artist_name),
+<a href=#394 id=394 data-nosnippet>394</a>    );
+<a href=#395 id=395 data-nosnippet>395</a>    top.set(
+<a href=#396 id=396 data-nosnippet>396</a>        <span class="string">"writers"</span>,
+<a href=#397 id=397 data-nosnippet>397</a>        ranking_to_json(stats::top_writers(catalog, usize::MAX), window, artist_name),
+<a href=#398 id=398 data-nosnippet>398</a>    );
+<a href=#399 id=399 data-nosnippet>399</a>    top.set(
+<a href=#400 id=400 data-nosnippet>400</a>        <span class="string">"genres"</span>,
+<a href=#401 id=401 data-nosnippet>401</a>        ranking_to_json(stats::top_genres(catalog, usize::MAX), window, |id| {
+<a href=#402 id=402 data-nosnippet>402</a>            catalog.genre(id).map(|genre| genre.name.as_str())
+<a href=#403 id=403 data-nosnippet>403</a>        }),
+<a href=#404 id=404 data-nosnippet>404</a>    );
+<a href=#405 id=405 data-nosnippet>405</a>    root.set(<span class="string">"top"</span>, top);
+<a href=#406 id=406 data-nosnippet>406</a>    root
+<a href=#407 id=407 data-nosnippet>407</a>}
+<a href=#408 id=408 data-nosnippet>408</a>
+<a href=#409 id=409 data-nosnippet>409</a><span class="kw">fn </span>ranking_to_json&lt;<span class="lifetime">'a</span>&gt;(
+<a href=#410 id=410 data-nosnippet>410</a>    ranking: Vec&lt;(Id, usize)&gt;,
+<a href=#411 id=411 data-nosnippet>411</a>    window: Window,
+<a href=#412 id=412 data-nosnippet>412</a>    name: <span class="kw">impl </span>Fn(Id) -&gt; <span class="prelude-ty">Option</span>&lt;<span class="kw-2">&amp;</span><span class="lifetime">'a </span>str&gt;,
+<a href=#413 id=413 data-nosnippet>413</a>) -&gt; Json {
+<a href=#414 id=414 data-nosnippet>414</a>    Json::Arr(
+<a href=#415 id=415 data-nosnippet>415</a>        ranking
+<a href=#416 id=416 data-nosnippet>416</a>            .into_iter()
+<a href=#417 id=417 data-nosnippet>417</a>            .skip(window.offset)
+<a href=#418 id=418 data-nosnippet>418</a>            .take(window.limit)
+<a href=#419 id=419 data-nosnippet>419</a>            .map(|(id, tracks)| {
+<a href=#420 id=420 data-nosnippet>420</a>                <span class="kw">let </span><span class="kw-2">mut </span>row = Json::obj();
+<a href=#421 id=421 data-nosnippet>421</a>                row.set(<span class="string">"name"</span>, name(id).unwrap_or_default().into());
+<a href=#422 id=422 data-nosnippet>422</a>                row.set(<span class="string">"tracks"</span>, tracks.into());
+<a href=#423 id=423 data-nosnippet>423</a>                row
+<a href=#424 id=424 data-nosnippet>424</a>            })
+<a href=#425 id=425 data-nosnippet>425</a>            .collect(),
+<a href=#426 id=426 data-nosnippet>426</a>    )
+<a href=#427 id=427 data-nosnippet>427</a>}
+<a href=#428 id=428 data-nosnippet>428</a>
+<a href=#429 id=429 data-nosnippet>429</a><span class="attr">#[cfg(test)]
+<a href=#430 id=430 data-nosnippet>430</a>#[path = <span class="string">"stats_tests.rs"</span>]
+<a href=#431 id=431 data-nosnippet>431</a></span><span class="kw">mod </span>tests;</code></pre></div></section></main></body></html>

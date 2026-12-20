@@ -18,7 +18,7 @@
 <a href=#18 id=18 data-nosnippet>18</a>        <span class="prelude-val">Err</span>(StoreError::Sqlite(rusqlite::Error::SqliteFailure(code, <span class="kw">_</span>)))
 <a href=#19 id=19 data-nosnippet>19</a>            <span class="kw">if </span>code.extended_code == rusqlite::ffi::SQLITE_READONLY_ROLLBACK =&gt;
 <a href=#20 id=20 data-nosnippet>20</a>        {
-<a href=#21 id=21 data-nosnippet>21</a>            drop(connection(path, OpenFlags::SQLITE_OPEN_READ_WRITE)<span class="question-mark">?</span>);
+<a href=#21 id=21 data-nosnippet>21</a>            recover_rollback(path)<span class="question-mark">?</span>;
 <a href=#22 id=22 data-nosnippet>22</a>            read_connection(path)<span class="question-mark">?
 <a href=#23 id=23 data-nosnippet>23</a>        </span>}
 <a href=#24 id=24 data-nosnippet>24</a>        result =&gt; result<span class="question-mark">?</span>,
@@ -157,44 +157,54 @@
 <a href=#157 id=157 data-nosnippet>157</a>    </span><span class="kw">let </span>parent = path
 <a href=#158 id=158 data-nosnippet>158</a>        .parent()
 <a href=#159 id=159 data-nosnippet>159</a>        .ok_or(StoreError::Invalid(<span class="string">"missing catalogue directory"</span>))<span class="question-mark">?</span>;
-<a href=#160 id=160 data-nosnippet>160</a>    <span class="kw">let </span>destination = (<span class="number">0</span>..MIGRATION_BACKUP_LIMIT)
-<a href=#161 id=161 data-nosnippet>161</a>        .map(|number| parent.join(migration_backup_name(number)))
-<a href=#162 id=162 data-nosnippet>162</a>        .find(|candidate| !candidate.exists())
-<a href=#163 id=163 data-nosnippet>163</a>        .ok_or(StoreError::Invalid(
-<a href=#164 id=164 data-nosnippet>164</a>            <span class="string">"catalogue migration backup limit reached"</span>,
-<a href=#165 id=165 data-nosnippet>165</a>        ))<span class="question-mark">?</span>;
-<a href=#166 id=166 data-nosnippet>166</a>    <span class="kw">let </span>output = <span class="kw">crate</span>::copy::TemporaryOutput::new(<span class="kw-2">&amp;</span>destination).map_err(io::Error::other)<span class="question-mark">?</span>;
-<a href=#167 id=167 data-nosnippet>167</a>    <span class="kw">let </span><span class="kw-2">mut </span>options = std::fs::OpenOptions::new();
-<a href=#168 id=168 data-nosnippet>168</a>    options.write(<span class="bool-val">true</span>).create_new(<span class="bool-val">true</span>);
-<a href=#169 id=169 data-nosnippet>169</a>    <span class="attr">#[cfg(unix)]
-<a href=#170 id=170 data-nosnippet>170</a>    </span>{
-<a href=#171 id=171 data-nosnippet>171</a>        <span class="kw">use </span>std::os::unix::fs::OpenOptionsExt;
-<a href=#172 id=172 data-nosnippet>172</a>        options.mode(<span class="number">0o600</span>);
-<a href=#173 id=173 data-nosnippet>173</a>    }
-<a href=#174 id=174 data-nosnippet>174</a>    drop(options.open(output.path())<span class="question-mark">?</span>);
-<a href=#175 id=175 data-nosnippet>175</a>    read_connection(path)<span class="question-mark">?</span>.backup(
-<a href=#176 id=176 data-nosnippet>176</a>        rusqlite::MAIN_DB,
-<a href=#177 id=177 data-nosnippet>177</a>        output.path(),
-<a href=#178 id=178 data-nosnippet>178</a>        <span class="prelude-val">None</span>::&lt;<span class="kw">fn</span>(rusqlite::backup::Progress)&gt;,
-<a href=#179 id=179 data-nosnippet>179</a>    )<span class="question-mark">?</span>;
-<a href=#180 id=180 data-nosnippet>180</a>    output.publish_new().map_err(io::Error::other)<span class="question-mark">?</span>;
-<a href=#181 id=181 data-nosnippet>181</a>    <span class="prelude-val">Ok</span>(())
-<a href=#182 id=182 data-nosnippet>182</a>}
-<a href=#183 id=183 data-nosnippet>183</a>
-<a href=#184 id=184 data-nosnippet>184</a><span class="kw">pub</span>(<span class="kw">super</span>) <span class="kw">fn </span>table(kind: <span class="kw-2">&amp;</span>str) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="kw-2">&amp;</span><span class="lifetime">'static </span>str, StoreError&gt; {
-<a href=#185 id=185 data-nosnippet>185</a>    <span class="kw">match </span>kind {
-<a href=#186 id=186 data-nosnippet>186</a>        <span class="string">"file" </span>=&gt; <span class="prelude-val">Ok</span>(<span class="string">"catalog_file"</span>),
-<a href=#187 id=187 data-nosnippet>187</a>        <span class="string">"artist" </span>=&gt; <span class="prelude-val">Ok</span>(<span class="string">"catalog_artist"</span>),
-<a href=#188 id=188 data-nosnippet>188</a>        <span class="string">"release" </span>=&gt; <span class="prelude-val">Ok</span>(<span class="string">"catalog_release"</span>),
-<a href=#189 id=189 data-nosnippet>189</a>        <span class="string">"release_group" </span>=&gt; <span class="prelude-val">Ok</span>(<span class="string">"catalog_release_group"</span>),
-<a href=#190 id=190 data-nosnippet>190</a>        <span class="string">"track" </span>=&gt; <span class="prelude-val">Ok</span>(<span class="string">"catalog_track"</span>),
-<a href=#191 id=191 data-nosnippet>191</a>        <span class="string">"recording" </span>=&gt; <span class="prelude-val">Ok</span>(<span class="string">"catalog_recording"</span>),
-<a href=#192 id=192 data-nosnippet>192</a>        <span class="string">"work" </span>=&gt; <span class="prelude-val">Ok</span>(<span class="string">"catalog_work"</span>),
-<a href=#193 id=193 data-nosnippet>193</a>        <span class="string">"label" </span>=&gt; <span class="prelude-val">Ok</span>(<span class="string">"catalog_label"</span>),
-<a href=#194 id=194 data-nosnippet>194</a>        <span class="string">"genre" </span>=&gt; <span class="prelude-val">Ok</span>(<span class="string">"catalog_genre"</span>),
-<a href=#195 id=195 data-nosnippet>195</a>        <span class="string">"credit" </span>=&gt; <span class="prelude-val">Ok</span>(<span class="string">"catalog_credit"</span>),
-<a href=#196 id=196 data-nosnippet>196</a>        <span class="string">"relation" </span>=&gt; <span class="prelude-val">Ok</span>(<span class="string">"catalog_relation"</span>),
-<a href=#197 id=197 data-nosnippet>197</a>        <span class="string">"genre_link" </span>=&gt; <span class="prelude-val">Ok</span>(<span class="string">"catalog_genre_link"</span>),
-<a href=#198 id=198 data-nosnippet>198</a>        <span class="kw">_ </span>=&gt; <span class="prelude-val">Err</span>(StoreError::Invalid(<span class="string">"unknown catalogue table"</span>)),
-<a href=#199 id=199 data-nosnippet>199</a>    }
-<a href=#200 id=200 data-nosnippet>200</a>}</code></pre></div></section></main></body></html>
+<a href=#160 id=160 data-nosnippet>160</a>    <span class="kw">let </span>destination = free_backup_path(parent)<span class="question-mark">?</span>;
+<a href=#161 id=161 data-nosnippet>161</a>    <span class="kw">let </span>output = <span class="kw">crate</span>::copy::TemporaryOutput::new(<span class="kw-2">&amp;</span>destination).map_err(io::Error::other)<span class="question-mark">?</span>;
+<a href=#162 id=162 data-nosnippet>162</a>    <span class="kw">let </span><span class="kw-2">mut </span>options = std::fs::OpenOptions::new();
+<a href=#163 id=163 data-nosnippet>163</a>    options.write(<span class="bool-val">true</span>).create_new(<span class="bool-val">true</span>);
+<a href=#164 id=164 data-nosnippet>164</a>    <span class="attr">#[cfg(unix)]
+<a href=#165 id=165 data-nosnippet>165</a>    </span>{
+<a href=#166 id=166 data-nosnippet>166</a>        <span class="kw">use </span>std::os::unix::fs::OpenOptionsExt;
+<a href=#167 id=167 data-nosnippet>167</a>        options.mode(<span class="number">0o600</span>);
+<a href=#168 id=168 data-nosnippet>168</a>    }
+<a href=#169 id=169 data-nosnippet>169</a>    drop(options.open(output.path())<span class="question-mark">?</span>);
+<a href=#170 id=170 data-nosnippet>170</a>    read_connection(path)<span class="question-mark">?</span>.backup(
+<a href=#171 id=171 data-nosnippet>171</a>        rusqlite::MAIN_DB,
+<a href=#172 id=172 data-nosnippet>172</a>        output.path(),
+<a href=#173 id=173 data-nosnippet>173</a>        <span class="prelude-val">None</span>::&lt;<span class="kw">fn</span>(rusqlite::backup::Progress)&gt;,
+<a href=#174 id=174 data-nosnippet>174</a>    )<span class="question-mark">?</span>;
+<a href=#175 id=175 data-nosnippet>175</a>    output.publish_new().map_err(io::Error::other)<span class="question-mark">?</span>;
+<a href=#176 id=176 data-nosnippet>176</a>    <span class="prelude-val">Ok</span>(())
+<a href=#177 id=177 data-nosnippet>177</a>}
+<a href=#178 id=178 data-nosnippet>178</a>
+<a href=#179 id=179 data-nosnippet>179</a><span class="kw">fn </span>free_backup_path(parent: <span class="kw-2">&amp;</span>Path) -&gt; <span class="prelude-ty">Result</span>&lt;std::path::PathBuf, StoreError&gt; {
+<a href=#180 id=180 data-nosnippet>180</a>    <span class="kw">for </span>number <span class="kw">in </span><span class="number">0</span>..MIGRATION_BACKUP_LIMIT {
+<a href=#181 id=181 data-nosnippet>181</a>        <span class="kw">let </span>candidate = parent.join(migration_backup_name(number));
+<a href=#182 id=182 data-nosnippet>182</a>        <span class="comment">// A dangling link occupies the name even when its target is offline.
+<a href=#183 id=183 data-nosnippet>183</a>        </span><span class="kw">match </span>candidate.symlink_metadata() {
+<a href=#184 id=184 data-nosnippet>184</a>            <span class="prelude-val">Ok</span>(<span class="kw">_</span>) =&gt; {}
+<a href=#185 id=185 data-nosnippet>185</a>            <span class="prelude-val">Err</span>(error) <span class="kw">if </span>error.kind() == io::ErrorKind::NotFound =&gt; <span class="kw">return </span><span class="prelude-val">Ok</span>(candidate),
+<a href=#186 id=186 data-nosnippet>186</a>            <span class="prelude-val">Err</span>(error) =&gt; <span class="kw">return </span><span class="prelude-val">Err</span>(error.into()),
+<a href=#187 id=187 data-nosnippet>187</a>        }
+<a href=#188 id=188 data-nosnippet>188</a>    }
+<a href=#189 id=189 data-nosnippet>189</a>    <span class="prelude-val">Err</span>(StoreError::Invalid(
+<a href=#190 id=190 data-nosnippet>190</a>        <span class="string">"catalogue migration backup limit reached"</span>,
+<a href=#191 id=191 data-nosnippet>191</a>    ))
+<a href=#192 id=192 data-nosnippet>192</a>}
+<a href=#193 id=193 data-nosnippet>193</a>
+<a href=#194 id=194 data-nosnippet>194</a><span class="kw">pub</span>(<span class="kw">super</span>) <span class="kw">fn </span>table(kind: <span class="kw-2">&amp;</span>str) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="kw-2">&amp;</span><span class="lifetime">'static </span>str, StoreError&gt; {
+<a href=#195 id=195 data-nosnippet>195</a>    <span class="kw">match </span>kind {
+<a href=#196 id=196 data-nosnippet>196</a>        <span class="string">"file" </span>=&gt; <span class="prelude-val">Ok</span>(<span class="string">"catalog_file"</span>),
+<a href=#197 id=197 data-nosnippet>197</a>        <span class="string">"artist" </span>=&gt; <span class="prelude-val">Ok</span>(<span class="string">"catalog_artist"</span>),
+<a href=#198 id=198 data-nosnippet>198</a>        <span class="string">"release" </span>=&gt; <span class="prelude-val">Ok</span>(<span class="string">"catalog_release"</span>),
+<a href=#199 id=199 data-nosnippet>199</a>        <span class="string">"release_group" </span>=&gt; <span class="prelude-val">Ok</span>(<span class="string">"catalog_release_group"</span>),
+<a href=#200 id=200 data-nosnippet>200</a>        <span class="string">"track" </span>=&gt; <span class="prelude-val">Ok</span>(<span class="string">"catalog_track"</span>),
+<a href=#201 id=201 data-nosnippet>201</a>        <span class="string">"recording" </span>=&gt; <span class="prelude-val">Ok</span>(<span class="string">"catalog_recording"</span>),
+<a href=#202 id=202 data-nosnippet>202</a>        <span class="string">"work" </span>=&gt; <span class="prelude-val">Ok</span>(<span class="string">"catalog_work"</span>),
+<a href=#203 id=203 data-nosnippet>203</a>        <span class="string">"label" </span>=&gt; <span class="prelude-val">Ok</span>(<span class="string">"catalog_label"</span>),
+<a href=#204 id=204 data-nosnippet>204</a>        <span class="string">"genre" </span>=&gt; <span class="prelude-val">Ok</span>(<span class="string">"catalog_genre"</span>),
+<a href=#205 id=205 data-nosnippet>205</a>        <span class="string">"credit" </span>=&gt; <span class="prelude-val">Ok</span>(<span class="string">"catalog_credit"</span>),
+<a href=#206 id=206 data-nosnippet>206</a>        <span class="string">"relation" </span>=&gt; <span class="prelude-val">Ok</span>(<span class="string">"catalog_relation"</span>),
+<a href=#207 id=207 data-nosnippet>207</a>        <span class="string">"genre_link" </span>=&gt; <span class="prelude-val">Ok</span>(<span class="string">"catalog_genre_link"</span>),
+<a href=#208 id=208 data-nosnippet>208</a>        <span class="kw">_ </span>=&gt; <span class="prelude-val">Err</span>(StoreError::Invalid(<span class="string">"unknown catalogue table"</span>)),
+<a href=#209 id=209 data-nosnippet>209</a>    }
+<a href=#210 id=210 data-nosnippet>210</a>}</code></pre></div></section></main></body></html>

@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"enum":["Error"],"fn":["discover","read","read_batch"],"struct":["Discovery","Document","File","Issue"]};
+window.SIDEBAR_ITEMS = {"enum":["Error"],"fn":["discover","discover_exact","read","read_batch"],"struct":["Discovery","Document","File","Issue"]};

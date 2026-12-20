@@ -68,31 +68,31 @@
 <a href=#68 id=68 data-nosnippet>68</a>) -&gt; <span class="prelude-ty">Result</span>&lt;(String, <span class="kw-2">&amp;</span><span class="lifetime">'static </span>str), ApiError&gt; {
 <a href=#69 id=69 data-nosnippet>69</a>    <span class="kw">if </span><span class="macro">matches!</span>(kind, Kind::Backup) {
 <a href=#70 id=70 data-nosnippet>70</a>        require_installation_backup(access)<span class="question-mark">?</span>;
-<a href=#71 id=71 data-nosnippet>71</a>        <span class="kw">let </span>_guard = lock(state)<span class="question-mark">?</span>;
-<a href=#72 id=72 data-nosnippet>72</a>        confirm(state, access)<span class="question-mark">?</span>;
-<a href=#73 id=73 data-nosnippet>73</a>        <span class="kw">let </span>backup = backup::capture(<span class="kw-2">&amp;</span>state.data_dir);
-<a href=#74 id=74 data-nosnippet>74</a>        <span class="comment">// This route promises a complete archive and has no CLI partial-recovery summary.
-<a href=#75 id=75 data-nosnippet>75</a>        </span><span class="kw">if </span><span class="macro">matches!</span>(backup.catalog, backup::Part::Unreadable(<span class="kw">_</span>))
-<a href=#76 id=76 data-nosnippet>76</a>            || <span class="macro">matches!</span>(backup.conclusions, backup::Part::Unreadable(<span class="kw">_</span>))
-<a href=#77 id=77 data-nosnippet>77</a>            || <span class="macro">matches!</span>(backup.user, backup::Part::Unreadable(<span class="kw">_</span>))
-<a href=#78 id=78 data-nosnippet>78</a>            || <span class="macro">matches!</span>(backup.sources, backup::Part::Unreadable(<span class="kw">_</span>))
-<a href=#79 id=79 data-nosnippet>79</a>            || <span class="macro">matches!</span>(backup.accounts, backup::Part::Unreadable(<span class="kw">_</span>))
-<a href=#80 id=80 data-nosnippet>80</a>            || <span class="macro">matches!</span>(backup.parental, backup::Part::Unreadable(<span class="kw">_</span>))
-<a href=#81 id=81 data-nosnippet>81</a>            || <span class="macro">matches!</span>(backup.integrity, backup::Part::Unreadable(<span class="kw">_</span>))
-<a href=#82 id=82 data-nosnippet>82</a>            || <span class="macro">matches!</span>(backup.physical_photos, backup::Part::Unreadable(<span class="kw">_</span>))
-<a href=#83 id=83 data-nosnippet>83</a>        {
-<a href=#84 id=84 data-nosnippet>84</a>            <span class="kw">return </span><span class="prelude-val">Err</span>(storage());
-<a href=#85 id=85 data-nosnippet>85</a>        }
-<a href=#86 id=86 data-nosnippet>86</a>        <span class="kw">if </span>backup.is_empty() {
-<a href=#87 id=87 data-nosnippet>87</a>            <span class="kw">return </span><span class="prelude-val">Err</span>(refused(<span class="string">"nothing to back up"</span>));
-<a href=#88 id=88 data-nosnippet>88</a>        }
-<a href=#89 id=89 data-nosnippet>89</a>        <span class="kw">return </span><span class="prelude-val">Ok</span>((
-<a href=#90 id=90 data-nosnippet>90</a>            backup::to_json(<span class="kw-2">&amp;</span>backup).to_string_pretty(),
-<a href=#91 id=91 data-nosnippet>91</a>            <span class="string">"aede-backup.aede"</span>,
-<a href=#92 id=92 data-nosnippet>92</a>        ));
-<a href=#93 id=93 data-nosnippet>93</a>    }
-<a href=#94 id=94 data-nosnippet>94</a>    <span class="kw">let </span>_guard = lock(state)<span class="question-mark">?</span>;
-<a href=#95 id=95 data-nosnippet>95</a>    confirm(state, access)<span class="question-mark">?</span>;
+<a href=#71 id=71 data-nosnippet>71</a>    }
+<a href=#72 id=72 data-nosnippet>72</a>    <span class="kw">let </span>_guard = StoreLock::try_read(<span class="kw-2">&amp;</span>state.data_dir).map_err(lock_error)<span class="question-mark">?</span>;
+<a href=#73 id=73 data-nosnippet>73</a>    confirm(state, access)<span class="question-mark">?</span>;
+<a href=#74 id=74 data-nosnippet>74</a>    <span class="kw">if </span><span class="macro">matches!</span>(kind, Kind::Backup) {
+<a href=#75 id=75 data-nosnippet>75</a>        <span class="kw">let </span>backup = backup::capture(<span class="kw-2">&amp;</span>state.data_dir);
+<a href=#76 id=76 data-nosnippet>76</a>        <span class="comment">// This route promises a complete archive and has no CLI partial-recovery summary.
+<a href=#77 id=77 data-nosnippet>77</a>        </span><span class="kw">if </span><span class="macro">matches!</span>(backup.catalog, backup::Part::Unreadable(<span class="kw">_</span>))
+<a href=#78 id=78 data-nosnippet>78</a>            || <span class="macro">matches!</span>(backup.conclusions, backup::Part::Unreadable(<span class="kw">_</span>))
+<a href=#79 id=79 data-nosnippet>79</a>            || <span class="macro">matches!</span>(backup.user, backup::Part::Unreadable(<span class="kw">_</span>))
+<a href=#80 id=80 data-nosnippet>80</a>            || <span class="macro">matches!</span>(backup.sources, backup::Part::Unreadable(<span class="kw">_</span>))
+<a href=#81 id=81 data-nosnippet>81</a>            || <span class="macro">matches!</span>(backup.accounts, backup::Part::Unreadable(<span class="kw">_</span>))
+<a href=#82 id=82 data-nosnippet>82</a>            || <span class="macro">matches!</span>(backup.parental, backup::Part::Unreadable(<span class="kw">_</span>))
+<a href=#83 id=83 data-nosnippet>83</a>            || <span class="macro">matches!</span>(backup.integrity, backup::Part::Unreadable(<span class="kw">_</span>))
+<a href=#84 id=84 data-nosnippet>84</a>            || <span class="macro">matches!</span>(backup.physical_photos, backup::Part::Unreadable(<span class="kw">_</span>))
+<a href=#85 id=85 data-nosnippet>85</a>        {
+<a href=#86 id=86 data-nosnippet>86</a>            <span class="kw">return </span><span class="prelude-val">Err</span>(storage());
+<a href=#87 id=87 data-nosnippet>87</a>        }
+<a href=#88 id=88 data-nosnippet>88</a>        <span class="kw">if </span>backup.is_empty() {
+<a href=#89 id=89 data-nosnippet>89</a>            <span class="kw">return </span><span class="prelude-val">Err</span>(refused(<span class="string">"nothing to back up"</span>));
+<a href=#90 id=90 data-nosnippet>90</a>        }
+<a href=#91 id=91 data-nosnippet>91</a>        <span class="kw">return </span><span class="prelude-val">Ok</span>((
+<a href=#92 id=92 data-nosnippet>92</a>            backup::to_json(<span class="kw-2">&amp;</span>backup).to_string_pretty(),
+<a href=#93 id=93 data-nosnippet>93</a>            <span class="string">"aede-backup.aede"</span>,
+<a href=#94 id=94 data-nosnippet>94</a>        ));
+<a href=#95 id=95 data-nosnippet>95</a>    }
 <a href=#96 id=96 data-nosnippet>96</a>    <span class="kw">let </span>(document, name) = <span class="kw">match </span>kind {
 <a href=#97 id=97 data-nosnippet>97</a>        Kind::Sources =&gt; {
 <a href=#98 id=98 data-nosnippet>98</a>            <span class="kw">let </span>evidence = sources::load_all(<span class="kw-2">&amp;</span>sources::sources_path(<span class="kw-2">&amp;</span>state.data_dir))
@@ -148,7 +148,7 @@
 <a href=#148 id=148 data-nosnippet>148</a>        Kind::Catalog | Kind::Albums | Kind::Tracks | Kind::SourceTemplate =&gt; {
 <a href=#149 id=149 data-nosnippet>149</a>            <span class="kw">let </span>path = store::catalog_path(<span class="kw-2">&amp;</span>state.data_dir);
 <a href=#150 id=150 data-nosnippet>150</a>            <span class="kw">let </span>catalog = <span class="kw">match </span>kind {
-<a href=#151 id=151 data-nosnippet>151</a>                Kind::Catalog =&gt; store::load_catalog_only(<span class="kw-2">&amp;</span>path),
+<a href=#151 id=151 data-nosnippet>151</a>                Kind::Catalog | Kind::SourceTemplate =&gt; store::load_catalog_only(<span class="kw-2">&amp;</span>path),
 <a href=#152 id=152 data-nosnippet>152</a>                <span class="kw">_ </span>=&gt; store::load(<span class="kw-2">&amp;</span>path),
 <a href=#153 id=153 data-nosnippet>153</a>            }
 <a href=#154 id=154 data-nosnippet>154</a>            .map_err(|<span class="kw">_</span>| storage())<span class="question-mark">?
@@ -212,28 +212,28 @@
 <a href=#212 id=212 data-nosnippet>212</a>    <span class="macro">value!</span>({<span class="string">"catalog"</span>:part(<span class="kw-2">&amp;</span>held.catalog),<span class="string">"conclusions"</span>:part(<span class="kw-2">&amp;</span>held.conclusions),<span class="string">"personal"</span>:part(<span class="kw-2">&amp;</span>held.user),<span class="string">"sources"</span>:part(<span class="kw-2">&amp;</span>held.sources),<span class="string">"accounts"</span>:part(<span class="kw-2">&amp;</span>held.accounts),<span class="string">"parental"</span>:part(<span class="kw-2">&amp;</span>held.parental),<span class="string">"integrity"</span>:part(<span class="kw-2">&amp;</span>held.integrity),<span class="string">"physical_photos"</span>:part(<span class="kw-2">&amp;</span>held.physical_photos),<span class="string">"made_at"</span>:held.made_at})
 <a href=#213 id=213 data-nosnippet>213</a>}
 <a href=#214 id=214 data-nosnippet>214</a><span class="kw">fn </span>preview_revision(
-<a href=#215 id=215 data-nosnippet>215</a>    current: <span class="kw-2">&amp;</span>backup::Backup,
+<a href=#215 id=215 data-nosnippet>215</a>    current: <span class="prelude-ty">Option</span>&lt;<span class="kw-2">&amp;</span>backup::Backup&gt;,
 <a href=#216 id=216 data-nosnippet>216</a>    input: <span class="kw-2">&amp;</span>Upload,
 <a href=#217 id=217 data-nosnippet>217</a>    state: <span class="kw-2">&amp;</span>ApiState,
 <a href=#218 id=218 data-nosnippet>218</a>    access: <span class="kw-2">&amp;</span>Access,
 <a href=#219 id=219 data-nosnippet>219</a>) -&gt; <span class="prelude-ty">Result</span>&lt;String, ApiError&gt; {
-<a href=#220 id=220 data-nosnippet>220</a>    <span class="kw">let </span><span class="kw-2">mut </span>stable = backup::to_json(current);
-<a href=#221 id=221 data-nosnippet>221</a>    stable.set(<span class="string">"made_at"</span>, <span class="number">0u32</span>.into());
-<a href=#222 id=222 data-nosnippet>222</a>    <span class="kw">let </span>affected = <span class="kw">match </span>input.kind {
-<a href=#223 id=223 data-nosnippet>223</a>        Kind::Sources =&gt; stable.get(<span class="string">"sources"</span>).cloned().unwrap_or(json::Json::Null),
-<a href=#224 id=224 data-nosnippet>224</a>        Kind::Rules =&gt; {
-<a href=#225 id=225 data-nosnippet>225</a>            <span class="kw">let </span>personal = user::load(<span class="kw-2">&amp;</span>user::user_path(<span class="kw-2">&amp;</span>state.data_dir))
-<a href=#226 id=226 data-nosnippet>226</a>                .map_err(|<span class="kw">_</span>| storage())<span class="question-mark">?
-<a href=#227 id=227 data-nosnippet>227</a>                </span>.unwrap_or_default();
-<a href=#228 id=228 data-nosnippet>228</a>            <span class="kw">let </span><span class="kw-2">mut </span>choices = portable_rules::to_json(
-<a href=#229 id=229 data-nosnippet>229</a>                <span class="kw-2">&amp;</span>portable_rules::for_owner(<span class="kw-2">&amp;</span>personal, <span class="kw-2">&amp;</span>access.owner),
-<a href=#230 id=230 data-nosnippet>230</a>                <span class="kw-2">&amp;</span>Sources::default(),
-<a href=#231 id=231 data-nosnippet>231</a>            );
-<a href=#232 id=232 data-nosnippet>232</a>            choices.set(<span class="string">"exported_at"</span>, <span class="number">0u32</span>.into());
-<a href=#233 id=233 data-nosnippet>233</a>            choices.set(
-<a href=#234 id=234 data-nosnippet>234</a>                <span class="string">"sources"</span>,
-<a href=#235 id=235 data-nosnippet>235</a>                stable.get(<span class="string">"sources"</span>).cloned().unwrap_or(json::Json::Null),
-<a href=#236 id=236 data-nosnippet>236</a>            );
+<a href=#220 id=220 data-nosnippet>220</a>    <span class="kw">let </span>retained_sources = || {
+<a href=#221 id=221 data-nosnippet>221</a>        sources::load_all(<span class="kw-2">&amp;</span>sources::sources_path(<span class="kw-2">&amp;</span>state.data_dir))
+<a href=#222 id=222 data-nosnippet>222</a>            .map(|held| held.as_ref().map_or(json::Json::Null, sources::to_json))
+<a href=#223 id=223 data-nosnippet>223</a>            .map_err(|<span class="kw">_</span>| storage())
+<a href=#224 id=224 data-nosnippet>224</a>    };
+<a href=#225 id=225 data-nosnippet>225</a>    <span class="kw">let </span>affected = <span class="kw">match </span>input.kind {
+<a href=#226 id=226 data-nosnippet>226</a>        Kind::Sources =&gt; retained_sources()<span class="question-mark">?</span>,
+<a href=#227 id=227 data-nosnippet>227</a>        Kind::Rules =&gt; {
+<a href=#228 id=228 data-nosnippet>228</a>            <span class="kw">let </span>personal = user::load(<span class="kw-2">&amp;</span>user::user_path(<span class="kw-2">&amp;</span>state.data_dir))
+<a href=#229 id=229 data-nosnippet>229</a>                .map_err(|<span class="kw">_</span>| storage())<span class="question-mark">?
+<a href=#230 id=230 data-nosnippet>230</a>                </span>.unwrap_or_default();
+<a href=#231 id=231 data-nosnippet>231</a>            <span class="kw">let </span><span class="kw-2">mut </span>choices = portable_rules::to_json(
+<a href=#232 id=232 data-nosnippet>232</a>                <span class="kw-2">&amp;</span>portable_rules::for_owner(<span class="kw-2">&amp;</span>personal, <span class="kw-2">&amp;</span>access.owner),
+<a href=#233 id=233 data-nosnippet>233</a>                <span class="kw-2">&amp;</span>Sources::default(),
+<a href=#234 id=234 data-nosnippet>234</a>            );
+<a href=#235 id=235 data-nosnippet>235</a>            choices.set(<span class="string">"exported_at"</span>, <span class="number">0u32</span>.into());
+<a href=#236 id=236 data-nosnippet>236</a>            choices.set(<span class="string">"sources"</span>, retained_sources()<span class="question-mark">?</span>);
 <a href=#237 id=237 data-nosnippet>237</a>            <span class="kw">let </span>collection_ids = personal
 <a href=#238 id=238 data-nosnippet>238</a>                .collections
 <a href=#239 id=239 data-nosnippet>239</a>                .iter()
@@ -245,200 +245,205 @@
 <a href=#245 id=245 data-nosnippet>245</a>            );
 <a href=#246 id=246 data-nosnippet>246</a>            choices
 <a href=#247 id=247 data-nosnippet>247</a>        }
-<a href=#248 id=248 data-nosnippet>248</a>        <span class="kw">_ </span>=&gt; stable,
-<a href=#249 id=249 data-nosnippet>249</a>    };
-<a href=#250 id=250 data-nosnippet>250</a>    <span class="prelude-val">Ok</span>(stamp(<span class="kw-2">&amp;</span><span class="macro">format!</span>(
-<a href=#251 id=251 data-nosnippet>251</a>        <span class="string">"{:?}|{}|{}"</span>,
-<a href=#252 id=252 data-nosnippet>252</a>        input.kind,
-<a href=#253 id=253 data-nosnippet>253</a>        input.preserve_local_admin,
-<a href=#254 id=254 data-nosnippet>254</a>        affected.to_string_compact()
-<a href=#255 id=255 data-nosnippet>255</a>    )))
-<a href=#256 id=256 data-nosnippet>256</a>}
-<a href=#257 id=257 data-nosnippet>257</a><span class="kw">fn </span>restore(
-<a href=#258 id=258 data-nosnippet>258</a>    state: <span class="kw-2">&amp;</span>ApiState,
-<a href=#259 id=259 data-nosnippet>259</a>    access: <span class="kw-2">&amp;</span>Access,
-<a href=#260 id=260 data-nosnippet>260</a>    input: <span class="kw-2">&amp;</span>Upload,
-<a href=#261 id=261 data-nosnippet>261</a>    parsed: <span class="kw-2">&amp;</span>json::Json,
-<a href=#262 id=262 data-nosnippet>262</a>    current: <span class="kw-2">&amp;</span>backup::Backup,
-<a href=#263 id=263 data-nosnippet>263</a>) -&gt; <span class="prelude-ty">Result</span>&lt;(Value, bool), ApiError&gt; {
-<a href=#264 id=264 data-nosnippet>264</a>    <span class="kw">let </span><span class="kw-2">mut </span>incoming = backup::from_json(parsed).map_err(|<span class="kw">_</span>| refused(<span class="string">"invalid Aède backup"</span>))<span class="question-mark">?</span>;
-<a href=#265 id=265 data-nosnippet>265</a>    <span class="kw">if </span>incoming.is_empty() {
-<a href=#266 id=266 data-nosnippet>266</a>        <span class="kw">return </span><span class="prelude-val">Err</span>(refused(<span class="string">"nothing can be restored"</span>));
-<a href=#267 id=267 data-nosnippet>267</a>    }
-<a href=#268 id=268 data-nosnippet>268</a>    <span class="kw">let </span><span class="kw-2">mut </span>summary = preview(<span class="kw-2">&amp;</span>incoming);
-<a href=#269 id=269 data-nosnippet>269</a>    <span class="kw">if </span>input.preserve_local_admin {
-<a href=#270 id=270 data-nosnippet>270</a>        require_installation_backup(access)<span class="question-mark">?</span>;
-<a href=#271 id=271 data-nosnippet>271</a>        <span class="kw">let </span>retained = current.accounts.held().ok_or_else(storage)<span class="question-mark">?</span>;
-<a href=#272 id=272 data-nosnippet>272</a>        <span class="kw">let </span>account = retained
-<a href=#273 id=273 data-nosnippet>273</a>            .all()
-<a href=#274 id=274 data-nosnippet>274</a>            .iter()
-<a href=#275 id=275 data-nosnippet>275</a>            .find(|account| account.id == user::LOCAL_USER)
-<a href=#276 id=276 data-nosnippet>276</a>            .ok_or_else(storage)<span class="question-mark">?</span>;
-<a href=#277 id=277 data-nosnippet>277</a>        <span class="kw">if let </span><span class="prelude-val">Some</span>(accounts) = incoming.accounts.held() {
-<a href=#278 id=278 data-nosnippet>278</a>            <span class="kw">let </span><span class="kw-2">mut </span>accounts = accounts.clone();
-<a href=#279 id=279 data-nosnippet>279</a>            accounts
-<a href=#280 id=280 data-nosnippet>280</a>                .preserve_local_administrator(retained, <span class="kw-2">&amp;</span>account.username)
-<a href=#281 id=281 data-nosnippet>281</a>                .map_err(refused)<span class="question-mark">?</span>;
-<a href=#282 id=282 data-nosnippet>282</a>            incoming.accounts = backup::Part::Held(accounts);
-<a href=#283 id=283 data-nosnippet>283</a>            summary[<span class="string">"managed_principal_preserved"</span>] = <span class="macro">value!</span>(<span class="bool-val">true</span>);
-<a href=#284 id=284 data-nosnippet>284</a>        }
-<a href=#285 id=285 data-nosnippet>285</a>    }
-<a href=#286 id=286 data-nosnippet>286</a>    backup::preflight(<span class="kw-2">&amp;</span>incoming, <span class="kw-2">&amp;</span>state.data_dir)
-<a href=#287 id=287 data-nosnippet>287</a>        .map_err(|<span class="kw">_</span>| refused(<span class="string">"restore destination is unavailable or unsafe"</span>))<span class="question-mark">?</span>;
-<a href=#288 id=288 data-nosnippet>288</a>    <span class="kw">if </span>!input.apply {
-<a href=#289 id=289 data-nosnippet>289</a>        <span class="kw">return </span><span class="prelude-val">Ok</span>((summary, <span class="bool-val">false</span>));
+<a href=#248 id=248 data-nosnippet>248</a>        Kind::Backup =&gt; {
+<a href=#249 id=249 data-nosnippet>249</a>            <span class="kw">let </span><span class="kw-2">mut </span>stable = backup::to_json(current.ok_or_else(storage)<span class="question-mark">?</span>);
+<a href=#250 id=250 data-nosnippet>250</a>            stable.set(<span class="string">"made_at"</span>, <span class="number">0u32</span>.into());
+<a href=#251 id=251 data-nosnippet>251</a>            stable
+<a href=#252 id=252 data-nosnippet>252</a>        }
+<a href=#253 id=253 data-nosnippet>253</a>        <span class="kw">_ </span>=&gt; <span class="kw">return </span><span class="prelude-val">Err</span>(refused(<span class="string">"this format cannot be imported"</span>)),
+<a href=#254 id=254 data-nosnippet>254</a>    };
+<a href=#255 id=255 data-nosnippet>255</a>    <span class="prelude-val">Ok</span>(stamp(<span class="kw-2">&amp;</span><span class="macro">format!</span>(
+<a href=#256 id=256 data-nosnippet>256</a>        <span class="string">"{:?}|{}|{}"</span>,
+<a href=#257 id=257 data-nosnippet>257</a>        input.kind,
+<a href=#258 id=258 data-nosnippet>258</a>        input.preserve_local_admin,
+<a href=#259 id=259 data-nosnippet>259</a>        affected.to_string_compact()
+<a href=#260 id=260 data-nosnippet>260</a>    )))
+<a href=#261 id=261 data-nosnippet>261</a>}
+<a href=#262 id=262 data-nosnippet>262</a><span class="kw">fn </span>restore(
+<a href=#263 id=263 data-nosnippet>263</a>    state: <span class="kw-2">&amp;</span>ApiState,
+<a href=#264 id=264 data-nosnippet>264</a>    access: <span class="kw-2">&amp;</span>Access,
+<a href=#265 id=265 data-nosnippet>265</a>    input: <span class="kw-2">&amp;</span>Upload,
+<a href=#266 id=266 data-nosnippet>266</a>    parsed: <span class="kw-2">&amp;</span>json::Json,
+<a href=#267 id=267 data-nosnippet>267</a>    current: <span class="kw-2">&amp;</span>backup::Backup,
+<a href=#268 id=268 data-nosnippet>268</a>) -&gt; <span class="prelude-ty">Result</span>&lt;(Value, bool), ApiError&gt; {
+<a href=#269 id=269 data-nosnippet>269</a>    <span class="kw">let </span><span class="kw-2">mut </span>incoming = backup::from_json(parsed).map_err(|<span class="kw">_</span>| refused(<span class="string">"invalid Aède backup"</span>))<span class="question-mark">?</span>;
+<a href=#270 id=270 data-nosnippet>270</a>    <span class="kw">if </span>incoming.is_empty() {
+<a href=#271 id=271 data-nosnippet>271</a>        <span class="kw">return </span><span class="prelude-val">Err</span>(refused(<span class="string">"nothing can be restored"</span>));
+<a href=#272 id=272 data-nosnippet>272</a>    }
+<a href=#273 id=273 data-nosnippet>273</a>    <span class="kw">let </span><span class="kw-2">mut </span>summary = preview(<span class="kw-2">&amp;</span>incoming);
+<a href=#274 id=274 data-nosnippet>274</a>    <span class="kw">if </span>input.preserve_local_admin {
+<a href=#275 id=275 data-nosnippet>275</a>        require_installation_backup(access)<span class="question-mark">?</span>;
+<a href=#276 id=276 data-nosnippet>276</a>        <span class="kw">let </span>retained = current.accounts.held().ok_or_else(storage)<span class="question-mark">?</span>;
+<a href=#277 id=277 data-nosnippet>277</a>        <span class="kw">let </span>account = retained
+<a href=#278 id=278 data-nosnippet>278</a>            .all()
+<a href=#279 id=279 data-nosnippet>279</a>            .iter()
+<a href=#280 id=280 data-nosnippet>280</a>            .find(|account| account.id == user::LOCAL_USER)
+<a href=#281 id=281 data-nosnippet>281</a>            .ok_or_else(storage)<span class="question-mark">?</span>;
+<a href=#282 id=282 data-nosnippet>282</a>        <span class="kw">if let </span><span class="prelude-val">Some</span>(accounts) = incoming.accounts.held() {
+<a href=#283 id=283 data-nosnippet>283</a>            <span class="kw">let </span><span class="kw-2">mut </span>accounts = accounts.clone();
+<a href=#284 id=284 data-nosnippet>284</a>            accounts
+<a href=#285 id=285 data-nosnippet>285</a>                .preserve_local_administrator(retained, <span class="kw-2">&amp;</span>account.username)
+<a href=#286 id=286 data-nosnippet>286</a>                .map_err(refused)<span class="question-mark">?</span>;
+<a href=#287 id=287 data-nosnippet>287</a>            incoming.accounts = backup::Part::Held(accounts);
+<a href=#288 id=288 data-nosnippet>288</a>            summary[<span class="string">"managed_principal_preserved"</span>] = <span class="macro">value!</span>(<span class="bool-val">true</span>);
+<a href=#289 id=289 data-nosnippet>289</a>        }
 <a href=#290 id=290 data-nosnippet>290</a>    }
-<a href=#291 id=291 data-nosnippet>291</a>    <span class="kw">let </span>_maintenance = state.jobs.reserve_maintenance()<span class="question-mark">?</span>;
-<a href=#292 id=292 data-nosnippet>292</a>    <span class="kw">if </span>state.scan_activity.is_running() {
-<a href=#293 id=293 data-nosnippet>293</a>        <span class="kw">return </span><span class="prelude-val">Err</span>(error(
-<a href=#294 id=294 data-nosnippet>294</a>            StatusCode::CONFLICT,
-<a href=#295 id=295 data-nosnippet>295</a>            <span class="string">"library_restore_busy"</span>,
-<a href=#296 id=296 data-nosnippet>296</a>            <span class="string">"a scan is active"</span>,
-<a href=#297 id=297 data-nosnippet>297</a>        ));
-<a href=#298 id=298 data-nosnippet>298</a>    }
-<a href=#299 id=299 data-nosnippet>299</a>    <span class="kw">let </span>_audio = state
-<a href=#300 id=300 data-nosnippet>300</a>        .playback_slots
-<a href=#301 id=301 data-nosnippet>301</a>        .clone()
-<a href=#302 id=302 data-nosnippet>302</a>        .try_acquire_many_owned(MAX_PLAYBACKS <span class="kw">as </span>u32)
-<a href=#303 id=303 data-nosnippet>303</a>        .map_err(|<span class="kw">_</span>| {
-<a href=#304 id=304 data-nosnippet>304</a>            error(
-<a href=#305 id=305 data-nosnippet>305</a>                StatusCode::CONFLICT,
-<a href=#306 id=306 data-nosnippet>306</a>                <span class="string">"library_restore_busy"</span>,
-<a href=#307 id=307 data-nosnippet>307</a>                <span class="string">"stop playback before restoring"</span>,
-<a href=#308 id=308 data-nosnippet>308</a>            )
-<a href=#309 id=309 data-nosnippet>309</a>        })<span class="question-mark">?</span>;
-<a href=#310 id=310 data-nosnippet>310</a>    <span class="kw">let </span>_network = state.network_audio.maintenance_ready()<span class="question-mark">?</span>;
-<a href=#311 id=311 data-nosnippet>311</a>    confirm(state, access)<span class="question-mark">?</span>;
-<a href=#312 id=312 data-nosnippet>312</a>    backup::restore_to(<span class="kw-2">&amp;</span>incoming, <span class="kw-2">&amp;</span>state.data_dir).map_err(|<span class="kw">_</span>| storage())<span class="question-mark">?</span>;
-<a href=#313 id=313 data-nosnippet>313</a>    <span class="kw">let </span>catalog_target = incoming.catalog.held().is_some();
-<a href=#314 id=314 data-nosnippet>314</a>    <span class="kw">let </span>conclusions_target = incoming.conclusions.held().is_some();
-<a href=#315 id=315 data-nosnippet>315</a>    <span class="kw">if </span>!catalog_target &amp;&amp; !conclusions_target {
-<a href=#316 id=316 data-nosnippet>316</a>        summary[<span class="string">"catalog_reload"</span>] = <span class="macro">value!</span>(<span class="string">"not_needed"</span>);
-<a href=#317 id=317 data-nosnippet>317</a>        <span class="kw">return </span><span class="prelude-val">Ok</span>((summary, incoming.accounts.held().is_some()));
-<a href=#318 id=318 data-nosnippet>318</a>    }
-<a href=#319 id=319 data-nosnippet>319</a>    <span class="kw">if </span>conclusions_target {
-<a href=#320 id=320 data-nosnippet>320</a>        <span class="comment">// A missing catalogue must not bypass readback of restored conclusions.
-<a href=#321 id=321 data-nosnippet>321</a>        </span>conclusions::load(<span class="kw-2">&amp;</span>conclusions::conclusions_path(<span class="kw-2">&amp;</span>state.data_dir))
-<a href=#322 id=322 data-nosnippet>322</a>            .map_err(|<span class="kw">_</span>| storage())<span class="question-mark">?
-<a href=#323 id=323 data-nosnippet>323</a>            </span>.ok_or_else(storage)<span class="question-mark">?</span>;
-<a href=#324 id=324 data-nosnippet>324</a>    }
-<a href=#325 id=325 data-nosnippet>325</a>    <span class="kw">if </span>(!catalog_target &amp;&amp; <span class="macro">matches!</span>(current.catalog, backup::Part::Unreadable(<span class="kw">_</span>)))
-<a href=#326 id=326 data-nosnippet>326</a>        || (!conclusions_target &amp;&amp; <span class="macro">matches!</span>(current.conclusions, backup::Part::Unreadable(<span class="kw">_</span>)))
-<a href=#327 id=327 data-nosnippet>327</a>    {
-<a href=#328 id=328 data-nosnippet>328</a>        <span class="comment">// A preserved unreadable part cannot turn successful independent
-<a href=#329 id=329 data-nosnippet>329</a>        // recovery into failure. Targeted parts still require a valid readback.
-<a href=#330 id=330 data-nosnippet>330</a>        </span><span class="kw">if </span>catalog_target {
-<a href=#331 id=331 data-nosnippet>331</a>            store::load_catalog_only(<span class="kw-2">&amp;</span>store::catalog_path(<span class="kw-2">&amp;</span>state.data_dir))
-<a href=#332 id=332 data-nosnippet>332</a>                .map_err(|<span class="kw">_</span>| storage())<span class="question-mark">?
-<a href=#333 id=333 data-nosnippet>333</a>                </span>.ok_or_else(storage)<span class="question-mark">?</span>;
-<a href=#334 id=334 data-nosnippet>334</a>        }
-<a href=#335 id=335 data-nosnippet>335</a>        summary[<span class="string">"catalog_reload"</span>] = <span class="macro">value!</span>(<span class="string">"unavailable"</span>);
-<a href=#336 id=336 data-nosnippet>336</a>        <span class="kw">let _ </span>= state.events.send(CatalogEvent::Error {
-<a href=#337 id=337 data-nosnippet>337</a>            operation: <span class="string">"catalog_reload"</span>,
-<a href=#338 id=338 data-nosnippet>338</a>            code: <span class="string">"catalog_reload_failed"</span>,
-<a href=#339 id=339 data-nosnippet>339</a>            message: <span class="string">"backup parts were restored; a preserved unreadable catalogue or conclusions store prevents reloading the catalogue"</span>.into(),
-<a href=#340 id=340 data-nosnippet>340</a>        });
-<a href=#341 id=341 data-nosnippet>341</a>        <span class="kw">return </span><span class="prelude-val">Ok</span>((summary, incoming.accounts.held().is_some()));
-<a href=#342 id=342 data-nosnippet>342</a>    }
-<a href=#343 id=343 data-nosnippet>343</a>    <span class="kw">let </span>restored = store::load(<span class="kw-2">&amp;</span>store::catalog_path(<span class="kw-2">&amp;</span>state.data_dir)).map_err(|<span class="kw">_</span>| storage())<span class="question-mark">?</span>;
-<a href=#344 id=344 data-nosnippet>344</a>    <span class="kw">if </span>catalog_target &amp;&amp; restored.is_none() {
-<a href=#345 id=345 data-nosnippet>345</a>        <span class="kw">return </span><span class="prelude-val">Err</span>(storage());
-<a href=#346 id=346 data-nosnippet>346</a>    }
-<a href=#347 id=347 data-nosnippet>347</a>    <span class="kw">let </span>scanned_at = restored.as_ref().map(|c| c.scanned_at);
-<a href=#348 id=348 data-nosnippet>348</a>    {
-<a href=#349 id=349 data-nosnippet>349</a>        <span class="kw">let </span><span class="kw-2">mut </span>published = state.catalog.blocking_write();
-<a href=#350 id=350 data-nosnippet>350</a>        <span class="kw-2">*</span>published = restored;
-<a href=#351 id=351 data-nosnippet>351</a>        state.parental.invalidate();
-<a href=#352 id=352 data-nosnippet>352</a>        <span class="kw">let </span>stamp = runtime::storage_stamp(<span class="kw-2">&amp;</span>store::catalog_path(<span class="kw-2">&amp;</span>state.data_dir));
-<a href=#353 id=353 data-nosnippet>353</a>        <span class="kw-2">*</span>state.sqlite_scan.blocking_write() =
-<a href=#354 id=354 data-nosnippet>354</a>            scanned_at.filter(|<span class="kw">_</span>| stamp.is_some_and(|stamp| stamp.sqlite));
-<a href=#355 id=355 data-nosnippet>355</a>        <span class="kw-2">*</span>state.loaded_stamp.blocking_write() = stamp;
-<a href=#356 id=356 data-nosnippet>356</a>    }
-<a href=#357 id=357 data-nosnippet>357</a>    <span class="kw">let _ </span>= state
-<a href=#358 id=358 data-nosnippet>358</a>        .events
-<a href=#359 id=359 data-nosnippet>359</a>        .send(CatalogEvent::CatalogChanged { scanned_at });
-<a href=#360 id=360 data-nosnippet>360</a>    summary[<span class="string">"catalog_reload"</span>] = <span class="macro">value!</span>(<span class="string">"reloaded"</span>);
-<a href=#361 id=361 data-nosnippet>361</a>    <span class="prelude-val">Ok</span>((summary, incoming.accounts.held().is_some()))
-<a href=#362 id=362 data-nosnippet>362</a>}
-<a href=#363 id=363 data-nosnippet>363</a><span class="kw">fn </span>import_sources(
-<a href=#364 id=364 data-nosnippet>364</a>    state: <span class="kw-2">&amp;</span>ApiState,
-<a href=#365 id=365 data-nosnippet>365</a>    access: <span class="kw-2">&amp;</span>Access,
-<a href=#366 id=366 data-nosnippet>366</a>    parsed: <span class="kw-2">&amp;</span>json::Json,
-<a href=#367 id=367 data-nosnippet>367</a>    apply: bool,
-<a href=#368 id=368 data-nosnippet>368</a>) -&gt; <span class="prelude-ty">Result</span>&lt;Value, ApiError&gt; {
-<a href=#369 id=369 data-nosnippet>369</a>    <span class="kw">let </span><span class="kw-2">mut </span>evidence = sources::load_all(<span class="kw-2">&amp;</span>sources::sources_path(<span class="kw-2">&amp;</span>state.data_dir))
-<a href=#370 id=370 data-nosnippet>370</a>        .map_err(|<span class="kw">_</span>| storage())<span class="question-mark">?
-<a href=#371 id=371 data-nosnippet>371</a>        </span>.unwrap_or_default();
-<a href=#372 id=372 data-nosnippet>372</a>    <span class="kw">let </span>incoming = sources::from_json(parsed).map_err(|<span class="kw">_</span>| refused(<span class="string">"invalid sources document"</span>))<span class="question-mark">?</span>;
-<a href=#373 id=373 data-nosnippet>373</a>    <span class="kw">let </span>count = incoming.records.len();
-<a href=#374 id=374 data-nosnippet>374</a>    <span class="kw">let </span>(added, updated, decisions) = portable_rules::merge_sources(<span class="kw-2">&amp;mut </span>evidence, incoming);
-<a href=#375 id=375 data-nosnippet>375</a>    <span class="kw">if </span>apply {
-<a href=#376 id=376 data-nosnippet>376</a>        confirm(state, access)<span class="question-mark">?</span>;
-<a href=#377 id=377 data-nosnippet>377</a>        sources::save(<span class="kw-2">&amp;</span>evidence, <span class="kw-2">&amp;</span>sources::sources_path(<span class="kw-2">&amp;</span>state.data_dir)).map_err(|<span class="kw">_</span>| storage())<span class="question-mark">?</span>;
-<a href=#378 id=378 data-nosnippet>378</a>    }
-<a href=#379 id=379 data-nosnippet>379</a>    <span class="prelude-val">Ok</span>(<span class="macro">value!</span>({<span class="string">"records"</span>:count,<span class="string">"added"</span>:added,<span class="string">"updated"</span>:updated,<span class="string">"decisions"</span>:decisions}))
-<a href=#380 id=380 data-nosnippet>380</a>}
-<a href=#381 id=381 data-nosnippet>381</a><span class="kw">fn </span>import_rules(
-<a href=#382 id=382 data-nosnippet>382</a>    state: <span class="kw-2">&amp;</span>ApiState,
-<a href=#383 id=383 data-nosnippet>383</a>    access: <span class="kw-2">&amp;</span>Access,
-<a href=#384 id=384 data-nosnippet>384</a>    parsed: <span class="kw-2">&amp;</span>json::Json,
-<a href=#385 id=385 data-nosnippet>385</a>    apply: bool,
-<a href=#386 id=386 data-nosnippet>386</a>) -&gt; <span class="prelude-ty">Result</span>&lt;Value, ApiError&gt; {
-<a href=#387 id=387 data-nosnippet>387</a>    <span class="kw">let </span><span class="kw-2">mut </span>personal = user::load(<span class="kw-2">&amp;</span>user::user_path(<span class="kw-2">&amp;</span>state.data_dir))
-<a href=#388 id=388 data-nosnippet>388</a>        .map_err(|<span class="kw">_</span>| storage())<span class="question-mark">?
-<a href=#389 id=389 data-nosnippet>389</a>        </span>.unwrap_or_default();
-<a href=#390 id=390 data-nosnippet>390</a>    <span class="kw">let </span><span class="kw-2">mut </span>evidence = sources::load_all(<span class="kw-2">&amp;</span>sources::sources_path(<span class="kw-2">&amp;</span>state.data_dir))
-<a href=#391 id=391 data-nosnippet>391</a>        .map_err(|<span class="kw">_</span>| storage())<span class="question-mark">?
-<a href=#392 id=392 data-nosnippet>392</a>        </span>.unwrap_or_default();
-<a href=#393 id=393 data-nosnippet>393</a>    <span class="kw">let </span>(<span class="kw-2">mut </span>incoming, source) = portable_rules::parse(parsed).map_err(refused)<span class="question-mark">?</span>;
-<a href=#394 id=394 data-nosnippet>394</a>    portable_rules::reown(<span class="kw-2">&amp;mut </span>incoming, <span class="kw-2">&amp;</span>access.owner);
-<a href=#395 id=395 data-nosnippet>395</a>    <span class="comment">// Installation-wide filing statements retain the legacy owner used by scan.
-<a href=#396 id=396 data-nosnippet>396</a>    </span><span class="kw">for </span>rule <span class="kw">in </span><span class="kw-2">&amp;mut </span>incoming.same_artist {
-<a href=#397 id=397 data-nosnippet>397</a>        rule.owner = user::LOCAL_USER.into();
-<a href=#398 id=398 data-nosnippet>398</a>    }
-<a href=#399 id=399 data-nosnippet>399</a>    <span class="kw">let </span>report = user::merge(<span class="kw-2">&amp;mut </span>personal, incoming);
-<a href=#400 id=400 data-nosnippet>400</a>    <span class="kw">let </span>(added, updated, decisions) = portable_rules::merge_sources(<span class="kw-2">&amp;mut </span>evidence, source);
-<a href=#401 id=401 data-nosnippet>401</a>    <span class="kw">if </span>apply {
-<a href=#402 id=402 data-nosnippet>402</a>        confirm(state, access)<span class="question-mark">?</span>;
-<a href=#403 id=403 data-nosnippet>403</a>        portable_rules::save(<span class="kw-2">&amp;</span>state.data_dir, <span class="kw-2">&amp;</span>personal, <span class="kw-2">&amp;</span>evidence).map_err(|<span class="kw">_</span>| storage())<span class="question-mark">?</span>;
-<a href=#404 id=404 data-nosnippet>404</a>    }
-<a href=#405 id=405 data-nosnippet>405</a>    <span class="prelude-val">Ok</span>(
-<a href=#406 id=406 data-nosnippet>406</a>        <span class="macro">value!</span>({<span class="string">"added"</span>:report.added,<span class="string">"updated"</span>:report.updated,<span class="string">"kept"</span>:report.kept,<span class="string">"collections"</span>:report.collections,<span class="string">"source_changes"</span>:added+updated+decisions,<span class="string">"scan_required"</span>:<span class="bool-val">true</span>}),
-<a href=#407 id=407 data-nosnippet>407</a>    )
-<a href=#408 id=408 data-nosnippet>408</a>}
-<a href=#409 id=409 data-nosnippet>409</a><span class="kw">async fn </span>import(State(state): State&lt;ApiState&gt;, request: Request) -&gt; <span class="prelude-ty">Result</span>&lt;Json&lt;Value&gt;, ApiError&gt; {
-<a href=#410 id=410 data-nosnippet>410</a>    <span class="kw">let </span>access = access(<span class="kw-2">&amp;</span>state, <span class="kw-2">&amp;</span>request)<span class="question-mark">?</span>;
-<a href=#411 id=411 data-nosnippet>411</a>    personal::no_query(<span class="kw-2">&amp;</span>request)<span class="question-mark">?</span>;
-<a href=#412 id=412 data-nosnippet>412</a>    <span class="comment">// Reserve capacity before buffering the large document envelope.
-<a href=#413 id=413 data-nosnippet>413</a>    </span><span class="kw">let </span>permit = state
-<a href=#414 id=414 data-nosnippet>414</a>        .inspection_slots
-<a href=#415 id=415 data-nosnippet>415</a>        .clone()
-<a href=#416 id=416 data-nosnippet>416</a>        .try_acquire_owned()
-<a href=#417 id=417 data-nosnippet>417</a>        .map_err(|<span class="kw">_</span>| inspection::busy())<span class="question-mark">?</span>;
-<a href=#418 id=418 data-nosnippet>418</a>    <span class="kw">let </span>input = upload(request).<span class="kw">await</span><span class="question-mark">?</span>;
-<a href=#419 id=419 data-nosnippet>419</a>    <span class="kw">if </span><span class="macro">matches!</span>(input.kind, Kind::Backup) {
-<a href=#420 id=420 data-nosnippet>420</a>        require_installation_backup(<span class="kw-2">&amp;</span>access)<span class="question-mark">?</span>;
-<a href=#421 id=421 data-nosnippet>421</a>    }
-<a href=#422 id=422 data-nosnippet>422</a>    <span class="kw">let </span>reload = state.reload_gate.clone().lock_owned().<span class="kw">await</span>;
-<a href=#423 id=423 data-nosnippet>423</a>    inspection::inspect_admitted(state, permit, <span class="kw">move </span>|state| {
-<a href=#424 id=424 data-nosnippet>424</a>        <span class="kw">let </span>_reload = reload;
-<a href=#425 id=425 data-nosnippet>425</a>        <span class="kw">let </span>_guard = lock(state)<span class="question-mark">?</span>;
-<a href=#426 id=426 data-nosnippet>426</a>        confirm(state, <span class="kw-2">&amp;</span>access)<span class="question-mark">?</span>;
-<a href=#427 id=427 data-nosnippet>427</a>        <span class="kw">let </span>current = backup::capture(<span class="kw-2">&amp;</span>state.data_dir);
-<a href=#428 id=428 data-nosnippet>428</a>        <span class="kw">let </span>revision = preview_revision(<span class="kw-2">&amp;</span>current, <span class="kw-2">&amp;</span>input, state, <span class="kw-2">&amp;</span>access)<span class="question-mark">?</span>;
-<a href=#429 id=429 data-nosnippet>429</a>        <span class="kw">let </span>document_revision = stamp(<span class="kw-2">&amp;</span>input.document);
-<a href=#430 id=430 data-nosnippet>430</a>        <span class="kw">if </span>input.apply &amp;&amp; (input.revision.as_deref() != <span class="prelude-val">Some</span>(<span class="kw-2">&amp;</span>revision) || input.document_revision.as_deref() != <span class="prelude-val">Some</span>(<span class="kw-2">&amp;</span>document_revision)) { <span class="kw">return </span><span class="prelude-val">Err</span>(changed()); }
-<a href=#431 id=431 data-nosnippet>431</a>        <span class="kw">if </span>input.preserve_local_admin &amp;&amp; !<span class="macro">matches!</span>(input.kind, Kind::Backup) {
-<a href=#432 id=432 data-nosnippet>432</a>            <span class="kw">return </span><span class="prelude-val">Err</span>(refused(<span class="string">"administrator preservation applies to backup restoration only"</span>));
-<a href=#433 id=433 data-nosnippet>433</a>        }
-<a href=#434 id=434 data-nosnippet>434</a>        <span class="kw">let </span>parsed = parse(<span class="kw-2">&amp;</span>input.document)<span class="question-mark">?</span>;
-<a href=#435 id=435 data-nosnippet>435</a>        <span class="kw">let </span>(summary, reconnect_required) = <span class="kw">match </span>input.kind {
-<a href=#436 id=436 data-nosnippet>436</a>            Kind::Backup =&gt; restore(state, <span class="kw-2">&amp;</span>access, <span class="kw-2">&amp;</span>input, <span class="kw-2">&amp;</span>parsed, <span class="kw-2">&amp;</span>current)<span class="question-mark">?</span>,
-<a href=#437 id=437 data-nosnippet>437</a>            Kind::Sources =&gt; (import_sources(state, <span class="kw-2">&amp;</span>access, <span class="kw-2">&amp;</span>parsed, input.apply)<span class="question-mark">?</span>, <span class="bool-val">false</span>),
-<a href=#438 id=438 data-nosnippet>438</a>            Kind::Rules =&gt; (import_rules(state, <span class="kw-2">&amp;</span>access, <span class="kw-2">&amp;</span>parsed, input.apply)<span class="question-mark">?</span>, <span class="bool-val">false</span>),
-<a href=#439 id=439 data-nosnippet>439</a>            <span class="kw">_ </span>=&gt; <span class="kw">return </span><span class="prelude-val">Err</span>(refused(<span class="string">"this format cannot be imported"</span>)),
-<a href=#440 id=440 data-nosnippet>440</a>        };
-<a href=#441 id=441 data-nosnippet>441</a>        <span class="kw">if </span>input.apply { state.parental.invalidate(); } <span class="kw">else </span>{ confirm(state, <span class="kw-2">&amp;</span>access)<span class="question-mark">?</span>; }
-<a href=#442 id=442 data-nosnippet>442</a>        <span class="prelude-val">Ok</span>(<span class="macro">value!</span>({<span class="string">"revision"</span>:revision,<span class="string">"document_revision"</span>:document_revision,<span class="string">"summary"</span>:summary,<span class="string">"applied"</span>:input.apply,<span class="string">"reconnect_required"</span>:reconnect_required}))
-<a href=#443 id=443 data-nosnippet>443</a>    }).<span class="kw">await
-<a href=#444 id=444 data-nosnippet>444</a></span>}</code></pre></div></section></main></body></html>
+<a href=#291 id=291 data-nosnippet>291</a>    backup::preflight(<span class="kw-2">&amp;</span>incoming, <span class="kw-2">&amp;</span>state.data_dir)
+<a href=#292 id=292 data-nosnippet>292</a>        .map_err(|<span class="kw">_</span>| refused(<span class="string">"restore destination is unavailable or unsafe"</span>))<span class="question-mark">?</span>;
+<a href=#293 id=293 data-nosnippet>293</a>    <span class="kw">if </span>!input.apply {
+<a href=#294 id=294 data-nosnippet>294</a>        <span class="kw">return </span><span class="prelude-val">Ok</span>((summary, <span class="bool-val">false</span>));
+<a href=#295 id=295 data-nosnippet>295</a>    }
+<a href=#296 id=296 data-nosnippet>296</a>    <span class="kw">let </span>_maintenance = state.jobs.reserve_maintenance()<span class="question-mark">?</span>;
+<a href=#297 id=297 data-nosnippet>297</a>    <span class="kw">if </span>state.scan_activity.is_running() {
+<a href=#298 id=298 data-nosnippet>298</a>        <span class="kw">return </span><span class="prelude-val">Err</span>(error(
+<a href=#299 id=299 data-nosnippet>299</a>            StatusCode::CONFLICT,
+<a href=#300 id=300 data-nosnippet>300</a>            <span class="string">"library_restore_busy"</span>,
+<a href=#301 id=301 data-nosnippet>301</a>            <span class="string">"a scan is active"</span>,
+<a href=#302 id=302 data-nosnippet>302</a>        ));
+<a href=#303 id=303 data-nosnippet>303</a>    }
+<a href=#304 id=304 data-nosnippet>304</a>    <span class="kw">let </span>_audio = state
+<a href=#305 id=305 data-nosnippet>305</a>        .playback_slots
+<a href=#306 id=306 data-nosnippet>306</a>        .clone()
+<a href=#307 id=307 data-nosnippet>307</a>        .try_acquire_many_owned(MAX_PLAYBACKS <span class="kw">as </span>u32)
+<a href=#308 id=308 data-nosnippet>308</a>        .map_err(|<span class="kw">_</span>| {
+<a href=#309 id=309 data-nosnippet>309</a>            error(
+<a href=#310 id=310 data-nosnippet>310</a>                StatusCode::CONFLICT,
+<a href=#311 id=311 data-nosnippet>311</a>                <span class="string">"library_restore_busy"</span>,
+<a href=#312 id=312 data-nosnippet>312</a>                <span class="string">"stop playback before restoring"</span>,
+<a href=#313 id=313 data-nosnippet>313</a>            )
+<a href=#314 id=314 data-nosnippet>314</a>        })<span class="question-mark">?</span>;
+<a href=#315 id=315 data-nosnippet>315</a>    <span class="kw">let </span>_network = state.network_audio.maintenance_ready()<span class="question-mark">?</span>;
+<a href=#316 id=316 data-nosnippet>316</a>    confirm(state, access)<span class="question-mark">?</span>;
+<a href=#317 id=317 data-nosnippet>317</a>    backup::restore_to(<span class="kw-2">&amp;</span>incoming, <span class="kw-2">&amp;</span>state.data_dir).map_err(|<span class="kw">_</span>| storage())<span class="question-mark">?</span>;
+<a href=#318 id=318 data-nosnippet>318</a>    <span class="kw">let </span>catalog_target = incoming.catalog.held().is_some();
+<a href=#319 id=319 data-nosnippet>319</a>    <span class="kw">let </span>conclusions_target = incoming.conclusions.held().is_some();
+<a href=#320 id=320 data-nosnippet>320</a>    <span class="kw">if </span>!catalog_target &amp;&amp; !conclusions_target {
+<a href=#321 id=321 data-nosnippet>321</a>        summary[<span class="string">"catalog_reload"</span>] = <span class="macro">value!</span>(<span class="string">"not_needed"</span>);
+<a href=#322 id=322 data-nosnippet>322</a>        <span class="kw">return </span><span class="prelude-val">Ok</span>((summary, incoming.accounts.held().is_some()));
+<a href=#323 id=323 data-nosnippet>323</a>    }
+<a href=#324 id=324 data-nosnippet>324</a>    <span class="kw">if </span>conclusions_target {
+<a href=#325 id=325 data-nosnippet>325</a>        <span class="comment">// A missing catalogue must not bypass readback of restored conclusions.
+<a href=#326 id=326 data-nosnippet>326</a>        </span>conclusions::load(<span class="kw-2">&amp;</span>conclusions::conclusions_path(<span class="kw-2">&amp;</span>state.data_dir))
+<a href=#327 id=327 data-nosnippet>327</a>            .map_err(|<span class="kw">_</span>| storage())<span class="question-mark">?
+<a href=#328 id=328 data-nosnippet>328</a>            </span>.ok_or_else(storage)<span class="question-mark">?</span>;
+<a href=#329 id=329 data-nosnippet>329</a>    }
+<a href=#330 id=330 data-nosnippet>330</a>    <span class="kw">if </span>(!catalog_target &amp;&amp; <span class="macro">matches!</span>(current.catalog, backup::Part::Unreadable(<span class="kw">_</span>)))
+<a href=#331 id=331 data-nosnippet>331</a>        || (!conclusions_target &amp;&amp; <span class="macro">matches!</span>(current.conclusions, backup::Part::Unreadable(<span class="kw">_</span>)))
+<a href=#332 id=332 data-nosnippet>332</a>    {
+<a href=#333 id=333 data-nosnippet>333</a>        <span class="comment">// A preserved unreadable part cannot turn successful independent
+<a href=#334 id=334 data-nosnippet>334</a>        // recovery into failure. Targeted parts still require a valid readback.
+<a href=#335 id=335 data-nosnippet>335</a>        </span><span class="kw">if </span>catalog_target {
+<a href=#336 id=336 data-nosnippet>336</a>            store::load_catalog_only(<span class="kw-2">&amp;</span>store::catalog_path(<span class="kw-2">&amp;</span>state.data_dir))
+<a href=#337 id=337 data-nosnippet>337</a>                .map_err(|<span class="kw">_</span>| storage())<span class="question-mark">?
+<a href=#338 id=338 data-nosnippet>338</a>                </span>.ok_or_else(storage)<span class="question-mark">?</span>;
+<a href=#339 id=339 data-nosnippet>339</a>        }
+<a href=#340 id=340 data-nosnippet>340</a>        summary[<span class="string">"catalog_reload"</span>] = <span class="macro">value!</span>(<span class="string">"unavailable"</span>);
+<a href=#341 id=341 data-nosnippet>341</a>        <span class="kw">let _ </span>= state.events.send(CatalogEvent::Error {
+<a href=#342 id=342 data-nosnippet>342</a>            operation: <span class="string">"catalog_reload"</span>,
+<a href=#343 id=343 data-nosnippet>343</a>            code: <span class="string">"catalog_reload_failed"</span>,
+<a href=#344 id=344 data-nosnippet>344</a>            message: <span class="string">"backup parts were restored; a preserved unreadable catalogue or conclusions store prevents reloading the catalogue"</span>.into(),
+<a href=#345 id=345 data-nosnippet>345</a>        });
+<a href=#346 id=346 data-nosnippet>346</a>        <span class="kw">return </span><span class="prelude-val">Ok</span>((summary, incoming.accounts.held().is_some()));
+<a href=#347 id=347 data-nosnippet>347</a>    }
+<a href=#348 id=348 data-nosnippet>348</a>    <span class="kw">let </span>restored = store::load(<span class="kw-2">&amp;</span>store::catalog_path(<span class="kw-2">&amp;</span>state.data_dir)).map_err(|<span class="kw">_</span>| storage())<span class="question-mark">?</span>;
+<a href=#349 id=349 data-nosnippet>349</a>    <span class="kw">if </span>catalog_target &amp;&amp; restored.is_none() {
+<a href=#350 id=350 data-nosnippet>350</a>        <span class="kw">return </span><span class="prelude-val">Err</span>(storage());
+<a href=#351 id=351 data-nosnippet>351</a>    }
+<a href=#352 id=352 data-nosnippet>352</a>    <span class="kw">let </span>scanned_at = restored.as_ref().map(|c| c.scanned_at);
+<a href=#353 id=353 data-nosnippet>353</a>    {
+<a href=#354 id=354 data-nosnippet>354</a>        <span class="kw">let </span><span class="kw-2">mut </span>published = state.catalog.blocking_write();
+<a href=#355 id=355 data-nosnippet>355</a>        <span class="kw-2">*</span>published = restored;
+<a href=#356 id=356 data-nosnippet>356</a>        state.parental.invalidate();
+<a href=#357 id=357 data-nosnippet>357</a>        <span class="kw">let </span>stamp = runtime::storage_stamp(<span class="kw-2">&amp;</span>store::catalog_path(<span class="kw-2">&amp;</span>state.data_dir));
+<a href=#358 id=358 data-nosnippet>358</a>        <span class="kw-2">*</span>state.sqlite_scan.blocking_write() =
+<a href=#359 id=359 data-nosnippet>359</a>            scanned_at.filter(|<span class="kw">_</span>| stamp.is_some_and(|stamp| stamp.sqlite));
+<a href=#360 id=360 data-nosnippet>360</a>        <span class="kw-2">*</span>state.loaded_stamp.blocking_write() = stamp;
+<a href=#361 id=361 data-nosnippet>361</a>    }
+<a href=#362 id=362 data-nosnippet>362</a>    <span class="kw">let _ </span>= state
+<a href=#363 id=363 data-nosnippet>363</a>        .events
+<a href=#364 id=364 data-nosnippet>364</a>        .send(CatalogEvent::CatalogChanged { scanned_at });
+<a href=#365 id=365 data-nosnippet>365</a>    summary[<span class="string">"catalog_reload"</span>] = <span class="macro">value!</span>(<span class="string">"reloaded"</span>);
+<a href=#366 id=366 data-nosnippet>366</a>    <span class="prelude-val">Ok</span>((summary, incoming.accounts.held().is_some()))
+<a href=#367 id=367 data-nosnippet>367</a>}
+<a href=#368 id=368 data-nosnippet>368</a><span class="kw">fn </span>import_sources(
+<a href=#369 id=369 data-nosnippet>369</a>    state: <span class="kw-2">&amp;</span>ApiState,
+<a href=#370 id=370 data-nosnippet>370</a>    access: <span class="kw-2">&amp;</span>Access,
+<a href=#371 id=371 data-nosnippet>371</a>    parsed: <span class="kw-2">&amp;</span>json::Json,
+<a href=#372 id=372 data-nosnippet>372</a>    apply: bool,
+<a href=#373 id=373 data-nosnippet>373</a>) -&gt; <span class="prelude-ty">Result</span>&lt;Value, ApiError&gt; {
+<a href=#374 id=374 data-nosnippet>374</a>    <span class="kw">let </span><span class="kw-2">mut </span>evidence = sources::load_all(<span class="kw-2">&amp;</span>sources::sources_path(<span class="kw-2">&amp;</span>state.data_dir))
+<a href=#375 id=375 data-nosnippet>375</a>        .map_err(|<span class="kw">_</span>| storage())<span class="question-mark">?
+<a href=#376 id=376 data-nosnippet>376</a>        </span>.unwrap_or_default();
+<a href=#377 id=377 data-nosnippet>377</a>    <span class="kw">let </span>incoming = sources::from_json(parsed).map_err(|<span class="kw">_</span>| refused(<span class="string">"invalid sources document"</span>))<span class="question-mark">?</span>;
+<a href=#378 id=378 data-nosnippet>378</a>    <span class="kw">let </span>count = incoming.records.len();
+<a href=#379 id=379 data-nosnippet>379</a>    <span class="kw">let </span>(added, updated, decisions) = portable_rules::merge_sources(<span class="kw-2">&amp;mut </span>evidence, incoming);
+<a href=#380 id=380 data-nosnippet>380</a>    <span class="kw">if </span>apply {
+<a href=#381 id=381 data-nosnippet>381</a>        confirm(state, access)<span class="question-mark">?</span>;
+<a href=#382 id=382 data-nosnippet>382</a>        sources::save(<span class="kw-2">&amp;</span>evidence, <span class="kw-2">&amp;</span>sources::sources_path(<span class="kw-2">&amp;</span>state.data_dir)).map_err(|<span class="kw">_</span>| storage())<span class="question-mark">?</span>;
+<a href=#383 id=383 data-nosnippet>383</a>    }
+<a href=#384 id=384 data-nosnippet>384</a>    <span class="prelude-val">Ok</span>(<span class="macro">value!</span>({<span class="string">"records"</span>:count,<span class="string">"added"</span>:added,<span class="string">"updated"</span>:updated,<span class="string">"decisions"</span>:decisions}))
+<a href=#385 id=385 data-nosnippet>385</a>}
+<a href=#386 id=386 data-nosnippet>386</a><span class="kw">fn </span>import_rules(
+<a href=#387 id=387 data-nosnippet>387</a>    state: <span class="kw-2">&amp;</span>ApiState,
+<a href=#388 id=388 data-nosnippet>388</a>    access: <span class="kw-2">&amp;</span>Access,
+<a href=#389 id=389 data-nosnippet>389</a>    parsed: <span class="kw-2">&amp;</span>json::Json,
+<a href=#390 id=390 data-nosnippet>390</a>    apply: bool,
+<a href=#391 id=391 data-nosnippet>391</a>) -&gt; <span class="prelude-ty">Result</span>&lt;Value, ApiError&gt; {
+<a href=#392 id=392 data-nosnippet>392</a>    <span class="kw">let </span><span class="kw-2">mut </span>personal = user::load(<span class="kw-2">&amp;</span>user::user_path(<span class="kw-2">&amp;</span>state.data_dir))
+<a href=#393 id=393 data-nosnippet>393</a>        .map_err(|<span class="kw">_</span>| storage())<span class="question-mark">?
+<a href=#394 id=394 data-nosnippet>394</a>        </span>.unwrap_or_default();
+<a href=#395 id=395 data-nosnippet>395</a>    <span class="kw">let </span><span class="kw-2">mut </span>evidence = sources::load_all(<span class="kw-2">&amp;</span>sources::sources_path(<span class="kw-2">&amp;</span>state.data_dir))
+<a href=#396 id=396 data-nosnippet>396</a>        .map_err(|<span class="kw">_</span>| storage())<span class="question-mark">?
+<a href=#397 id=397 data-nosnippet>397</a>        </span>.unwrap_or_default();
+<a href=#398 id=398 data-nosnippet>398</a>    <span class="kw">let </span>(<span class="kw-2">mut </span>incoming, source) = portable_rules::parse(parsed).map_err(refused)<span class="question-mark">?</span>;
+<a href=#399 id=399 data-nosnippet>399</a>    portable_rules::reown(<span class="kw-2">&amp;mut </span>incoming, <span class="kw-2">&amp;</span>access.owner);
+<a href=#400 id=400 data-nosnippet>400</a>    <span class="comment">// Installation-wide filing statements retain the legacy owner used by scan.
+<a href=#401 id=401 data-nosnippet>401</a>    </span><span class="kw">for </span>rule <span class="kw">in </span><span class="kw-2">&amp;mut </span>incoming.same_artist {
+<a href=#402 id=402 data-nosnippet>402</a>        rule.owner = user::LOCAL_USER.into();
+<a href=#403 id=403 data-nosnippet>403</a>    }
+<a href=#404 id=404 data-nosnippet>404</a>    <span class="kw">let </span>report = user::merge(<span class="kw-2">&amp;mut </span>personal, incoming);
+<a href=#405 id=405 data-nosnippet>405</a>    <span class="kw">let </span>(added, updated, decisions) = portable_rules::merge_sources(<span class="kw-2">&amp;mut </span>evidence, source);
+<a href=#406 id=406 data-nosnippet>406</a>    <span class="kw">if </span>apply {
+<a href=#407 id=407 data-nosnippet>407</a>        confirm(state, access)<span class="question-mark">?</span>;
+<a href=#408 id=408 data-nosnippet>408</a>        portable_rules::save(<span class="kw-2">&amp;</span>state.data_dir, <span class="kw-2">&amp;</span>personal, <span class="kw-2">&amp;</span>evidence).map_err(|<span class="kw">_</span>| storage())<span class="question-mark">?</span>;
+<a href=#409 id=409 data-nosnippet>409</a>    }
+<a href=#410 id=410 data-nosnippet>410</a>    <span class="prelude-val">Ok</span>(
+<a href=#411 id=411 data-nosnippet>411</a>        <span class="macro">value!</span>({<span class="string">"added"</span>:report.added,<span class="string">"updated"</span>:report.updated,<span class="string">"kept"</span>:report.kept,<span class="string">"collections"</span>:report.collections,<span class="string">"source_changes"</span>:added+updated+decisions,<span class="string">"scan_required"</span>:<span class="bool-val">true</span>}),
+<a href=#412 id=412 data-nosnippet>412</a>    )
+<a href=#413 id=413 data-nosnippet>413</a>}
+<a href=#414 id=414 data-nosnippet>414</a><span class="kw">async fn </span>import(State(state): State&lt;ApiState&gt;, request: Request) -&gt; <span class="prelude-ty">Result</span>&lt;Json&lt;Value&gt;, ApiError&gt; {
+<a href=#415 id=415 data-nosnippet>415</a>    <span class="kw">let </span>access = access(<span class="kw-2">&amp;</span>state, <span class="kw-2">&amp;</span>request)<span class="question-mark">?</span>;
+<a href=#416 id=416 data-nosnippet>416</a>    personal::no_query(<span class="kw-2">&amp;</span>request)<span class="question-mark">?</span>;
+<a href=#417 id=417 data-nosnippet>417</a>    <span class="comment">// Reserve capacity before buffering the large document envelope.
+<a href=#418 id=418 data-nosnippet>418</a>    </span><span class="kw">let </span>permit = state
+<a href=#419 id=419 data-nosnippet>419</a>        .inspection_slots
+<a href=#420 id=420 data-nosnippet>420</a>        .clone()
+<a href=#421 id=421 data-nosnippet>421</a>        .try_acquire_owned()
+<a href=#422 id=422 data-nosnippet>422</a>        .map_err(|<span class="kw">_</span>| inspection::busy())<span class="question-mark">?</span>;
+<a href=#423 id=423 data-nosnippet>423</a>    <span class="kw">let </span>input = upload(request).<span class="kw">await</span><span class="question-mark">?</span>;
+<a href=#424 id=424 data-nosnippet>424</a>    <span class="kw">if </span><span class="macro">matches!</span>(input.kind, Kind::Backup) {
+<a href=#425 id=425 data-nosnippet>425</a>        require_installation_backup(<span class="kw-2">&amp;</span>access)<span class="question-mark">?</span>;
+<a href=#426 id=426 data-nosnippet>426</a>    }
+<a href=#427 id=427 data-nosnippet>427</a>    <span class="kw">let </span>reload = state.reload_gate.clone().lock_owned().<span class="kw">await</span>;
+<a href=#428 id=428 data-nosnippet>428</a>    inspection::inspect_admitted(state, permit, <span class="kw">move </span>|state| {
+<a href=#429 id=429 data-nosnippet>429</a>        <span class="kw">let </span>_reload = reload;
+<a href=#430 id=430 data-nosnippet>430</a>        <span class="kw">let </span>_guard = lock(state)<span class="question-mark">?</span>;
+<a href=#431 id=431 data-nosnippet>431</a>        confirm(state, <span class="kw-2">&amp;</span>access)<span class="question-mark">?</span>;
+<a href=#432 id=432 data-nosnippet>432</a>        <span class="kw">let </span>current = <span class="macro">matches!</span>(input.kind, Kind::Backup).then(|| backup::capture(<span class="kw-2">&amp;</span>state.data_dir));
+<a href=#433 id=433 data-nosnippet>433</a>        <span class="kw">let </span>revision = preview_revision(current.as_ref(), <span class="kw-2">&amp;</span>input, state, <span class="kw-2">&amp;</span>access)<span class="question-mark">?</span>;
+<a href=#434 id=434 data-nosnippet>434</a>        <span class="kw">let </span>document_revision = stamp(<span class="kw-2">&amp;</span>input.document);
+<a href=#435 id=435 data-nosnippet>435</a>        <span class="kw">if </span>input.apply &amp;&amp; (input.revision.as_deref() != <span class="prelude-val">Some</span>(<span class="kw-2">&amp;</span>revision) || input.document_revision.as_deref() != <span class="prelude-val">Some</span>(<span class="kw-2">&amp;</span>document_revision)) { <span class="kw">return </span><span class="prelude-val">Err</span>(changed()); }
+<a href=#436 id=436 data-nosnippet>436</a>        <span class="kw">if </span>input.preserve_local_admin &amp;&amp; !<span class="macro">matches!</span>(input.kind, Kind::Backup) {
+<a href=#437 id=437 data-nosnippet>437</a>            <span class="kw">return </span><span class="prelude-val">Err</span>(refused(<span class="string">"administrator preservation applies to backup restoration only"</span>));
+<a href=#438 id=438 data-nosnippet>438</a>        }
+<a href=#439 id=439 data-nosnippet>439</a>        <span class="kw">let </span>parsed = parse(<span class="kw-2">&amp;</span>input.document)<span class="question-mark">?</span>;
+<a href=#440 id=440 data-nosnippet>440</a>        <span class="kw">let </span>(summary, reconnect_required) = <span class="kw">match </span>input.kind {
+<a href=#441 id=441 data-nosnippet>441</a>            Kind::Backup =&gt; restore(state, <span class="kw-2">&amp;</span>access, <span class="kw-2">&amp;</span>input, <span class="kw-2">&amp;</span>parsed, current.as_ref().ok_or_else(storage)<span class="question-mark">?</span>)<span class="question-mark">?</span>,
+<a href=#442 id=442 data-nosnippet>442</a>            Kind::Sources =&gt; (import_sources(state, <span class="kw-2">&amp;</span>access, <span class="kw-2">&amp;</span>parsed, input.apply)<span class="question-mark">?</span>, <span class="bool-val">false</span>),
+<a href=#443 id=443 data-nosnippet>443</a>            Kind::Rules =&gt; (import_rules(state, <span class="kw-2">&amp;</span>access, <span class="kw-2">&amp;</span>parsed, input.apply)<span class="question-mark">?</span>, <span class="bool-val">false</span>),
+<a href=#444 id=444 data-nosnippet>444</a>            <span class="kw">_ </span>=&gt; <span class="kw">return </span><span class="prelude-val">Err</span>(refused(<span class="string">"this format cannot be imported"</span>)),
+<a href=#445 id=445 data-nosnippet>445</a>        };
+<a href=#446 id=446 data-nosnippet>446</a>        <span class="kw">if </span>input.apply { state.parental.invalidate(); } <span class="kw">else </span>{ confirm(state, <span class="kw-2">&amp;</span>access)<span class="question-mark">?</span>; }
+<a href=#447 id=447 data-nosnippet>447</a>        <span class="prelude-val">Ok</span>(<span class="macro">value!</span>({<span class="string">"revision"</span>:revision,<span class="string">"document_revision"</span>:document_revision,<span class="string">"summary"</span>:summary,<span class="string">"applied"</span>:input.apply,<span class="string">"reconnect_required"</span>:reconnect_required}))
+<a href=#448 id=448 data-nosnippet>448</a>    }).<span class="kw">await
+<a href=#449 id=449 data-nosnippet>449</a></span>}</code></pre></div></section></main></body></html>

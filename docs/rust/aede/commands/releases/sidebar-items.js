@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"fn":["edition_lookup","names","run","targets"],"struct":["Target"]};
+window.SIDEBAR_ITEMS = {"fn":["edition_lookup","lookup_is_cached","names","run","targets"],"struct":["Target"]};

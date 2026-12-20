@@ -52,7 +52,7 @@
 <a href=#52 id=52 data-nosnippet>52</a>        .<span class="kw">await
 <a href=#53 id=53 data-nosnippet>53</a>        </span>.map_err(|<span class="kw">_</span>| personal_busy())<span class="question-mark">?</span>;
 <a href=#54 id=54 data-nosnippet>54</a>    spawn_personal_admitted(permit, <span class="kw">move </span>|| {
-<a href=#55 id=55 data-nosnippet>55</a>        <span class="kw">let </span>(_guard, catalog, data) = locked_personal(<span class="kw-2">&amp;</span>state)<span class="question-mark">?</span>;
+<a href=#55 id=55 data-nosnippet>55</a>        <span class="kw">let </span>(_guard, catalog, data) = locked_personal_read(<span class="kw-2">&amp;</span>state)<span class="question-mark">?</span>;
 <a href=#56 id=56 data-nosnippet>56</a>        owner.recheck(<span class="kw-2">&amp;</span>state)<span class="question-mark">?</span>;
 <a href=#57 id=57 data-nosnippet>57</a>        <span class="kw">let </span>playlist = data.playlist(<span class="kw-2">&amp;</span>owner.id, <span class="kw-2">&amp;</span>id).ok_or_else(|| error(StatusCode::NOT_FOUND, <span class="string">"playlist_not_found"</span>, <span class="string">"no private playlist has this identity"</span>))<span class="question-mark">?</span>;
 <a href=#58 id=58 data-nosnippet>58</a>        owner.admit(<span class="kw-2">&amp;</span>state, Json(<span class="macro">json!</span>({<span class="string">"items"</span>:rows(<span class="kw-2">&amp;</span>catalog,playlist.tracks.clone())<span class="question-mark">?</span>,<span class="string">"scanned_at"</span>:catalog.scanned_at})))

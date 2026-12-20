@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"fn":["attribution","discover_filename","image","valid_filename"],"struct":["Attribution","Download"]};
+window.SIDEBAR_ITEMS = {"fn":["attribution","discover_filename","image","stored_attribution","valid_filename"],"struct":["Attribution","Download"]};

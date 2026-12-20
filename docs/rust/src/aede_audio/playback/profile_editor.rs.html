@@ -102,7 +102,7 @@
 <a href=#102 id=102 data-nosnippet>102</a>        <span class="kw">if </span>request.len() &gt; MAX_EDITOR_REQUEST_BYTES {
 <a href=#103 id=103 data-nosnippet>103</a>            <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="string">"Profile editor request is too large."</span>.into());
 <a href=#104 id=104 data-nosnippet>104</a>        }
-<a href=#105 id=105 data-nosnippet>105</a>        <span class="kw">let </span>value: Value = serde_json::from_str(request).map_err(|e| e.to_string())<span class="question-mark">?</span>;
+<a href=#105 id=105 data-nosnippet>105</a>        <span class="kw">let </span>value = <span class="kw">super</span>::UniqueProfileJson::parse(request).map_err(|e| e.to_string())<span class="question-mark">?</span>;
 <a href=#106 id=106 data-nosnippet>106</a>        <span class="kw">let </span>rate = value[<span class="string">"sample_rate"</span>]
 <a href=#107 id=107 data-nosnippet>107</a>            .as_u64()
 <a href=#108 id=108 data-nosnippet>108</a>            .and_then(|n| u32::try_from(n).ok())
@@ -140,7 +140,7 @@
 <a href=#140 id=140 data-nosnippet>140</a>            next.preamp = value[<span class="string">"preamp"</span>]
 <a href=#141 id=141 data-nosnippet>141</a>                .as_f64()
 <a href=#142 id=142 data-nosnippet>142</a>                .filter(|v| v.is_finite())
-<a href=#143 id=143 data-nosnippet>143</a>                .ok_or(<span class="string">"Invalid album preamp."</span>)<span class="question-mark">? </span><span class="kw">as </span>f64;
+<a href=#143 id=143 data-nosnippet>143</a>                .ok_or(<span class="string">"Invalid album preamp."</span>)<span class="question-mark">?</span>;
 <a href=#144 id=144 data-nosnippet>144</a>            next.validate()<span class="question-mark">?</span>;
 <a href=#145 id=145 data-nosnippet>145</a>            <span class="kw">return </span><span class="prelude-val">Ok</span>(
 <a href=#146 id=146 data-nosnippet>146</a>                <span class="macro">json!</span>({<span class="string">"version"</span>:<span class="number">1</span>,<span class="string">"profile"</span>:next.document()<span class="question-mark">?</span>,<span class="string">"view"</span>:next.equalizer_view(rate)<span class="question-mark">?</span>}),

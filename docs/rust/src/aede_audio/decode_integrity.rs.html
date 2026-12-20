@@ -68,50 +68,53 @@
 <a href=#68 id=68 data-nosnippet>68</a>            ),
 <a href=#69 id=69 data-nosnippet>69</a>        };
 <a href=#70 id=70 data-nosnippet>70</a>        <span class="kw">let </span>progress = <span class="kw-2">&amp;</span><span class="self">self</span>.progress;
-<a href=#71 id=71 data-nosnippet>71</a>        <span class="kw">let </span>covered = progress.completed
-<a href=#72 id=72 data-nosnippet>72</a>            || <span class="kw">match </span><span class="kw-2">&amp;</span><span class="self">self</span>.source {
-<a href=#73 id=73 data-nosnippet>73</a>                StreamSource::Pcm(p) =&gt; {
-<a href=#74 id=74 data-nosnippet>74</a>                    p.decoder_eof &amp;&amp; p.expected_frames == <span class="prelude-val">Some</span>(p.decoded_frames)
-<a href=#75 id=75 data-nosnippet>75</a>                }
-<a href=#76 id=76 data-nosnippet>76</a>                StreamSource::Native(p) =&gt; {
-<a href=#77 id=77 data-nosnippet>77</a>                    p.digest_evidence().actual.is_some() &amp;&amp; p.info().frames == <span class="prelude-val">Some</span>(progress.frames)
-<a href=#78 id=78 data-nosnippet>78</a>                }
-<a href=#79 id=79 data-nosnippet>79</a>                <span class="kw">_ </span>=&gt; <span class="bool-val">false</span>,
-<a href=#80 id=80 data-nosnippet>80</a>            };
-<a href=#81 id=81 data-nosnippet>81</a>        <span class="kw">let </span>structure = <span class="kw">if </span>covered &amp;&amp; known_length {
-<a href=#82 id=82 data-nosnippet>82</a>            Verdict::Verified
-<a href=#83 id=83 data-nosnippet>83</a>        } <span class="kw">else if </span>progress.failed {
-<a href=#84 id=84 data-nosnippet>84</a>            Verdict::Failed
-<a href=#85 id=85 data-nosnippet>85</a>        } <span class="kw">else if </span>progress.interrupted {
-<a href=#86 id=86 data-nosnippet>86</a>            Verdict::Partial
-<a href=#87 id=87 data-nosnippet>87</a>        } <span class="kw">else if </span>covered {
-<a href=#88 id=88 data-nosnippet>88</a>            Verdict::Unsupported
-<a href=#89 id=89 data-nosnippet>89</a>        } <span class="kw">else </span>{
-<a href=#90 id=90 data-nosnippet>90</a>            Verdict::Pending
-<a href=#91 id=91 data-nosnippet>91</a>        };
-<a href=#92 id=92 data-nosnippet>92</a>        <span class="kw">let </span>checksum = <span class="kw">if </span>checksum == Verdict::Pending {
-<a href=#93 id=93 data-nosnippet>93</a>            <span class="kw">if </span>covered {
-<a href=#94 id=94 data-nosnippet>94</a>                Verdict::Verified
-<a href=#95 id=95 data-nosnippet>95</a>            } <span class="kw">else if </span>progress.failed || progress.interrupted {
-<a href=#96 id=96 data-nosnippet>96</a>                Verdict::Partial
-<a href=#97 id=97 data-nosnippet>97</a>            } <span class="kw">else </span>{
-<a href=#98 id=98 data-nosnippet>98</a>                Verdict::Pending
-<a href=#99 id=99 data-nosnippet>99</a>            }
-<a href=#100 id=100 data-nosnippet>100</a>        } <span class="kw">else </span>{
-<a href=#101 id=101 data-nosnippet>101</a>            checksum
-<a href=#102 id=102 data-nosnippet>102</a>        };
-<a href=#103 id=103 data-nosnippet>103</a>        <span class="kw">let </span><span class="kw-2">mut </span>digest = digest;
-<a href=#104 id=104 data-nosnippet>104</a>        <span class="kw">if </span>digest.verdict == Verdict::Pending &amp;&amp; (progress.failed || progress.interrupted) {
-<a href=#105 id=105 data-nosnippet>105</a>            digest.verdict = Verdict::Partial;
-<a href=#106 id=106 data-nosnippet>106</a>        }
-<a href=#107 id=107 data-nosnippet>107</a>        SourceReport {
-<a href=#108 id=108 data-nosnippet>108</a>            codec,
-<a href=#109 id=109 data-nosnippet>109</a>            scope,
-<a href=#110 id=110 data-nosnippet>110</a>            decoded_frames: progress.frames,
-<a href=#111 id=111 data-nosnippet>111</a>            completed: covered,
-<a href=#112 id=112 data-nosnippet>112</a>            structure,
-<a href=#113 id=113 data-nosnippet>113</a>            container_checksum: checksum,
-<a href=#114 id=114 data-nosnippet>114</a>            decoded_digest: digest,
-<a href=#115 id=115 data-nosnippet>115</a>        }
-<a href=#116 id=116 data-nosnippet>116</a>    }
-<a href=#117 id=117 data-nosnippet>117</a>}</code></pre></div></section></main></body></html>
+<a href=#71 id=71 data-nosnippet>71</a>        <span class="kw">let </span>skipped_prefix = <span class="macro">matches!</span>(<span class="kw-2">&amp;</span><span class="self">self</span>.source, StreamSource::Pcm(p) <span class="kw">if </span>p.seek_origin.is_some_and(|origin| origin &gt; <span class="number">0</span>));
+<a href=#72 id=72 data-nosnippet>72</a>        <span class="kw">let </span>covered = !skipped_prefix
+<a href=#73 id=73 data-nosnippet>73</a>            &amp;&amp; (progress.completed
+<a href=#74 id=74 data-nosnippet>74</a>                || <span class="kw">match </span><span class="kw-2">&amp;</span><span class="self">self</span>.source {
+<a href=#75 id=75 data-nosnippet>75</a>                    StreamSource::Pcm(p) =&gt; {
+<a href=#76 id=76 data-nosnippet>76</a>                        p.decoder_eof &amp;&amp; p.expected_frames == <span class="prelude-val">Some</span>(p.decoded_frames)
+<a href=#77 id=77 data-nosnippet>77</a>                    }
+<a href=#78 id=78 data-nosnippet>78</a>                    StreamSource::Native(p) =&gt; {
+<a href=#79 id=79 data-nosnippet>79</a>                        p.digest_evidence().actual.is_some()
+<a href=#80 id=80 data-nosnippet>80</a>                            &amp;&amp; p.info().frames == <span class="prelude-val">Some</span>(progress.frames)
+<a href=#81 id=81 data-nosnippet>81</a>                    }
+<a href=#82 id=82 data-nosnippet>82</a>                    <span class="kw">_ </span>=&gt; <span class="bool-val">false</span>,
+<a href=#83 id=83 data-nosnippet>83</a>                });
+<a href=#84 id=84 data-nosnippet>84</a>        <span class="kw">let </span>structure = <span class="kw">if </span>covered &amp;&amp; known_length {
+<a href=#85 id=85 data-nosnippet>85</a>            Verdict::Verified
+<a href=#86 id=86 data-nosnippet>86</a>        } <span class="kw">else if </span>progress.failed {
+<a href=#87 id=87 data-nosnippet>87</a>            Verdict::Failed
+<a href=#88 id=88 data-nosnippet>88</a>        } <span class="kw">else if </span>progress.interrupted || skipped_prefix {
+<a href=#89 id=89 data-nosnippet>89</a>            Verdict::Partial
+<a href=#90 id=90 data-nosnippet>90</a>        } <span class="kw">else if </span>covered {
+<a href=#91 id=91 data-nosnippet>91</a>            Verdict::Unsupported
+<a href=#92 id=92 data-nosnippet>92</a>        } <span class="kw">else </span>{
+<a href=#93 id=93 data-nosnippet>93</a>            Verdict::Pending
+<a href=#94 id=94 data-nosnippet>94</a>        };
+<a href=#95 id=95 data-nosnippet>95</a>        <span class="kw">let </span>checksum = <span class="kw">if </span>checksum == Verdict::Pending {
+<a href=#96 id=96 data-nosnippet>96</a>            <span class="kw">if </span>covered {
+<a href=#97 id=97 data-nosnippet>97</a>                Verdict::Verified
+<a href=#98 id=98 data-nosnippet>98</a>            } <span class="kw">else if </span>progress.failed || progress.interrupted || skipped_prefix {
+<a href=#99 id=99 data-nosnippet>99</a>                Verdict::Partial
+<a href=#100 id=100 data-nosnippet>100</a>            } <span class="kw">else </span>{
+<a href=#101 id=101 data-nosnippet>101</a>                Verdict::Pending
+<a href=#102 id=102 data-nosnippet>102</a>            }
+<a href=#103 id=103 data-nosnippet>103</a>        } <span class="kw">else </span>{
+<a href=#104 id=104 data-nosnippet>104</a>            checksum
+<a href=#105 id=105 data-nosnippet>105</a>        };
+<a href=#106 id=106 data-nosnippet>106</a>        <span class="kw">let </span><span class="kw-2">mut </span>digest = digest;
+<a href=#107 id=107 data-nosnippet>107</a>        <span class="kw">if </span>digest.verdict == Verdict::Pending &amp;&amp; (progress.failed || progress.interrupted) {
+<a href=#108 id=108 data-nosnippet>108</a>            digest.verdict = Verdict::Partial;
+<a href=#109 id=109 data-nosnippet>109</a>        }
+<a href=#110 id=110 data-nosnippet>110</a>        SourceReport {
+<a href=#111 id=111 data-nosnippet>111</a>            codec,
+<a href=#112 id=112 data-nosnippet>112</a>            scope,
+<a href=#113 id=113 data-nosnippet>113</a>            decoded_frames: progress.frames,
+<a href=#114 id=114 data-nosnippet>114</a>            completed: covered,
+<a href=#115 id=115 data-nosnippet>115</a>            structure,
+<a href=#116 id=116 data-nosnippet>116</a>            container_checksum: checksum,
+<a href=#117 id=117 data-nosnippet>117</a>            decoded_digest: digest,
+<a href=#118 id=118 data-nosnippet>118</a>        }
+<a href=#119 id=119 data-nosnippet>119</a>    }
+<a href=#120 id=120 data-nosnippet>120</a>}</code></pre></div></section></main></body></html>

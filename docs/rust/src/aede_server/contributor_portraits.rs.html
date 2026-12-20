@@ -106,72 +106,82 @@
 <a href=#106 id=106 data-nosnippet>106</a>        require_contributor(state, guard.as_ref().ok_or_else(unavailable)<span class="question-mark">?</span>, <span class="kw-2">&amp;</span>id)
 <a href=#107 id=107 data-nosnippet>107</a>    })
 <a href=#108 id=108 data-nosnippet>108</a>    .<span class="kw">await</span><span class="question-mark">?</span>;
-<a href=#109 id=109 data-nosnippet>109</a>    <span class="kw">if let </span><span class="prelude-val">Some</span>(attribution) = portraits::attribution(<span class="kw-2">&amp;</span>state.data_dir, <span class="kw-2">&amp;</span>mbid) {
-<a href=#110 id=110 data-nosnippet>110</a>        <span class="kw">return </span><span class="prelude-val">Ok</span>(Json(<span class="prelude-val">Some</span>(attribution)));
-<a href=#111 id=111 data-nosnippet>111</a>    }
-<a href=#112 id=112 data-nosnippet>112</a>    <span class="kw">static </span>IMPORT_SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(<span class="number">2</span>);
-<a href=#113 id=113 data-nosnippet>113</a>    <span class="kw">let </span>permit = IMPORT_SLOTS.try_acquire().map_err(|<span class="kw">_</span>| inspection::busy())<span class="question-mark">?</span>;
-<a href=#114 id=114 data-nosnippet>114</a>    tokio::task::spawn_blocking(<span class="kw">move </span>|| {
-<a href=#115 id=115 data-nosnippet>115</a>        <span class="kw">let </span>_permit = permit;
-<a href=#116 id=116 data-nosnippet>116</a>        <span class="kw">let </span>filename = <span class="kw">match </span>parameters.filename {
-<a href=#117 id=117 data-nosnippet>117</a>            <span class="prelude-val">Some</span>(filename) =&gt; filename,
-<a href=#118 id=118 data-nosnippet>118</a>            <span class="prelude-val">None </span>=&gt; {
-<a href=#119 id=119 data-nosnippet>119</a>                <span class="kw">use </span>aede_core::{http::Client, musicbrainz};
-<a href=#120 id=120 data-nosnippet>120</a>                <span class="kw">static </span>LOOKUP: std::sync::OnceLock&lt;std::sync::Mutex&lt;Client&gt;&gt; =
-<a href=#121 id=121 data-nosnippet>121</a>                    std::sync::OnceLock::new();
-<a href=#122 id=122 data-nosnippet>122</a>                <span class="kw">let </span>client = LOOKUP.get_or_init(|| {
-<a href=#123 id=123 data-nosnippet>123</a>                    std::sync::Mutex::new(Client::new(
-<a href=#124 id=124 data-nosnippet>124</a>                        Client::identify(
-<a href=#125 id=125 data-nosnippet>125</a>                            <span class="string">"Aede"</span>,
-<a href=#126 id=126 data-nosnippet>126</a>                            <span class="macro">env!</span>(<span class="string">"CARGO_PKG_VERSION"</span>),
-<a href=#127 id=127 data-nosnippet>127</a>                            <span class="macro">env!</span>(<span class="string">"CARGO_PKG_REPOSITORY"</span>),
-<a href=#128 id=128 data-nosnippet>128</a>                        ),
-<a href=#129 id=129 data-nosnippet>129</a>                        musicbrainz::REQUEST_INTERVAL,
-<a href=#130 id=130 data-nosnippet>130</a>                    ))
-<a href=#131 id=131 data-nosnippet>131</a>                });
-<a href=#132 id=132 data-nosnippet>132</a>                <span class="kw">let </span><span class="kw-2">mut </span>client = client.try_lock().map_err(|<span class="kw">_</span>| inspection::busy())<span class="question-mark">?</span>;
-<a href=#133 id=133 data-nosnippet>133</a>                <span class="kw">let </span>filename =
-<a href=#134 id=134 data-nosnippet>134</a>                    portraits::discover_filename(<span class="kw-2">&amp;mut </span>client, <span class="kw-2">&amp;</span>mbid, <span class="prelude-val">None</span>).map_err(|failure| {
-<a href=#135 id=135 data-nosnippet>135</a>                        error(
-<a href=#136 id=136 data-nosnippet>136</a>                            StatusCode::BAD_GATEWAY,
-<a href=#137 id=137 data-nosnippet>137</a>                            <span class="string">"contributor_portrait_lookup"</span>,
-<a href=#138 id=138 data-nosnippet>138</a>                            failure,
-<a href=#139 id=139 data-nosnippet>139</a>                        )
-<a href=#140 id=140 data-nosnippet>140</a>                    })<span class="question-mark">?</span>;
-<a href=#141 id=141 data-nosnippet>141</a>                <span class="kw">let </span><span class="prelude-val">Some</span>(filename) = filename <span class="kw">else </span>{
-<a href=#142 id=142 data-nosnippet>142</a>                    <span class="kw">return </span><span class="prelude-val">Ok</span>(Json(<span class="prelude-val">None</span>));
-<a href=#143 id=143 data-nosnippet>143</a>                };
-<a href=#144 id=144 data-nosnippet>144</a>                filename
-<a href=#145 id=145 data-nosnippet>145</a>            }
-<a href=#146 id=146 data-nosnippet>146</a>        };
-<a href=#147 id=147 data-nosnippet>147</a>        <span class="kw">let </span>download = portraits::Download::fetch(<span class="kw-2">&amp;</span>filename).map_err(|failure| {
-<a href=#148 id=148 data-nosnippet>148</a>            error(
-<a href=#149 id=149 data-nosnippet>149</a>                StatusCode::BAD_GATEWAY,
-<a href=#150 id=150 data-nosnippet>150</a>                <span class="string">"contributor_portrait_download"</span>,
-<a href=#151 id=151 data-nosnippet>151</a>                failure,
-<a href=#152 id=152 data-nosnippet>152</a>            )
-<a href=#153 id=153 data-nosnippet>153</a>        })<span class="question-mark">?</span>;
-<a href=#154 id=154 data-nosnippet>154</a>        auth::confirm_access(<span class="kw-2">&amp;</span>state, <span class="kw-2">&amp;</span>identity)<span class="question-mark">?</span>;
-<a href=#155 id=155 data-nosnippet>155</a>        <span class="kw">let </span>guard = state.catalog.blocking_read();
-<a href=#156 id=156 data-nosnippet>156</a>        require_contributor(<span class="kw-2">&amp;</span>state, guard.as_ref().ok_or_else(unavailable)<span class="question-mark">?</span>, <span class="kw-2">&amp;</span>mbid)<span class="question-mark">?</span>;
-<a href=#157 id=157 data-nosnippet>157</a>        <span class="kw">if </span>download
-<a href=#158 id=158 data-nosnippet>158</a>            .publish(<span class="kw-2">&amp;</span>state.data_dir, <span class="kw-2">&amp;</span>mbid)
-<a href=#159 id=159 data-nosnippet>159</a>            .map_err(|failure| {
-<a href=#160 id=160 data-nosnippet>160</a>                <span class="macro">eprintln!</span>(<span class="string">"Contributor portrait publication failed: {failure}"</span>);
-<a href=#161 id=161 data-nosnippet>161</a>                error(
-<a href=#162 id=162 data-nosnippet>162</a>                    StatusCode::INTERNAL_SERVER_ERROR,
-<a href=#163 id=163 data-nosnippet>163</a>                    <span class="string">"contributor_portrait_storage"</span>,
-<a href=#164 id=164 data-nosnippet>164</a>                    <span class="string">"could not save the portrait in Aède"</span>,
-<a href=#165 id=165 data-nosnippet>165</a>                )
-<a href=#166 id=166 data-nosnippet>166</a>            })<span class="question-mark">?
-<a href=#167 id=167 data-nosnippet>167</a>        </span>{
-<a href=#168 id=168 data-nosnippet>168</a>            <span class="prelude-val">Ok</span>(Json(<span class="prelude-val">Some</span>(download.attribution)))
-<a href=#169 id=169 data-nosnippet>169</a>        } <span class="kw">else </span>{
-<a href=#170 id=170 data-nosnippet>170</a>            portraits::attribution(<span class="kw-2">&amp;</span>state.data_dir, <span class="kw-2">&amp;</span>mbid)
-<a href=#171 id=171 data-nosnippet>171</a>                .map(|attribution| Json(<span class="prelude-val">Some</span>(attribution)))
-<a href=#172 id=172 data-nosnippet>172</a>                .ok_or_else(unavailable)
-<a href=#173 id=173 data-nosnippet>173</a>        }
-<a href=#174 id=174 data-nosnippet>174</a>    })
-<a href=#175 id=175 data-nosnippet>175</a>    .<span class="kw">await
-<a href=#176 id=176 data-nosnippet>176</a>    </span>.map_err(|<span class="kw">_</span>| unavailable())<span class="question-mark">?
-<a href=#177 id=177 data-nosnippet>177</a></span>}</code></pre></div></section></main></body></html>
+<a href=#109 id=109 data-nosnippet>109</a>    <span class="kw">static </span>IMPORT_SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(<span class="number">2</span>);
+<a href=#110 id=110 data-nosnippet>110</a>    <span class="kw">let </span>permit = IMPORT_SLOTS.try_acquire().map_err(|<span class="kw">_</span>| inspection::busy())<span class="question-mark">?</span>;
+<a href=#111 id=111 data-nosnippet>111</a>    tokio::task::spawn_blocking(<span class="kw">move </span>|| {
+<a href=#112 id=112 data-nosnippet>112</a>        <span class="kw">let </span>_permit = permit;
+<a href=#113 id=113 data-nosnippet>113</a>        <span class="kw">if let </span><span class="prelude-val">Some</span>(attribution) =
+<a href=#114 id=114 data-nosnippet>114</a>            portraits::stored_attribution(<span class="kw-2">&amp;</span>state.data_dir, <span class="kw-2">&amp;</span>mbid).map_err(|failure| {
+<a href=#115 id=115 data-nosnippet>115</a>                <span class="macro">eprintln!</span>(<span class="string">"Contributor portrait storage check failed: {failure}"</span>);
+<a href=#116 id=116 data-nosnippet>116</a>                error(
+<a href=#117 id=117 data-nosnippet>117</a>                    StatusCode::INTERNAL_SERVER_ERROR,
+<a href=#118 id=118 data-nosnippet>118</a>                    <span class="string">"contributor_portrait_storage"</span>,
+<a href=#119 id=119 data-nosnippet>119</a>                    <span class="string">"the existing contributor portrait is unreadable"</span>,
+<a href=#120 id=120 data-nosnippet>120</a>                )
+<a href=#121 id=121 data-nosnippet>121</a>            })<span class="question-mark">?
+<a href=#122 id=122 data-nosnippet>122</a>        </span>{
+<a href=#123 id=123 data-nosnippet>123</a>            auth::confirm_access(<span class="kw-2">&amp;</span>state, <span class="kw-2">&amp;</span>identity)<span class="question-mark">?</span>;
+<a href=#124 id=124 data-nosnippet>124</a>            <span class="kw">return </span><span class="prelude-val">Ok</span>(Json(<span class="prelude-val">Some</span>(attribution)));
+<a href=#125 id=125 data-nosnippet>125</a>        }
+<a href=#126 id=126 data-nosnippet>126</a>        <span class="kw">let </span>filename = <span class="kw">match </span>parameters.filename {
+<a href=#127 id=127 data-nosnippet>127</a>            <span class="prelude-val">Some</span>(filename) =&gt; filename,
+<a href=#128 id=128 data-nosnippet>128</a>            <span class="prelude-val">None </span>=&gt; {
+<a href=#129 id=129 data-nosnippet>129</a>                <span class="kw">use </span>aede_core::{http::Client, musicbrainz};
+<a href=#130 id=130 data-nosnippet>130</a>                <span class="kw">static </span>LOOKUP: std::sync::OnceLock&lt;std::sync::Mutex&lt;Client&gt;&gt; =
+<a href=#131 id=131 data-nosnippet>131</a>                    std::sync::OnceLock::new();
+<a href=#132 id=132 data-nosnippet>132</a>                <span class="kw">let </span>client = LOOKUP.get_or_init(|| {
+<a href=#133 id=133 data-nosnippet>133</a>                    std::sync::Mutex::new(Client::new(
+<a href=#134 id=134 data-nosnippet>134</a>                        Client::identify(
+<a href=#135 id=135 data-nosnippet>135</a>                            <span class="string">"Aede"</span>,
+<a href=#136 id=136 data-nosnippet>136</a>                            <span class="macro">env!</span>(<span class="string">"CARGO_PKG_VERSION"</span>),
+<a href=#137 id=137 data-nosnippet>137</a>                            <span class="macro">env!</span>(<span class="string">"CARGO_PKG_REPOSITORY"</span>),
+<a href=#138 id=138 data-nosnippet>138</a>                        ),
+<a href=#139 id=139 data-nosnippet>139</a>                        musicbrainz::REQUEST_INTERVAL,
+<a href=#140 id=140 data-nosnippet>140</a>                    ))
+<a href=#141 id=141 data-nosnippet>141</a>                });
+<a href=#142 id=142 data-nosnippet>142</a>                <span class="kw">let </span><span class="kw-2">mut </span>client = client.try_lock().map_err(|<span class="kw">_</span>| inspection::busy())<span class="question-mark">?</span>;
+<a href=#143 id=143 data-nosnippet>143</a>                <span class="kw">let </span>filename =
+<a href=#144 id=144 data-nosnippet>144</a>                    portraits::discover_filename(<span class="kw-2">&amp;mut </span>client, <span class="kw-2">&amp;</span>mbid, <span class="prelude-val">None</span>).map_err(|failure| {
+<a href=#145 id=145 data-nosnippet>145</a>                        error(
+<a href=#146 id=146 data-nosnippet>146</a>                            StatusCode::BAD_GATEWAY,
+<a href=#147 id=147 data-nosnippet>147</a>                            <span class="string">"contributor_portrait_lookup"</span>,
+<a href=#148 id=148 data-nosnippet>148</a>                            failure,
+<a href=#149 id=149 data-nosnippet>149</a>                        )
+<a href=#150 id=150 data-nosnippet>150</a>                    })<span class="question-mark">?</span>;
+<a href=#151 id=151 data-nosnippet>151</a>                <span class="kw">let </span><span class="prelude-val">Some</span>(filename) = filename <span class="kw">else </span>{
+<a href=#152 id=152 data-nosnippet>152</a>                    <span class="kw">return </span><span class="prelude-val">Ok</span>(Json(<span class="prelude-val">None</span>));
+<a href=#153 id=153 data-nosnippet>153</a>                };
+<a href=#154 id=154 data-nosnippet>154</a>                filename
+<a href=#155 id=155 data-nosnippet>155</a>            }
+<a href=#156 id=156 data-nosnippet>156</a>        };
+<a href=#157 id=157 data-nosnippet>157</a>        <span class="kw">let </span>download = portraits::Download::fetch(<span class="kw-2">&amp;</span>filename).map_err(|failure| {
+<a href=#158 id=158 data-nosnippet>158</a>            error(
+<a href=#159 id=159 data-nosnippet>159</a>                StatusCode::BAD_GATEWAY,
+<a href=#160 id=160 data-nosnippet>160</a>                <span class="string">"contributor_portrait_download"</span>,
+<a href=#161 id=161 data-nosnippet>161</a>                failure,
+<a href=#162 id=162 data-nosnippet>162</a>            )
+<a href=#163 id=163 data-nosnippet>163</a>        })<span class="question-mark">?</span>;
+<a href=#164 id=164 data-nosnippet>164</a>        auth::confirm_access(<span class="kw-2">&amp;</span>state, <span class="kw-2">&amp;</span>identity)<span class="question-mark">?</span>;
+<a href=#165 id=165 data-nosnippet>165</a>        <span class="kw">let </span>guard = state.catalog.blocking_read();
+<a href=#166 id=166 data-nosnippet>166</a>        require_contributor(<span class="kw-2">&amp;</span>state, guard.as_ref().ok_or_else(unavailable)<span class="question-mark">?</span>, <span class="kw-2">&amp;</span>mbid)<span class="question-mark">?</span>;
+<a href=#167 id=167 data-nosnippet>167</a>        <span class="kw">if </span>download
+<a href=#168 id=168 data-nosnippet>168</a>            .publish(<span class="kw-2">&amp;</span>state.data_dir, <span class="kw-2">&amp;</span>mbid)
+<a href=#169 id=169 data-nosnippet>169</a>            .map_err(|failure| {
+<a href=#170 id=170 data-nosnippet>170</a>                <span class="macro">eprintln!</span>(<span class="string">"Contributor portrait publication failed: {failure}"</span>);
+<a href=#171 id=171 data-nosnippet>171</a>                error(
+<a href=#172 id=172 data-nosnippet>172</a>                    StatusCode::INTERNAL_SERVER_ERROR,
+<a href=#173 id=173 data-nosnippet>173</a>                    <span class="string">"contributor_portrait_storage"</span>,
+<a href=#174 id=174 data-nosnippet>174</a>                    <span class="string">"could not save the portrait in Aède"</span>,
+<a href=#175 id=175 data-nosnippet>175</a>                )
+<a href=#176 id=176 data-nosnippet>176</a>            })<span class="question-mark">?
+<a href=#177 id=177 data-nosnippet>177</a>        </span>{
+<a href=#178 id=178 data-nosnippet>178</a>            <span class="prelude-val">Ok</span>(Json(<span class="prelude-val">Some</span>(download.attribution)))
+<a href=#179 id=179 data-nosnippet>179</a>        } <span class="kw">else </span>{
+<a href=#180 id=180 data-nosnippet>180</a>            portraits::attribution(<span class="kw-2">&amp;</span>state.data_dir, <span class="kw-2">&amp;</span>mbid)
+<a href=#181 id=181 data-nosnippet>181</a>                .map(|attribution| Json(<span class="prelude-val">Some</span>(attribution)))
+<a href=#182 id=182 data-nosnippet>182</a>                .ok_or_else(unavailable)
+<a href=#183 id=183 data-nosnippet>183</a>        }
+<a href=#184 id=184 data-nosnippet>184</a>    })
+<a href=#185 id=185 data-nosnippet>185</a>    .<span class="kw">await
+<a href=#186 id=186 data-nosnippet>186</a>    </span>.map_err(|<span class="kw">_</span>| unavailable())<span class="question-mark">?
+<a href=#187 id=187 data-nosnippet>187</a></span>}</code></pre></div></section></main></body></html>

@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"enum":["CollectionScope"],"fn":["catalogue","collection_expression","musical"],"struct":["Matches","MusicalMatch"]};
+window.SIDEBAR_ITEMS = {"enum":["CollectionScope"],"fn":["catalogue","collection_expression","collections","musical"],"struct":["Matches","MusicalMatch"]};

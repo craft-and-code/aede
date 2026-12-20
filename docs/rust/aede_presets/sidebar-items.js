@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"constant":["MAX_DOCUMENT_BYTES","MAX_LIBRARY_BYTES","MAX_PROFILE_BYTES"],"fn":["default_directory"],"struct":["Codec","DocumentStore","Store","Template"]};
+window.SIDEBAR_ITEMS = {"constant":["MAX_DOCUMENT_BYTES","MAX_LIBRARY_BYTES","MAX_PROFILE_BYTES"],"fn":["default_directory"],"struct":["Codec","DocumentStore","Store","Template","UniqueJson"]};

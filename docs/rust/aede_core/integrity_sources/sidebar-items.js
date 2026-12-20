@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"fn":["key","stamp"],"struct":["File","Selection"]};
+window.SIDEBAR_ITEMS = {"fn":["key","native_change_evidence","stamp"],"struct":["File","Selection"]};

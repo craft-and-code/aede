@@ -101,7 +101,7 @@
 <a href=#101 id=101 data-nosnippet>101</a>            .iter()
 <a href=#102 id=102 data-nosnippet>102</a>            .map(|id| folders.resolve(id).map_err(failure))
 <a href=#103 id=103 data-nosnippet>103</a>            .collect::&lt;<span class="prelude-ty">Result</span>&lt;Vec&lt;<span class="kw">_</span>&gt;, <span class="kw">_</span>&gt;&gt;()<span class="question-mark">?</span>;
-<a href=#104 id=104 data-nosnippet>104</a>        <span class="kw">let </span>(_user_lock, catalog, data) = locked_personal(<span class="kw-2">&amp;</span>state)<span class="question-mark">?</span>;
+<a href=#104 id=104 data-nosnippet>104</a>        <span class="kw">let </span>(_user_lock, catalog, data) = locked_personal_read(<span class="kw-2">&amp;</span>state)<span class="question-mark">?</span>;
 <a href=#105 id=105 data-nosnippet>105</a>        <span class="kw">let </span>catalog = <span class="kw-2">&amp;</span>catalog;
 <a href=#106 id=106 data-nosnippet>106</a>        <span class="kw">if </span>catalog.roots != scope.roots || catalog.scanned_at != scope.scanned_at {
 <a href=#107 id=107 data-nosnippet>107</a>            <span class="kw">return </span><span class="prelude-val">Err</span>(failure(folders::Error::Changed));
@@ -125,18 +125,18 @@
 <a href=#125 id=125 data-nosnippet>125</a>                </span><span class="kw">else </span>{
 <a href=#126 id=126 data-nosnippet>126</a>                    <span class="kw">continue</span>;
 <a href=#127 id=127 data-nosnippet>127</a>                };
-<a href=#128 id=128 data-nosnippet>128</a>                <span class="kw">if </span>(target.directory &amp;&amp; path.starts_with(<span class="kw-2">&amp;</span>target.path))
-<a href=#129 id=129 data-nosnippet>129</a>                    || (!target.directory &amp;&amp; path == target.path)
-<a href=#130 id=130 data-nosnippet>130</a>                {
-<a href=#131 id=131 data-nosnippet>131</a>                    folders.resolve(<span class="kw-2">&amp;</span>selector).map_err(failure)<span class="question-mark">?</span>;
-<a href=#132 id=132 data-nosnippet>132</a>                    <span class="kw">if </span>!target.directory
-<a href=#133 id=133 data-nosnippet>133</a>                        || EntityRef::of(catalog, EntityKind::Track, track.id)
-<a href=#134 id=134 data-nosnippet>134</a>                            .is_some_and(|r| policy.includes(<span class="kw-2">&amp;</span>r, <span class="prelude-val">None</span>))
-<a href=#135 id=135 data-nosnippet>135</a>                    {
-<a href=#136 id=136 data-nosnippet>136</a>                        tracks.push((file.path.clone(), track.id));
-<a href=#137 id=137 data-nosnippet>137</a>                        <span class="kw">if </span>tracks.len() &gt; <span class="number">4096 </span>{
-<a href=#138 id=138 data-nosnippet>138</a>                            <span class="kw">return </span><span class="prelude-val">Err</span>(failure(folders::Error::Limit));
-<a href=#139 id=139 data-nosnippet>139</a>                        }
+<a href=#128 id=128 data-nosnippet>128</a>                <span class="kw">let </span>included = <span class="kw">if </span>target.directory {
+<a href=#129 id=129 data-nosnippet>129</a>                    path.starts_with(<span class="kw-2">&amp;</span>target.path)
+<a href=#130 id=130 data-nosnippet>130</a>                        &amp;&amp; EntityRef::of(catalog, EntityKind::Track, track.id)
+<a href=#131 id=131 data-nosnippet>131</a>                            .is_some_and(|r| policy.includes(<span class="kw-2">&amp;</span>r, <span class="prelude-val">None</span>))
+<a href=#132 id=132 data-nosnippet>132</a>                } <span class="kw">else </span>{
+<a href=#133 id=133 data-nosnippet>133</a>                    path == target.path
+<a href=#134 id=134 data-nosnippet>134</a>                };
+<a href=#135 id=135 data-nosnippet>135</a>                <span class="kw">if </span>included {
+<a href=#136 id=136 data-nosnippet>136</a>                    folders.resolve(<span class="kw-2">&amp;</span>selector).map_err(failure)<span class="question-mark">?</span>;
+<a href=#137 id=137 data-nosnippet>137</a>                    tracks.push((file.path.clone(), track.id));
+<a href=#138 id=138 data-nosnippet>138</a>                    <span class="kw">if </span>tracks.len() &gt; <span class="number">4096 </span>{
+<a href=#139 id=139 data-nosnippet>139</a>                        <span class="kw">return </span><span class="prelude-val">Err</span>(failure(folders::Error::Limit));
 <a href=#140 id=140 data-nosnippet>140</a>                    }
 <a href=#141 id=141 data-nosnippet>141</a>                }
 <a href=#142 id=142 data-nosnippet>142</a>            }
@@ -159,7 +159,7 @@
 <a href=#159 id=159 data-nosnippet>159</a>
 <a href=#160 id=160 data-nosnippet>160</a>        <span class="kw">for </span>(id, target) <span class="kw">in </span>selection.ids.iter().zip(targets) {
 <a href=#161 id=161 data-nosnippet>161</a>            <span class="kw">let </span>current = folders.resolve(id).map_err(failure)<span class="question-mark">?</span>;
-<a href=#162 id=162 data-nosnippet>162</a>            <span class="kw">if </span>current.path != target.path {
+<a href=#162 id=162 data-nosnippet>162</a>            <span class="kw">if </span>current.path != target.path || current.directory != target.directory {
 <a href=#163 id=163 data-nosnippet>163</a>                <span class="kw">return </span><span class="prelude-val">Err</span>(failure(folders::Error::Changed));
 <a href=#164 id=164 data-nosnippet>164</a>            }
 <a href=#165 id=165 data-nosnippet>165</a>        }

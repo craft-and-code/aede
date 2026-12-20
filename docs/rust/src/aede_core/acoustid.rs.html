@@ -151,143 +151,174 @@
 <a href=#151 id=151 data-nosnippet>151</a><span class="doccomment">/// All distinct recording candidates with usable MusicBrainz UUIDs, ranked by score and identity.
 <a href=#152 id=152 data-nosnippet>152</a>/// The caller must retain user choice: one fingerprint does not identify an edition.
 <a href=#153 id=153 data-nosnippet>153</a></span><span class="kw">pub fn </span>candidates(response: <span class="kw-2">&amp;</span>Json) -&gt; Vec&lt;Heard&gt; {
-<a href=#154 id=154 data-nosnippet>154</a>    <span class="kw">if </span>response.get(<span class="string">"status"</span>).and_then(Json::as_str) != <span class="prelude-val">Some</span>(<span class="string">"ok"</span>) {
-<a href=#155 id=155 data-nosnippet>155</a>        <span class="kw">return </span>Vec::new();
-<a href=#156 id=156 data-nosnippet>156</a>    }
-<a href=#157 id=157 data-nosnippet>157</a>    <span class="kw">let </span><span class="kw-2">mut </span>found = std::collections::BTreeMap::&lt;String, Heard&gt;::new();
-<a href=#158 id=158 data-nosnippet>158</a>    <span class="kw">for </span>result <span class="kw">in </span>response
-<a href=#159 id=159 data-nosnippet>159</a>        .get(<span class="string">"results"</span>)
-<a href=#160 id=160 data-nosnippet>160</a>        .and_then(Json::as_arr)
-<a href=#161 id=161 data-nosnippet>161</a>        .into_iter()
-<a href=#162 id=162 data-nosnippet>162</a>        .flatten()
-<a href=#163 id=163 data-nosnippet>163</a>    {
-<a href=#164 id=164 data-nosnippet>164</a>        <span class="kw">let </span><span class="prelude-val">Some</span>(score) = result
-<a href=#165 id=165 data-nosnippet>165</a>            .field_f64(<span class="string">"score"</span>)
-<a href=#166 id=166 data-nosnippet>166</a>            .filter(|s| s.is_finite() &amp;&amp; (<span class="number">0.0</span>..=<span class="number">1.0</span>).contains(s))
-<a href=#167 id=167 data-nosnippet>167</a>        <span class="kw">else </span>{
-<a href=#168 id=168 data-nosnippet>168</a>            <span class="kw">continue</span>;
-<a href=#169 id=169 data-nosnippet>169</a>        };
-<a href=#170 id=170 data-nosnippet>170</a>        <span class="kw">for </span>recording <span class="kw">in </span>result
-<a href=#171 id=171 data-nosnippet>171</a>            .get(<span class="string">"recordings"</span>)
-<a href=#172 id=172 data-nosnippet>172</a>            .and_then(Json::as_arr)
-<a href=#173 id=173 data-nosnippet>173</a>            .into_iter()
-<a href=#174 id=174 data-nosnippet>174</a>            .flatten()
-<a href=#175 id=175 data-nosnippet>175</a>        {
-<a href=#176 id=176 data-nosnippet>176</a>            <span class="kw">let </span><span class="prelude-val">Some</span>(id) = recording
-<a href=#177 id=177 data-nosnippet>177</a>                .field_str(<span class="string">"id"</span>)
-<a href=#178 id=178 data-nosnippet>178</a>                .filter(|id| <span class="kw">crate</span>::musicbrainz::valid_id(id))
-<a href=#179 id=179 data-nosnippet>179</a>            <span class="kw">else </span>{
-<a href=#180 id=180 data-nosnippet>180</a>                <span class="kw">continue</span>;
-<a href=#181 id=181 data-nosnippet>181</a>            };
-<a href=#182 id=182 data-nosnippet>182</a>            <span class="kw">let </span>key = id.to_ascii_lowercase();
-<a href=#183 id=183 data-nosnippet>183</a>            <span class="kw">if </span>found.get(<span class="kw-2">&amp;</span>key).is_some_and(|old| old.score &gt;= score) {
-<a href=#184 id=184 data-nosnippet>184</a>                <span class="kw">continue</span>;
-<a href=#185 id=185 data-nosnippet>185</a>            }
-<a href=#186 id=186 data-nosnippet>186</a>            found.insert(
-<a href=#187 id=187 data-nosnippet>187</a>                key,
-<a href=#188 id=188 data-nosnippet>188</a>                Heard {
-<a href=#189 id=189 data-nosnippet>189</a>                    recording: id,
-<a href=#190 id=190 data-nosnippet>190</a>                    score,
-<a href=#191 id=191 data-nosnippet>191</a>                    title: recording.field_str(<span class="string">"title"</span>).filter(|s| !s.is_empty()),
-<a href=#192 id=192 data-nosnippet>192</a>                    artists: recording
-<a href=#193 id=193 data-nosnippet>193</a>                        .get(<span class="string">"artists"</span>)
-<a href=#194 id=194 data-nosnippet>194</a>                        .and_then(Json::as_arr)
-<a href=#195 id=195 data-nosnippet>195</a>                        .into_iter()
-<a href=#196 id=196 data-nosnippet>196</a>                        .flatten()
-<a href=#197 id=197 data-nosnippet>197</a>                        .filter_map(|a| a.field_str(<span class="string">"name"</span>).filter(|s| !s.is_empty()))
-<a href=#198 id=198 data-nosnippet>198</a>                        .collect(),
-<a href=#199 id=199 data-nosnippet>199</a>                    album: recording
-<a href=#200 id=200 data-nosnippet>200</a>                        .get(<span class="string">"releasegroups"</span>)
-<a href=#201 id=201 data-nosnippet>201</a>                        .and_then(Json::as_arr)
-<a href=#202 id=202 data-nosnippet>202</a>                        .and_then(|g| g.first())
-<a href=#203 id=203 data-nosnippet>203</a>                        .and_then(|g| g.field_str(<span class="string">"title"</span>)),
-<a href=#204 id=204 data-nosnippet>204</a>                },
-<a href=#205 id=205 data-nosnippet>205</a>            );
-<a href=#206 id=206 data-nosnippet>206</a>        }
-<a href=#207 id=207 data-nosnippet>207</a>    }
-<a href=#208 id=208 data-nosnippet>208</a>    <span class="kw">let </span><span class="kw-2">mut </span>values: Vec&lt;<span class="kw">_</span>&gt; = found.into_values().collect();
-<a href=#209 id=209 data-nosnippet>209</a>    <span class="comment">// Stable score sorting retains the canonical UUID order supplied by the map.
-<a href=#210 id=210 data-nosnippet>210</a>    </span>values.sort_by(|a, b| b.score.total_cmp(<span class="kw-2">&amp;</span>a.score));
-<a href=#211 id=211 data-nosnippet>211</a>    values
-<a href=#212 id=212 data-nosnippet>212</a>}
-<a href=#213 id=213 data-nosnippet>213</a>
-<a href=#214 id=214 data-nosnippet>214</a><span class="doccomment">/// `true` when the service reported a failure rather than an empty answer.
-<a href=#215 id=215 data-nosnippet>215</a>///
-<a href=#216 id=216 data-nosnippet>216</a>/// `status` is `ok` or `error`, and an error carries a message worth showing —
-<a href=#217 id=217 data-nosnippet>217</a>/// a bad key answers `200 OK` with `"status": "error"`, which a client
-<a href=#218 id=218 data-nosnippet>218</a>/// reading only the HTTP code would file as "this file is unknown" for every
-<a href=#219 id=219 data-nosnippet>219</a>/// file in the library.
-<a href=#220 id=220 data-nosnippet>220</a>/// Only `ok` with a result array is a successful lookup; an empty array is a
-<a href=#221 id=221 data-nosnippet>221</a>/// genuine miss, while a missing or malformed array is a failed answer.
-<a href=#222 id=222 data-nosnippet>222</a>/// Recording metadata is optional, but a present recording table must contain
-<a href=#223 id=223 data-nosnippet>223</a>/// valid MusicBrainz recording UUIDs. An unreadable table is not a negative identification.
-<a href=#224 id=224 data-nosnippet>224</a></span><span class="kw">pub fn </span>refused(response: <span class="kw-2">&amp;</span>Json) -&gt; <span class="prelude-ty">Option</span>&lt;String&gt; {
-<a href=#225 id=225 data-nosnippet>225</a>    <span class="kw">match </span>response.field_str(<span class="string">"status"</span>).as_deref() {
-<a href=#226 id=226 data-nosnippet>226</a>        <span class="prelude-val">Some</span>(<span class="string">"ok"</span>) =&gt; {
-<a href=#227 id=227 data-nosnippet>227</a>            <span class="kw">let </span><span class="prelude-val">Some</span>(results) = response.get(<span class="string">"results"</span>).and_then(Json::as_arr) <span class="kw">else </span>{
-<a href=#228 id=228 data-nosnippet>228</a>                <span class="kw">return </span><span class="prelude-val">Some</span>(<span class="string">"the service returned no valid results array"</span>.to_string());
-<a href=#229 id=229 data-nosnippet>229</a>            };
-<a href=#230 id=230 data-nosnippet>230</a>            <span class="kw">if </span>results.iter().any(|result| {
-<a href=#231 id=231 data-nosnippet>231</a>                result
-<a href=#232 id=232 data-nosnippet>232</a>                    .get(<span class="string">"id"</span>)
-<a href=#233 id=233 data-nosnippet>233</a>                    .and_then(Json::as_str)
-<a href=#234 id=234 data-nosnippet>234</a>                    .is_none_or(|id| id.trim().is_empty())
-<a href=#235 id=235 data-nosnippet>235</a>                    || result
-<a href=#236 id=236 data-nosnippet>236</a>                        .field_f64(<span class="string">"score"</span>)
-<a href=#237 id=237 data-nosnippet>237</a>                        .is_none_or(|score| !score.is_finite() || !(<span class="number">0.0</span>..=<span class="number">1.0</span>).contains(<span class="kw-2">&amp;</span>score))
-<a href=#238 id=238 data-nosnippet>238</a>            }) {
-<a href=#239 id=239 data-nosnippet>239</a>                <span class="prelude-val">Some</span>(
-<a href=#240 id=240 data-nosnippet>240</a>                    <span class="string">"the service returned a result without a valid track identifier or score"
-<a href=#241 id=241 data-nosnippet>241</a>                        </span>.to_string(),
-<a href=#242 id=242 data-nosnippet>242</a>                )
-<a href=#243 id=243 data-nosnippet>243</a>            } <span class="kw">else if </span>results.iter().any(|result| {
-<a href=#244 id=244 data-nosnippet>244</a>                result.get(<span class="string">"recordings"</span>).is_some_and(|recordings| {
-<a href=#245 id=245 data-nosnippet>245</a>                    recordings.as_arr().is_none_or(|recordings| {
-<a href=#246 id=246 data-nosnippet>246</a>                        recordings.iter().any(|recording| {
-<a href=#247 id=247 data-nosnippet>247</a>                            recording
-<a href=#248 id=248 data-nosnippet>248</a>                                .get(<span class="string">"id"</span>)
-<a href=#249 id=249 data-nosnippet>249</a>                                .and_then(Json::as_str)
-<a href=#250 id=250 data-nosnippet>250</a>                                .is_none_or(|id| !<span class="kw">crate</span>::musicbrainz::valid_id(id))
-<a href=#251 id=251 data-nosnippet>251</a>                        })
-<a href=#252 id=252 data-nosnippet>252</a>                    })
-<a href=#253 id=253 data-nosnippet>253</a>                })
-<a href=#254 id=254 data-nosnippet>254</a>            }) {
-<a href=#255 id=255 data-nosnippet>255</a>                <span class="prelude-val">Some</span>(<span class="string">"the service returned invalid recording metadata"</span>.to_string())
-<a href=#256 id=256 data-nosnippet>256</a>            } <span class="kw">else </span>{
-<a href=#257 id=257 data-nosnippet>257</a>                <span class="prelude-val">None
-<a href=#258 id=258 data-nosnippet>258</a>            </span>}
-<a href=#259 id=259 data-nosnippet>259</a>        }
-<a href=#260 id=260 data-nosnippet>260</a>        <span class="kw">_ </span>=&gt; <span class="prelude-val">Some</span>(
-<a href=#261 id=261 data-nosnippet>261</a>            response
-<a href=#262 id=262 data-nosnippet>262</a>                .get(<span class="string">"error"</span>)
-<a href=#263 id=263 data-nosnippet>263</a>                .and_then(|e| e.field_str(<span class="string">"message"</span>))
-<a href=#264 id=264 data-nosnippet>264</a>                .unwrap_or_else(|| <span class="string">"the service did not say it was ok"</span>.to_string()),
-<a href=#265 id=265 data-nosnippet>265</a>        ),
-<a href=#266 id=266 data-nosnippet>266</a>    }
-<a href=#267 id=267 data-nosnippet>267</a>}
-<a href=#268 id=268 data-nosnippet>268</a>
-<a href=#269 id=269 data-nosnippet>269</a><span class="doccomment">/// What to tell somebody who has no application key.
-<a href=#270 id=270 data-nosnippet>270</a>///
-<a href=#271 id=271 data-nosnippet>271</a>/// The address is given, and so is the reason there is no key in the program:
-<a href=#272 id=272 data-nosnippet>272</a>/// a reader who is told to "set AEDE_ACOUSTID_KEY" and nothing else has been
-<a href=#273 id=273 data-nosnippet>273</a>/// handed a chore with no explanation.
-<a href=#274 id=274 data-nosnippet>274</a></span><span class="kw">pub fn </span>no_key() -&gt; String {
-<a href=#275 id=275 data-nosnippet>275</a>    <span class="macro">format!</span>(
-<a href=#276 id=276 data-nosnippet>276</a>        <span class="string">"\
-<a href=#277 id=277 data-nosnippet>277</a>Identifying by sound needs an AcoustID application key, and none is set.
-<a href=#278 id=278 data-nosnippet>278</a>
-<a href=#279 id=279 data-nosnippet>279</a>AcoustID is free and asks every program using it to register, so that a
-<a href=#280 id=280 data-nosnippet>280</a>misbehaving one can be stopped without stopping everyone. Aède ships no key
-<a href=#281 id=281 data-nosnippet>281</a>of its own on purpose: a key inside an open-source program is a key every
-<a href=#282 id=282 data-nosnippet>282</a>copy shares, and the quota with it.
-<a href=#283 id=283 data-nosnippet>283</a>
-<a href=#284 id=284 data-nosnippet>284</a>  1. Register at https://acoustid.org/new-application
-<a href=#285 id=285 data-nosnippet>285</a>  2. export {KEY_VARIABLE}=&lt;the key it gives you&gt;
-<a href=#286 id=286 data-nosnippet>286</a>
-<a href=#287 id=287 data-nosnippet>287</a>Nothing else in Aède needs it."
-<a href=#288 id=288 data-nosnippet>288</a>    </span>)
-<a href=#289 id=289 data-nosnippet>289</a>}
-<a href=#290 id=290 data-nosnippet>290</a>
-<a href=#291 id=291 data-nosnippet>291</a><span class="attr">#[cfg(test)]
-<a href=#292 id=292 data-nosnippet>292</a>#[path = <span class="string">"acoustid_tests.rs"</span>]
-<a href=#293 id=293 data-nosnippet>293</a></span><span class="kw">mod </span>tests;</code></pre></div></section></main></body></html>
+<a href=#154 id=154 data-nosnippet>154</a>    checked_candidates(response).unwrap_or_default()
+<a href=#155 id=155 data-nosnippet>155</a>}
+<a href=#156 id=156 data-nosnippet>156</a>
+<a href=#157 id=157 data-nosnippet>157</a><span class="doccomment">/// A refused lookup, distinct from a successful empty result.
+<a href=#158 id=158 data-nosnippet>158</a></span><span class="attr">#[derive(Debug, PartialEq, Eq)]
+<a href=#159 id=159 data-nosnippet>159</a></span><span class="kw">pub enum </span>LookupFailure {
+<a href=#160 id=160 data-nosnippet>160</a>    <span class="doccomment">/// AcoustID explicitly refused the request.
+<a href=#161 id=161 data-nosnippet>161</a>    </span>Provider(String),
+<a href=#162 id=162 data-nosnippet>162</a>    <span class="doccomment">/// The response cannot establish a candidate or an absence.
+<a href=#163 id=163 data-nosnippet>163</a>    </span>Malformed(<span class="kw-2">&amp;</span><span class="lifetime">'static </span>str),
+<a href=#164 id=164 data-nosnippet>164</a>}
+<a href=#165 id=165 data-nosnippet>165</a>
+<a href=#166 id=166 data-nosnippet>166</a><span class="kw">impl </span>std::fmt::Display <span class="kw">for </span>LookupFailure {
+<a href=#167 id=167 data-nosnippet>167</a>    <span class="kw">fn </span>fmt(<span class="kw-2">&amp;</span><span class="self">self</span>, output: <span class="kw-2">&amp;mut </span>std::fmt::Formatter&lt;<span class="lifetime">'_</span>&gt;) -&gt; std::fmt::Result {
+<a href=#168 id=168 data-nosnippet>168</a>        <span class="kw">match </span><span class="self">self </span>{
+<a href=#169 id=169 data-nosnippet>169</a>            <span class="self">Self</span>::Provider(message) =&gt; output.write_str(message),
+<a href=#170 id=170 data-nosnippet>170</a>            <span class="self">Self</span>::Malformed(message) =&gt; output.write_str(message),
+<a href=#171 id=171 data-nosnippet>171</a>        }
+<a href=#172 id=172 data-nosnippet>172</a>    }
+<a href=#173 id=173 data-nosnippet>173</a>}
+<a href=#174 id=174 data-nosnippet>174</a>
+<a href=#175 id=175 data-nosnippet>175</a><span class="doccomment">/// Read a complete AcoustID response before publishing any evidence from it.
+<a href=#176 id=176 data-nosnippet>176</a></span><span class="kw">pub fn </span>checked_candidates(response: <span class="kw-2">&amp;</span>Json) -&gt; <span class="prelude-ty">Result</span>&lt;Vec&lt;Heard&gt;, LookupFailure&gt; {
+<a href=#177 id=177 data-nosnippet>177</a>    <span class="kw">match </span>response.get(<span class="string">"status"</span>).and_then(Json::as_str) {
+<a href=#178 id=178 data-nosnippet>178</a>        <span class="prelude-val">Some</span>(<span class="string">"ok"</span>) =&gt; {}
+<a href=#179 id=179 data-nosnippet>179</a>        <span class="prelude-val">Some</span>(<span class="string">"error"</span>) =&gt; {
+<a href=#180 id=180 data-nosnippet>180</a>            <span class="kw">return </span><span class="prelude-val">Err</span>(LookupFailure::Provider(
+<a href=#181 id=181 data-nosnippet>181</a>                response
+<a href=#182 id=182 data-nosnippet>182</a>                    .get(<span class="string">"error"</span>)
+<a href=#183 id=183 data-nosnippet>183</a>                    .and_then(|error| error.field_str(<span class="string">"message"</span>))
+<a href=#184 id=184 data-nosnippet>184</a>                    .unwrap_or_else(|| <span class="string">"the service reported an error"</span>.into()),
+<a href=#185 id=185 data-nosnippet>185</a>            ));
+<a href=#186 id=186 data-nosnippet>186</a>        }
+<a href=#187 id=187 data-nosnippet>187</a>        <span class="kw">_ </span>=&gt; {
+<a href=#188 id=188 data-nosnippet>188</a>            <span class="kw">return </span><span class="prelude-val">Err</span>(LookupFailure::Malformed(
+<a href=#189 id=189 data-nosnippet>189</a>                <span class="string">"the service did not say it was ok"</span>,
+<a href=#190 id=190 data-nosnippet>190</a>            ));
+<a href=#191 id=191 data-nosnippet>191</a>        }
+<a href=#192 id=192 data-nosnippet>192</a>    };
+<a href=#193 id=193 data-nosnippet>193</a>    <span class="kw">let </span>results =
+<a href=#194 id=194 data-nosnippet>194</a>        response
+<a href=#195 id=195 data-nosnippet>195</a>            .get(<span class="string">"results"</span>)
+<a href=#196 id=196 data-nosnippet>196</a>            .and_then(Json::as_arr)
+<a href=#197 id=197 data-nosnippet>197</a>            .ok_or(LookupFailure::Malformed(
+<a href=#198 id=198 data-nosnippet>198</a>                <span class="string">"the service returned no valid results array"</span>,
+<a href=#199 id=199 data-nosnippet>199</a>            ))<span class="question-mark">?</span>;
+<a href=#200 id=200 data-nosnippet>200</a>    <span class="kw">let </span><span class="kw-2">mut </span>found = std::collections::BTreeMap::&lt;String, Heard&gt;::new();
+<a href=#201 id=201 data-nosnippet>201</a>    <span class="kw">for </span>result <span class="kw">in </span>results {
+<a href=#202 id=202 data-nosnippet>202</a>        <span class="kw">let </span>invalid_result = LookupFailure::Malformed(
+<a href=#203 id=203 data-nosnippet>203</a>            <span class="string">"the service returned a result without a valid track identifier or score"</span>,
+<a href=#204 id=204 data-nosnippet>204</a>        );
+<a href=#205 id=205 data-nosnippet>205</a>        <span class="kw">if </span>result
+<a href=#206 id=206 data-nosnippet>206</a>            .get(<span class="string">"id"</span>)
+<a href=#207 id=207 data-nosnippet>207</a>            .and_then(Json::as_str)
+<a href=#208 id=208 data-nosnippet>208</a>            .is_none_or(|id| id.trim().is_empty())
+<a href=#209 id=209 data-nosnippet>209</a>        {
+<a href=#210 id=210 data-nosnippet>210</a>            <span class="kw">return </span><span class="prelude-val">Err</span>(invalid_result);
+<a href=#211 id=211 data-nosnippet>211</a>        }
+<a href=#212 id=212 data-nosnippet>212</a>        <span class="kw">let </span>score = result
+<a href=#213 id=213 data-nosnippet>213</a>            .field_f64(<span class="string">"score"</span>)
+<a href=#214 id=214 data-nosnippet>214</a>            .filter(|s| s.is_finite() &amp;&amp; (<span class="number">0.0</span>..=<span class="number">1.0</span>).contains(s))
+<a href=#215 id=215 data-nosnippet>215</a>            .ok_or(invalid_result)<span class="question-mark">?</span>;
+<a href=#216 id=216 data-nosnippet>216</a>        <span class="kw">let </span>recordings = <span class="kw">match </span>result.get(<span class="string">"recordings"</span>) {
+<a href=#217 id=217 data-nosnippet>217</a>            <span class="prelude-val">None </span>=&gt; <span class="kw-2">&amp;</span>[],
+<a href=#218 id=218 data-nosnippet>218</a>            <span class="prelude-val">Some</span>(value) =&gt; value.as_arr().ok_or(INVALID_RECORDING)<span class="question-mark">?</span>,
+<a href=#219 id=219 data-nosnippet>219</a>        };
+<a href=#220 id=220 data-nosnippet>220</a>        <span class="kw">for </span>recording <span class="kw">in </span>recordings {
+<a href=#221 id=221 data-nosnippet>221</a>            <span class="kw">let </span>id = recording
+<a href=#222 id=222 data-nosnippet>222</a>                .get(<span class="string">"id"</span>)
+<a href=#223 id=223 data-nosnippet>223</a>                .and_then(Json::as_str)
+<a href=#224 id=224 data-nosnippet>224</a>                .filter(|id| <span class="kw">crate</span>::musicbrainz::valid_id(id))
+<a href=#225 id=225 data-nosnippet>225</a>                .ok_or(INVALID_RECORDING)<span class="question-mark">?</span>;
+<a href=#226 id=226 data-nosnippet>226</a>            <span class="kw">let </span>candidate = Heard {
+<a href=#227 id=227 data-nosnippet>227</a>                recording: id.to_owned(),
+<a href=#228 id=228 data-nosnippet>228</a>                score,
+<a href=#229 id=229 data-nosnippet>229</a>                title: optional_text(recording, <span class="string">"title"</span>)<span class="question-mark">?</span>.map(str::to_owned),
+<a href=#230 id=230 data-nosnippet>230</a>                artists: names_in(recording, <span class="string">"artists"</span>, <span class="string">"name"</span>)<span class="question-mark">?
+<a href=#231 id=231 data-nosnippet>231</a>                    </span>.into_iter()
+<a href=#232 id=232 data-nosnippet>232</a>                    .map(str::to_owned)
+<a href=#233 id=233 data-nosnippet>233</a>                    .collect(),
+<a href=#234 id=234 data-nosnippet>234</a>                album: names_in(recording, <span class="string">"releasegroups"</span>, <span class="string">"title"</span>)<span class="question-mark">?
+<a href=#235 id=235 data-nosnippet>235</a>                    </span>.first()
+<a href=#236 id=236 data-nosnippet>236</a>                    .map(|title| (<span class="kw-2">*</span>title).to_owned()),
+<a href=#237 id=237 data-nosnippet>237</a>            };
+<a href=#238 id=238 data-nosnippet>238</a>            <span class="kw">let </span>key = <span class="kw">crate</span>::musicbrainz::id_key(id).into_owned();
+<a href=#239 id=239 data-nosnippet>239</a>            <span class="kw">if </span>found.get(<span class="kw-2">&amp;</span>key).is_none_or(|previous| {
+<a href=#240 id=240 data-nosnippet>240</a>                candidate
+<a href=#241 id=241 data-nosnippet>241</a>                    .score
+<a href=#242 id=242 data-nosnippet>242</a>                    .total_cmp(<span class="kw-2">&amp;</span>previous.score)
+<a href=#243 id=243 data-nosnippet>243</a>                    .then_with(|| metadata_fields(<span class="kw-2">&amp;</span>candidate).cmp(<span class="kw-2">&amp;</span>metadata_fields(previous)))
+<a href=#244 id=244 data-nosnippet>244</a>                    .is_gt()
+<a href=#245 id=245 data-nosnippet>245</a>            }) {
+<a href=#246 id=246 data-nosnippet>246</a>                found.insert(key, candidate);
+<a href=#247 id=247 data-nosnippet>247</a>            }
+<a href=#248 id=248 data-nosnippet>248</a>        }
+<a href=#249 id=249 data-nosnippet>249</a>    }
+<a href=#250 id=250 data-nosnippet>250</a>    <span class="kw">let </span><span class="kw-2">mut </span>values: Vec&lt;<span class="kw">_</span>&gt; = found.into_values().collect();
+<a href=#251 id=251 data-nosnippet>251</a>    <span class="comment">// Stable score sorting retains the canonical UUID order supplied by the map.
+<a href=#252 id=252 data-nosnippet>252</a>    </span>values.sort_by(|a, b| b.score.total_cmp(<span class="kw-2">&amp;</span>a.score));
+<a href=#253 id=253 data-nosnippet>253</a>    <span class="prelude-val">Ok</span>(values)
+<a href=#254 id=254 data-nosnippet>254</a>}
+<a href=#255 id=255 data-nosnippet>255</a>
+<a href=#256 id=256 data-nosnippet>256</a><span class="kw">const </span>INVALID_RECORDING: LookupFailure =
+<a href=#257 id=257 data-nosnippet>257</a>    LookupFailure::Malformed(<span class="string">"the service returned invalid recording metadata"</span>);
+<a href=#258 id=258 data-nosnippet>258</a>
+<a href=#259 id=259 data-nosnippet>259</a><span class="kw">fn </span>optional_text&lt;<span class="lifetime">'a</span>&gt;(row: <span class="kw-2">&amp;</span><span class="lifetime">'a </span>Json, field: <span class="kw-2">&amp;</span>str) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="prelude-ty">Option</span>&lt;<span class="kw-2">&amp;</span><span class="lifetime">'a </span>str&gt;, LookupFailure&gt; {
+<a href=#260 id=260 data-nosnippet>260</a>    <span class="kw">let </span><span class="prelude-val">Some</span>(value) = row.get(field).filter(|value| !<span class="macro">matches!</span>(value, Json::Null)) <span class="kw">else </span>{
+<a href=#261 id=261 data-nosnippet>261</a>        <span class="kw">return </span><span class="prelude-val">Ok</span>(<span class="prelude-val">None</span>);
+<a href=#262 id=262 data-nosnippet>262</a>    };
+<a href=#263 id=263 data-nosnippet>263</a>    <span class="kw">let </span>text = value.as_str().ok_or(INVALID_RECORDING)<span class="question-mark">?</span>;
+<a href=#264 id=264 data-nosnippet>264</a>    <span class="prelude-val">Ok</span>((!text.trim().is_empty()).then_some(text))
+<a href=#265 id=265 data-nosnippet>265</a>}
+<a href=#266 id=266 data-nosnippet>266</a>
+<a href=#267 id=267 data-nosnippet>267</a><span class="kw">fn </span>names_in&lt;<span class="lifetime">'a</span>&gt;(
+<a href=#268 id=268 data-nosnippet>268</a>    recording: <span class="kw-2">&amp;</span><span class="lifetime">'a </span>Json,
+<a href=#269 id=269 data-nosnippet>269</a>    table: <span class="kw-2">&amp;</span>str,
+<a href=#270 id=270 data-nosnippet>270</a>    field: <span class="kw-2">&amp;</span>str,
+<a href=#271 id=271 data-nosnippet>271</a>) -&gt; <span class="prelude-ty">Result</span>&lt;Vec&lt;<span class="kw-2">&amp;</span><span class="lifetime">'a </span>str&gt;, LookupFailure&gt; {
+<a href=#272 id=272 data-nosnippet>272</a>    <span class="kw">let </span>rows = <span class="kw">match </span>recording.get(table) {
+<a href=#273 id=273 data-nosnippet>273</a>        <span class="prelude-val">None </span>| <span class="prelude-val">Some</span>(Json::Null) =&gt; <span class="kw-2">&amp;</span>[],
+<a href=#274 id=274 data-nosnippet>274</a>        <span class="prelude-val">Some</span>(value) =&gt; value.as_arr().ok_or(INVALID_RECORDING)<span class="question-mark">?</span>,
+<a href=#275 id=275 data-nosnippet>275</a>    };
+<a href=#276 id=276 data-nosnippet>276</a>    <span class="kw">let </span><span class="kw-2">mut </span>names = Vec::new();
+<a href=#277 id=277 data-nosnippet>277</a>    <span class="kw">for </span>row <span class="kw">in </span>rows {
+<a href=#278 id=278 data-nosnippet>278</a>        <span class="kw">if </span>!<span class="macro">matches!</span>(row, Json::Obj(<span class="kw">_</span>)) {
+<a href=#279 id=279 data-nosnippet>279</a>            <span class="kw">return </span><span class="prelude-val">Err</span>(INVALID_RECORDING);
+<a href=#280 id=280 data-nosnippet>280</a>        }
+<a href=#281 id=281 data-nosnippet>281</a>        names.extend(optional_text(row, field)<span class="question-mark">?</span>);
+<a href=#282 id=282 data-nosnippet>282</a>    }
+<a href=#283 id=283 data-nosnippet>283</a>    <span class="prelude-val">Ok</span>(names)
+<a href=#284 id=284 data-nosnippet>284</a>}
+<a href=#285 id=285 data-nosnippet>285</a>
+<a href=#286 id=286 data-nosnippet>286</a><span class="kw">fn </span>metadata_fields(answer: <span class="kw-2">&amp;</span>Heard) -&gt; usize {
+<a href=#287 id=287 data-nosnippet>287</a>    usize::from(answer.title.is_some())
+<a href=#288 id=288 data-nosnippet>288</a>        + usize::from(!answer.artists.is_empty())
+<a href=#289 id=289 data-nosnippet>289</a>        + usize::from(answer.album.is_some())
+<a href=#290 id=290 data-nosnippet>290</a>}
+<a href=#291 id=291 data-nosnippet>291</a>
+<a href=#292 id=292 data-nosnippet>292</a><span class="doccomment">/// The failure message for a refused or malformed lookup.
+<a href=#293 id=293 data-nosnippet>293</a>/// Use [`checked_candidates`] to distinguish failures when reading candidates.
+<a href=#294 id=294 data-nosnippet>294</a></span><span class="kw">pub fn </span>refused(response: <span class="kw-2">&amp;</span>Json) -&gt; <span class="prelude-ty">Option</span>&lt;String&gt; {
+<a href=#295 id=295 data-nosnippet>295</a>    checked_candidates(response)
+<a href=#296 id=296 data-nosnippet>296</a>        .err()
+<a href=#297 id=297 data-nosnippet>297</a>        .map(|failure| failure.to_string())
+<a href=#298 id=298 data-nosnippet>298</a>}
+<a href=#299 id=299 data-nosnippet>299</a>
+<a href=#300 id=300 data-nosnippet>300</a><span class="doccomment">/// What to tell somebody who has no application key.
+<a href=#301 id=301 data-nosnippet>301</a>///
+<a href=#302 id=302 data-nosnippet>302</a>/// The address is given, and so is the reason there is no key in the program:
+<a href=#303 id=303 data-nosnippet>303</a>/// a reader who is told to "set AEDE_ACOUSTID_KEY" and nothing else has been
+<a href=#304 id=304 data-nosnippet>304</a>/// handed a chore with no explanation.
+<a href=#305 id=305 data-nosnippet>305</a></span><span class="kw">pub fn </span>no_key() -&gt; String {
+<a href=#306 id=306 data-nosnippet>306</a>    <span class="macro">format!</span>(
+<a href=#307 id=307 data-nosnippet>307</a>        <span class="string">"\
+<a href=#308 id=308 data-nosnippet>308</a>Identifying by sound needs an AcoustID application key, and none is set.
+<a href=#309 id=309 data-nosnippet>309</a>
+<a href=#310 id=310 data-nosnippet>310</a>AcoustID is free and asks every program using it to register, so that a
+<a href=#311 id=311 data-nosnippet>311</a>misbehaving one can be stopped without stopping everyone. Aède ships no key
+<a href=#312 id=312 data-nosnippet>312</a>of its own on purpose: a key inside an open-source program is a key every
+<a href=#313 id=313 data-nosnippet>313</a>copy shares, and the quota with it.
+<a href=#314 id=314 data-nosnippet>314</a>
+<a href=#315 id=315 data-nosnippet>315</a>  1. Register at https://acoustid.org/new-application
+<a href=#316 id=316 data-nosnippet>316</a>  2. export {KEY_VARIABLE}=&lt;the key it gives you&gt;
+<a href=#317 id=317 data-nosnippet>317</a>
+<a href=#318 id=318 data-nosnippet>318</a>Nothing else in Aède needs it."
+<a href=#319 id=319 data-nosnippet>319</a>    </span>)
+<a href=#320 id=320 data-nosnippet>320</a>}
+<a href=#321 id=321 data-nosnippet>321</a>
+<a href=#322 id=322 data-nosnippet>322</a><span class="attr">#[cfg(test)]
+<a href=#323 id=323 data-nosnippet>323</a>#[path = <span class="string">"acoustid_tests.rs"</span>]
+<a href=#324 id=324 data-nosnippet>324</a></span><span class="kw">mod </span>tests;</code></pre></div></section></main></body></html>

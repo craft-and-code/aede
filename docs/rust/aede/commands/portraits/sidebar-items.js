@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"constant":["PORTRAIT_WIDTH"],"enum":["Outcome"],"fn":["attempt","has_source_portrait","run","run_contributors","store","targets","waiting","write"],"struct":["Target"]};
+window.SIDEBAR_ITEMS = {"constant":["PORTRAIT_WIDTH"],"enum":["Outcome"],"fn":["attempt","contributor_targets","has_source_portrait","run","run_contributors","store","targets","waiting","write"],"struct":["Target"]};

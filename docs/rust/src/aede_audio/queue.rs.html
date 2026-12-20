@@ -348,83 +348,96 @@
 <a href=#348 id=348 data-nosnippet>348</a>            <span class="kw">return</span>;
 <a href=#349 id=349 data-nosnippet>349</a>        }
 <a href=#350 id=350 data-nosnippet>350</a>        <span class="kw">let </span>available_frames = <span class="self">self</span>.ring.slots() / <span class="self">self</span>.channels;
-<a href=#351 id=351 data-nosnippet>351</a>        <span class="kw">if let </span><span class="prelude-val">Some</span>(gate) = <span class="kw-2">&amp;mut </span><span class="self">self</span>.gate
-<a href=#352 id=352 data-nosnippet>352</a>            &amp;&amp; !gate.ready(available_frames, closed_before)
-<a href=#353 id=353 data-nosnippet>353</a>        {
-<a href=#354 id=354 data-nosnippet>354</a>            <span class="kw">if </span>gate.rebuffering() {
-<a href=#355 id=355 data-nosnippet>355</a>                <span class="self">self</span>.counters
-<a href=#356 id=356 data-nosnippet>356</a>                    .underrun_frames
-<a href=#357 id=357 data-nosnippet>357</a>                    .fetch_add(requested_frames <span class="kw">as </span>u64, Ordering::Relaxed);
+<a href=#351 id=351 data-nosnippet>351</a>        <span class="comment">// Avoid restarting directly into another shortage. A request bigger
+<a href=#352 id=352 data-nosnippet>352</a>        // than the whole queue must still advance when the queue is full.
+<a href=#353 id=353 data-nosnippet>353</a>        </span><span class="kw">let </span>callback_reserve = requested_frames.min(<span class="self">self</span>.capacity_frames);
+<a href=#354 id=354 data-nosnippet>354</a>        <span class="kw">if let </span><span class="prelude-val">Some</span>(gate) = <span class="kw-2">&amp;mut </span><span class="self">self</span>.gate
+<a href=#355 id=355 data-nosnippet>355</a>            &amp;&amp; !gate.ready(available_frames, closed_before, callback_reserve)
+<a href=#356 id=356 data-nosnippet>356</a>        {
+<a href=#357 id=357 data-nosnippet>357</a>            <span class="kw">if </span>gate.rebuffering() {
 <a href=#358 id=358 data-nosnippet>358</a>                <span class="self">self</span>.counters
-<a href=#359 id=359 data-nosnippet>359</a>                    .underrun_callbacks
-<a href=#360 id=360 data-nosnippet>360</a>                    .fetch_add(<span class="number">1</span>, Ordering::Relaxed);
-<a href=#361 id=361 data-nosnippet>361</a>            }
-<a href=#362 id=362 data-nosnippet>362</a>            <span class="kw">return</span>;
-<a href=#363 id=363 data-nosnippet>363</a>        }
-<a href=#364 id=364 data-nosnippet>364</a>        <span class="kw">let </span>samples = requested_frames.min(available_frames) * <span class="self">self</span>.channels;
-<a href=#365 id=365 data-nosnippet>365</a>        <span class="kw">let </span><span class="kw-2">mut </span>consumed = <span class="number">0</span>;
-<a href=#366 id=366 data-nosnippet>366</a>        <span class="kw">if </span>samples &gt; <span class="number">0
-<a href=#367 id=367 data-nosnippet>367</a>            </span>&amp;&amp; <span class="kw">let </span><span class="prelude-val">Ok</span>(chunk) = <span class="self">self</span>.ring.read_chunk(samples)
-<a href=#368 id=368 data-nosnippet>368</a>        {
-<a href=#369 id=369 data-nosnippet>369</a>            <span class="kw">let </span>(first, second) = chunk.as_slices();
-<a href=#370 id=370 data-nosnippet>370</a>            <span class="kw">for </span>(source, target) <span class="kw">in </span>first.iter().chain(second).zip(<span class="kw-2">&amp;mut </span>output[..samples]) {
-<a href=#371 id=371 data-nosnippet>371</a>                <span class="kw-2">*</span>target = convert(<span class="kw-2">*</span>source);
-<a href=#372 id=372 data-nosnippet>372</a>            }
-<a href=#373 id=373 data-nosnippet>373</a>            chunk.commit_all();
-<a href=#374 id=374 data-nosnippet>374</a>            consumed = samples;
-<a href=#375 id=375 data-nosnippet>375</a>            <span class="self">self</span>.counters
-<a href=#376 id=376 data-nosnippet>376</a>                .consumed_samples
-<a href=#377 id=377 data-nosnippet>377</a>                .fetch_add(consumed <span class="kw">as </span>u64, Ordering::Release);
-<a href=#378 id=378 data-nosnippet>378</a>        }
-<a href=#379 id=379 data-nosnippet>379</a>        <span class="kw">let </span>missing_frames = requested_frames - consumed / <span class="self">self</span>.channels;
-<a href=#380 id=380 data-nosnippet>380</a>        <span class="kw">if </span>missing_frames &gt; <span class="number">0
-<a href=#381 id=381 data-nosnippet>381</a>            </span>&amp;&amp; !closed_before
-<a href=#382 id=382 data-nosnippet>382</a>            &amp;&amp; <span class="kw">let </span><span class="prelude-val">Some</span>(gate) = <span class="kw-2">&amp;mut </span><span class="self">self</span>.gate
-<a href=#383 id=383 data-nosnippet>383</a>        {
-<a href=#384 id=384 data-nosnippet>384</a>            gate.starved();
-<a href=#385 id=385 data-nosnippet>385</a>        }
-<a href=#386 id=386 data-nosnippet>386</a>        <span class="comment">// Fresh closure plus an empty queue proves this callback tail is outside the
-<a href=#387 id=387 data-nosnippet>387</a>        // programme, including ordinary playback. A late final close is not starvation.
-<a href=#388 id=388 data-nosnippet>388</a>        </span><span class="kw">let </span>finished = <span class="self">self</span>.counters.closed.load(Ordering::Acquire) &amp;&amp; <span class="self">self</span>.ring.slots() == <span class="number">0</span>;
-<a href=#389 id=389 data-nosnippet>389</a>        <span class="kw">if </span>missing_frames &gt; <span class="number">0 </span>&amp;&amp; (started_before || (<span class="self">self</span>.strict &amp;&amp; consumed &gt; <span class="number">0</span>)) &amp;&amp; !finished {
-<a href=#390 id=390 data-nosnippet>390</a>            <span class="self">self</span>.counters
-<a href=#391 id=391 data-nosnippet>391</a>                .underrun_frames
-<a href=#392 id=392 data-nosnippet>392</a>                .fetch_add(missing_frames <span class="kw">as </span>u64, Ordering::Release);
-<a href=#393 id=393 data-nosnippet>393</a>            <span class="self">self</span>.counters
-<a href=#394 id=394 data-nosnippet>394</a>                .underrun_callbacks
-<a href=#395 id=395 data-nosnippet>395</a>                .fetch_add(<span class="number">1</span>, Ordering::Release);
-<a href=#396 id=396 data-nosnippet>396</a>            <span class="kw">if </span><span class="self">self</span>.strict {
-<a href=#397 id=397 data-nosnippet>397</a>                <span class="self">self</span>.counters.failed.store(<span class="bool-val">true</span>, Ordering::Release);
-<a href=#398 id=398 data-nosnippet>398</a>            }
-<a href=#399 id=399 data-nosnippet>399</a>        }
-<a href=#400 id=400 data-nosnippet>400</a>    }
-<a href=#401 id=401 data-nosnippet>401</a>}
-<a href=#402 id=402 data-nosnippet>402</a>
-<a href=#403 id=403 data-nosnippet>403</a><span class="attr">#[cfg(test)]
-<a href=#404 id=404 data-nosnippet>404</a>#[path = <span class="string">"queue_tests.rs"</span>]
-<a href=#405 id=405 data-nosnippet>405</a></span><span class="kw">mod </span>tests;
-<a href=#406 id=406 data-nosnippet>406</a>
-<a href=#407 id=407 data-nosnippet>407</a><span class="doccomment">/// Cloneable control-thread view; the callback only updates existing counters.
-<a href=#408 id=408 data-nosnippet>408</a></span><span class="attr">#[derive(Clone)]
-<a href=#409 id=409 data-nosnippet>409</a></span><span class="kw">pub struct </span>QueueObserver {
-<a href=#410 id=410 data-nosnippet>410</a>    counters: Arc&lt;Counters&gt;,
-<a href=#411 id=411 data-nosnippet>411</a>    channels: usize,
-<a href=#412 id=412 data-nosnippet>412</a>    capacity_frames: usize,
-<a href=#413 id=413 data-nosnippet>413</a>}
-<a href=#414 id=414 data-nosnippet>414</a><span class="kw">impl </span>QueueObserver {
-<a href=#415 id=415 data-nosnippet>415</a>    <span class="kw">pub fn </span>snapshot(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; QueueSnapshot {
-<a href=#416 id=416 data-nosnippet>416</a>        <span class="kw">let </span>submitted = <span class="self">self</span>.counters.submitted_samples.load(Ordering::Acquire);
-<a href=#417 id=417 data-nosnippet>417</a>        <span class="kw">let </span>consumed = <span class="self">self</span>.counters.consumed_samples.load(Ordering::Acquire);
-<a href=#418 id=418 data-nosnippet>418</a>        <span class="kw">let </span>queued = submitted.saturating_sub(consumed) / <span class="self">self</span>.channels <span class="kw">as </span>u64;
-<a href=#419 id=419 data-nosnippet>419</a>        QueueSnapshot {
-<a href=#420 id=420 data-nosnippet>420</a>            queued_frames: usize::try_from(queued)
-<a href=#421 id=421 data-nosnippet>421</a>                .unwrap_or(usize::MAX)
-<a href=#422 id=422 data-nosnippet>422</a>                .min(<span class="self">self</span>.capacity_frames),
-<a href=#423 id=423 data-nosnippet>423</a>            capacity_frames: <span class="self">self</span>.capacity_frames,
-<a href=#424 id=424 data-nosnippet>424</a>            consumed_frames: consumed / <span class="self">self</span>.channels <span class="kw">as </span>u64,
-<a href=#425 id=425 data-nosnippet>425</a>            underrun_frames: <span class="self">self</span>.counters.underrun_frames.load(Ordering::Acquire),
-<a href=#426 id=426 data-nosnippet>426</a>            underrun_callbacks: <span class="self">self</span>.counters.underrun_callbacks.load(Ordering::Acquire),
-<a href=#427 id=427 data-nosnippet>427</a>            failed: <span class="self">self</span>.counters.failed.load(Ordering::Acquire),
-<a href=#428 id=428 data-nosnippet>428</a>        }
-<a href=#429 id=429 data-nosnippet>429</a>    }
-<a href=#430 id=430 data-nosnippet>430</a>}</code></pre></div></section></main></body></html>
+<a href=#359 id=359 data-nosnippet>359</a>                    .underrun_frames
+<a href=#360 id=360 data-nosnippet>360</a>                    .fetch_add(requested_frames <span class="kw">as </span>u64, Ordering::Relaxed);
+<a href=#361 id=361 data-nosnippet>361</a>                <span class="self">self</span>.counters
+<a href=#362 id=362 data-nosnippet>362</a>                    .underrun_callbacks
+<a href=#363 id=363 data-nosnippet>363</a>                    .fetch_add(<span class="number">1</span>, Ordering::Relaxed);
+<a href=#364 id=364 data-nosnippet>364</a>            }
+<a href=#365 id=365 data-nosnippet>365</a>            <span class="kw">return</span>;
+<a href=#366 id=366 data-nosnippet>366</a>        }
+<a href=#367 id=367 data-nosnippet>367</a>        <span class="kw">let </span>samples = requested_frames.min(available_frames) * <span class="self">self</span>.channels;
+<a href=#368 id=368 data-nosnippet>368</a>        <span class="kw">let </span><span class="kw-2">mut </span>consumed = <span class="number">0</span>;
+<a href=#369 id=369 data-nosnippet>369</a>        <span class="kw">if </span>samples &gt; <span class="number">0
+<a href=#370 id=370 data-nosnippet>370</a>            </span>&amp;&amp; <span class="kw">let </span><span class="prelude-val">Ok</span>(chunk) = <span class="self">self</span>.ring.read_chunk(samples)
+<a href=#371 id=371 data-nosnippet>371</a>        {
+<a href=#372 id=372 data-nosnippet>372</a>            <span class="kw">let </span>(first, second) = chunk.as_slices();
+<a href=#373 id=373 data-nosnippet>373</a>            <span class="kw">for </span>(source, target) <span class="kw">in </span>first.iter().chain(second).zip(<span class="kw-2">&amp;mut </span>output[..samples]) {
+<a href=#374 id=374 data-nosnippet>374</a>                <span class="kw-2">*</span>target = convert(<span class="kw-2">*</span>source);
+<a href=#375 id=375 data-nosnippet>375</a>            }
+<a href=#376 id=376 data-nosnippet>376</a>            chunk.commit_all();
+<a href=#377 id=377 data-nosnippet>377</a>            consumed = samples;
+<a href=#378 id=378 data-nosnippet>378</a>            <span class="self">self</span>.counters
+<a href=#379 id=379 data-nosnippet>379</a>                .consumed_samples
+<a href=#380 id=380 data-nosnippet>380</a>                .fetch_add(consumed <span class="kw">as </span>u64, Ordering::Release);
+<a href=#381 id=381 data-nosnippet>381</a>        }
+<a href=#382 id=382 data-nosnippet>382</a>        <span class="kw">let </span>missing_frames = requested_frames - consumed / <span class="self">self</span>.channels;
+<a href=#383 id=383 data-nosnippet>383</a>        <span class="kw">if </span>missing_frames &gt; <span class="number">0
+<a href=#384 id=384 data-nosnippet>384</a>            </span>&amp;&amp; !closed_before
+<a href=#385 id=385 data-nosnippet>385</a>            &amp;&amp; <span class="kw">let </span><span class="prelude-val">Some</span>(gate) = <span class="kw-2">&amp;mut </span><span class="self">self</span>.gate
+<a href=#386 id=386 data-nosnippet>386</a>        {
+<a href=#387 id=387 data-nosnippet>387</a>            gate.starved();
+<a href=#388 id=388 data-nosnippet>388</a>        }
+<a href=#389 id=389 data-nosnippet>389</a>        <span class="comment">// Fresh closure plus an empty queue proves this callback tail is outside the
+<a href=#390 id=390 data-nosnippet>390</a>        // programme, including ordinary playback. A late final close is not starvation.
+<a href=#391 id=391 data-nosnippet>391</a>        </span><span class="kw">let </span>finished = <span class="self">self</span>.counters.closed.load(Ordering::Acquire) &amp;&amp; <span class="self">self</span>.ring.slots() == <span class="number">0</span>;
+<a href=#392 id=392 data-nosnippet>392</a>        <span class="comment">// The ring commit can precede its producer diagnostic counter. Once
+<a href=#393 id=393 data-nosnippet>393</a>        // audio has left the ring, the subsequent silence is a real shortage.
+<a href=#394 id=394 data-nosnippet>394</a>        </span><span class="kw">if </span>missing_frames &gt; <span class="number">0
+<a href=#395 id=395 data-nosnippet>395</a>            </span>&amp;&amp; !finished
+<a href=#396 id=396 data-nosnippet>396</a>            &amp;&amp; (started_before || <span class="self">self</span>.counters.consumed_samples.load(Ordering::Relaxed) &gt; <span class="number">0</span>)
+<a href=#397 id=397 data-nosnippet>397</a>        {
+<a href=#398 id=398 data-nosnippet>398</a>            <span class="self">self</span>.counters
+<a href=#399 id=399 data-nosnippet>399</a>                .underrun_frames
+<a href=#400 id=400 data-nosnippet>400</a>                .fetch_add(missing_frames <span class="kw">as </span>u64, Ordering::Release);
+<a href=#401 id=401 data-nosnippet>401</a>            <span class="self">self</span>.counters
+<a href=#402 id=402 data-nosnippet>402</a>                .underrun_callbacks
+<a href=#403 id=403 data-nosnippet>403</a>                .fetch_add(<span class="number">1</span>, Ordering::Release);
+<a href=#404 id=404 data-nosnippet>404</a>            <span class="kw">if </span><span class="self">self</span>.strict {
+<a href=#405 id=405 data-nosnippet>405</a>                <span class="self">self</span>.counters.failed.store(<span class="bool-val">true</span>, Ordering::Release);
+<a href=#406 id=406 data-nosnippet>406</a>            }
+<a href=#407 id=407 data-nosnippet>407</a>        }
+<a href=#408 id=408 data-nosnippet>408</a>    }
+<a href=#409 id=409 data-nosnippet>409</a>}
+<a href=#410 id=410 data-nosnippet>410</a>
+<a href=#411 id=411 data-nosnippet>411</a><span class="attr">#[cfg(test)]
+<a href=#412 id=412 data-nosnippet>412</a>#[path = <span class="string">"queue_tests.rs"</span>]
+<a href=#413 id=413 data-nosnippet>413</a></span><span class="kw">mod </span>tests;
+<a href=#414 id=414 data-nosnippet>414</a>
+<a href=#415 id=415 data-nosnippet>415</a><span class="doccomment">/// Cloneable control-thread view; the callback only updates existing counters.
+<a href=#416 id=416 data-nosnippet>416</a></span><span class="attr">#[derive(Clone)]
+<a href=#417 id=417 data-nosnippet>417</a></span><span class="kw">pub struct </span>QueueObserver {
+<a href=#418 id=418 data-nosnippet>418</a>    counters: Arc&lt;Counters&gt;,
+<a href=#419 id=419 data-nosnippet>419</a>    channels: usize,
+<a href=#420 id=420 data-nosnippet>420</a>    capacity_frames: usize,
+<a href=#421 id=421 data-nosnippet>421</a>}
+<a href=#422 id=422 data-nosnippet>422</a><span class="kw">impl </span>QueueObserver {
+<a href=#423 id=423 data-nosnippet>423</a>    <span class="attr">#[cfg(feature = <span class="string">"output"</span>)]
+<a href=#424 id=424 data-nosnippet>424</a>    </span><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>input_closed(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; bool {
+<a href=#425 id=425 data-nosnippet>425</a>        <span class="self">self</span>.counters.closed.load(Ordering::Acquire)
+<a href=#426 id=426 data-nosnippet>426</a>    }
+<a href=#427 id=427 data-nosnippet>427</a>
+<a href=#428 id=428 data-nosnippet>428</a>    <span class="kw">pub fn </span>snapshot(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; QueueSnapshot {
+<a href=#429 id=429 data-nosnippet>429</a>        <span class="kw">let </span>submitted = <span class="self">self</span>.counters.submitted_samples.load(Ordering::Acquire);
+<a href=#430 id=430 data-nosnippet>430</a>        <span class="kw">let </span>consumed = <span class="self">self</span>.counters.consumed_samples.load(Ordering::Acquire);
+<a href=#431 id=431 data-nosnippet>431</a>        <span class="kw">let </span>queued = submitted.saturating_sub(consumed) / <span class="self">self</span>.channels <span class="kw">as </span>u64;
+<a href=#432 id=432 data-nosnippet>432</a>        QueueSnapshot {
+<a href=#433 id=433 data-nosnippet>433</a>            queued_frames: usize::try_from(queued)
+<a href=#434 id=434 data-nosnippet>434</a>                .unwrap_or(usize::MAX)
+<a href=#435 id=435 data-nosnippet>435</a>                .min(<span class="self">self</span>.capacity_frames),
+<a href=#436 id=436 data-nosnippet>436</a>            capacity_frames: <span class="self">self</span>.capacity_frames,
+<a href=#437 id=437 data-nosnippet>437</a>            consumed_frames: consumed / <span class="self">self</span>.channels <span class="kw">as </span>u64,
+<a href=#438 id=438 data-nosnippet>438</a>            underrun_frames: <span class="self">self</span>.counters.underrun_frames.load(Ordering::Acquire),
+<a href=#439 id=439 data-nosnippet>439</a>            underrun_callbacks: <span class="self">self</span>.counters.underrun_callbacks.load(Ordering::Acquire),
+<a href=#440 id=440 data-nosnippet>440</a>            failed: <span class="self">self</span>.counters.failed.load(Ordering::Acquire),
+<a href=#441 id=441 data-nosnippet>441</a>        }
+<a href=#442 id=442 data-nosnippet>442</a>    }
+<a href=#443 id=443 data-nosnippet>443</a>}</code></pre></div></section></main></body></html>

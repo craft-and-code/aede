@@ -196,252 +196,259 @@
 <a href=#196 id=196 data-nosnippet>196</a>            <span class="string">".integrity-work/.aede.lock"</span>,
 <a href=#197 id=197 data-nosnippet>197</a>        ] {
 <a href=#198 id=198 data-nosnippet>198</a>            <span class="kw">let </span>path = directory.join(name);
-<a href=#199 id=199 data-nosnippet>199</a>            <span class="kw">let </span>resolved = resolved_path(<span class="kw-2">&amp;</span>path)<span class="question-mark">?</span>;
-<a href=#200 id=200 data-nosnippet>200</a>            <span class="comment">// A malformed store pointing at a directory cannot reserve that
-<a href=#201 id=201 data-nosnippet>201</a>            // other directory's entire tree for ordinary reports.
-<a href=#202 id=202 data-nosnippet>202</a>            </span><span class="kw">if </span>resolved != path &amp;&amp; !resolved.is_dir() {
-<a href=#203 id=203 data-nosnippet>203</a>                files.push(resolved);
-<a href=#204 id=204 data-nosnippet>204</a>            }
-<a href=#205 id=205 data-nosnippet>205</a>            files.push(path);
-<a href=#206 id=206 data-nosnippet>206</a>        }
-<a href=#207 id=207 data-nosnippet>207</a>        <span class="kw">let </span>photographs = directory.join(aede_core::physical::assets::DIRECTORY);
-<a href=#208 id=208 data-nosnippet>208</a>        <span class="comment">// Managed photographs never use a symlink as their root.
-<a href=#209 id=209 data-nosnippet>209</a>        </span><span class="kw">let </span>photographs = <span class="kw">if </span>photographs.symlink_metadata().is_ok_and(|m| m.is_dir()) {
-<a href=#210 id=210 data-nosnippet>210</a>            photographs.canonicalize().unwrap_or(photographs)
-<a href=#211 id=211 data-nosnippet>211</a>        } <span class="kw">else </span>{
-<a href=#212 id=212 data-nosnippet>212</a>            photographs
-<a href=#213 id=213 data-nosnippet>213</a>        };
-<a href=#214 id=214 data-nosnippet>214</a>        <span class="prelude-val">Ok</span>(<span class="self">Self </span>{
-<a href=#215 id=215 data-nosnippet>215</a>            directory,
-<a href=#216 id=216 data-nosnippet>216</a>            files,
-<a href=#217 id=217 data-nosnippet>217</a>            photographs,
-<a href=#218 id=218 data-nosnippet>218</a>        })
-<a href=#219 id=219 data-nosnippet>219</a>    }
-<a href=#220 id=220 data-nosnippet>220</a>
-<a href=#221 id=221 data-nosnippet>221</a>    <span class="doccomment">/// Skip per-file resolution for copy plans on a separate tree or volume.
-<a href=#222 id=222 data-nosnippet>222</a>    </span><span class="kw">pub</span>(<span class="kw">super</span>) <span class="kw">fn </span>overlaps(<span class="kw-2">&amp;</span><span class="self">self</span>, base: <span class="kw-2">&amp;</span>Path) -&gt; bool {
-<a href=#223 id=223 data-nosnippet>223</a>        base.ancestors()
-<a href=#224 id=224 data-nosnippet>224</a>            .any(|ancestor| reserved_alias(ancestor, <span class="kw-2">&amp;</span><span class="self">self</span>.directory))
-<a href=#225 id=225 data-nosnippet>225</a>            || [<span class="kw-2">&amp;</span><span class="self">self</span>.directory, <span class="kw-2">&amp;</span><span class="self">self</span>.photographs]
-<a href=#226 id=226 data-nosnippet>226</a>                .into_iter()
-<a href=#227 id=227 data-nosnippet>227</a>                .chain(<span class="kw-2">&amp;</span><span class="self">self</span>.files)
-<a href=#228 id=228 data-nosnippet>228</a>                .any(|path| {
-<a href=#229 id=229 data-nosnippet>229</a>                    path.ancestors()
-<a href=#230 id=230 data-nosnippet>230</a>                        .any(|ancestor| reserved_alias(ancestor, base))
-<a href=#231 id=231 data-nosnippet>231</a>                })
-<a href=#232 id=232 data-nosnippet>232</a>    }
-<a href=#233 id=233 data-nosnippet>233</a>
-<a href=#234 id=234 data-nosnippet>234</a>    <span class="kw">pub</span>(<span class="kw">super</span>) <span class="kw">fn </span>check(<span class="kw-2">&amp;</span><span class="self">self</span>, path: <span class="kw-2">&amp;</span>Path, subject: <span class="kw-2">&amp;</span>str) -&gt; Res {
-<a href=#235 id=235 data-nosnippet>235</a>        <span class="kw">let </span>destination = resolved_path(path)<span class="question-mark">?</span>;
-<a href=#236 id=236 data-nosnippet>236</a>        <span class="kw">for </span>component <span class="kw">in </span>destination.ancestors() {
-<a href=#237 id=237 data-nosnippet>237</a>            <span class="comment">// A future store must stay a filename even when an output has
-<a href=#238 id=238 data-nosnippet>238</a>            // requested a directory under that name.
-<a href=#239 id=239 data-nosnippet>239</a>            </span><span class="kw">if </span><span class="self">self
-<a href=#240 id=240 data-nosnippet>240</a>                </span>.files
-<a href=#241 id=241 data-nosnippet>241</a>                .iter()
-<a href=#242 id=242 data-nosnippet>242</a>                .any(|file| reserved_alias(component, file))
-<a href=#243 id=243 data-nosnippet>243</a>            {
-<a href=#244 id=244 data-nosnippet>244</a>                <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="macro">format!</span>(
-<a href=#245 id=245 data-nosnippet>245</a>                    <span class="string">"{}: {subject} cannot write to an active Aède store or writer lock"</span>,
-<a href=#246 id=246 data-nosnippet>246</a>                    ui::literal(<span class="kw-2">&amp;</span>path.to_string_lossy())
-<a href=#247 id=247 data-nosnippet>247</a>                )
-<a href=#248 id=248 data-nosnippet>248</a>                .into());
-<a href=#249 id=249 data-nosnippet>249</a>            }
-<a href=#250 id=250 data-nosnippet>250</a>            <span class="kw">if </span>reserved_alias(component, <span class="kw-2">&amp;</span><span class="self">self</span>.photographs) {
+<a href=#199 id=199 data-nosnippet>199</a>            <span class="comment">// A missing symlink target still belongs to the store. Reserve it
+<a href=#200 id=200 data-nosnippet>200</a>            // without treating the unrelated report destination as invalid.
+<a href=#201 id=201 data-nosnippet>201</a>            </span><span class="kw">let </span>resolved = <span class="kw">match </span>resolved_path(<span class="kw-2">&amp;</span>path) {
+<a href=#202 id=202 data-nosnippet>202</a>                <span class="prelude-val">Err</span>(error) <span class="kw">if </span>error.kind() == std::io::ErrorKind::NotFound =&gt; {
+<a href=#203 id=203 data-nosnippet>203</a>                    aede_core::scan::resolve_path_identity(<span class="kw-2">&amp;</span>path)
+<a href=#204 id=204 data-nosnippet>204</a>                }
+<a href=#205 id=205 data-nosnippet>205</a>                result =&gt; result,
+<a href=#206 id=206 data-nosnippet>206</a>            }<span class="question-mark">?</span>;
+<a href=#207 id=207 data-nosnippet>207</a>            <span class="comment">// A malformed store pointing at a directory cannot reserve that
+<a href=#208 id=208 data-nosnippet>208</a>            // other directory's entire tree for ordinary reports.
+<a href=#209 id=209 data-nosnippet>209</a>            </span><span class="kw">if </span>resolved != path &amp;&amp; !resolved.is_dir() {
+<a href=#210 id=210 data-nosnippet>210</a>                files.push(resolved);
+<a href=#211 id=211 data-nosnippet>211</a>            }
+<a href=#212 id=212 data-nosnippet>212</a>            files.push(path);
+<a href=#213 id=213 data-nosnippet>213</a>        }
+<a href=#214 id=214 data-nosnippet>214</a>        <span class="kw">let </span>photographs = directory.join(aede_core::physical::assets::DIRECTORY);
+<a href=#215 id=215 data-nosnippet>215</a>        <span class="comment">// Managed photographs never use a symlink as their root.
+<a href=#216 id=216 data-nosnippet>216</a>        </span><span class="kw">let </span>photographs = <span class="kw">if </span>photographs.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+<a href=#217 id=217 data-nosnippet>217</a>            photographs.canonicalize().unwrap_or(photographs)
+<a href=#218 id=218 data-nosnippet>218</a>        } <span class="kw">else </span>{
+<a href=#219 id=219 data-nosnippet>219</a>            photographs
+<a href=#220 id=220 data-nosnippet>220</a>        };
+<a href=#221 id=221 data-nosnippet>221</a>        <span class="prelude-val">Ok</span>(<span class="self">Self </span>{
+<a href=#222 id=222 data-nosnippet>222</a>            directory,
+<a href=#223 id=223 data-nosnippet>223</a>            files,
+<a href=#224 id=224 data-nosnippet>224</a>            photographs,
+<a href=#225 id=225 data-nosnippet>225</a>        })
+<a href=#226 id=226 data-nosnippet>226</a>    }
+<a href=#227 id=227 data-nosnippet>227</a>
+<a href=#228 id=228 data-nosnippet>228</a>    <span class="doccomment">/// Skip per-file resolution for copy plans on a separate tree or volume.
+<a href=#229 id=229 data-nosnippet>229</a>    </span><span class="kw">pub</span>(<span class="kw">super</span>) <span class="kw">fn </span>overlaps(<span class="kw-2">&amp;</span><span class="self">self</span>, base: <span class="kw-2">&amp;</span>Path) -&gt; bool {
+<a href=#230 id=230 data-nosnippet>230</a>        base.ancestors()
+<a href=#231 id=231 data-nosnippet>231</a>            .any(|ancestor| reserved_alias(ancestor, <span class="kw-2">&amp;</span><span class="self">self</span>.directory))
+<a href=#232 id=232 data-nosnippet>232</a>            || [<span class="kw-2">&amp;</span><span class="self">self</span>.directory, <span class="kw-2">&amp;</span><span class="self">self</span>.photographs]
+<a href=#233 id=233 data-nosnippet>233</a>                .into_iter()
+<a href=#234 id=234 data-nosnippet>234</a>                .chain(<span class="kw-2">&amp;</span><span class="self">self</span>.files)
+<a href=#235 id=235 data-nosnippet>235</a>                .any(|path| {
+<a href=#236 id=236 data-nosnippet>236</a>                    path.ancestors()
+<a href=#237 id=237 data-nosnippet>237</a>                        .any(|ancestor| reserved_alias(ancestor, base))
+<a href=#238 id=238 data-nosnippet>238</a>                })
+<a href=#239 id=239 data-nosnippet>239</a>    }
+<a href=#240 id=240 data-nosnippet>240</a>
+<a href=#241 id=241 data-nosnippet>241</a>    <span class="kw">pub</span>(<span class="kw">super</span>) <span class="kw">fn </span>check(<span class="kw-2">&amp;</span><span class="self">self</span>, path: <span class="kw-2">&amp;</span>Path, subject: <span class="kw-2">&amp;</span>str) -&gt; Res {
+<a href=#242 id=242 data-nosnippet>242</a>        <span class="kw">let </span>destination = resolved_path(path)<span class="question-mark">?</span>;
+<a href=#243 id=243 data-nosnippet>243</a>        <span class="kw">for </span>component <span class="kw">in </span>destination.ancestors() {
+<a href=#244 id=244 data-nosnippet>244</a>            <span class="comment">// A future store must stay a filename even when an output has
+<a href=#245 id=245 data-nosnippet>245</a>            // requested a directory under that name.
+<a href=#246 id=246 data-nosnippet>246</a>            </span><span class="kw">if </span><span class="self">self
+<a href=#247 id=247 data-nosnippet>247</a>                </span>.files
+<a href=#248 id=248 data-nosnippet>248</a>                .iter()
+<a href=#249 id=249 data-nosnippet>249</a>                .any(|file| reserved_alias(component, file))
+<a href=#250 id=250 data-nosnippet>250</a>            {
 <a href=#251 id=251 data-nosnippet>251</a>                <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="macro">format!</span>(
-<a href=#252 id=252 data-nosnippet>252</a>                    <span class="string">"{}: {subject} cannot write into Aède's managed photographs"</span>,
+<a href=#252 id=252 data-nosnippet>252</a>                    <span class="string">"{}: {subject} cannot write to an active Aède store or writer lock"</span>,
 <a href=#253 id=253 data-nosnippet>253</a>                    ui::literal(<span class="kw-2">&amp;</span>path.to_string_lossy())
 <a href=#254 id=254 data-nosnippet>254</a>                )
 <a href=#255 id=255 data-nosnippet>255</a>                .into());
 <a href=#256 id=256 data-nosnippet>256</a>            }
-<a href=#257 id=257 data-nosnippet>257</a>            <span class="kw">if </span>component
-<a href=#258 id=258 data-nosnippet>258</a>                .parent()
-<a href=#259 id=259 data-nosnippet>259</a>                .is_some_and(|parent| reserved_alias(parent, <span class="kw-2">&amp;</span><span class="self">self</span>.directory))
-<a href=#260 id=260 data-nosnippet>260</a>                &amp;&amp; <span class="kw">let </span><span class="prelude-val">Some</span>(name) = component.file_name().and_then(|name| name.to_str())
-<a href=#261 id=261 data-nosnippet>261</a>            {
-<a href=#262 id=262 data-nosnippet>262</a>                <span class="kw">let </span>expected = name.to_ascii_lowercase();
-<a href=#263 id=263 data-nosnippet>263</a>                <span class="kw">if </span>store::sqlite::is_migration_backup_name(<span class="kw-2">&amp;</span>expected)
-<a href=#264 id=264 data-nosnippet>264</a>                    &amp;&amp; reserved_alias(component, <span class="kw-2">&amp;</span><span class="self">self</span>.directory.join(expected))
-<a href=#265 id=265 data-nosnippet>265</a>                {
-<a href=#266 id=266 data-nosnippet>266</a>                    <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="macro">format!</span>(
-<a href=#267 id=267 data-nosnippet>267</a>                        <span class="string">"{}: {subject} cannot write to a SQLite catalogue migration backup"</span>,
-<a href=#268 id=268 data-nosnippet>268</a>                        ui::literal(<span class="kw-2">&amp;</span>path.to_string_lossy())
-<a href=#269 id=269 data-nosnippet>269</a>                    )
-<a href=#270 id=270 data-nosnippet>270</a>                    .into());
-<a href=#271 id=271 data-nosnippet>271</a>                }
-<a href=#272 id=272 data-nosnippet>272</a>            }
-<a href=#273 id=273 data-nosnippet>273</a>        }
-<a href=#274 id=274 data-nosnippet>274</a>        <span class="prelude-val">Ok</span>(())
-<a href=#275 id=275 data-nosnippet>275</a>    }
-<a href=#276 id=276 data-nosnippet>276</a>}
-<a href=#277 id=277 data-nosnippet>277</a>
-<a href=#278 id=278 data-nosnippet>278</a><span class="doccomment">/// A case variant of a future state path must not become the store itself.
-<a href=#279 id=279 data-nosnippet>279</a>/// Keep platform comparison for existing names and create no probe files.
-<a href=#280 id=280 data-nosnippet>280</a></span><span class="kw">fn </span>reserved_alias(left: <span class="kw-2">&amp;</span>Path, right: <span class="kw-2">&amp;</span>Path) -&gt; bool {
-<a href=#281 id=281 data-nosnippet>281</a>    <span class="kw">if </span>same_path(left, right) {
-<a href=#282 id=282 data-nosnippet>282</a>        <span class="kw">return </span><span class="bool-val">true</span>;
-<a href=#283 id=283 data-nosnippet>283</a>    }
-<a href=#284 id=284 data-nosnippet>284</a>    <span class="kw">if </span>!left
-<a href=#285 id=285 data-nosnippet>285</a>        .as_os_str()
-<a href=#286 id=286 data-nosnippet>286</a>        .as_encoded_bytes()
-<a href=#287 id=287 data-nosnippet>287</a>        .eq_ignore_ascii_case(right.as_os_str().as_encoded_bytes())
-<a href=#288 id=288 data-nosnippet>288</a>    {
-<a href=#289 id=289 data-nosnippet>289</a>        <span class="kw">return </span><span class="bool-val">false</span>;
+<a href=#257 id=257 data-nosnippet>257</a>            <span class="kw">if </span>reserved_alias(component, <span class="kw-2">&amp;</span><span class="self">self</span>.photographs) {
+<a href=#258 id=258 data-nosnippet>258</a>                <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="macro">format!</span>(
+<a href=#259 id=259 data-nosnippet>259</a>                    <span class="string">"{}: {subject} cannot write into Aède's managed photographs"</span>,
+<a href=#260 id=260 data-nosnippet>260</a>                    ui::literal(<span class="kw-2">&amp;</span>path.to_string_lossy())
+<a href=#261 id=261 data-nosnippet>261</a>                )
+<a href=#262 id=262 data-nosnippet>262</a>                .into());
+<a href=#263 id=263 data-nosnippet>263</a>            }
+<a href=#264 id=264 data-nosnippet>264</a>            <span class="kw">if </span>component
+<a href=#265 id=265 data-nosnippet>265</a>                .parent()
+<a href=#266 id=266 data-nosnippet>266</a>                .is_some_and(|parent| reserved_alias(parent, <span class="kw-2">&amp;</span><span class="self">self</span>.directory))
+<a href=#267 id=267 data-nosnippet>267</a>                &amp;&amp; <span class="kw">let </span><span class="prelude-val">Some</span>(name) = component.file_name().and_then(|name| name.to_str())
+<a href=#268 id=268 data-nosnippet>268</a>            {
+<a href=#269 id=269 data-nosnippet>269</a>                <span class="kw">let </span>expected = name.to_ascii_lowercase();
+<a href=#270 id=270 data-nosnippet>270</a>                <span class="kw">if </span>store::sqlite::is_migration_backup_name(<span class="kw-2">&amp;</span>expected)
+<a href=#271 id=271 data-nosnippet>271</a>                    &amp;&amp; reserved_alias(component, <span class="kw-2">&amp;</span><span class="self">self</span>.directory.join(expected))
+<a href=#272 id=272 data-nosnippet>272</a>                {
+<a href=#273 id=273 data-nosnippet>273</a>                    <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="macro">format!</span>(
+<a href=#274 id=274 data-nosnippet>274</a>                        <span class="string">"{}: {subject} cannot write to a SQLite catalogue migration backup"</span>,
+<a href=#275 id=275 data-nosnippet>275</a>                        ui::literal(<span class="kw-2">&amp;</span>path.to_string_lossy())
+<a href=#276 id=276 data-nosnippet>276</a>                    )
+<a href=#277 id=277 data-nosnippet>277</a>                    .into());
+<a href=#278 id=278 data-nosnippet>278</a>                }
+<a href=#279 id=279 data-nosnippet>279</a>            }
+<a href=#280 id=280 data-nosnippet>280</a>        }
+<a href=#281 id=281 data-nosnippet>281</a>        <span class="prelude-val">Ok</span>(())
+<a href=#282 id=282 data-nosnippet>282</a>    }
+<a href=#283 id=283 data-nosnippet>283</a>}
+<a href=#284 id=284 data-nosnippet>284</a>
+<a href=#285 id=285 data-nosnippet>285</a><span class="doccomment">/// A case variant of a future state path must not become the store itself.
+<a href=#286 id=286 data-nosnippet>286</a>/// Keep platform comparison for existing names and create no probe files.
+<a href=#287 id=287 data-nosnippet>287</a></span><span class="kw">fn </span>reserved_alias(left: <span class="kw-2">&amp;</span>Path, right: <span class="kw-2">&amp;</span>Path) -&gt; bool {
+<a href=#288 id=288 data-nosnippet>288</a>    <span class="kw">if </span>same_path(left, right) {
+<a href=#289 id=289 data-nosnippet>289</a>        <span class="kw">return </span><span class="bool-val">true</span>;
 <a href=#290 id=290 data-nosnippet>290</a>    }
-<a href=#291 id=291 data-nosnippet>291</a>    <span class="kw">let </span>(<span class="kw-2">mut </span>left_prefix, <span class="kw-2">mut </span>right_prefix) = (PathBuf::new(), PathBuf::new());
-<a href=#292 id=292 data-nosnippet>292</a>    <span class="kw">for </span>(a, b) <span class="kw">in </span>left.components().zip(right.components()) {
-<a href=#293 id=293 data-nosnippet>293</a>        left_prefix.push(a.as_os_str());
-<a href=#294 id=294 data-nosnippet>294</a>        right_prefix.push(b.as_os_str());
-<a href=#295 id=295 data-nosnippet>295</a>        <span class="kw">if </span>a != b {
-<a href=#296 id=296 data-nosnippet>296</a>            <span class="kw">return </span>[<span class="kw-2">&amp;</span>left_prefix, <span class="kw-2">&amp;</span>right_prefix].iter().all(|prefix| {
-<a href=#297 id=297 data-nosnippet>297</a>                std::fs::symlink_metadata(prefix)
-<a href=#298 id=298 data-nosnippet>298</a>                    .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
-<a href=#299 id=299 data-nosnippet>299</a>            });
-<a href=#300 id=300 data-nosnippet>300</a>        }
-<a href=#301 id=301 data-nosnippet>301</a>    }
-<a href=#302 id=302 data-nosnippet>302</a>    <span class="bool-val">false
-<a href=#303 id=303 data-nosnippet>303</a></span>}
-<a href=#304 id=304 data-nosnippet>304</a>
-<a href=#305 id=305 data-nosnippet>305</a><span class="kw">fn </span>same_path(left: <span class="kw-2">&amp;</span>Path, right: <span class="kw-2">&amp;</span>Path) -&gt; bool {
-<a href=#306 id=306 data-nosnippet>306</a>    <span class="attr">#[cfg(windows)]
-<a href=#307 id=307 data-nosnippet>307</a>    </span>{
-<a href=#308 id=308 data-nosnippet>308</a>        left.as_os_str()
-<a href=#309 id=309 data-nosnippet>309</a>            .as_encoded_bytes()
-<a href=#310 id=310 data-nosnippet>310</a>            .eq_ignore_ascii_case(right.as_os_str().as_encoded_bytes())
-<a href=#311 id=311 data-nosnippet>311</a>    }
-<a href=#312 id=312 data-nosnippet>312</a>    <span class="attr">#[cfg(not(windows))]
-<a href=#313 id=313 data-nosnippet>313</a>    </span>{
-<a href=#314 id=314 data-nosnippet>314</a>        left == right
-<a href=#315 id=315 data-nosnippet>315</a>    }
-<a href=#316 id=316 data-nosnippet>316</a>}
-<a href=#317 id=317 data-nosnippet>317</a>
-<a href=#318 id=318 data-nosnippet>318</a><span class="doccomment">/// Resolves aliases in existing ancestors without creating missing directories.
-<a href=#319 id=319 data-nosnippet>319</a></span><span class="kw">fn </span>resolved_path(path: <span class="kw-2">&amp;</span>Path) -&gt; std::io::Result&lt;PathBuf&gt; {
-<a href=#320 id=320 data-nosnippet>320</a>    <span class="kw">let </span>checked = path
-<a href=#321 id=321 data-nosnippet>321</a>        .components()
-<a href=#322 id=322 data-nosnippet>322</a>        .any(|part| part == Component::ParentDir)
-<a href=#323 id=323 data-nosnippet>323</a>        .then(|| aede_core::scan::resolve_path_identity(path))
-<a href=#324 id=324 data-nosnippet>324</a>        .transpose()<span class="question-mark">?</span>;
-<a href=#325 id=325 data-nosnippet>325</a>    <span class="kw">let </span>absolute = std::path::absolute(path)<span class="question-mark">?</span>;
-<a href=#326 id=326 data-nosnippet>326</a>    <span class="kw">let </span><span class="kw-2">mut </span>ancestor = absolute.as_path();
-<a href=#327 id=327 data-nosnippet>327</a>    <span class="kw">let </span><span class="kw-2">mut </span>missing = Vec::new();
-<a href=#328 id=328 data-nosnippet>328</a>    <span class="kw">loop </span>{
-<a href=#329 id=329 data-nosnippet>329</a>        <span class="kw">match </span>ancestor.canonicalize() {
-<a href=#330 id=330 data-nosnippet>330</a>            <span class="prelude-val">Ok</span>(<span class="kw-2">mut </span>resolved) =&gt; {
-<a href=#331 id=331 data-nosnippet>331</a>                <span class="kw">if </span>!missing.is_empty() &amp;&amp; !resolved.is_dir() {
-<a href=#332 id=332 data-nosnippet>332</a>                    <span class="kw">return </span><span class="prelude-val">Err</span>(std::io::Error::new(
-<a href=#333 id=333 data-nosnippet>333</a>                        std::io::ErrorKind::NotADirectory,
-<a href=#334 id=334 data-nosnippet>334</a>                        <span class="string">"export parent is not a directory"</span>,
-<a href=#335 id=335 data-nosnippet>335</a>                    ));
-<a href=#336 id=336 data-nosnippet>336</a>                }
-<a href=#337 id=337 data-nosnippet>337</a>                <span class="kw">for </span>part <span class="kw">in </span>missing.iter().rev() {
-<a href=#338 id=338 data-nosnippet>338</a>                    <span class="kw">match </span>part {
-<a href=#339 id=339 data-nosnippet>339</a>                        Component::Normal(name) =&gt; resolved.push(name),
-<a href=#340 id=340 data-nosnippet>340</a>                        Component::ParentDir =&gt; {
-<a href=#341 id=341 data-nosnippet>341</a>                            resolved.pop();
-<a href=#342 id=342 data-nosnippet>342</a>                        }
-<a href=#343 id=343 data-nosnippet>343</a>                        Component::CurDir =&gt; {}
-<a href=#344 id=344 data-nosnippet>344</a>                        <span class="kw">_ </span>=&gt; {
-<a href=#345 id=345 data-nosnippet>345</a>                            <span class="kw">return </span><span class="prelude-val">Err</span>(std::io::Error::new(
-<a href=#346 id=346 data-nosnippet>346</a>                                std::io::ErrorKind::InvalidInput,
-<a href=#347 id=347 data-nosnippet>347</a>                                <span class="string">"invalid export path"</span>,
-<a href=#348 id=348 data-nosnippet>348</a>                            ));
+<a href=#291 id=291 data-nosnippet>291</a>    <span class="kw">if </span>!left
+<a href=#292 id=292 data-nosnippet>292</a>        .as_os_str()
+<a href=#293 id=293 data-nosnippet>293</a>        .as_encoded_bytes()
+<a href=#294 id=294 data-nosnippet>294</a>        .eq_ignore_ascii_case(right.as_os_str().as_encoded_bytes())
+<a href=#295 id=295 data-nosnippet>295</a>    {
+<a href=#296 id=296 data-nosnippet>296</a>        <span class="kw">return </span><span class="bool-val">false</span>;
+<a href=#297 id=297 data-nosnippet>297</a>    }
+<a href=#298 id=298 data-nosnippet>298</a>    <span class="kw">let </span>(<span class="kw-2">mut </span>left_prefix, <span class="kw-2">mut </span>right_prefix) = (PathBuf::new(), PathBuf::new());
+<a href=#299 id=299 data-nosnippet>299</a>    <span class="kw">for </span>(a, b) <span class="kw">in </span>left.components().zip(right.components()) {
+<a href=#300 id=300 data-nosnippet>300</a>        left_prefix.push(a.as_os_str());
+<a href=#301 id=301 data-nosnippet>301</a>        right_prefix.push(b.as_os_str());
+<a href=#302 id=302 data-nosnippet>302</a>        <span class="kw">if </span>a != b {
+<a href=#303 id=303 data-nosnippet>303</a>            <span class="kw">return </span>[<span class="kw-2">&amp;</span>left_prefix, <span class="kw-2">&amp;</span>right_prefix].iter().all(|prefix| {
+<a href=#304 id=304 data-nosnippet>304</a>                std::fs::symlink_metadata(prefix)
+<a href=#305 id=305 data-nosnippet>305</a>                    .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+<a href=#306 id=306 data-nosnippet>306</a>            });
+<a href=#307 id=307 data-nosnippet>307</a>        }
+<a href=#308 id=308 data-nosnippet>308</a>    }
+<a href=#309 id=309 data-nosnippet>309</a>    <span class="bool-val">false
+<a href=#310 id=310 data-nosnippet>310</a></span>}
+<a href=#311 id=311 data-nosnippet>311</a>
+<a href=#312 id=312 data-nosnippet>312</a><span class="kw">fn </span>same_path(left: <span class="kw-2">&amp;</span>Path, right: <span class="kw-2">&amp;</span>Path) -&gt; bool {
+<a href=#313 id=313 data-nosnippet>313</a>    <span class="attr">#[cfg(windows)]
+<a href=#314 id=314 data-nosnippet>314</a>    </span>{
+<a href=#315 id=315 data-nosnippet>315</a>        left.as_os_str()
+<a href=#316 id=316 data-nosnippet>316</a>            .as_encoded_bytes()
+<a href=#317 id=317 data-nosnippet>317</a>            .eq_ignore_ascii_case(right.as_os_str().as_encoded_bytes())
+<a href=#318 id=318 data-nosnippet>318</a>    }
+<a href=#319 id=319 data-nosnippet>319</a>    <span class="attr">#[cfg(not(windows))]
+<a href=#320 id=320 data-nosnippet>320</a>    </span>{
+<a href=#321 id=321 data-nosnippet>321</a>        left == right
+<a href=#322 id=322 data-nosnippet>322</a>    }
+<a href=#323 id=323 data-nosnippet>323</a>}
+<a href=#324 id=324 data-nosnippet>324</a>
+<a href=#325 id=325 data-nosnippet>325</a><span class="doccomment">/// Resolves aliases in existing ancestors without creating missing directories.
+<a href=#326 id=326 data-nosnippet>326</a></span><span class="kw">fn </span>resolved_path(path: <span class="kw-2">&amp;</span>Path) -&gt; std::io::Result&lt;PathBuf&gt; {
+<a href=#327 id=327 data-nosnippet>327</a>    <span class="kw">let </span>checked = path
+<a href=#328 id=328 data-nosnippet>328</a>        .components()
+<a href=#329 id=329 data-nosnippet>329</a>        .any(|part| part == Component::ParentDir)
+<a href=#330 id=330 data-nosnippet>330</a>        .then(|| aede_core::scan::resolve_path_identity(path))
+<a href=#331 id=331 data-nosnippet>331</a>        .transpose()<span class="question-mark">?</span>;
+<a href=#332 id=332 data-nosnippet>332</a>    <span class="kw">let </span>absolute = std::path::absolute(path)<span class="question-mark">?</span>;
+<a href=#333 id=333 data-nosnippet>333</a>    <span class="kw">let </span><span class="kw-2">mut </span>ancestor = absolute.as_path();
+<a href=#334 id=334 data-nosnippet>334</a>    <span class="kw">let </span><span class="kw-2">mut </span>missing = Vec::new();
+<a href=#335 id=335 data-nosnippet>335</a>    <span class="kw">loop </span>{
+<a href=#336 id=336 data-nosnippet>336</a>        <span class="kw">match </span>ancestor.canonicalize() {
+<a href=#337 id=337 data-nosnippet>337</a>            <span class="prelude-val">Ok</span>(<span class="kw-2">mut </span>resolved) =&gt; {
+<a href=#338 id=338 data-nosnippet>338</a>                <span class="kw">if </span>!missing.is_empty() &amp;&amp; !resolved.is_dir() {
+<a href=#339 id=339 data-nosnippet>339</a>                    <span class="kw">return </span><span class="prelude-val">Err</span>(std::io::Error::new(
+<a href=#340 id=340 data-nosnippet>340</a>                        std::io::ErrorKind::NotADirectory,
+<a href=#341 id=341 data-nosnippet>341</a>                        <span class="string">"export parent is not a directory"</span>,
+<a href=#342 id=342 data-nosnippet>342</a>                    ));
+<a href=#343 id=343 data-nosnippet>343</a>                }
+<a href=#344 id=344 data-nosnippet>344</a>                <span class="kw">for </span>part <span class="kw">in </span>missing.iter().rev() {
+<a href=#345 id=345 data-nosnippet>345</a>                    <span class="kw">match </span>part {
+<a href=#346 id=346 data-nosnippet>346</a>                        Component::Normal(name) =&gt; resolved.push(name),
+<a href=#347 id=347 data-nosnippet>347</a>                        Component::ParentDir =&gt; {
+<a href=#348 id=348 data-nosnippet>348</a>                            resolved.pop();
 <a href=#349 id=349 data-nosnippet>349</a>                        }
-<a href=#350 id=350 data-nosnippet>350</a>                    }
-<a href=#351 id=351 data-nosnippet>351</a>                }
-<a href=#352 id=352 data-nosnippet>352</a>                <span class="kw">if </span>checked.is_some_and(|checked| !same_path(<span class="kw-2">&amp;</span>checked, <span class="kw-2">&amp;</span>resolved)) {
-<a href=#353 id=353 data-nosnippet>353</a>                    <span class="kw">return </span><span class="prelude-val">Err</span>(std::io::Error::other(
-<a href=#354 id=354 data-nosnippet>354</a>                        <span class="string">"output path resolves differently after processing its parent components"</span>,
-<a href=#355 id=355 data-nosnippet>355</a>                    ));
-<a href=#356 id=356 data-nosnippet>356</a>                }
-<a href=#357 id=357 data-nosnippet>357</a>                <span class="kw">return </span><span class="prelude-val">Ok</span>(resolved);
-<a href=#358 id=358 data-nosnippet>358</a>            }
-<a href=#359 id=359 data-nosnippet>359</a>            <span class="prelude-val">Err</span>(error) <span class="kw">if </span>error.kind() == std::io::ErrorKind::NotFound =&gt; {
-<a href=#360 id=360 data-nosnippet>360</a>                <span class="comment">// A dangling directory link is not a missing directory that
-<a href=#361 id=361 data-nosnippet>361</a>                // this command may create in another tree.
-<a href=#362 id=362 data-nosnippet>362</a>                </span><span class="kw">if </span>std::fs::symlink_metadata(ancestor).is_ok() {
-<a href=#363 id=363 data-nosnippet>363</a>                    <span class="kw">return </span><span class="prelude-val">Err</span>(error);
-<a href=#364 id=364 data-nosnippet>364</a>                }
-<a href=#365 id=365 data-nosnippet>365</a>                <span class="kw">let </span><span class="prelude-val">Some</span>(part) = ancestor.components().next_back() <span class="kw">else </span>{
-<a href=#366 id=366 data-nosnippet>366</a>                    <span class="kw">return </span><span class="prelude-val">Err</span>(error);
-<a href=#367 id=367 data-nosnippet>367</a>                };
-<a href=#368 id=368 data-nosnippet>368</a>                <span class="kw">let </span><span class="prelude-val">Some</span>(parent) = ancestor.parent() <span class="kw">else </span>{
-<a href=#369 id=369 data-nosnippet>369</a>                    <span class="kw">return </span><span class="prelude-val">Err</span>(error);
-<a href=#370 id=370 data-nosnippet>370</a>                };
-<a href=#371 id=371 data-nosnippet>371</a>                missing.push(part);
-<a href=#372 id=372 data-nosnippet>372</a>                ancestor = parent;
-<a href=#373 id=373 data-nosnippet>373</a>            }
-<a href=#374 id=374 data-nosnippet>374</a>            <span class="prelude-val">Err</span>(error) =&gt; <span class="kw">return </span><span class="prelude-val">Err</span>(error),
-<a href=#375 id=375 data-nosnippet>375</a>        }
-<a href=#376 id=376 data-nosnippet>376</a>    }
-<a href=#377 id=377 data-nosnippet>377</a>}
-<a href=#378 id=378 data-nosnippet>378</a>
-<a href=#379 id=379 data-nosnippet>379</a><span class="doccomment">/// Field separator, `,` unless asked otherwise.
-<a href=#380 id=380 data-nosnippet>380</a>///
-<a href=#381 id=381 data-nosnippet>381</a>/// Excel in a French or German locale splits on `;` and would show a one-column
-<a href=#382 id=382 data-nosnippet>382</a>/// sheet otherwise. The alternative — a `sep=;` line at the top of the file —
-<a href=#383 id=383 data-nosnippet>383</a>/// is understood by Excel alone and corrupts the file for every other reader.
-<a href=#384 id=384 data-nosnippet>384</a></span><span class="kw">pub</span>(<span class="kw">super</span>) <span class="kw">fn </span>separator(args: <span class="kw-2">&amp;</span>Args) -&gt; <span class="prelude-ty">Result</span>&lt;char, Box&lt;<span class="kw">dyn </span>std::error::Error&gt;&gt; {
-<a href=#385 id=385 data-nosnippet>385</a>    <span class="kw">match </span>args.value(<span class="string">"separator"</span>) {
-<a href=#386 id=386 data-nosnippet>386</a>        <span class="prelude-val">None </span>=&gt; <span class="prelude-val">Ok</span>(<span class="string">','</span>),
-<a href=#387 id=387 data-nosnippet>387</a>        <span class="prelude-val">Some</span>(<span class="string">"tab"</span>) =&gt; <span class="prelude-val">Ok</span>(<span class="string">'\t'</span>),
-<a href=#388 id=388 data-nosnippet>388</a>        <span class="prelude-val">Some</span>(value) =&gt; {
-<a href=#389 id=389 data-nosnippet>389</a>            <span class="kw">let </span><span class="kw-2">mut </span>chars = value.chars();
-<a href=#390 id=390 data-nosnippet>390</a>            <span class="kw">match </span>(chars.next(), chars.next()) {
-<a href=#391 id=391 data-nosnippet>391</a>                (<span class="prelude-val">Some</span>(<span class="string">'"' </span>| <span class="string">'\r' </span>| <span class="string">'\n'</span>), <span class="prelude-val">None</span>) =&gt; {
-<a href=#392 id=392 data-nosnippet>392</a>                    <span class="prelude-val">Err</span>(<span class="string">"--separator cannot be a double quote, carriage return or newline"</span>.into())
-<a href=#393 id=393 data-nosnippet>393</a>                }
-<a href=#394 id=394 data-nosnippet>394</a>                (<span class="prelude-val">Some</span>(c), <span class="prelude-val">None</span>) =&gt; <span class="prelude-val">Ok</span>(c),
-<a href=#395 id=395 data-nosnippet>395</a>                <span class="kw">_ </span>=&gt; <span class="prelude-val">Err</span>(
-<a href=#396 id=396 data-nosnippet>396</a>                    <span class="macro">format!</span>(<span class="string">"--separator takes one character, or \"tab\": got \"{value}\""</span>).into(),
-<a href=#397 id=397 data-nosnippet>397</a>                ),
-<a href=#398 id=398 data-nosnippet>398</a>            }
-<a href=#399 id=399 data-nosnippet>399</a>        }
-<a href=#400 id=400 data-nosnippet>400</a>    }
-<a href=#401 id=401 data-nosnippet>401</a>}
-<a href=#402 id=402 data-nosnippet>402</a>
-<a href=#403 id=403 data-nosnippet>403</a><span class="doccomment">/// Writes the albums on screen as a table, in whichever format was asked for.
-<a href=#404 id=404 data-nosnippet>404</a></span><span class="kw">pub fn </span>albums_table(catalog: <span class="kw-2">&amp;</span>Catalog, releases: <span class="kw-2">&amp;</span>[Id], args: <span class="kw-2">&amp;</span>Args) -&gt; Res {
-<a href=#405 id=405 data-nosnippet>405</a>    <span class="kw">let </span>(header, rows) = album_rows(catalog, releases);
-<a href=#406 id=406 data-nosnippet>406</a>    rows_table(<span class="kw-2">&amp;</span>header, <span class="kw-2">&amp;</span>rows, args)
-<a href=#407 id=407 data-nosnippet>407</a>}
-<a href=#408 id=408 data-nosnippet>408</a>
-<a href=#409 id=409 data-nosnippet>409</a><span class="doccomment">/// Writes any listing as a table: a header, then the rows as given.
-<a href=#410 id=410 data-nosnippet>410</a>///
-<a href=#411 id=411 data-nosnippet>411</a>/// The listings differ too much to share a shape — a year is not an artist —
-<a href=#412 id=412 data-nosnippet>412</a>/// but they share the quoting, the separator, the JSON typing and where the
-<a href=#413 id=413 data-nosnippet>413</a>/// text ends up. **One function for both formats**, so that an option honoured
-<a href=#414 id=414 data-nosnippet>414</a>/// by one and not the other cannot happen again: `--json` was accepted by every
-<a href=#415 id=415 data-nosnippet>415</a>/// listing and read by none, which printed the ordinary table and dropped the
-<a href=#416 id=416 data-nosnippet>416</a>/// word.
-<a href=#417 id=417 data-nosnippet>417</a></span><span class="kw">pub fn </span>rows_table(header: <span class="kw-2">&amp;</span>[<span class="kw-2">&amp;</span>str], rows: <span class="kw-2">&amp;</span>[Vec&lt;String&gt;], args: <span class="kw-2">&amp;</span>Args) -&gt; Res {
-<a href=#418 id=418 data-nosnippet>418</a>    <span class="comment">// Every listing that can be written out as a table — `album`, `artist`,
-<a href=#419 id=419 data-nosnippet>419</a>    // `facet`, `annotate`'s and `browse`'s own listings among them — ends up
-<a href=#420 id=420 data-nosnippet>420</a>    // here, which makes this the one place `--csv` and `--json` together can
-<a href=#421 id=421 data-nosnippet>421</a>    // be caught for all of them at once, rather than in each caller that
-<a href=#422 id=422 data-nosnippet>422</a>    // happens to offer both.
-<a href=#423 id=423 data-nosnippet>423</a>    </span><span class="kw">if let </span><span class="prelude-val">Some</span>(message) = args.output_conflict(<span class="kw-2">&amp;</span>[<span class="string">"csv"</span>, <span class="string">"json"</span>]) {
-<a href=#424 id=424 data-nosnippet>424</a>        <span class="kw">return </span><span class="prelude-val">Err</span>(message.into());
-<a href=#425 id=425 data-nosnippet>425</a>    }
-<a href=#426 id=426 data-nosnippet>426</a>    <span class="kw">if </span>args.has(<span class="string">"json"</span>) {
-<a href=#427 id=427 data-nosnippet>427</a>        <span class="kw">return </span>emit(args, <span class="kw-2">&amp;</span>rows_json(header, rows));
-<a href=#428 id=428 data-nosnippet>428</a>    }
-<a href=#429 id=429 data-nosnippet>429</a>    <span class="kw">let </span>separator = separator(args)<span class="question-mark">?</span>;
-<a href=#430 id=430 data-nosnippet>430</a>    <span class="kw">let </span>out = aede_core::catalog_export::csv(header, rows, separator);
-<a href=#431 id=431 data-nosnippet>431</a>    emit(args, <span class="kw-2">&amp;</span>out)
-<a href=#432 id=432 data-nosnippet>432</a>}
-<a href=#433 id=433 data-nosnippet>433</a>
-<a href=#434 id=434 data-nosnippet>434</a><span class="doccomment">/// Renders a track list as an extended M3U playlist.
-<a href=#435 id=435 data-nosnippet>435</a>///
-<a href=#436 id=436 data-nosnippet>436</a>/// Paths are absolute, which is what makes the file work wherever it is saved.
-<a href=#437 id=437 data-nosnippet>437</a>/// The rendering itself lives in [`aede_core::playlist`], shared with `aede
-<a href=#438 id=438 data-nosnippet>438</a>/// playlist` — that one writes into the album folder and therefore names its
-<a href=#439 id=439 data-nosnippet>439</a>/// tracks relatively, and two writers agreeing about `#EXTINF` today would
-<a href=#440 id=440 data-nosnippet>440</a>/// disagree about it in six months.
-<a href=#441 id=441 data-nosnippet>441</a></span><span class="kw">pub fn </span>m3u(catalog: <span class="kw-2">&amp;</span>Catalog, tracks: <span class="kw-2">&amp;</span>[Id]) -&gt; <span class="prelude-ty">Result</span>&lt;String, String&gt; {
-<a href=#442 id=442 data-nosnippet>442</a>    aede_core::playlist::try_render(catalog, tracks, <span class="prelude-val">None</span>, aede_core::playlist::Style::Extended)
-<a href=#443 id=443 data-nosnippet>443</a>}
-<a href=#444 id=444 data-nosnippet>444</a>
-<a href=#445 id=445 data-nosnippet>445</a><span class="attr">#[cfg(test)]
-<a href=#446 id=446 data-nosnippet>446</a>#[path = <span class="string">"export_tests.rs"</span>]
-<a href=#447 id=447 data-nosnippet>447</a></span><span class="kw">mod </span>tests;</code></pre></div></section></main></body></html>
+<a href=#350 id=350 data-nosnippet>350</a>                        Component::CurDir =&gt; {}
+<a href=#351 id=351 data-nosnippet>351</a>                        <span class="kw">_ </span>=&gt; {
+<a href=#352 id=352 data-nosnippet>352</a>                            <span class="kw">return </span><span class="prelude-val">Err</span>(std::io::Error::new(
+<a href=#353 id=353 data-nosnippet>353</a>                                std::io::ErrorKind::InvalidInput,
+<a href=#354 id=354 data-nosnippet>354</a>                                <span class="string">"invalid export path"</span>,
+<a href=#355 id=355 data-nosnippet>355</a>                            ));
+<a href=#356 id=356 data-nosnippet>356</a>                        }
+<a href=#357 id=357 data-nosnippet>357</a>                    }
+<a href=#358 id=358 data-nosnippet>358</a>                }
+<a href=#359 id=359 data-nosnippet>359</a>                <span class="kw">if </span>checked.is_some_and(|checked| !same_path(<span class="kw-2">&amp;</span>checked, <span class="kw-2">&amp;</span>resolved)) {
+<a href=#360 id=360 data-nosnippet>360</a>                    <span class="kw">return </span><span class="prelude-val">Err</span>(std::io::Error::other(
+<a href=#361 id=361 data-nosnippet>361</a>                        <span class="string">"output path resolves differently after processing its parent components"</span>,
+<a href=#362 id=362 data-nosnippet>362</a>                    ));
+<a href=#363 id=363 data-nosnippet>363</a>                }
+<a href=#364 id=364 data-nosnippet>364</a>                <span class="kw">return </span><span class="prelude-val">Ok</span>(resolved);
+<a href=#365 id=365 data-nosnippet>365</a>            }
+<a href=#366 id=366 data-nosnippet>366</a>            <span class="prelude-val">Err</span>(error) <span class="kw">if </span>error.kind() == std::io::ErrorKind::NotFound =&gt; {
+<a href=#367 id=367 data-nosnippet>367</a>                <span class="comment">// A dangling directory link is not a missing directory that
+<a href=#368 id=368 data-nosnippet>368</a>                // this command may create in another tree.
+<a href=#369 id=369 data-nosnippet>369</a>                </span><span class="kw">if </span>std::fs::symlink_metadata(ancestor).is_ok() {
+<a href=#370 id=370 data-nosnippet>370</a>                    <span class="kw">return </span><span class="prelude-val">Err</span>(error);
+<a href=#371 id=371 data-nosnippet>371</a>                }
+<a href=#372 id=372 data-nosnippet>372</a>                <span class="kw">let </span><span class="prelude-val">Some</span>(part) = ancestor.components().next_back() <span class="kw">else </span>{
+<a href=#373 id=373 data-nosnippet>373</a>                    <span class="kw">return </span><span class="prelude-val">Err</span>(error);
+<a href=#374 id=374 data-nosnippet>374</a>                };
+<a href=#375 id=375 data-nosnippet>375</a>                <span class="kw">let </span><span class="prelude-val">Some</span>(parent) = ancestor.parent() <span class="kw">else </span>{
+<a href=#376 id=376 data-nosnippet>376</a>                    <span class="kw">return </span><span class="prelude-val">Err</span>(error);
+<a href=#377 id=377 data-nosnippet>377</a>                };
+<a href=#378 id=378 data-nosnippet>378</a>                missing.push(part);
+<a href=#379 id=379 data-nosnippet>379</a>                ancestor = parent;
+<a href=#380 id=380 data-nosnippet>380</a>            }
+<a href=#381 id=381 data-nosnippet>381</a>            <span class="prelude-val">Err</span>(error) =&gt; <span class="kw">return </span><span class="prelude-val">Err</span>(error),
+<a href=#382 id=382 data-nosnippet>382</a>        }
+<a href=#383 id=383 data-nosnippet>383</a>    }
+<a href=#384 id=384 data-nosnippet>384</a>}
+<a href=#385 id=385 data-nosnippet>385</a>
+<a href=#386 id=386 data-nosnippet>386</a><span class="doccomment">/// Field separator, `,` unless asked otherwise.
+<a href=#387 id=387 data-nosnippet>387</a>///
+<a href=#388 id=388 data-nosnippet>388</a>/// Excel in a French or German locale splits on `;` and would show a one-column
+<a href=#389 id=389 data-nosnippet>389</a>/// sheet otherwise. The alternative — a `sep=;` line at the top of the file —
+<a href=#390 id=390 data-nosnippet>390</a>/// is understood by Excel alone and corrupts the file for every other reader.
+<a href=#391 id=391 data-nosnippet>391</a></span><span class="kw">pub</span>(<span class="kw">super</span>) <span class="kw">fn </span>separator(args: <span class="kw-2">&amp;</span>Args) -&gt; <span class="prelude-ty">Result</span>&lt;char, Box&lt;<span class="kw">dyn </span>std::error::Error&gt;&gt; {
+<a href=#392 id=392 data-nosnippet>392</a>    <span class="kw">match </span>args.value(<span class="string">"separator"</span>) {
+<a href=#393 id=393 data-nosnippet>393</a>        <span class="prelude-val">None </span>=&gt; <span class="prelude-val">Ok</span>(<span class="string">','</span>),
+<a href=#394 id=394 data-nosnippet>394</a>        <span class="prelude-val">Some</span>(<span class="string">"tab"</span>) =&gt; <span class="prelude-val">Ok</span>(<span class="string">'\t'</span>),
+<a href=#395 id=395 data-nosnippet>395</a>        <span class="prelude-val">Some</span>(value) =&gt; {
+<a href=#396 id=396 data-nosnippet>396</a>            <span class="kw">let </span><span class="kw-2">mut </span>chars = value.chars();
+<a href=#397 id=397 data-nosnippet>397</a>            <span class="kw">match </span>(chars.next(), chars.next()) {
+<a href=#398 id=398 data-nosnippet>398</a>                (<span class="prelude-val">Some</span>(<span class="string">'"' </span>| <span class="string">'\r' </span>| <span class="string">'\n'</span>), <span class="prelude-val">None</span>) =&gt; {
+<a href=#399 id=399 data-nosnippet>399</a>                    <span class="prelude-val">Err</span>(<span class="string">"--separator cannot be a double quote, carriage return or newline"</span>.into())
+<a href=#400 id=400 data-nosnippet>400</a>                }
+<a href=#401 id=401 data-nosnippet>401</a>                (<span class="prelude-val">Some</span>(c), <span class="prelude-val">None</span>) =&gt; <span class="prelude-val">Ok</span>(c),
+<a href=#402 id=402 data-nosnippet>402</a>                <span class="kw">_ </span>=&gt; <span class="prelude-val">Err</span>(
+<a href=#403 id=403 data-nosnippet>403</a>                    <span class="macro">format!</span>(<span class="string">"--separator takes one character, or \"tab\": got \"{value}\""</span>).into(),
+<a href=#404 id=404 data-nosnippet>404</a>                ),
+<a href=#405 id=405 data-nosnippet>405</a>            }
+<a href=#406 id=406 data-nosnippet>406</a>        }
+<a href=#407 id=407 data-nosnippet>407</a>    }
+<a href=#408 id=408 data-nosnippet>408</a>}
+<a href=#409 id=409 data-nosnippet>409</a>
+<a href=#410 id=410 data-nosnippet>410</a><span class="doccomment">/// Writes the albums on screen as a table, in whichever format was asked for.
+<a href=#411 id=411 data-nosnippet>411</a></span><span class="kw">pub fn </span>albums_table(catalog: <span class="kw-2">&amp;</span>Catalog, releases: <span class="kw-2">&amp;</span>[Id], args: <span class="kw-2">&amp;</span>Args) -&gt; Res {
+<a href=#412 id=412 data-nosnippet>412</a>    <span class="kw">let </span>(header, rows) = album_rows(catalog, releases);
+<a href=#413 id=413 data-nosnippet>413</a>    rows_table(<span class="kw-2">&amp;</span>header, <span class="kw-2">&amp;</span>rows, args)
+<a href=#414 id=414 data-nosnippet>414</a>}
+<a href=#415 id=415 data-nosnippet>415</a>
+<a href=#416 id=416 data-nosnippet>416</a><span class="doccomment">/// Writes any listing as a table: a header, then the rows as given.
+<a href=#417 id=417 data-nosnippet>417</a>///
+<a href=#418 id=418 data-nosnippet>418</a>/// The listings differ too much to share a shape — a year is not an artist —
+<a href=#419 id=419 data-nosnippet>419</a>/// but they share the quoting, the separator, the JSON typing and where the
+<a href=#420 id=420 data-nosnippet>420</a>/// text ends up. **One function for both formats**, so that an option honoured
+<a href=#421 id=421 data-nosnippet>421</a>/// by one and not the other cannot happen again: `--json` was accepted by every
+<a href=#422 id=422 data-nosnippet>422</a>/// listing and read by none, which printed the ordinary table and dropped the
+<a href=#423 id=423 data-nosnippet>423</a>/// word.
+<a href=#424 id=424 data-nosnippet>424</a></span><span class="kw">pub fn </span>rows_table(header: <span class="kw-2">&amp;</span>[<span class="kw-2">&amp;</span>str], rows: <span class="kw-2">&amp;</span>[Vec&lt;String&gt;], args: <span class="kw-2">&amp;</span>Args) -&gt; Res {
+<a href=#425 id=425 data-nosnippet>425</a>    <span class="comment">// Every listing that can be written out as a table — `album`, `artist`,
+<a href=#426 id=426 data-nosnippet>426</a>    // `facet`, `annotate`'s and `browse`'s own listings among them — ends up
+<a href=#427 id=427 data-nosnippet>427</a>    // here, which makes this the one place `--csv` and `--json` together can
+<a href=#428 id=428 data-nosnippet>428</a>    // be caught for all of them at once, rather than in each caller that
+<a href=#429 id=429 data-nosnippet>429</a>    // happens to offer both.
+<a href=#430 id=430 data-nosnippet>430</a>    </span><span class="kw">if let </span><span class="prelude-val">Some</span>(message) = args.output_conflict(<span class="kw-2">&amp;</span>[<span class="string">"csv"</span>, <span class="string">"json"</span>]) {
+<a href=#431 id=431 data-nosnippet>431</a>        <span class="kw">return </span><span class="prelude-val">Err</span>(message.into());
+<a href=#432 id=432 data-nosnippet>432</a>    }
+<a href=#433 id=433 data-nosnippet>433</a>    <span class="kw">if </span>args.has(<span class="string">"json"</span>) {
+<a href=#434 id=434 data-nosnippet>434</a>        <span class="kw">return </span>emit(args, <span class="kw-2">&amp;</span>rows_json(header, rows));
+<a href=#435 id=435 data-nosnippet>435</a>    }
+<a href=#436 id=436 data-nosnippet>436</a>    <span class="kw">let </span>separator = separator(args)<span class="question-mark">?</span>;
+<a href=#437 id=437 data-nosnippet>437</a>    <span class="kw">let </span>out = aede_core::catalog_export::csv(header, rows, separator);
+<a href=#438 id=438 data-nosnippet>438</a>    emit(args, <span class="kw-2">&amp;</span>out)
+<a href=#439 id=439 data-nosnippet>439</a>}
+<a href=#440 id=440 data-nosnippet>440</a>
+<a href=#441 id=441 data-nosnippet>441</a><span class="doccomment">/// Renders a track list as an extended M3U playlist.
+<a href=#442 id=442 data-nosnippet>442</a>///
+<a href=#443 id=443 data-nosnippet>443</a>/// Paths are absolute, which is what makes the file work wherever it is saved.
+<a href=#444 id=444 data-nosnippet>444</a>/// The rendering itself lives in [`aede_core::playlist`], shared with `aede
+<a href=#445 id=445 data-nosnippet>445</a>/// playlist` — that one writes into the album folder and therefore names its
+<a href=#446 id=446 data-nosnippet>446</a>/// tracks relatively, and two writers agreeing about `#EXTINF` today would
+<a href=#447 id=447 data-nosnippet>447</a>/// disagree about it in six months.
+<a href=#448 id=448 data-nosnippet>448</a></span><span class="kw">pub fn </span>m3u(catalog: <span class="kw-2">&amp;</span>Catalog, tracks: <span class="kw-2">&amp;</span>[Id]) -&gt; <span class="prelude-ty">Result</span>&lt;String, String&gt; {
+<a href=#449 id=449 data-nosnippet>449</a>    aede_core::playlist::try_render(catalog, tracks, <span class="prelude-val">None</span>, aede_core::playlist::Style::Extended)
+<a href=#450 id=450 data-nosnippet>450</a>}
+<a href=#451 id=451 data-nosnippet>451</a>
+<a href=#452 id=452 data-nosnippet>452</a><span class="attr">#[cfg(test)]
+<a href=#453 id=453 data-nosnippet>453</a>#[path = <span class="string">"export_tests.rs"</span>]
+<a href=#454 id=454 data-nosnippet>454</a></span><span class="kw">mod </span>tests;</code></pre></div></section></main></body></html>

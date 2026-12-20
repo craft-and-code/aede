@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"fn":["record","top"],"struct":["ExternalListen","ExternalTotal"]};
+window.SIDEBAR_ITEMS = {"fn":["record","record_update","top"],"struct":["ExternalListen","ExternalTotal"]};

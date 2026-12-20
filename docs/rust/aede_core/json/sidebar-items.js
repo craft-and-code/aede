@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"enum":["Json"],"fn":["parse"],"struct":["ParseError"]};
+window.SIDEBAR_ITEMS = {"enum":["Json"],"fn":["parse","parse_unique_keys"],"struct":["ParseError"]};

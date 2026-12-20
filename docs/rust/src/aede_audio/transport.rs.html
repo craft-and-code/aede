@@ -79,7 +79,7 @@
 <a href=#79 id=79 data-nosnippet>79</a>        <span class="prelude-val">Ok</span>(<span class="self">self</span>)
 <a href=#80 id=80 data-nosnippet>80</a>    }
 <a href=#81 id=81 data-nosnippet>81</a>    <span class="kw">pub fn </span>ready(<span class="kw-2">&amp;mut </span><span class="self">self</span>, available: usize, finished: bool) -&gt; bool {
-<a href=#82 id=82 data-nosnippet>82</a>        <span class="self">self</span>.gate.ready(available, finished)
+<a href=#82 id=82 data-nosnippet>82</a>        <span class="self">self</span>.gate.ready(available, finished, <span class="number">0</span>)
 <a href=#83 id=83 data-nosnippet>83</a>    }
 <a href=#84 id=84 data-nosnippet>84</a>    <span class="kw">pub fn </span>rebuffering(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; bool {
 <a href=#85 id=85 data-nosnippet>85</a>        <span class="self">self</span>.gate.rebuffering()
