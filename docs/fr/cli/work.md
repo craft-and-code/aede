@@ -8,7 +8,7 @@ Les pages d’œuvres locales ou seulement sourcées conservent la confiance et 
 
 Une relation partie-d’œuvre fiable s’applique aux interprétations locales portant le MBID exact de son œuvre enfant, y compris les rattachements sourcés fiables. Navigation vers le parent et recherche partagent cette portée ; l’enregistrement d’origine reste l’hôte de la preuve. Cela ne rapproche pas des œuvres homonymes, n’infère pas d’ascendance transitive et ne multiplie pas la relation conservée.
 
-Quand les tags locaux et des sources fiables désignent le même identifiant d’œuvre, sa liste et les liens Continue réunissent leurs enregistrements, chacun affiché une seule fois. Cette union reste la même en ouvrant l’œuvre par son identifiant, son titre local ou son titre sourcé fiable ; des titres égaux ne joignent pas des identifiants d’œuvre différents. Une proposition en attente, refusée ou conflictuelle reste une preuve ; elle ne peut ajouter d’enregistrement sans acceptation explicite.
+Quand les tags locaux et des sources fiables désignent le même identifiant d’œuvre, sa liste et les liens Continue réunissent leurs enregistrements, chacun affiché une seule fois. L’identifiant, le titre local, le titre d’une source fiable et le titre conservé dans une relation partie-d’œuvre ouvrent la même fiche. Deux titres identiques ne rapprochent pas des œuvres d’identifiants différents. Une proposition en attente, refusée ou conflictuelle reste une preuve et ne peut ajouter d’enregistrement sans acceptation explicite.
 
 Une œuvre connue uniquement par les sources affiche aussi les mêmes enregistrements fiables sous chacun de ses titres mémorisés, y compris les traductions fournies pour différents enregistrements.
 

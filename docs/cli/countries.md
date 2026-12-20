@@ -6,6 +6,8 @@ An explicit `--sort` is ascending; append `-` for descending. Equal numeric valu
 
 Only trusted artist identities contribute an origin. Human listings and failed `artists --country` selections distinguish untrusted attachments from trusted answers without an area; `aede review --all` shows pending proposals and retained decisions. A rejected or pending identity does not mean MusicBrainz supplied no area. JSON/CSV contain only usable origins.
 
+An origin with only an ISO code appears under that code. Areas with the same name and different codes have separate rows. A name-only claim joins a coded row when the name has a single known code. When the name is shared by several countries, the claim remains in its own row with an empty code. A full name can match several rows. Initials appear only when they select a single row and do not duplicate any full name or ISO code.
+
 This plural command takes no positional entity name. Use the singular/detail command to open one item rather than appending a name to the list. The displayed order is deterministic. Where pagination is offered, --offset counts skipped rows from zero, --limit must be positive and --all cannot be combined with --limit. CSV/JSON exports contain the filtered, paged result shown, not automatically the whole library. Add --all when supported for a complete export. The listing is read-only.
 
 ## Syntax and arguments

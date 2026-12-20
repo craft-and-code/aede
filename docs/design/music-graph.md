@@ -172,8 +172,12 @@ collapse into one list.
 Rich source relationships are not copied into this local relation table.
 MusicBrainz memberships remain dated source evidence, but now expose both the
 local endpoint and the related local artist when that MusicBrainz identity is
-also present. Source-backed works and credits follow the same rule established
-in stages 2 and 3.
+also present. New MusicBrainz membership responses require an explicit direction.
+When MusicBrainz supplies no row ID, the graph uses the period and attributes to
+distinguish spells and joins reciprocal observations that describe the same spell.
+Old selectors for such undifferentiated relationships do not identify a specific
+spell. Annotations on those selectors remain available as detached records.
+Source-backed works and credits follow the same rule established in stages 2 and 3.
 
 The existing entity pages expose these links where they are useful: a track
 shows its recording, canonical or sourced works and release group; an album

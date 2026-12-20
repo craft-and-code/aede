@@ -2,7 +2,7 @@
 
 fingerprint décode l’audio local pour calculer une empreinte Chromaprint. Il n’interroge pas AcoustID ; fetch --identify le fait séparément, permettant de reprendre le réseau sans redécoder.
 
-Sans portée, il cible les fichiers insuffisamment identifiés par titre/artiste, plutôt que décoder toute une bibliothèque déjà taguée. Un `TITLE` explicite non vide et un `ARTIST` ou son équivalent multivalué `ARTISTS` suffisent ; un artiste d’album ou un compositeur seul ne remplace pas l’artiste de la piste. Les chemins de fichiers ou dossiers catalogués sélectionnent explicitement ; --full inclut ceux identifiés/déjà calculés. --list montre les empreintes ; --dry-run prévoit sans décoder ni nécessiter l’outil.
+Par défaut, le calcul cible les fichiers insuffisamment identifiés. Un `TITLE` explicite non vide et un `ARTIST` ou son équivalent multivalué `ARTISTS` suffisent. Un UUID d’enregistrement MusicBrainz valide identifie aussi le fichier. Un identifiant malformé reste conservé et la sélection par défaut vérifie encore le titre et l’artiste de la piste. Les chemins de fichiers ou dossiers catalogués permettent de cibler une sélection. `--full` inclut les fichiers déjà identifiés et les empreintes déjà calculées. `--dry-run` présente le travail prévu sans décoder ni nécessiter l’outil.
 
 Les entrées doivent désigner des fichiers locaux ordinaires avant le lancement de l’outil ; périphériques, tubes et adresses de protocole sont refusés. L’affichage des chemins et empreintes rend les caractères de contrôle du terminal littéralement ; les valeurs mémorisées et exportées conservent leur texte d’origine. Un aperçu ne crée ni fichier de sortie ni verrou d’écriture des données.
 
@@ -12,12 +12,12 @@ Aède lance `fpcalc -length 0` sur le fichier entier et conserve l’algorithme 
 
 Le fichier doit correspondre au dernier scan et rester stable pendant le calcul. S’il a changé, lancez `aede scan` avant de réessayer. Les empreintes calculées sont enregistrées dans `conclusions.json` sans republier le catalogue.
 
-La liste des empreintes mémorisées ne prend pas non plus de verrou d’écriture et reste disponible pendant une collecte.
+`--list` affiche les empreintes mémorisées sans verrou d’écriture, y compris pendant une collecte. Cette option est incompatible avec `--full`, `--missing` et `--dry-run`.
 
 ## Syntaxe et arguments
 
 ```text
-aede fingerprint [folder…]
+aede fingerprint [--list | [--missing | --full] [--dry-run]] [folder…]
 ```
 
 Restrictions facultatives par chemin de fichier ou dossier catalogué.

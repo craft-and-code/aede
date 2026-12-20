@@ -2,13 +2,15 @@
 
 missing compares trusted MusicBrainz discographies already fetched with the local shelf. First run fetch --discography. Without that evidence, the command explains that no comparison is available rather than pretending the collection is complete.
 
-An exact release-group ID already present anywhere in the catalog establishes that an album is held, including an edition filed under another primary artist. A trusted MusicBrainz group identification attached to a local album can supply its group when the tags do not. Title matching is only a fallback for that artist's local albums without an unambiguous group identity; equal titles cannot override two different established IDs. The artist still needs a shelf of their own before their discography is compared.
+The release-group ID in the tags or catalog graph establishes that an album is held, including an edition filed under another primary artist. A trusted MusicBrainz group identification attached to a local album can also supply its group. An untagged local album is matched by title only if that title identifies one group in the artist's discography. Titles made entirely of punctuation keep their literal spelling. The artist needs a local album and a trusted cached discography. A cached answer under the artist's current catalog key takes priority over an older alias, including when that answer is empty.
 
 UUID letter case does not change a MusicBrainz identity. The comparison recognizes uppercase/lowercase variants in local group IDs, verified redirects and set-aside decisions without rewriting the retained identifiers or tags. Different UUIDs still describe different groups; legacy non-UUID selectors keep their literal comparison.
 
 Normally it lists absent studio albums and leaves singles, live records, compilations/demos and your set-aside releases out. --all lifts those editorial/personal exclusions and pagination, with a reason column. This is a metadata comparison, not an ownership/purchase or lending system; edition identification and incomplete external discographies can affect the result.
 
 --forget TITLE sets one missing release aside without erasing what MusicBrainz said. --list shows those personal decisions. --forget --remove TITLE puts it back. A group shared by several artists is one set-aside choice, and its listing can be found through each artist named in the retained discographies. Different equally matching groups are refused so no wrong album is hidden. This comparison uses MusicBrainz discographies; --source is refused rather than silently ignored.
+
+Use a MusicBrainz release-group UUID with `--forget`, `--list` or `--forget --remove` to select one group directly. If several groups match a title during a change, the command prints their identifiers and leaves the decisions in place. Removing a decision only needs the saved personal data, so it also works when the catalog or cached discography is unavailable.
 
 `--remove` requires `--forget`; `--list` and `--forget` cannot be combined. `--limit`, `--offset` and `--all` apply to the normal missing-album report and are refused when listing or changing set-aside decisions.
 
@@ -26,7 +28,7 @@ Optional artist/album name terms; the set-aside action needs one unambiguous mis
 
 | Option | Meaning |
 | --- | --- |
-| `--forget` | Remove stored data/decisions in this command’s scope. It does not delete audio or retag files. |
+| `--forget` | Set a missing studio album aside by title or release-group UUID. Use with `--remove` to clear the saved decision. |
 | `--list` | List the individual stored records or decisions instead of the normal summary/operation. |
 | `--limit N` | Show at most N rows; use a positive whole number. Default limits depend on the page, usually 50. |
 | `--offset N` | Skip N rows before showing the result; N starts at 0. Ordering remains deterministic. |

@@ -1,0 +1,37 @@
+# M1 audit coverage
+
+The [roadmap](../design/roadmap.md) defines M1. This page records what was examined and which checks apply to the current changes. The [source safeguards](m1-review.md) describe the behavior Aède intends to preserve.
+
+## What has been run
+
+- The [historical manual record](m1-manual-verification.md) documents a September rehearsal on a disposable album and an isolated offline catalogue. The owner reported successful AcoustID, Fanart.tv, lyrics and missing-cover checks on 2026-10-03. The rehearsal also exercised MusicBrainz facts and credits, country and lineup views, missing albums, Wikipedia language fallback and offline source review.
+- The [current-state log](current-state.md) records earlier software gates, including the 2026-11-07 source/documentation gate and the 2026-12-19 workspace gates. Those results describe the versions reviewed at the time.
+- The December 20 audit started from `9e289bff0` plus the pending M1 changes. The workspace tests, documentation and optimized build were completed on Apple Silicon macOS. The server suite was rerun with six test threads after an intermittent playback failure. Counts and scope are recorded in [current state](current-state.md).
+
+## Static coverage already recorded
+
+| Area | Paths examined |
+| --- | --- |
+| MusicBrainz identity and sources | Exact lookups and name proposals, canonical IDs and verified redirects, review acceptance/rejection/undo, legacy recording-review IDs, source version admission, direct release types, portable import and retained evidence. |
+| Credits, memberships and works | Recording/edition/work scope, lookup receipts and coverage, contributor destinations, manual and symbolic credits, reciprocal memberships and explicit ended states. |
+| Artwork | Cover Art Archive index and thumbnail/original handling, missing-album covers, Fanart.tv family receipts and release-group identity, Wikidata/Commons logo selection and attributed portrait storage. |
+| Biographies and artist facts | Wikipedia language fallback, biography provenance and review status, current versus legacy artist keys, catalogue-wide UUID ambiguity, origin/activity, country keys and saved country selection. |
+| Discographies and missing albums | Page totals and offsets, completion and empty replies, canonical versus legacy claims, principal-artist selection, ownership, types, exclusion decisions and HTTP/CLI report consistency. |
+| Lyrics | Explicit LRCLIB/Kugou lookup, malformed results, ranking and chronological cue deduplication, clearing cues, file revision and sidecar checks. |
+| Acoustic identification and edition proposals | Stored Chromaprint scope and receipt identity, AcoustID answer admission, revision checks around the Tag Editor lookup, MusicBrainz edition positioning, release-track UUIDs and performer credits. |
+
+These are reviewed scenarios and boundaries. Individual files and callers outside those scenarios may still need examination.
+
+## Paths reviewed by this audit
+
+| Area | Paths examined | Findings |
+| --- | --- | --- |
+| Delegated enrichment | The agent followed HTTP admission into CLI arguments, exact artist/credit/lyrics selectors, MusicBrainz pre-identification, cache, cancellation, stored results, progress and task polling. | Fixed chain failure after exhausted MusicBrainz requests and retained the last contributor-portrait progress when the parent job ends. Cache hits, empty matches and HTTP 404 responses allow the chain to continue. |
+| Source-backed diagnosis and export | The agent compared `doctor` to current and old retained snapshots, artist-filing guards, and CLI and HTTP export paths for graph, source evidence and personal data. | Fixed edition comparison across aliases and UUID comparison for artist filing and recording disagreements. Equal-priority reciprocal memberships now prefer the observation from the member in the exported graph. |
+| Phémios consumption | The agent traced Tag Editor Analyze → Editions → draft in the development checkout and read the artist details, credits, biography and explicit review consumers. | Aède returns the specific AcoustID refusal, bounds display text for Phémios, normalizes edition UUIDs across pages and validates proposal text against the tag writer. Phémios commit `5aaf3982` prevents a replacement proposal from inheriting fields from an older acoustic result, and retires matching choices when a fresh read detects a changed file. No further defect was confirmed in the inspected artist and credit paths. |
+| Fanart.tv album selection | The CLI regression covers malformed tags, retained group evidence, a linked catalogue group and review decisions. | An unusable group tag by itself no longer hides a trusted provider UUID. An established catalogue group still bounds trust. |
+| Subsonic cached album identity | Independent review of `getAlbumInfo` and `getAlbumInfo2` local edition tag, release-group tag, catalogue group and trusted-source fallback. | Fixed fallback when a malformed edition tag hides a valid group. Regression cases cover malformed local IDs and edition precedence. |
+
+## Still open
+
+- Acceptance remains open with a real OpenSubsonic client, interactive Phémios, fresh provider responses, the AcoustID user-key transition and other target platforms. The delegated CLI built without `fetch` still needs an end-to-end capability check.

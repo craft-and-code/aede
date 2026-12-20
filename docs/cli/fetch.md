@@ -8,6 +8,10 @@ Exact MusicBrainz lookups require complete UUIDs. Malformed identifier tags are 
 
 Artist, album and label name searches treat valid UUID case variants as one candidate. Different equally ranked identities still need disambiguation, and a search result keeps its original match confidence.
 
+A punctuation-only name such as `!!!` remains a literal filter for a fetch. MusicBrainz name matching also uses the literal spelling when punctuation is the whole title, and ambiguous results list each identity once.
+
+The ordinary album pass follows a newly added or corrected exact edition or release-group ID without requiring `--full`. A previously verified redirect still covers both the queried ID and the canonical ID. An earlier name proposal or an answer for a different scope cannot satisfy the new lookup.
+
 A usable Discogs link retained in a trusted MusicBrainz label claim can supply a profile without a MusicBrainz ID, both on a label visit and in `fetch --discogs`. Completing a missing link requires a valid MusicBrainz UUID; a malformed local or retained selector is refused before any request and preserves earlier evidence and reviews.
 
 Fanart album-cover requests reuse the scanner’s existing folder-cover lookup before downloading image bytes, including differently named local covers. They do not create a second front cover under `artwork/`; missing covers and separate disc artwork retain their existing behavior.
@@ -28,6 +32,8 @@ Track passes `--identify`, `--lyrics` and recording credits match the local trac
 
 An AcoustID completion belongs to the exact stored fingerprint and whole-second duration sent to the service. Changing either makes the next explicit identification eligible again; a legacy answer without this context is checked once. A failed refresh preserves the earlier answer and its review. The retained versioned query key is a cache comparison, not an audio identity or an integrity guarantee.
 
+Use `fetch --identify --dry-run` to preview the files without an AcoustID key. An unreadable AcoustID response leaves the affected file eligible for another lookup, while the batch continues and saves its other usable answers. The command reports the failed response when the batch ends. An explicit AcoustID refusal stops the batch. For repeated candidates with the same recording UUID and score, Aède keeps the row with more usable title, artist and album metadata.
+
 Cover Art Archive indexes with malformed supplied `front`/`approved` flags or `types` arrays are failures. They preserve any stored cover address and remain retryable instead of being cached as an absent front.
 
 Fanart cdART keeps the service's disc numbers in numbered filenames, including gaps: discs 2 and 4 use `media-02` and `media-04`. Unreadable supplied disc numbers fail before image transfer or cache completion. Existing numbered images keep their identity when another disc becomes available.
@@ -35,6 +41,10 @@ Fanart cdART keeps the service's disc numbers in numbered filenames, including g
 Lyrics retrieval first asks LRCLIB for the available track signature. When that yields plain words or no result, it searches compatible timed LRCLIB versions, then tries the anonymous Better Lyrics / Kugou cache. Alternatives must retain the performer/title qualifiers and fit the known duration within two seconds; an unavailable optional cache leaves valid plain words usable. Existing lyrics are never replaced. Missing duration is resolved from the current file, then known MusicBrainz placements/recordings when possible. See [lyrics retrieval](../design/lyrics.md#explicit-retrieval-with-synchronized-words-preferred).
 
 For one exact existing audio file, `--lyrics-choice 0` searches compatible versions. A sole version with known duration may be saved immediately; multiple versions, or any match without known duration, require a choice. The `AEDE_LYRICS_RESULT` JSON line reports `choose`, `written`, `instrumental` or `missing`, with candidate IDs when applicable. Repeat the command with `--lyrics-choice ID` to select a listed LRCLIB version; its signature, timing and current source are checked again before publication. An explicit choice with no eligible local track is refused before provider access. Existing embedded lyrics or an occupied sidecar destination cause a local error rather than a `missing` result; ordinary batches still skip those tracks. `--lyrics-track REF` additionally binds this operation to an exact catalogued track and requires both `--lyrics-choice` and that track's file path. These selectors require `--lyrics` alone and cannot be combined with another pass or a name/folder selection.
+
+Automatic search and the chooser favor the matching album, then the closest duration in milliseconds. The chooser compares versions by their chronological cues, including the order of simultaneous lines and any clearing cues. An unreadable search record fails the chooser. A batch can still keep usable words from another lookup step. If the direct answer's synchronized field contains only clearing cues, readable plain lyrics remain available as a fallback.
+
+An adjacent `.LRC` or mixed-case spelling is detected even before a rescan. Version results require the audio file to stay unchanged during lookup. With known duration, a valid synchronized answer from the exact LRCLIB lookup can be saved even if the answer omits a selectable version ID.
 
 A label ID learned from releases can drive an exact `--labels` lookup only when their trusted matching label credits agree. Conflicting IDs for the same name require a reviewable name search; repeated IDs and UUID case variants remain unambiguous. An explicit local label ID keeps priority. The Discogs fallback requires a trusted MusicBrainz label claim, including on the online label page; only a trusted Wikipedia biography suppresses that fallback. A cached front-cover URL also requires a trusted artwork claim before reuse. A malformed Wikidata or Wikipedia response counts as a failed request, preserving any biography and its credit rather than caching an empty answer; a valid empty sitelinks table or summary remains a completed absence.
 
@@ -56,7 +66,15 @@ Fallback artist/label cache identifiers must be single ordinary path components.
 
 An existing front cover is reused before downloading image bytes, even before a rescan and under alternative filenames recognized by the scanner. It is neither a new download nor a failed transfer. An index lookup can still run under the existing ordinary/`--full` rules; extra images are handled independently.
 
+A saved image address that returns HTTP 404 triggers a fresh lookup when the current edition or release-group index is known. A newly confirmed address remains available to retry if its transfer fails. An invalid index leaves the previous address intact.
+
 The `--covers --images` pass records completion under `coverartarchive-artwork` only after every extra image succeeds, including a valid answer with no images. An existing `artwork/` directory alone does not mean the pass finished. Retries skip individual image files already saved. Use `--full` after deleting extras you want downloaded again; existing images remain untouched. Lyrics already on disk are skipped even before a rescan, and matching requires at least one whole second of known duration.
+
+When a valid index shows artwork missing from a previously completed pass, Aède clears that completion before retrying transfers and keeps any review decision. A failed image leaves the other positions eligible in the same run. A later run resumes the missing positions. Archive type selection uses the first recognized non-front type if an image has several labels.
+
+Cover lookups prefer a valid local edition ID, then a group ID from the tags or the catalog graph. An unambiguous trusted MusicBrainz answer attached to a former disc folder can also supply the identity.
+
+Each artwork position reuses either supported file extension, including when a JPEG or PNG appears during transfer. An archive type such as `" Front "` still identifies the front cover.
 
 Front covers, archive extras and each Fanart image family retain separate decisions. An allowed family can use a shared index without publishing or completing a rejected sibling. Legacy aggregate Fanart rejections still protect artist portrait/background/banner or album cover/cdart; artist and label logos remain independent. Portrait fallback honors the corresponding Fanart decisions while leaving Wikidata independent. These checks also apply when a rejection precedes its matching cached answer. `--size` refreshes the index only if a requested family remains eligible, without overriding a rejection. `--full` permits an explicit retry without removing or accepting the retained rejection.
 
@@ -71,6 +89,10 @@ LRC metadata headers alone do not count as lyrics in a tag or provider answer. A
 Direct LRCLIB answers also validate supplied performer/title/duration, including plain and instrumental results. A different or partially unreadable signature is a failure. Synchronized cues after the measured duration plus two seconds are discarded; compatible alternatives or readable plain words can still be saved. If nothing usable remains, no sidecar is created and a later explicit run can retry.
 
 Discography pages are stored only as a complete answer: malformed pages, repeated entries, inconsistent totals and the ten-page limit leave the previous answer intact. A successful complete answer, including an empty discography, is cached across restarts; `--full` asks again. Older non-empty lists remain usable. An older empty list without completion evidence is fetched once to distinguish an answer from an artist never browsed. Unreadable stored entries invalidate the whole discography so it can be requested again; other artist facts remain available.
+
+With a folder selected, the discography pass starts from principal albums in that folder. It resolves retained artist aliases before matching the folder and name. Each artist is browsed once, with priority given to the trusted lookup on the current catalogue key.
+
+A retained artist alias can also reach the explicit biography pass by name or folder. When a retained Wikipedia biography is pending, rejected or no longer matches the trusted artist identity, the artist card shows its status and attribution. The original text remains available in source inspection.
 
 Release type fields are checked in name searches, exact group/edition lookups and discography browsing: unreadable primary/secondary types cannot become a studio album by default. A failed refresh preserves the earlier answer and its review. The same check reopens an unreadable cached discography; unknown future type names remain readable. AcoustID recording metadata likewise requires valid MusicBrainz UUIDs, preserving existing evidence and reviews on failure rather than storing an unusable match or a miss.
 
@@ -102,7 +124,7 @@ An optional `--artist-ref REF` narrows `--summaries` alone to one exact local ar
 | `--lyrics-choice ID` | For one exact audio file with `--lyrics` alone: 0 searches versions; a positive LRCLIB ID selects and revalidates that version. A unique compatible version with known duration can be saved during search. |
 | `--lyrics-track REF` | Bind an exact-file lyrics operation to this stable track reference; requires `--lyrics-choice` and the matching file path. |
 | `--recordings` | Compatibility spelling of --credits; identical behavior. |
-| `--portraits` | Fetch artist portraits through Wikidata first, with the existing Fanart.tv fallback. Also fetch attributed Commons images declared on Wikidata for exact credited people and group members. |
+| `--portraits` | Fetch artist portraits through Wikidata first, with the existing Fanart.tv fallback. Also fetch attributed Commons images declared on Wikidata for identified contributors and group members. The name filter accepts the spelling used in the credit. |
 | `--logos` | Fetch artist and identified-label logos from Fanart.tv; requires AEDE_FANARTTV_KEY. |
 | `--fanart` | Fetch supported Fanart.tv families in one metadata pass: logos, portrait, banner, background, album cover and cdART. Requires its API key. |
 | `--no-logo` | Exclude artist logos from --fanart. Requires --fanart. |

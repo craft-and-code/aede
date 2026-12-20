@@ -104,6 +104,8 @@ Same validation/view, no body.
 
 Use `q` to filter by country or area name, ISO code or Aède-derived initials. An ISO code can match several areas, including an entry named only by that code. `offset` and `limit` apply to the artist-count/name ordering.
 
+Areas that share a name and carry different ISO codes have separate rows. A name-only claim remains in a separate row when several codes share its name. Statistics qualify homonymous areas with their code where available.
+
 ```sh
 curl --get 'http://127.0.0.1:8787/api/v1/countries' --data-urlencode 'q=France'
 ```

@@ -8,7 +8,7 @@ Both local and source-only work pages retain each claim's original confidence an
 
 A trusted part-of-work claim applies to the local performances of its exact child-work MBID, including trusted source attachments. Parent navigation and queries share that scope; the original recording remains the observation host. This does not join homonymous works, infer transitive ancestry or multiply the retained relationship.
 
-When local tags and trusted source claims name the same work ID, its recording list and Continue links include their union, with each canonical recording shown once. This union is the same when opening the work by its ID, local title or trusted source title; equal titles do not join different work IDs. Pending, rejected or conflicting claims remain evidence and cannot add a recording until explicitly accepted.
+When local tags and trusted source claims name the same work ID, its recording list and Continue links include their union, with each canonical recording shown once. The ID, local title, trusted source title and title retained in a part-of-work relationship all open the same composition page. Equal titles do not join different work IDs. Pending, rejected or conflicting claims remain evidence and cannot add a recording until explicitly accepted.
 
 A source-only work also shows the same trusted recordings under any of its stored titles, including translations supplied for different recordings.
 

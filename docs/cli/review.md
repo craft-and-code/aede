@@ -2,7 +2,7 @@
 
 review lists uncertain name matches and conflicts between sourced identities and local tags. Each proposal has a stable ID. Read the local and sourced facts before accepting: acceptance lets that exact evidence participate in navigation and queries; rejection retains it as evidence only.
 
-By default the list contains pending proposals. --all includes resolved ones as well. --interactive walks contextual cards in the terminal. --accept ID, --reject ID and --undo ID are separate direct actions: they refuse positional name filters, paging/source filters and interactive mode. --undo returns a decision to pending.
+By default the list contains pending proposals. --all includes resolved ones as well. --interactive walks contextual cards in the terminal. --accept ID, --reject ID and --undo ID are separate direct actions and refuse positional name filters, paging/source filters and interactive mode. --undo removes the explicit decision. Approximate or conflicting claims return to pending. A claim shown solely because it had a decision leaves the review list.
 
 No tags are rewritten. Trust and source confidence remain separate: accepting a proposed match records your decision, not a new identifier read from the audio. Decisions persist in sources.json and travel through rules export/import. Invalid, ambiguous or unavailable IDs are refused. doctor helps locate cases needing attention.
 
@@ -12,7 +12,7 @@ Replacing one candidate removes only that candidate's obsolete decision. Reviews
 
 Cards and decision messages display imported names, facts, paths and URLs literally, without executing terminal controls. List pagination is validated even when no claim needs review.
 
-MusicBrainz album links use the retained release-group identity. If a lookup has no group and explicitly retains its edition ID instead, the link opens that edition. Review cards and source panels use the same address rule; reading never changes the stored identifiers.
+MusicBrainz album links use the retained release-group identity. If a lookup has no group and explicitly retains its edition ID instead, the link opens that edition. The local ID on a review card comes from the same namespace as the proposed ID. A filter made entirely of punctuation matches that literal spelling.
 
 AcoustID proposals link to the MusicBrainz recording ID retained from the lookup. An AcoustID track-page identifier is not retained by this source record and is not inferred.
 

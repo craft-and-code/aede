@@ -14,6 +14,10 @@ La capacité optionnelle `library_tools_v1` expose les opérations existantes de
 
 Les corrections de crédits utilisent `aede-core::credit_edit`, également appelé par la CLI. Une exclusion conserve la source ; `excluded:false` rétablit le crédit. Les crédits lus dans les tags ne sont pas modifiables ici. Les pistes contenues dans une image utilisent leur sélection exacte plutôt que le chemin commun du conteneur ; une identification ultérieure ne duplique pas le crédit conservé. Le regroupement de variantes utilise `aede-core::artist_merge`, refuse deux identités MusicBrainz connues différentes et prend effet au prochain scan explicite. Ces règles communes à l’installation sont distinctes des alias d’affichage.
 
+Une règle de classement indique `pending_scan` quand le catalogue ne reflète pas encore sa destination, y compris après la modification d’une règle déjà appliquée. Les contrôles de conflit tiennent compte des chaînes de règles locales en attente.
+
+La consultation et l’ajout de crédits acceptent la même référence locale ou le même UUID d’édition MusicBrainz, en majuscules comme en minuscules. Si plusieurs éditions locales portent cet UUID, indiquez la référence locale exacte. La consultation des crédits accepte aussi les deux casses pour une œuvre connue uniquement par les sources conservées.
+
 ## Documents et consentement
 
 Les formats sont `backup` (archive complète `.aede`), `catalog` (structure JSON), `graph` (graphe JSON attribué et données privées du seul compte demandeur), `albums` et `tracks` (CSV brut), `sources` (faits retenus), `rules` (décisions portables) et `source_template` (modèle de faits manuels artistes/éditions). Seuls `backup`, `sources` et `rules` peuvent être importés. Les CSV contiennent les valeurs originales ; si nécessaire, importez leurs cellules comme texte dans un tableur.
@@ -69,6 +73,8 @@ Cette exception explicite aux opérations ordinaires en lecture seule exige une 
 | `/api/admin/v1/file-tags/write` | `confirmed:true`, `changes` avec `reference`, `revision` d’origine et `fields` modifiés. Les valeurs sont des tableaux de textes ; un tableau vide efface un champ. Un autre administrateur fournit le mot de passe de l’administrateur initial dans `approval_password`, pour chaque lot. |
 | `/api/admin/v1/file-tags/musicbrainz` | `release_id` d’une édition précise ; renvoie des propositions par disque/piste sans écrire les fichiers. |
 | `/api/admin/v1/file-tags/identify` | `operation:analyze` et une `reference` exacte, ou `operation:editions` avec `recording_id` et `offset` facultatif. Renvoie des correspondances acoustiques liées à la révision réelle du fichier, ou jusqu’à 25 éditions avec `next_offset`. |
+
+Les propositions MusicBrainz reprennent le titre et l’interprète de la piste sur l’édition, puis les données de l’enregistrement si l’un de ces champs manque. L’artiste de l’album garde son propre champ. Une paire numéro/total est proposée seulement si le total est connu. Une position ambiguë ou un identifiant mal formé renvoie `502 file_tags_musicbrainz_response`. Les identifiants d’enregistrement sont rendus sous forme d’UUID minuscules, comme dans les résultats de l’identification acoustique.
 
 Les corps JSON de lecture/écriture sont limités à 1 Mio ; les propositions externes conservent la limite ordinaire de 16 Kio. Aucun chemin de fichier ni paramètre d’URL n’est accepté. Seuls les fichiers réguliers complets admis sous une racine suivie peuvent être modifiés ; les conteneurs non pris en charge, images et sources CUE partagées sont refusés. L’identification utilise le `fpcalc` borné du serveur : seules l’empreinte et la durée sont transmises à AcoustID, jamais l’audio. La clé privée ne figure ni dans les réponses ni dans les arguments du programme. Phémios transmet sa clé protégée uniquement à son moteur local lors d’une analyse explicite ; un serveur distant utilise sa propre configuration.
 

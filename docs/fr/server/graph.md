@@ -120,6 +120,8 @@ Suite : [Inspection et routes de compatibilité](inspection.md).
 
 Fournissez une référence exacte `ref` de type `recording`, `work`, `release_group` ou `artist:mbid:<UUID>` pour un contributeur connu par ses crédits. La fiche indique le titre, l’identifiant éventuel et les liens disponibles vers les pistes, enregistrements, œuvres, mouvements ordonnés ou éditions. Une œuvre parente connue par une relation validée est consultable par son identifiant. La consultation réutilise les données conservées.
 
+Les liens vers les œuvres, les œuvres parentes et les mouvements utilisent le même titre lisible que leur fiche. Un titre local univoque est prioritaire, suivi du titre direct lisible le plus récent, puis d’un titre lisible issu d’une relation d’œuvre parente de confiance. Les crédits exclus ne donnent plus de liens dans la fiche d’un contributeur ni de participations aux pistes. Une appartenance à un groupe validée indépendamment permet toujours d’ouvrir sa fiche.
+
 ## GET /api/v1/relations
 
 La capacité `music_relations_v1` accepte une référence exacte `ref` d’artiste, d’édition, de piste, d’enregistrement, d’œuvre, de groupe d’éditions ou de label. La réponse `{reference,title,items,truncated}` donne un aperçu des liens autour de cette fiche. Chaque lien indique le motif `reason`, la référence et le titre de sa cible, le détail, la source éventuelle et les éléments qui étayent le lien. Une collaboration peut citer jusqu’à trois pistes où les deux artistes sont crédités comme interprètes. Un crédit d’œuvre peut renvoyer vers l’œuvre concernée. L’aperçu respecte les règles de visibilité du catalogue. La consultation réutilise les données conservées sans déclencher d’enrichissement.

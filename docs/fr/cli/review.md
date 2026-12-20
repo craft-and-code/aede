@@ -2,7 +2,7 @@
 
 review liste correspondances de noms incertaines et conflits entre identités de sources et tags. Chaque proposition possède un identifiant stable. Comparer les faits avant d’accepter : cela autorise précisément cette preuve dans navigation et requêtes ; un refus la garde seulement comme preuve.
 
-La liste normale montre les cas en attente. --all inclut les décisions résolues. --interactive présente les cartes contextuelles dans le terminal. --accept ID, --reject ID et --undo ID sont des actions distinctes : elles refusent filtre de nom, pagination/source et mode interactif. --undo remet en attente.
+La liste normale montre les cas en attente. --all inclut les décisions résolues. --interactive présente les cartes contextuelles dans le terminal. --accept ID, --reject ID et --undo ID sont des actions distinctes qui refusent le filtre de nom, la pagination, le filtre de source et le mode interactif. --undo retire la décision explicite. Une proposition approximative ou en conflit revient en attente. Une proposition qui figurait dans la liste uniquement à cause de sa décision quitte la revue.
 
 Aucun tag n’est réécrit. Confiance de source et décision personnelle restent séparées : accepter ne crée pas un identifiant lu dans l’audio. Les décisions restent dans sources.json et passent par rules export/import. Les identifiants invalides, ambigus ou absents sont refusés. doctor aide à trouver les cas à traiter.
 
@@ -12,7 +12,7 @@ Remplacer une proposition retire seulement sa propre décision devenue obsolète
 
 Les cartes et messages de décision affichent noms, faits, chemins et adresses importés littéralement, sans exécuter de caractères de contrôle du terminal. La pagination est vérifiée même si aucune proposition n’attend une décision.
 
-Les liens d’album MusicBrainz utilisent l’identité du groupe de sorties conservée. Si une réponse sans groupe garde explicitement son identifiant d’édition à la place, le lien ouvre cette édition. Cartes de revue et panneaux de sources suivent la même règle d’adresse ; la lecture ne modifie jamais les identifiants enregistrés.
+Les liens d’album MusicBrainz utilisent l’identité du groupe de parutions conservée. Si une réponse sans groupe garde explicitement son identifiant d’édition, le lien ouvre cette édition. La carte compare la proposition à l’identifiant local de la même catégorie. Un filtre composé uniquement de signes de ponctuation recherche ces signes littéralement.
 
 Les propositions AcoustID ouvrent l’identifiant d’interprétation MusicBrainz conservé lors de la recherche. Aucun identifiant de page de piste AcoustID n’est déduit : cet identifiant n’est pas conservé dans cette preuve.
 

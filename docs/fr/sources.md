@@ -293,9 +293,9 @@ aede fetch --summaries --full   # ask again about what is already held
   381 of them have a wikidata link — aede fetch --summaries reads the article
 ```
 
-Il s’agit d’une **deuxième passe sur les données de** `fetch`, pas d’une nouvelle recherche de nom sur Wikipédia. Le programme lit le lien `wikidata` d’un artiste ou d’un label, interroge Wikidata pour trouver l’article correspondant, puis récupère le premier paragraphe sur Wikipédia, soit deux requêtes par entité. `fetch --labels` demande désormais à MusicBrainz le lien Wikidata de chaque label. Un label récupéré avec une ancienne version d’Aède peut être actualisé avec `aede fetch --labels --full <name>` avant de lancer `aede fetch --summaries <name>`. Si MusicBrainz ne fournit pas de lien Wikidata, ou si Wikidata ne propose aucun article dans les langues demandées, cette passe ne peut afficher aucune biographie Wikipédia.
+Il s’agit d’une **deuxième passe sur les données de** `fetch`, pas d’une nouvelle recherche de nom sur Wikipédia. Le programme lit le lien `wikidata` d’un artiste ou d’un label, interroge Wikidata pour trouver les articles correspondants, puis demande leurs résumés à Wikipédia dans l’ordre des langues préférées. `fetch --labels` demande désormais à MusicBrainz le lien Wikidata de chaque label. Un label récupéré avec une ancienne version d’Aède peut être actualisé avec `aede fetch --labels --full <name>` avant de lancer `aede fetch --summaries <name>`. Si MusicBrainz ne fournit pas de lien Wikidata, ou si Wikidata ne propose aucun article dans les langues demandées, cette passe ne peut afficher aucune biographie Wikipédia.
 
-Seuls les résumés d’articles Wikipédia ordinaires deviennent des biographies ; les pages d’homonymie et les autres types de réponse sont laissés de côté. Le lien Wikidata doit viser Wikidata lui-même. Pour les portraits, une valeur P18 préférée et exploitable passe avant les valeurs normales ; une valeur obsolète ou absente ne masque pas une image exploitable suivante.
+Seuls les résumés d’articles Wikipédia ordinaires deviennent des biographies. Aède essaie la langue suivante si l’article est introuvable (HTTP 404), si l’article n’a pas d’extrait ou si le lien mène à une page d’homonymie. Une requête en échec conserve la biographie déjà enregistrée et permet de réessayer. `aede fetch --summaries --full <name>` permet de réexaminer une absence enregistrée par une version précédente. Le lien Wikidata doit viser Wikidata lui-même. Pour les portraits, une valeur P18 préférée et exploitable passe avant les valeurs normales ; une valeur obsolète ou absente ne masque pas une image exploitable suivante.
 
 Pour un label sans biographie Wikipédia, ouvrir sa page consulte le lien Discogs conservé dans son enregistrement MusicBrainz :
 
@@ -309,7 +309,7 @@ Les noms de labels/artistes Discogs résolus sont réutilisés seulement s’ils
 
 La page du label préserve les retours à la ligne Discogs et les lignes vides entre paragraphes. Elle met en évidence la ligne du code de label si le style du terminal est activé. Les lignes longues sont renvoyées à la ligne sans fusionner les paragraphes. Cette présentation s’applique également aux profils déjà enregistrés, y compris hors ligne.
 
-Les articles sont recherchés **d’abord dans la langue du système**, indiquée par `LANG`, puis en anglais.
+La recherche commence dans la langue sélectionnée par `--lang` ou par les paramètres régionaux du système, puis essaie l’anglais. Une locale régionale comme `fr-CA` ou `fr_FR.UTF-8` sélectionne le français.
 
 <div id="credit-is-part-of-the-text" data-legacy-anchor></div>
 
@@ -418,7 +418,7 @@ aede fetch --logos              # artist and identified-label logos only
 aede fetch --logos --banners    # the same artist response also yields a banner
 ```
 
-Chaque famille possède son propre enregistrement de fin de traitement. Si vous excluez les fonds aujourd’hui, un futur `aede fetch --fanart --no-portrait` pourra les récupérer sans redemander les familles d’images déjà terminées. `--full` demande volontairement une nouvelle récupération. Les fichiers JPEG et PNG existants ne sont jamais écrasés. La même validation complète et bornée que pour Cover Art Archive est appliquée avant publication, y compris aux images d’artiste, logos de label, pochettes d’album et cdART. Les PNG animés sont refusés. Un échec de validation ne crée aucun fichier de sortie et ne marque pas le transfert comme terminé.
+Chaque famille possède son propre enregistrement de fin de traitement. Une passe ordinaire traite les familles encore en attente et mémorise leurs résultats séparément, même si le téléchargement d’une autre famille échoue. `--full` demande volontairement une nouvelle récupération. Les visuels d’album suivent le groupe de parution indiqué dans le tag, relié dans le catalogue ou identifié par une réponse MusicBrainz de confiance attachée à l’édition. Si le groupe apparaît plusieurs fois dans la réponse de l’artiste, les pochettes et les visuels de chaque disque sont comparés ensemble. Les fichiers JPEG et PNG existants ne sont jamais écrasés. La même validation complète et bornée que pour Cover Art Archive est appliquée avant publication, y compris aux images d’artiste, logos de label, pochettes d’album et cdART. Les PNG animés sont refusés. Un échec de validation ne crée aucun fichier de sortie et ne marque pas le transfert comme terminé.
 
 <div id="missing-from-the-shelf" data-legacy-anchor></div>
 

@@ -18,6 +18,13 @@ Work in read-only mode. Do not modify files, apply automatic fixes, update depen
 6. Review existing IDs and prior rejection evidence; reference an existing issue rather than duplicating it.
 7. Record actual coverage, missing evidence and environmental limits. Do not infer safe behavior solely from passing tests or absent coverage.
 
+## Focused milestone passes
+
+- Start with the coordinator's assigned entry points and exclusions. Read the current working tree, including relevant uncommitted changes, before deciding a finding is new. Give the coordinator the covered paths so the next pass can check different behavior.
+- Send a finding once the path is established. Include the entry point, triggering state and input, expected and actual behavior, the existing contract or regression that bears on it, and the smallest regression that exercises the failure. Identify affected consumers such as Phémios when they use the same path.
+- Continue through other branches in scope after reporting a finding. Do not target a finding count. Ask the coordinator for the next unchecked area after the assigned scope is exhausted.
+- When execution is out of scope, distinguish behavior inferred from the current source, uncertain hypotheses and uninspected paths. A proposed regression is not executed evidence.
+
 Prioritize data loss/corruption, disclosure, authorization failures, major failures and silently incorrect results. Do not propose unrelated cleanup or architectural rewrites without a demonstrated risk.
 
 ## Finding evidence

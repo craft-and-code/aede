@@ -4,6 +4,10 @@ credit enregistre un crédit manuel attribué ou exclut/restaure un crédit de s
 
 Choisir une seule action. --add prend une portée en argument recording:ID, work:ID ou release:ID et exige --artist/--role. L’œuvre doit être liée à un enregistrement local ; l’édition doit être présente. --artist-id et --instrument précisent la déclaration. Un crédit manuel identique ne peut pas être ajouté deux fois. Le contrôle des doublons suit la portée musicale actuellement attachée à l’enregistrement ou à l’œuvre, même si l’ajout d’un fichier change son représentant. Un crédit exclu reste présent et se restaure avec `--undo` ; les éditions conservent leur portée locale exacte.
 
+Le contrôle des doublons conserve l’écriture littérale d’un instrument désigné uniquement par des symboles. Après un ajout, l’identifiant affiché correspond à la portée choisie, même si un import a réutilisé ailleurs l’identifiant interne du crédit. Si l’ancien dossier d’un disque désigne toujours la même édition sans ambiguïté, les nouveaux crédits manuels complètent la déclaration conservée à cette référence.
+
+Un UUID d’édition MusicBrainz accepte les majuscules comme les minuscules. Si plusieurs éditions locales portent cet UUID, indiquez la référence locale exacte de l’édition à laquelle ajouter le crédit.
+
 Ajouter ensuite un MBID d’enregistrement ne permet pas de dupliquer un crédit CLI initialement ciblé par un fichier local encore présent. Son identifiant de relation et son exclusion restent intacts. Ce contrôle suit uniquement les alias des placements actuels ; il ne devine pas d’anciens MBID et ne fusionne pas les identifiants arbitraires de relations manuelles importées.
 
 Un crédit `work:ID` concerne la composition et s’applique aux enregistrements locaux liés à ce MBID d’œuvre exact, par leurs tags ou des preuves fiables. Il reste une seule déclaration attribuée, avec son hôte d’origine et une exclusion réversible ; des titres identiques sous des identifiants différents n’étendent pas sa portée. Un crédit `recording:ID` ou `release:ID` reste limité à cette interprétation ou édition.

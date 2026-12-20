@@ -4,13 +4,19 @@ credit stores an explicit attributed manual credit or excludes/restores one exac
 
 Choose exactly one action. --add takes one positional scope recording:ID, work:ID or release:ID and requires --artist and --role. A work must be linked to a local recording; an edition must exist locally. --artist-id and --instrument qualify the statement. The same exact manual credit cannot be added twice. Recording/work duplicate checks follow the currently attached musical scope across file placements, so adding an earlier representative does not allow another copy. Excluded credits remain present and are restored with `--undo`; editions retain their exact local scope.
 
+A MusicBrainz edition UUID accepts either letter case. When several local editions carry that UUID, use the exact local release reference to choose which edition receives the credit.
+
 `--artist-id` accepts an artist UUID or an `https://musicbrainz.org/artist/UUID` page URL. Surrounding whitespace and a trailing URL slash are accepted; the stored UUID is lowercase. Invalid shapes and URLs of other entity types are refused. This is offline syntax validation, not a check of the person's identity or the identifier's existence. Omit the option for an unidentified person.
 
 Adding a recording MBID later does not allow a second copy of a CLI credit originally targeted through a still-present local file. Its original relationship ID and exclusion remain intact. This check follows only current placement aliases; it does not infer older MBIDs or collapse arbitrary imported manual relationship IDs.
 
 A `work:ID` credit concerns the composition and reaches all local recordings linked to that exact work MBID by tags or trusted evidence. It remains one attributed claim, with its original host and reversible exclusion; equal titles under different IDs do not extend its scope. A `recording:ID` or `release:ID` credit stays limited to that performance or edition.
 
+An instrument named entirely with symbols keeps its literal spelling when Aède checks manual credits for duplicates. Adding a credit returns the relationship ID for the selected scope, including when a stored import reused the underlying row ID elsewhere.
+
 If a retained manual edition snapshot already names an edition MBID, changing or removing that tag does not move its earlier credits. Adding another credit to that same local album is refused while its current edition differs, rather than silently reassigning the retained claims. Manual edition snapshots created without an edition identifier retain their existing local attachment behavior.
+
+If a former disc-folder reference still identifies the edition unambiguously, additions continue the retained manual observation at that reference.
 
 New direct recording credits retain the recording MBID when it is known. Changing or removing that identifier does not transfer those credits to the file's new performance: the original evidence remains stored, and another direct credit is refused while the captured identity differs. Composition credits on the same observation stay independent. Older or local-only snapshots without a captured recording ID keep their path attachment; reading does not infer or migrate an earlier identity.
 

@@ -338,9 +338,9 @@ aede fetch --summaries --full   # ask again about what is already held
 
 The summaries pass first completes missing detailed MusicBrainz links for already trusted artist identities. An abbreviated accepted name-search result can therefore obtain its Wikidata link without being promoted to identified or losing its original score/review. Valid empty relationships are cached distinctly from legacy incomplete claims; failed/malformed requests remain retryable. Use `--summaries --artist-ref=artist:example` for one exact local artist, without names/folders or other passes. The graphical [source-review contract](server/source-review.md) exposes the same durable decisions to administrators.
 
-This is a **second pass on** `fetch` **data**, not a new Wikipedia name search. The program reads an artist's or label's `wikidata` link, queries Wikidata to get the corresponding article, then retrieves the first paragraph from Wikipedia (two queries per entity). `fetch --labels` now asks MusicBrainz for each label's Wikidata link. A label fetched by an older Aède version can be refreshed with `aede fetch --labels --full <name>` before `aede fetch --summaries <name>`. When MusicBrainz has no Wikidata link, or Wikidata has no article in the requested languages, that pass has no Wikipedia biography to show.
+This is a **second pass on** `fetch` **data**, not a new Wikipedia name search. The program reads an artist's or label's `wikidata` link, queries Wikidata for the linked articles, then requests their Wikipedia summaries in language preference order. `fetch --labels` now asks MusicBrainz for each label's Wikidata link. A label fetched by an older Aède version can be refreshed with `aede fetch --labels --full <name>` before `aede fetch --summaries <name>`. When MusicBrainz has no Wikidata link, or Wikidata has no article in the requested languages, that pass has no Wikipedia biography to show.
 
-Only standard Wikipedia article summaries become biographies; disambiguation and non-article responses are left alone. Wikidata links must point to Wikidata itself. For portraits, usable preferred P18 statements take precedence over normal ones; deprecated or missing-value statements do not hide a later usable image.
+Only standard Wikipedia article summaries become biographies. A missing article (HTTP 404), a disambiguation page or an article with no extract lets the next linked language supply the biography. A failed request preserves the retained biography and remains retryable. Use `aede fetch --summaries --full <name>` to refresh an absence saved by an earlier version. Wikidata links must point to Wikidata itself. For portraits, usable preferred P18 statements take precedence over normal ones; deprecated or missing-value statements do not hide a later usable image.
 
 For a label with no Wikipedia biography, opening its page checks the Discogs link on its MusicBrainz record:
 
@@ -354,7 +354,7 @@ Resolved Discogs label/artist names are reused only while fresh for the same sou
 
 The label page preserves Discogs line breaks and blank lines between paragraphs, and emphasizes the label-code line when terminal styling is enabled. Long lines are wrapped without merging the paragraphs. This layout also applies to already stored profiles, including offline display.
 
-Articles are searched **primarily in the system language** (`LANG` variable), then in English.
+Articles are searched first in the language selected by `--lang` or the system locale, then in English. A regional locale such as `fr-CA` or `fr_FR.UTF-8` selects French.
 
 ## Credit is Part of the Text
 
@@ -455,7 +455,7 @@ aede fetch --logos              # artist and identified-label logos only
 aede fetch --logos --banners    # the same artist response also yields a banner
 ```
 
-Each family has its own completion record. If backgrounds are excluded today, a later `aede fetch --fanart --no-portrait` can still fetch them without repeating image families already completed. `--full` deliberately asks again. Existing JPEG and PNG files are never overwritten. The same bounded full-image validation used for Cover Art Archive runs before publication, including artist assets, label logos, album covers and cdART. Animated PNG is refused. Validation failure does not create an output or mark that transfer as completed.
+Each family has its own completion record. An ordinary run processes only the pending families and records their results independently, including when a download in another family fails. `--full` deliberately asks again. Album artwork follows the owned release-group tag, catalogue link, or trusted MusicBrainz edition evidence identifying that group. When the same group appears in several parts of the artist answer, its covers and per-disc images are ranked together. Existing JPEG and PNG files are never overwritten. The same bounded full-image validation used for Cover Art Archive runs before publication, including artist assets, label logos, album covers and cdART. Animated PNG is refused. Validation failure does not create an output or mark that transfer as completed.
 
 ## Missing from the Shelf
 

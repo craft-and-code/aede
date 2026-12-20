@@ -6,6 +6,8 @@ label ouvre les parutions/artistes locaux et précise si l’identité vient d�
 
 CSV/JSON/M3U exportent les pistes locales liées, pas tout le profil externe. Utiliser l’identité précise devant les homonymes. fetch --labels récupère les identités MusicBrainz ; le profil Discogs est un recours contextuel sans texte Wikipedia.
 
+La fiche affiche le texte des biographies Wikipédia et Discogs jugées fiables. Pour une biographie en attente de revue, rejetée ou liée à une autre identité, elle conserve la provenance et le statut. Un lien Discogs mémorisé mais inutilisable peut être actualisé à partir de l’identité MusicBrainz vérifiée du label.
+
 ## Syntaxe et arguments
 
 ```text

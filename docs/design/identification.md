@@ -157,7 +157,12 @@ with your shelf.
 
 This compares valid UUID identity rather than letter case, including older
 catalogues whose case-equivalent artist rows have not yet been rebuilt. Local
-keys, tag spelling and legacy non-UUID identifiers are preserved. For example:
+keys, tag spelling and legacy non-UUID identifiers are preserved. Editing a
+rule also checks other stored rules awaiting a scan for connections between
+different known identities. On reading a document with multiple destinations
+for one owner's spelling, the first valid statement determines the destination.
+
+For example:
 
 ```
 $ aede merge "Angus Young" "Neil Young"
@@ -285,8 +290,9 @@ field is `attributes` and the column is headed "As", because calling it
 `covers(year)` answers with three values, not two. A membership with no start
 date places nobody; one the source says has **ended without saying when** places
 nobody either — the end is somewhere, and "somewhere" cannot be compared with a
-year. Both come back "don't know", and the album page **counts** them rather
-than dropping them in silence:
+year. Ill-formed dates and periods with an end earlier than the start also
+come back "don't know", and the album page **counts** them. A year or a year
+and month is still enough when the available dates place the musician:
 
 ```
   and 1 musician MusicBrainz does not date closely enough to place

@@ -8,7 +8,7 @@ Use a MusicBrainz release ID to distinguish exact editions with the same title. 
 
 Open commands use a local release reference when a title or MusicBrainz ID selects multiple catalog entries. Copy the full command to open the edition shown in that row.
 
-A dated album can show the artist's sourced line-up for that year. Memberships without sufficient dates are counted separately, even when nobody can be placed; they are not asserted as performers on the album.
+A dated album can show the artist's sourced line-up for that year. Each musician appears once, including when several periods or roles overlap. The page separately counts musicians whose membership dates cannot place them in that year. The line-up describes the group at the time and does not establish who performed on the album.
 
 Names match exactly after normalization first, then by substring when no exact title exists. Several matching editions are shown together; a MusicBrainz release ID narrows the result to that identity. --limit and --offset page editions, with five editions by default, in both human output and exports. CSV/JSON/M3U include every track of those selected editions; their tracks are not paged a second time. --all includes every matching edition. Continue commands open recordings, credited artists and the release group.
 

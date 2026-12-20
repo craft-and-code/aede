@@ -104,6 +104,8 @@ Même validation/vue, sans corps.
 
 Utilisez `q` pour filtrer par nom de pays ou de zone, code ISO ou initiales dérivées par Aède. Un code ISO peut correspondre à plusieurs zones, y compris une entrée nommée uniquement par ce code. `offset` et `limit` s’appliquent au classement par nombre d’artistes puis par nom.
 
+Les zones qui partagent un nom et portent des codes ISO différents ont chacune leur ligne. Une origine qui indique seulement le nom garde une ligne distincte si plusieurs codes partagent ce nom. Les statistiques distinguent les zones homonymes avec leur code lorsqu’il est connu.
+
 ```sh
 curl --get 'http://127.0.0.1:8787/api/v1/countries' --data-urlencode 'q=France'
 ```

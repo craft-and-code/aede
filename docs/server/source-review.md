@@ -4,7 +4,7 @@ This is an explicit administrator operation on the common catalogue, equivalent 
 
 ## GET /api/admin/v1/source-review
 
-Lists stored MusicBrainz claims and AcoustID track proposals attached to the current catalogue that require or retain a human review. No external service is contacted. Query fields are `offset`, `limit` (the ordinary catalogue page bounds), `q` (normalized local-name substring, at most 1024 bytes), and `all` (boolean, false by default). Unknown parameters are errors. The default excludes accepted/rejected claims; `all=true` includes them. Orphaned claims and unsupported providers remain stored but are not listed here. AcoustID claims about artists, labels or releases are likewise retained outside this recording-review route and cannot be changed through it. `source_review_acoustid` advertises AcoustID support.
+Lists stored MusicBrainz claims and AcoustID track proposals attached to the current catalogue that require or retain a human review. No external service is contacted. Query fields are `offset`, `limit` (the ordinary catalogue page bounds), `q` (local-name substring, at most 1024 bytes), and `all` (boolean, false by default). Name queries use folded matching and preserve punctuation-only queries literally. Unknown parameters are errors. The default excludes accepted/rejected claims; `all=true` includes them. Orphaned claims and unsupported providers remain stored but are not listed here. AcoustID claims about artists, labels or releases are likewise retained outside this recording-review route and cannot be changed through it. `source_review_acoustid` advertises AcoustID support.
 
 The response contains `items,total,offset,limit`. Each item contains:
 
@@ -20,7 +20,7 @@ The response contains `items,total,offset,limit`. Each item contains:
 
 ## PATCH /api/admin/v1/source-review
 
-No query parameters. The bounded JSON body must contain exactly `id`, `revision` and `decision`, where the decision is `accept`, `reject` or `undo`. Full 16-hex-character selectors/stamps are required. The route takes the shared writer lock, rechecks the administrator session, reads current catalogue/source records from disk, and compares the revision before using the core review rules. It retains unrelated decisions, including decisions without a current source record.
+No query parameters. The bounded JSON body must contain exactly `id`, `revision` and `decision`, where the decision is `accept`, `reject` or `undo`. Both identifiers require 16 hexadecimal characters and accept either letter case. The route takes the shared writer lock, rechecks the administrator session, reads current catalogue/source records from disk, and compares the revision before using the core review rules. It retains unrelated decisions, including decisions without a current source record.
 
 A refreshed/replaced claim returns `409 review_changed`; reload the card instead of automatically replaying consent. A busy writer returns `409 store_busy`. Unreadable data refuses the operation without replacing the store. Successful writes return the updated item and publish a catalogue revision. `undo` removes that claim's explicit decision; it does not delete the external claim. A request already committed before client cancellation remains committed.
 
@@ -40,9 +40,13 @@ The same identity rule applies to Discogs label biographies: a recent profile fo
 
 ## Biography language and retained answers
 
-Clients requesting summaries should send their current UI language as `lang`. It takes precedence over the engine process locale. The summaries pass prefers that language and then English when no preferred-language sitelink is present; it never translates source prose. Returned text keeps its actual language, URL and licence.
+Clients requesting summaries should send their current UI language as `lang`. It takes precedence over the engine process locale. A regional locale such as `fr-CA` selects its base language. The summaries pass tries the preferred language and then English when the preferred page is absent or has no usable extract. Returned source prose keeps its actual language, URL and licence.
 
 Wikipedia artist and label facts optionally retain `summary_languages`, the ordered language preference of a successfully completed lookup, including a fallback or a genuine empty answer. An old extract already in the preferred language remains usable without a request. A legacy extract in another language, or an old empty answer without this context, cannot suppress an explicit enrichment in the preferred language. A confirmed fallback/absence is reused only for the same preference; `full` still explicitly retries. This field is additive and older source stores remain readable. Unreadable present context is refused without rewriting the store.
+
+A cached claim must be trusted before its extract or completion preferences can suppress retrieval. A valid Wikidata link from trusted MusicBrainz evidence can replace an unreviewed Wikipedia proposal through an exact lookup. A Wikidata sitelink's declared site must agree with its index key when supplied. For attribution, the canonical article URL must belong to the requested Wikipedia edition. If it is unusable, Aède credits the article it queried.
+
+A retained, unusable artist Wikidata link remains eligible for an exact MusicBrainz refresh. An unreadable link in the new answer preserves the retained artist record and leaves the lookup retryable. A successfully confirmed absence of a link can still be reused.
 
 Network errors, malformed responses and wrong-language summary responses retain the prior attributed biography and stay retryable. Existing rejected claims remain rejected; a language change alone never bypasses that decision. Label biographies prefer trusted Wikipedia prose; the Discogs profile is retained as an original-language fallback. Browsing or changing the client language performs no provider request: already retained text stays visible with its actual language until explicit enrichment completes and the client synchronizes. The common source layer retains one current Wikipedia answer per entity; it is not a simultaneous per-client translation store.
 

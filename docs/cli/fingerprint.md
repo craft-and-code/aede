@@ -2,7 +2,7 @@
 
 fingerprint decodes local audio to compute a Chromaprint acoustic fingerprint. It does not contact AcoustID. That separate lookup is fetch --identify, allowing a network retry without decoding the same audio again.
 
-With no scope, the default focuses on files lacking title/artist identification, avoiding a full-library decode merely to confirm good tags. An explicit nonblank `TITLE` and either `ARTIST` or its multi-value counterpart `ARTISTS` are sufficient; album artists and composers alone do not identify the track artist. Catalogued file or folder paths select explicitly; --full includes already identified/fingerprinted files. --list shows stored fingerprints; --dry-run previews without decoding or requiring the helper.
+With no scope, the default focuses on files lacking title/artist identification, avoiding a full-library decode merely to confirm good tags. An explicit nonblank `TITLE` and either `ARTIST` or its multi-value counterpart `ARTISTS` are sufficient. A valid MusicBrainz recording UUID also identifies the file. An invalid recording tag remains stored and the default selection still checks the title and track artist. Catalogued file or folder paths select explicitly. `--full` includes already identified or fingerprinted files. `--dry-run` previews without decoding or requiring the helper.
 
 Inputs must resolve to regular local files before the helper runs; device files, pipes and protocol addresses are refused. Human-readable paths and fingerprints display terminal controls literally; the stored and exported values keep their original text. A preview creates neither output files nor a data writer lock.
 
@@ -12,12 +12,12 @@ Aède runs `fpcalc -length 0` to process the complete input and retains the defa
 
 The source must still match its scan and stay stable during fingerprinting. If it has changed, run `aede scan` before retrying. Successful results update `conclusions.json` without republishing the catalogue.
 
-Listing stored fingerprints also takes no writer lock, so it remains available while a collection is running.
+`--list` shows stored fingerprints without taking a writer lock. It remains available while a collection is running and cannot be combined with `--full`, `--missing` or `--dry-run`.
 
 ## Syntax and arguments
 
 ```text
-aede fingerprint [folder…]
+aede fingerprint [--list | [--missing | --full] [--dry-run]] [folder…]
 ```
 
 Optional catalogued file or folder path restrictions.

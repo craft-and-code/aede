@@ -1,20 +1,22 @@
 # credits — Auditer les crédits
 
-credits audite hors ligne la couverture des crédits MusicBrainz d’enregistrement/œuvre et d’édition exacte. Sans sélection, les comptes sont regroupés par album ; avec titre, identifiant d’édition ou dossier, il détaille enregistrements et fichiers représentatifs. Les comptes d’enregistrement portent sur les enregistrements canoniques, pas chaque fichier dupliqué. Les comptes d’édition portent sur les sorties locales : deux éditions partageant les mêmes enregistrements restent distinctes.
+credits audite hors ligne la couverture des crédits MusicBrainz d’enregistrement/œuvre et d’édition exacte. Sans sélection, les comptes sont regroupés par album. Un titre, un identifiant MusicBrainz, une référence d’édition locale ou un dossier donne le détail des enregistrements et des fichiers représentatifs. Une identité ou un dossier exact prime sur un titre ressemblant. Les comptes d’enregistrement portent sur les enregistrements canoniques, pas chaque fichier dupliqué. Les comptes d’édition portent sur les sorties locales : deux éditions partageant les mêmes enregistrements restent distinctes.
 
 credited signifie crédits utilisables ; empty, recherche terminée sans crédit ; waiting, recherche à faire ; untrusted, preuve présente non admissible ; unidentified, identité d’enregistrement insuffisante. Ces états distinguent absence de crédits et absence de recherche. Crédits d’enregistrement et d’œuvre sont séparés.
 
 Les recherches d’enregistrement et d’édition exigent un UUID MusicBrainz valide. Un identifiant local absent ou malformé donne l’état `unidentified`, et non `waiting`, sans déclencher de demande de crédits. La couverture d’édition exige aussi une réponse terminée et approuvée pour cette édition exacte. Une identité de groupe de sorties ou une interrogation d’enregistrement ne termine pas celle de l’édition. Les crédits manuels d’édition sont comptés séparément : ils ne prétendent pas que MusicBrainz a été interrogé.
 
-Pour un enregistrement ou une édition en attente, copier la commande fetch ciblée affichée. --full appartient à fetch si vous voulez répéter une réponse terminée, pas à credits. --json conserve les champs d’enregistrement et ajoute la couverture d’édition pour les outils ; aucune demande réseau.
+Pour un enregistrement ou une édition en attente, copier la commande `fetch --credits --credit-ref` affichée. Elle cible l’édition locale et ses enregistrements, même si d’autres éditions partagent le dossier. Pour répéter une réponse terminée, utiliser `fetch --full`. L’option `credits --json` conserve les champs d’enregistrement et ajoute la couverture d’édition sans demande réseau.
 
 Une réponse MusicBrainz terminée pour les crédits d’un enregistrement est réutilisée pour toutes ses présences locales, y compris lors d’une récupération limitée au dossier d’une autre édition. La décision de revue reste indépendante : une preuve en attente ou rejetée ne devient pas fiable par réutilisation du cache, et `fetch --credits --full` redemande explicitement. Une réponse absente ou incomplète reste récupérable. Les interrogations d’édition restent distinctes.
 
 ## Syntaxe et arguments
 
 ```text
-aede credits [album title|MusicBrainz ID|folder] [--json]
+aede credits [album title|MusicBrainz ID|release reference|folder] [--json]
 ```
+
+Une recherche de titre composée uniquement de ponctuation cherche ces caractères littéralement.
 
 Titre d’album, identifiant MusicBrainz de parution ou dossier existant facultatifs.
 

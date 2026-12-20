@@ -10,6 +10,10 @@ The label page follows the Discogs URL attached to the MusicBrainz label on each
 
 The display preserves the profile's source line breaks and blank lines, wrapping long lines individually. The label-code line is emphasized in bold when terminal styling is enabled. This also applies to stored profiles without another lookup.
 
+A malformed saved Discogs link can be replaced by a valid link from an exact MusicBrainz lookup. A malformed link returned by that lookup leaves the earlier claim and review intact. The label name check preserves literal punctuation when normalization yields an empty name.
+
+Cached prose and resolved link names are reused only when the profile is trusted and its identity and age still qualify. A profile containing only presentation tags cannot replace readable stored text. The CLI label page shows the provenance and review status of an untrusted biography. The body is displayed once the source claim is trusted, with the existing update notice when applicable.
+
 The terminal shows an animated loading line during MusicBrainz and Discogs requests, including rate-limit waits and linked-name lookups. The line is cleared on success or failure; redirected output contains no animation.
 
 ## What it would bring

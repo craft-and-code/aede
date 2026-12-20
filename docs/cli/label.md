@@ -4,6 +4,8 @@ label opens a label’s local releases/artists and shows whether its identity ca
 
 Unlike ordinary local pages, label may explicitly check a needed Discogs profile when opening the card. --offline prevents any network request; --online requests a fresh check and cannot be combined with --offline. Downloaded prose remains attributed, displayed as text with label/artist links; local tags are unchanged.
 
+The label page displays trusted Wikipedia and Discogs biographies. An untrusted profile retains its provenance and review status on the page. A stored, unusable Discogs link can be refreshed through the label's verified MusicBrainz identity.
+
 CSV/JSON/M3U export the related local track selection, not the whole remote profile. Use the displayed precise identity when names collide. fetch --labels retrieves MusicBrainz identities, while label’s profile check is a contextual fallback when Wikipedia prose is unavailable.
 
 ## Syntax and arguments

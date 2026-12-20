@@ -120,6 +120,8 @@ Next: [Inspection and compatibility routes](inspection.md).
 
 Supply an exact `ref` of kind `recording`, `work`, `release_group`, or `artist:mbid:<UUID>` for a contributor retained only through trusted credits. The card contains a title, optional MBID, and bounded groups of linked tracks, recordings, works, parents, ordered movements or editions. Recordings may expose ISRC; work and recording cards expose eligible enriched credits. A parent known only through a trusted part-of-work relationship can be opened by its exact work MBID. No request fetches new provider data or adds an entity to the catalogue.
 
+Linked works, parents and movements use the same readable title as their detail card. A unique local title takes priority, followed by the newest readable direct source title, then a readable title from a trusted parent relationship. Excluded credits cannot supply contributor groups or track participations. A contributor known through an independent trusted membership still has a card.
+
 The `music_group_pages_v1` capability adds independent pages of 100 rows to every musical card group: `group=tracks|recordings|works|parents|movements|editions`, `offset` and the previous group `revision`. Each group returns `total,items,offset,limit,revision`. A changed group returns 409 and must be reopened from its first page. The legacy artist participation `offset` query without a group keeps its original contract.
 
 ## GET /api/v1/relations

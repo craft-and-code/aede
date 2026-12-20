@@ -33,6 +33,8 @@ A scope or command listed here is not authorization to execute it. The current m
 
 Auditors and adversarial reviewers do not modify files. The test engineer may implement or execute tests only within explicit task permissions. The validator recommends a decision and does not approve a release. Do not create commits without explicit authorization or coordinate concurrent writes to the same files without an agreed owner.
 
+For a focused milestone audit, the coordinator assigns disjoint paths and keeps a list of covered areas, confirmed findings and open hypotheses. As agents report, the coordinator verifies the evidence against the current tree, assigns one writer per affected path for authorized fixes and reassigns free reviewers to unchecked paths. After corrections, follow the changed paths and their callers before reporting the last pass. Use the actual coverage and current permissions when summarizing the result.
+
 ## Finding identity, severity and confidence
 
 Use stable `AE-*` identifiers, allocated sequentially starting with `AE-001`. Reuse the identifier for the same underlying issue across reviews and campaigns; never create a duplicate merely because its wording changes. Keep useful rejected findings and their rationale.

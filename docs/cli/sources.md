@@ -1,12 +1,14 @@
 # sources — Inspect, export, import, or remove externally sourced data
 
-sources keeps a second layer of attributed claims beside local tags. The summary counts records attached to catalog objects and those still waiting. --list displays each source record, confidence and attachment. Approximate matches do not silently become local truth.
+sources keeps a second layer of attributed claims beside local tags. The summary counts attached and waiting records, reviews and credit exclusions for each source. --list displays the records with their confidence and attachment, plus the retained decisions even when the corresponding record is absent. --source filters both records and decisions. Before the first scan, saved records appear as waiting. These reads use the catalogue snapshot independently of the audio analyses store.
 
 The list indicates retained credits, artwork and biography presence rather than printing unattributed prose extracts. Entity cards show the complete biographies with their source and licence, and show retained picture addresses and credits even when no descriptive metadata accompanies them. A completed empty answer still differs from a source never asked.
 
 --export writes the stored source document, including retained reviews and credit exclusions even when no fetched record remains; --import merges a document in the same format. --template creates blank keyed records, optionally narrowed by a positional name, for carefully authored manual data. Choose one operation: list, export, import, template, or forget. --output is meaningful with export/template. --source filters list/forget or names the source for template; it is refused with the summary, export, or import, which retain all sources.
 
-Import validates the entire document before merging it. Relationship-completion markers must be booleans. Completed recording/release evidence must retain readable credits, works, parent works and their attributes; malformed nested collections are refused without changing existing sources, catalog, personal data or audio. Empty completed answers remain valid, and older incomplete snapshots keep their compatibility rules. See the [source format](../design/attribution.md).
+Template name filters preserve punctuation-only names. Import skips unfilled template rows entirely, leaving existing observations and reviews intact. A completed empty provider answer remains importable when its identifier or completion facts establish that a lookup took place. The import summary reports imported decisions separately from observations.
+
+Import validates the entire document before merging it. Each record must name a readable entity reference, and relationship-completion markers must be booleans. Completed recording/release evidence must retain readable credits, works, parent works and their attributes; malformed nested collections are refused without changing existing sources, catalog, personal data or audio. Empty completed answers remain valid, and older incomplete snapshots keep their compatibility rules. See the [source format](../design/attribution.md).
 
 The import path must resolve to an ordinary local JSON file. Directories, devices and named pipes are refused before opening; a symbolic link to an ordinary file remains supported. A refused input preserves existing stores and releases the writer lock.
 

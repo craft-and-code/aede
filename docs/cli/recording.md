@@ -2,7 +2,7 @@
 
 recording gathers all local track placements sharing the same MusicBrainz recording identity. It shows the recorded performance’s credits and works, with each assertion’s source/trust. This separates one performance appearing on several editions from different performances sharing a title.
 
-When several recordings match a title, the error lists commands using their exact references. Use the recording MBID or, for a local recording without one, `local:` followed by its full source coordinate. A title beginning with `local:` also works when the full argument matches neither an exact ID nor an existing local reference.
+When several recordings match, the error lists any commands with unique references. Use the recording MBID or a `local:` reference followed by the full source coordinate. If an old identifier and a local coordinate name different recordings, the selector is ambiguous. A title beginning with `local:` can still be searched when there is no exact reference match.
 
 The Continue section provides copyable commands for adjacent entities. These graph pages have no CSV/JSON/M3U, paging or --output options in the current CLI; use query/export for machine-readable selections or graph data.
 

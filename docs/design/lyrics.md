@@ -61,6 +61,9 @@ reasoning that makes cover art a property of the folder rather than of the file.
 A direct local read can also find a sidecar with an uppercase or mixed-case
 extension. With several spellings for the audio basename, the lowercase `.lrc`
 comes first, followed by the same path ordering as a scan.
+A remembered sidecar keeps priority while it exists. If it disappears and a
+replacement with another spelling is present, complete whole-file reads,
+timing summaries and catalogue hints can use it without rescanning.
 
 They are shown behind `--lyrics` rather than on the track page by default: a
 song is longer than everything else that page says put together, and the page is
@@ -86,24 +89,32 @@ LRCLIB’s [direct endpoint](https://lrclib.net/docs) accepts a duration from 1 
 For ordinary batch retrieval with a duration already measured by the scanner:
 
 1. Ask LRCLIB `/get` with the complete available signature. A genuinely timed answer or an explicit instrumental result finishes the lookup.
-2. Otherwise search LRCLIB for the same performer/title. Accept timed alternatives only with those names intact, including live/remix qualifiers, and a measured duration within two seconds. Prefer the same album among compatible results.
+2. Otherwise search LRCLIB for the same performer/title. Accept timed alternatives only with those names intact, including live/remix qualifiers, and a measured duration within two seconds. Rank by matching album, then by the closest duration in milliseconds. Use the same order for the version chooser.
 3. Try Better Lyrics' documented `/kugou/getLyrics` LRC projection with title, performer, album and duration. Anonymous access only covers cached records; a missing record may require authentication and remains an optional miss here. No credentials are invented or requested automatically.
 4. If neither fallback supplies actual timings, retain the original plain LRCLIB answer. If nothing was found, create no file and allow a later explicit attempt.
 
+An unreadable LRCLIB search response is a failure unless the batch has usable
+words from another retrieval step. This also applies when a response is an array
+with an unreadable record among the entries considered for selection. In the
+version chooser it fails the request so the client can retry the search.
+
 The service field name does not establish synchronization: the shared parser must retain actual timestamped cues. Alternate answers with cues beyond the measured duration plus two seconds are refused. Timed empty clearing cues remain meaningful. Provider text is bounded to 256 KiB. Fallback sidecars carry a `[by:Aède via …]` attribution header, ignored by the normal parser.
 
-Direct LRCLIB answers also check their supplied performer/title/duration against the selected track, including plain and instrumental answers. A partial or contradictory supplied signature fails the request; legacy bodies with none of those fields retain the identity of the exact request. Direct synchronized cues must fit the measured track duration plus two seconds. If they do not, compatible timed alternatives and the public cache are still tried before retaining readable plain lyrics from that same answer. Without usable words no sidecar is created, and the next explicit pass can retry. In-range empty clearing cues retain their existing direct-answer meaning.
+Direct LRCLIB answers also check their supplied performer/title/duration against the selected track, including plain and instrumental answers. A partial or contradictory supplied signature fails the request; legacy bodies with none of those fields retain the identity of the exact request. Direct synchronized cues must fit the measured track duration plus two seconds. If they do not, compatible timed alternatives and the public cache are still tried before retaining readable plain lyrics from that same answer. The same fallback applies when the synchronized field contains only clearing cues and the answer includes readable plain lyrics. In-range clearing cues remain valid when they are the only available answer. A lookup that ends without usable text or valid cues creates no sidecar and can be retried.
 
 The exact-track administrative job first searches LRCLIB for compatible timed
-versions. Identical timed lines are de-duplicated even when their LRC formatting
-differs. Distinct versions retain their
-edition, duration and first timed line for the chooser. When no duration can
+versions. Versions with identical chronological cues are deduplicated even when
+their LRC formatting differs or repeated timestamps are grouped on one line.
+The order of simultaneous lines and blank clearing cues remain significant.
+Distinct versions retain their
+edition, duration and earliest nonempty timed cue for the chooser. When no duration can
 be established, even a lone timed result requires a choice. An explicit
 selection loads its stable LRCLIB identifier directly and checks its metadata,
 timestamps and current audio source before Aède creates its LRC. If timed search yields no candidate and the
 duration is known, Aède tries the direct LRCLIB lookup and the public cache.
+A valid synchronized direct answer can be saved without an LRCLIB version ID. An explicit selection by ID still requires the corresponding compatible record.
 
-Exact track selection supports both legacy JSON and SQLite catalogues; only the latter uses the indexed reader, without an implicit migration. An explicit chooser request with no eligible local target fails before provider access. Existing embedded words or an occupied sidecar destination cause a local refusal rather than a `missing` provider result. Ordinary batches retain their skip behavior.
+Exact track selection supports both legacy JSON and SQLite catalogues; only the latter uses the indexed reader, without an implicit migration. An explicit chooser request with no eligible local target fails before provider access. Existing embedded words or an occupied sidecar destination cause a local refusal rather than a `missing` provider result. Ordinary batches retain their skip behavior. The version search checks the audio source again before returning choices or a provider result, including after a MusicBrainz duration lookup.
 
 The same HTTP client, identifying User-Agent and sequential throttle serve every stage. HTTP 429 or exhausted 503 backoff stops the pass rather than switching providers to evade it. An unavailable optional cache preserves a valid plain answer. For very large libraries, LRCLIB's published database remains preferable to repeated public requests.
 
@@ -134,7 +145,7 @@ about the rights.
 **A track that already has words is never asked about.** Embedded words are
 read from the catalog's tags. Sidecar presence is checked on disk at both the
 remembered path and the usual `.lrc` destination, so deleting a sidecar permits
-a new fetch before a rescan. The header says how many were left out for each reason, because
+a new fetch before a rescan. The same adjacent spelling rules as local playback find uppercase and mixed-case `.lrc` files even before a rescan. Publication rechecks those names before writing the lowercase destination. The header says how many were left out for each reason, because
 a filter the reader cannot see is a trap. There is deliberately no `--replace`:
 overwriting a lyrics file somebody wrote or corrected is not something this
 should be able to do by accident, which is the refusal `--covers` already makes

@@ -558,6 +558,7 @@ Complete guides to Aède's features and architecture:
 - [M2 Server Review](docs/coding/m2-server-review.md) — Server/account boundaries, analysis retention, safe publication and deployment limits
 - [M0 Review](docs/coding/m0-review.md) — Local catalogue, personal queries and copy/conversion regressions, resource measurements and verification limits
 - [M1 Review](docs/coding/m1-review.md) — Source trust, enrichment, artwork confinement and sourced navigation regressions
+- [M1 Audit Coverage](docs/coding/m1-coverage.md) — Reviewed scenarios, verification and outstanding acceptance checks
 - [M1 Manual Verification](docs/coding/m1-manual-verification.md) — Results and coverage of the pre-M2 check
 - [Engineering Rules](docs/coding/engineering-rules.md) — Development guidelines and standards
 
