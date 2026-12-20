@@ -4,6 +4,7 @@ use super::auth::confirm_access;
 use super::*;
 use aede_core::lyrics::{self, CurrentTrack, ReadError, Source, TimingCache};
 use aede_core::model::{AudioFile, Track};
+use std::borrow::Cow;
 use std::io::{self, Write};
 
 const MAX_INPUT_BYTES: usize = lyrics::MAX_INPUT_BYTES;
@@ -32,15 +33,16 @@ struct Selected {
     discover_adjacent: bool,
 }
 
-fn presentation_sidecar(track: &Track, file: &AudioFile) -> Option<PathBuf> {
+fn presentation_sidecar<'a>(track: &Track, file: &'a AudioFile) -> Option<Cow<'a, Path>> {
     if track.image_member.is_some() {
         return None;
     }
-    file.lyrics_path.as_ref().map(PathBuf::from).or_else(|| {
-        lyrics::find_local_sidecar(Path::new(&file.path))
-            .ok()
-            .flatten()
-    })
+    lyrics::preferred_sidecar(
+        Path::new(&file.path),
+        file.lyrics_path.as_deref().map(Path::new),
+    )
+    .ok()
+    .flatten()
 }
 
 /// Album and single-track views can provide current timing without sending the words.

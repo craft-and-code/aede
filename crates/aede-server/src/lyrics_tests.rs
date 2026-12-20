@@ -401,6 +401,11 @@ fn newly_fetched_adjacent_lyrics_are_visible_without_a_catalog_rescan() {
                 };
                 assert_eq!(body[field], true, "{extension}: {body}");
             }
+            if extension == "lrc" {
+                // Later downloads may use a different spelling while the
+                // catalogue still remembers this original lowercase sidecar.
+                set_words(&fixture, None, Some(&sidecar)).await;
+            }
             std::fs::remove_file(sidecar).unwrap();
             let (_, body, _) = http(address, "GET", &summary, Some(&token), "");
             assert_eq!(body["available"], false, "{extension}");

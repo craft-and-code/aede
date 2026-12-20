@@ -39,6 +39,70 @@ fn direct_answers_retain_legacy_words_clearing_cues_and_duration_tolerance() {
         json(r#"{"instrumental":false,"plainLyrics":null,"syncedLyrics":"[02:02.001]Late"}"#);
     assert_eq!(read_direct(&late, &query).unwrap(), Found::Nothing);
 }
+
+#[test]
+fn clearing_only_timings_do_not_hide_readable_plain_lyrics() {
+    let query = Query {
+        artist: "Artist",
+        title: "Song",
+        album: "Album",
+        duration_ms: 120_000,
+    };
+    let answer = json(
+        r#"{"instrumental":false,"plainLyrics":"Lyrics to read","syncedLyrics":"[00:01]\n[00:02]"}"#,
+    );
+    assert_eq!(
+        read_direct(&answer, &query),
+        Ok(Found::Words(Words {
+            text: "Lyrics to read".into(),
+            synced: false,
+        }))
+    );
+}
+
+#[test]
+fn catalog_versions_compare_chronological_cues_and_keep_simultaneous_line_order() {
+    let query = Query {
+        artist: "Artist",
+        title: "Song",
+        album: "Album",
+        duration_ms: 120_000,
+    };
+    let record = |id: u64, text: &str| {
+        let mut row = json(
+            r#"{"artistName":"Artist","trackName":"Song","duration":120,"instrumental":false,"plainLyrics":null,"syncedLyrics":null}"#,
+        );
+        row.set("id", id.into());
+        row.set("syncedLyrics", text.into());
+        row
+    };
+    let versions = Json::Arr(vec![
+        record(
+            1,
+            "[00:05][00:30]Chorus\n[00:15]First line\n[00:15]Second line\n[00:35]",
+        ),
+        record(
+            2,
+            "[00:05]Chorus\n[00:15]First line\n[00:15]Second line\n[00:30]Chorus\n[00:35]",
+        ),
+        record(
+            3,
+            "[00:05]Chorus\n[00:15]Second line\n[00:15]First line\n[00:30]Chorus\n[00:35]",
+        ),
+        record(
+            4,
+            "[00:05]Chorus\n[00:15]First line\n[00:15]Second line\n[00:30]Chorus",
+        ),
+    ]);
+    assert_eq!(
+        candidates(&versions, &query)
+            .iter()
+            .map(|candidate| candidate.id)
+            .collect::<Vec<_>>(),
+        [1, 3, 4]
+    );
+}
+
 #[test]
 fn search_refuses_other_recordings_and_prefers_the_matching_release() {
     let q = Query {
@@ -184,6 +248,41 @@ fn fractional_track_duration_is_checked_before_candidate_rounding() {
     assert!(read_candidate(&version("118.9"), &query).is_some());
     assert!(read_candidate(&version("118.899"), &query).is_none());
     assert!(read_candidate(&version("122.901"), &query).is_none());
+}
+
+#[test]
+fn automatic_and_explicit_version_rankings_use_the_unrounded_duration() {
+    let query = Query {
+        artist: "Artist",
+        title: "Song",
+        album: "Album",
+        duration_ms: 120_400,
+    };
+    let record = |id, duration, words: &str| {
+        json(&format!(
+            r#"{{"id":{id},"artistName":"Artist","trackName":"Song","albumName":"Album","duration":{duration},"instrumental":false,"plainLyrics":null,"syncedLyrics":"[00:10]{words}"}}"#
+        ))
+    };
+    let exact = record(2, 120.4, "Exact");
+    let more_distant = record(1, 120.01, "More distant");
+    for rows in [
+        vec![exact.clone(), more_distant.clone()],
+        vec![more_distant.clone(), exact.clone()],
+    ] {
+        let response = Json::Arr(rows);
+        assert_eq!(read_search(&response, &query).unwrap().text, "[00:10]Exact");
+        let choices = candidates(&response, &query);
+        assert_eq!(choices[0].id, 2);
+        assert_eq!(choices[0].duration_secs, choices[1].duration_secs);
+    }
+
+    let unknown = Query {
+        duration_ms: 0,
+        ..query
+    };
+    let response = Json::Arr(vec![exact, more_distant]);
+    assert!(read_search(&response, &unknown).is_none());
+    assert_eq!(candidates(&response, &unknown)[0].id, 1);
 }
 
 #[test]

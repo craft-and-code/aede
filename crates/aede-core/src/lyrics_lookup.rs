@@ -4,6 +4,9 @@ use crate::{
     lrclib::{self, Found, Words},
     url::encode_component,
 };
+
+const SEARCH_LIMIT: usize = 20;
+
 /// The complete catalog signature; alternate versions must retain title qualifiers and duration.
 pub struct Query<'a> {
     /// Credited performer.
@@ -43,6 +46,41 @@ fn key(value: &str) -> String {
         .join(" ")
         .to_lowercase()
 }
+
+/// Check the search rows that can participate in selection before reporting a miss.
+/// A well-formed record for another song is still a valid search result.
+pub fn validate_search(value: &Json) -> Result<(), String> {
+    let rows = value
+        .as_arr()
+        .ok_or("LRCLIB returned an unreadable search result")?;
+    for (index, row) in rows.iter().take(SEARCH_LIMIT).enumerate() {
+        let valid_name = |field| {
+            row.get(field)
+                .and_then(Json::as_str)
+                .is_some_and(|name| !name.trim().is_empty())
+        };
+        let valid_album = matches!(row.get("albumName"), None | Some(Json::Null | Json::Str(_)));
+        let valid_id =
+            matches!(row.get("id"), None | Some(Json::Null)) || candidate_id(row).is_some();
+        if !valid_name("artistName")
+            || !valid_name("trackName")
+            || !row
+                .get("duration")
+                .and_then(Json::as_f64)
+                .is_some_and(f64::is_finite)
+            || !valid_album
+            || !valid_id
+            || lrclib::validate_answer(row).is_err()
+        {
+            return Err(format!(
+                "LRCLIB returned an unreadable search record at position {}",
+                index + 1
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// One compatible timed LRCLIB entry. Only its catalogue metadata is offered to clients.
 #[derive(Debug, PartialEq)]
 pub struct Candidate {
@@ -63,21 +101,24 @@ pub fn candidates(value: &Json, query: &Query<'_>) -> Vec<Candidate> {
         .as_arr()
         .into_iter()
         .flatten()
-        .take(20)
-        .filter_map(|row| read_candidate(row, query))
+        .take(SEARCH_LIMIT)
+        .filter_map(|row| measured_candidate(row, query))
         .collect();
     let album = key(query.album);
-    matches.sort_by_key(|row| {
+    matches.sort_by_key(|(candidate, duration_ms)| {
         (
-            album.is_empty() || key(&row.album) != album,
-            (row.duration_secs * 1000).abs_diff(query.duration_ms),
-            row.id,
+            preference(&candidate.album, *duration_ms, &album, query.duration_ms),
+            candidate.id,
         )
     });
     let mut unique: Vec<Candidate> = Vec::new();
     let mut timelines = Vec::new();
-    for row in matches {
-        let timeline = crate::lyrics::parse(&row.words.text);
+    for (row, _) in matches {
+        let mut timeline = crate::lyrics::parse(&row.words.text);
+        timeline.retain(|line| line.at_ms.is_some());
+        // Playback orders different timestamps while retaining the source
+        // order of lines that appear together.
+        timeline.sort_by_key(|line| line.at_ms);
         if !unique.iter().any(|seen| seen.id == row.id) && !timelines.contains(&timeline) {
             timelines.push(timeline);
             unique.push(row);
@@ -88,16 +129,40 @@ pub fn candidates(value: &Json, query: &Query<'_>) -> Vec<Candidate> {
 
 /// Validate one lyrics record from either the search or the direct lookup.
 pub fn read_candidate(row: &Json, query: &Query<'_>) -> Option<Candidate> {
-    let id = row
-        .field_u64("id")
-        .filter(|id| (1..=9_007_199_254_740_991).contains(id))?;
+    measured_candidate(row, query).map(|(candidate, _)| candidate)
+}
+
+fn candidate_id(row: &Json) -> Option<u64> {
+    row.field_u64("id")
+        .filter(|id| (1..=9_007_199_254_740_991).contains(id))
+}
+
+fn measured_candidate(row: &Json, query: &Query<'_>) -> Option<(Candidate, u64)> {
+    let id = candidate_id(row)?;
     let (duration_ms, words) = compatible(row, query)?;
-    Some(Candidate {
-        id,
-        album: row.field_str("albumName").unwrap_or_default(),
-        duration_secs: (duration_ms + 500) / 1000,
-        words,
-    })
+    Some((
+        Candidate {
+            id,
+            album: row.field_str("albumName").unwrap_or_default(),
+            duration_secs: (duration_ms + 500) / 1000,
+            words,
+        },
+        duration_ms,
+    ))
+}
+
+fn preference(
+    album: &str,
+    duration_ms: u64,
+    album_key: &str,
+    expected_duration_ms: u64,
+) -> (bool, u64) {
+    let difference = if expected_duration_ms == 0 {
+        0
+    } else {
+        duration_ms.abs_diff(expected_duration_ms)
+    };
+    (!album_key.is_empty() && key(album) != album_key, difference)
 }
 
 fn matching_duration(candidate: &Json, query: &Query<'_>) -> Option<u64> {
@@ -137,17 +202,20 @@ pub fn read_direct(value: &Json, query: &Query<'_>) -> Result<Found, String> {
     }
     .saturating_add(2000);
     match found {
-        Found::Words(words)
-            if words.synced
-                && crate::lyrics::parse(&words.text)
-                    .iter()
-                    .any(|line| line.at_ms.is_some_and(|at| at > end)) =>
-        {
-            Ok(value
-                .field_str("plainLyrics")
-                .and_then(Words::parse)
-                .filter(|words| !words.synced)
-                .map_or(Found::Nothing, Found::Words))
+        Found::Words(words) if words.synced => {
+            let lines = crate::lyrics::parse(&words.text);
+            let fits = lines
+                .iter()
+                .all(|line| line.at_ms.is_none_or(|at| at <= end));
+            if fits && has_timed_words(&lines) {
+                return Ok(Found::Words(words));
+            }
+            let fallback = if fits {
+                Found::Words(words)
+            } else {
+                Found::Nothing
+            };
+            Ok(plain_words(value).map_or(fallback, Found::Words))
         }
         found => Ok(found),
     }
@@ -156,6 +224,10 @@ pub fn read_direct(value: &Json, query: &Query<'_>) -> Result<Found, String> {
 /// Keep plain lyrics from a matching record when its synchronized text is unusable.
 pub fn read_plain(value: &Json, query: &Query<'_>) -> Option<Words> {
     matching_duration(value, query)?;
+    plain_words(value)
+}
+
+fn plain_words(value: &Json) -> Option<Words> {
     Words::parse(value.field_str("plainLyrics")?).filter(|words| !words.synced)
 }
 
@@ -178,29 +250,39 @@ fn timed(words: Words, duration_ms: u64) -> Option<Words> {
     }
     let end = duration_ms.saturating_add(2000);
     let lines = crate::lyrics::parse(&words.text);
-    (lines
-        .iter()
-        .any(|line| line.at_ms.is_some() && !line.text.trim().is_empty())
+    (has_timed_words(&lines)
         && lines
             .iter()
             .all(|line| line.at_ms.is_none_or(|at| at <= end)))
     .then_some(words)
 }
+
+fn has_timed_words(lines: &[crate::lyrics::Line]) -> bool {
+    lines
+        .iter()
+        .any(|line| line.at_ms.is_some() && !line.text.trim().is_empty())
+}
 /// Select real timed cues only from matching title/performer and a duration within two seconds.
-/// A matching release wins over a different edition; live/remix qualifiers are never discarded.
+/// Prefer the matching release and the closest measured duration.
 pub fn read_search(value: &Json, query: &Query<'_>) -> Option<Words> {
+    if query.duration_ms == 0 {
+        return None;
+    }
+    let album_key = key(query.album);
     value
         .as_arr()?
         .iter()
-        .take(20)
+        .take(SEARCH_LIMIT)
         .filter_map(|candidate| {
-            let (_, words) = compatible(candidate, query)?;
-            let same_album = candidate
-                .field_str("albumName")
-                .is_some_and(|album| key(&album) == key(query.album));
-            Some((same_album, words))
+            let (duration_ms, words) = compatible(candidate, query)?;
+            let album = candidate
+                .get("albumName")
+                .and_then(Json::as_str)
+                .unwrap_or_default();
+            let rank = preference(album, duration_ms, &album_key, query.duration_ms);
+            Some(((rank, candidate_id(candidate).unwrap_or(u64::MAX)), words))
         })
-        .max_by_key(|(same, _)| *same)
+        .min_by_key(|(rank, _)| *rank)
         .map(|(_, words)| words)
 }
 /// Read the documented Kugou LRC projection, requiring actual cues within the track duration.

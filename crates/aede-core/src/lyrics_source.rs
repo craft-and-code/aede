@@ -1,9 +1,9 @@
 //! Complete local lyrics reads for clients that cannot accept a truncated result.
 
-use std::fmt;
 use std::fs::{self, File, Metadata};
 use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
+use std::{borrow::Cow, fmt};
 
 use super::{Lyrics, Source, parse_complete};
 
@@ -135,20 +135,23 @@ fn open_audio(source: &CurrentTrack<'_>) -> Result<(File, Metadata), ReadError> 
     Ok((file, opened))
 }
 
-fn confined(audio: &Path, sidecar: &Path) -> Result<(), ReadError> {
-    if !audio.is_absolute()
-        || !sidecar.is_absolute()
-        || audio.parent() != sidecar.parent()
-        || audio.file_stem() != sidecar.file_stem()
-        || sidecar
+fn adjacent_name(audio: &Path, sidecar: &Path) -> bool {
+    audio.is_absolute()
+        && sidecar.is_absolute()
+        && audio.parent() == sidecar.parent()
+        && audio.file_stem() == sidecar.file_stem()
+        && sidecar
             .extension()
             .and_then(|suffix| suffix.to_str())
-            .is_none_or(|suffix| !suffix.eq_ignore_ascii_case(super::EXTENSION))
-        || [audio, sidecar].iter().any(|path| {
+            .is_some_and(|suffix| suffix.eq_ignore_ascii_case(super::EXTENSION))
+        && ![audio, sidecar].iter().any(|path| {
             path.components()
                 .any(|part| matches!(part, Component::ParentDir))
         })
-    {
+}
+
+fn confined(audio: &Path, sidecar: &Path) -> Result<(), ReadError> {
+    if !adjacent_name(audio, sidecar) {
         return Err(ReadError::SidecarChanged);
     }
     let folder = audio.parent().ok_or(ReadError::SidecarChanged)?;
@@ -170,7 +173,7 @@ fn confined(audio: &Path, sidecar: &Path) -> Result<(), ReadError> {
 /// Bounded cached tag words or a nonempty regular adjacent LRC are sufficient.
 /// Sidecar content and current audio identity are validated only by `read_current`;
 /// a hint may become stale or refer to metadata-only text. No acquisition is performed.
-/// A catalogued sidecar takes precedence over discovering a newly downloaded one.
+/// A catalogued sidecar takes precedence while its path still exists.
 pub fn has_source(path: &Path, tag: Option<&str>, sidecar: Option<&Path>) -> bool {
     if tag.is_some_and(|text| {
         text.len() as u64 <= MAX_INPUT_BYTES
@@ -178,22 +181,15 @@ pub fn has_source(path: &Path, tag: Option<&str>, sidecar: Option<&Path>) -> boo
     }) {
         return true;
     }
-    let adjacent;
-    let sidecar = if let Some(sidecar) = sidecar {
-        sidecar
-    } else {
-        let Ok(Some(path)) = find_local_sidecar(path) else {
-            return false;
-        };
-        adjacent = path;
-        &adjacent
+    let Ok(Some(sidecar)) = preferred_sidecar(path, sidecar) else {
+        return false;
     };
-    fs::symlink_metadata(sidecar).is_ok_and(|metadata| {
+    fs::symlink_metadata(&sidecar).is_ok_and(|metadata| {
         metadata.is_file()
             && !metadata.file_type().is_symlink()
             && metadata.len() > 0
             && metadata.len() <= MAX_INPUT_BYTES
-            && confined(path, sidecar).is_ok()
+            && confined(path, &sidecar).is_ok()
     })
 }
 
@@ -275,8 +271,8 @@ pub fn read_current(source: CurrentTrack<'_>) -> Result<Option<Lyrics>, ReadErro
 
 /// Read verified catalogue lyrics for a whole file, also checking adjacent LRC spellings.
 ///
-/// When the catalogue has neither usable tag lyrics nor a sidecar path, this
-/// can discover a new adjacent LRC without rescanning or reading audio tags.
+/// Without usable tag lyrics, this can discover an adjacent LRC when the
+/// catalogue has no sidecar or its remembered path has disappeared.
 /// Selected programmes inside a file must use [`read_current`] instead.
 pub fn read_current_with_adjacent(source: CurrentTrack<'_>) -> Result<Option<Lyrics>, ReadError> {
     read_catalogued(source, true)
@@ -288,13 +284,19 @@ fn read_catalogued(
 ) -> Result<Option<Lyrics>, ReadError> {
     let (audio, opened) = open_audio(&source)?;
     let lyrics = tag_lyrics(source.path, source.tag)?;
-    let lyrics = match (lyrics, source.sidecar) {
-        (None, Some(path)) => read_sidecar(source.path, path)?,
-        (None, None) if discover_adjacent => match find_local_sidecar(source.path)? {
-            Some(sidecar) => read_sidecar(source.path, &sidecar)?,
-            None => None,
-        },
-        (lyrics, _) => lyrics,
+    let lyrics = if lyrics.is_some() {
+        lyrics
+    } else {
+        let sidecar = if discover_adjacent {
+            preferred_sidecar(source.path, source.sidecar)?
+        } else {
+            source.sidecar.map(Cow::Borrowed)
+        };
+        sidecar
+            .as_deref()
+            .map(|path| read_sidecar(source.path, path))
+            .transpose()?
+            .flatten()
     };
     if !audio_matches(
         &source,
@@ -306,6 +308,26 @@ fn read_catalogued(
         return Err(ReadError::SourceChanged);
     }
     Ok(lyrics)
+}
+
+fn sidecar_missing(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
+}
+
+/// Select a catalogued sidecar or discover an adjacent replacement when it disappeared.
+/// If no replacement exists, retain the remembered path for read diagnostics.
+pub fn preferred_sidecar<'a>(
+    audio: &Path,
+    catalogued: Option<&'a Path>,
+) -> Result<Option<Cow<'a, Path>>, ReadError> {
+    if let Some(path) = catalogued
+        && (!adjacent_name(audio, path) || !sidecar_missing(path))
+    {
+        return Ok(Some(Cow::Borrowed(path)));
+    }
+    Ok(find_local_sidecar(audio)?
+        .map(Cow::Owned)
+        .or(catalogued.map(Cow::Borrowed)))
 }
 
 /// Find the preferred adjacent LRC spelling. Complete readers revalidate the candidate.

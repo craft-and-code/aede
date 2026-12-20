@@ -139,6 +139,11 @@ pub fn read(value: &Json) -> Found {
 /// is [`Found::Nothing`]; an error object is refused rather than counted as an
 /// ordinary miss. HTTP 404 must be handled by the caller before this parser.
 pub fn read_checked(value: &Json) -> Result<Found, String> {
+    validate_answer(value)?;
+    Ok(read(value))
+}
+
+pub(crate) fn validate_answer(value: &Json) -> Result<(), String> {
     if value.field_optional_bool("instrumental").is_none() {
         return Err("LRCLIB returned no valid instrumental flag".to_string());
     }
@@ -147,7 +152,7 @@ pub fn read_checked(value: &Json) -> Result<Found, String> {
             return Err(format!("LRCLIB returned no valid {field} field"));
         }
     }
-    Ok(read(value))
+    Ok(())
 }
 
 #[cfg(test)]

@@ -36,6 +36,25 @@ impl Ask for Canned {
     }
 }
 
+struct ChangedSource {
+    transport: Canned,
+    replace: Option<std::path::PathBuf>,
+}
+
+impl Ask for ChangedSource {
+    fn get_json(&mut self, url: &str) -> Result<Json, Refusal> {
+        let answer = self.transport.get_json(url)?;
+        if let Some(path) = self.replace.take() {
+            std::fs::write(path, b"a different recording has replaced this file").unwrap();
+        }
+        Ok(answer)
+    }
+
+    fn get_bytes(&mut self, url: &str) -> Result<Vec<u8>, Refusal> {
+        self.transport.get_bytes(url)
+    }
+}
+
 /// A folder of its own, named after the test **and** the argument.
 fn scratch(what: &str) -> std::path::PathBuf {
     let named = std::thread::current()
@@ -416,6 +435,19 @@ fn an_ambiguous_lyrics_notice_displays_the_track_title_literally() {
 }
 
 #[test]
+fn chooser_displays_the_earliest_nonempty_cue_on_an_unsorted_timeline() {
+    let version = Candidate {
+        id: 1,
+        album: "Album".into(),
+        duration_secs: 120,
+        words: lrclib::Words::parse("[00:30]Later\n[00:02]\n[00:07]First words".into()).unwrap(),
+    };
+    let payload = result_payload("choose", &[version]);
+    let row = &payload.get("versions").unwrap().as_arr().unwrap()[0];
+    assert_eq!(row.field_u64("first_cue_ms"), Some(7000));
+}
+
+#[test]
 fn a_track_that_already_has_words_is_never_asked_about() {
     // Neither one carrying them in its tags nor one with a `.lrc` beside it.
     // No request, no file, nothing — the same refusal the cover pass makes,
@@ -626,23 +658,6 @@ fn freshly_written_lyrics_are_not_requested_again_before_a_rescan() {
 
 #[test]
 fn batch_lyrics_refuse_sources_changed_before_or_during_the_request() {
-    struct ChangedSource {
-        transport: Canned,
-        replace: Option<std::path::PathBuf>,
-    }
-    impl Ask for ChangedSource {
-        fn get_json(&mut self, url: &str) -> Result<Json, Refusal> {
-            let answer = self.transport.get_json(url)?;
-            if let Some(path) = self.replace.take() {
-                std::fs::write(path, b"a different recording has replaced this file").unwrap();
-            }
-            Ok(answer)
-        }
-        fn get_bytes(&mut self, url: &str) -> Result<Vec<u8>, Refusal> {
-            self.transport.get_bytes(url)
-        }
-    }
-
     for before_request in [true, false] {
         let dir = scratch(&format!("changed_batch_{before_request}"));
         let mut file = track(&dir, "Song", &[]);
@@ -677,6 +692,42 @@ fn batch_lyrics_refuse_sources_changed_before_or_during_the_request() {
         );
         std::fs::remove_dir_all(dir).unwrap();
     }
+}
+
+#[test]
+fn a_replaced_audio_file_cannot_receive_version_choices_for_its_previous_recording() {
+    use super::super::fetch::Scope;
+
+    let dir = scratch("changed_during_version_search")
+        .canonicalize()
+        .unwrap();
+    let file = track(&dir, "Song", &[]);
+    let paths = [file.path.clone()];
+    let catalog = shelf(&dir, vec![file]);
+    let scope = Scope::of(&catalog, &paths).unwrap();
+    let mut asked = asked_for(&[]);
+    asked.scope = &scope;
+    let query = Args::parse([
+        "fetch".into(),
+        "--lyrics".into(),
+        "--lyrics-choice=0".into(),
+    ]);
+    let response = r#"[
+        {"id":1,"artistName":"Ozzy Osbourne","trackName":"Song","duration":296,"instrumental":false,"plainLyrics":null,"syncedLyrics":"[00:02]First version"},
+        {"id":2,"artistName":"Ozzy Osbourne","trackName":"Song","duration":296,"instrumental":false,"plainLyrics":null,"syncedLyrics":"[00:03]Second version"}
+    ]"#;
+    let mut transport = ChangedSource {
+        transport: Canned {
+            answers: vec![Ok(response.into())],
+            asked: vec![],
+        },
+        replace: Some(dir.join("Song.flac")),
+    };
+    let error = run(&query, &catalog, &mut transport, &[], &asked).unwrap_err();
+    assert!(error.to_string().contains("audio source changed"));
+    assert_eq!(transport.transport.asked.len(), 1);
+    assert!(!dir.join("Song.lrc").exists());
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
@@ -721,6 +772,21 @@ fn a_file_that_appeared_while_the_run_was_working_is_left_alone() {
 }
 
 #[test]
+fn publication_preserves_a_new_adjacent_sidecar_with_different_extension_casing() {
+    let dir = scratch("alternate_sidecar_during_request");
+    let destination = dir.join("Song.lrc");
+    let existing = dir.join("Song.LrC");
+    let original = "[00:01]User supplied words\n";
+    std::fs::write(&existing, original).unwrap();
+
+    let error = write_beside(&destination, "[00:03]Provider words").unwrap_err();
+    assert!(error.contains("was left alone"), "{error}");
+    assert_eq!(std::fs::read_to_string(&existing).unwrap(), original);
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn a_service_that_has_nothing_is_not_a_failure() {
     // A library of any size holds plenty LRCLIB has never seen: it answers
     // 404, and a run that called that a failure would describe a working
@@ -730,11 +796,16 @@ fn a_service_that_has_nothing_is_not_a_failure() {
     let catalog = shelf(&dir, vec![one]);
 
     let mut transport = Canned {
-        answers: vec![Err(Refusal::Missing)],
+        answers: vec![
+            Err(Refusal::Missing),
+            Ok("[]".into()),
+            Err(Refusal::Missing),
+        ],
         asked: Vec::new(),
     };
     run(&args(), &catalog, &mut transport, &[], &asked_for(&[])).expect("a run");
     assert!(!dir.join("Crazy Train.lrc").exists(), "nothing was written");
+    assert_eq!(transport.asked.len(), 3);
 }
 
 #[test]
@@ -842,6 +913,7 @@ fn a_removed_catalogued_sidecar_does_not_hide_missing_lyrics_from_acquisition() 
         ("never_present", false, false, "absent"),
         ("present", true, false, "file"),
         ("present_uppercase", true, true, "file"),
+        ("present_uppercase_unremembered", false, true, "file"),
         ("present_unremembered", false, false, "file"),
         ("directory", true, false, "directory"),
         ("directory_unremembered", false, false, "directory"),
@@ -1110,6 +1182,75 @@ fn synchronized_alternatives_win_before_plain_text_is_saved() {
         assert_eq!(words.text, expected);
         assert_eq!(transport.asked.len(), 3);
     }
+
+    for direct in [
+        r#"{"instrumental":false,"plainLyrics":"Plain fallback","syncedLyrics":"[00:02]Exact timing"}"#,
+        r#"{"artistName":"Artist","trackName":"Song","duration":120,"instrumental":false,"plainLyrics":null,"syncedLyrics":"[00:02]Exact timing"}"#,
+    ] {
+        let mut transport = Canned {
+            answers: vec![Ok("[]".into()), Ok(direct.into())],
+            asked: vec![],
+        };
+        let Version::Found(Found::Words(words)) =
+            version_lookup(&mut transport, &target, 120_000, 0, &[]).unwrap()
+        else {
+            panic!("a usable exact answer does not need a selectable provider ID");
+        };
+        assert!(words.synced);
+        assert_eq!(words.text, "[by:Aède via LRCLIB]\n[00:02]Exact timing");
+        assert_eq!(transport.asked.len(), 2);
+    }
+}
+
+#[test]
+fn an_unreadable_search_reply_cannot_report_a_missing_lyric() {
+    let dir = scratch("malformed_lyrics_search");
+    let catalog = shelf(&dir, vec![track(&dir, "Song", &[])]);
+    let (targets, _) = survey(&catalog, &[], &super::super::fetch::EVERYTHING, false);
+    let target = &targets[0];
+    for malformed in [
+        r#"{"message":"temporarily unavailable"}"#,
+        r#"[{"message":"temporarily unavailable"}]"#,
+        r#"[{"artistName":"Ozzy Osbourne","trackName":"Song","duration":296,"instrumental":false,"plainLyrics":null,"syncedLyrics":[]}]"#,
+    ] {
+        let mut chooser = Canned {
+            answers: vec![Ok(malformed.into())],
+            asked: vec![],
+        };
+        assert!(matches!(
+            version_lookup(&mut chooser, target, 0, 0, &[]),
+            Err(Refusal::Failed(_))
+        ));
+        assert_eq!(chooser.asked.len(), 1);
+        let mut batch = Canned {
+            answers: vec![
+                Err(Refusal::Missing),
+                Ok(malformed.into()),
+                Err(Refusal::Missing),
+            ],
+            asked: vec![],
+        };
+        assert!(matches!(
+            lookup(&mut batch, target, &[]),
+            Err(Refusal::Failed(_))
+        ));
+        assert_eq!(batch.asked.len(), 3);
+
+        let plain = r#"{"instrumental":false,"plainLyrics":"plain fallback","syncedLyrics":null}"#;
+        let mut batch = Canned {
+            answers: vec![
+                Ok(plain.into()),
+                Ok(malformed.into()),
+                Err(Refusal::Missing),
+            ],
+            asked: vec![],
+        };
+        let Found::Words(words) = lookup(&mut batch, target, &[]).unwrap() else {
+            panic!("retain the usable direct answer");
+        };
+        assert_eq!(words.text, "plain fallback");
+    }
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]

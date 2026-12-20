@@ -23,8 +23,8 @@
 //!
 //! The catalog's tags say whether words are inside the audio. Sidecar presence
 //! is checked on disk, both at the remembered
-//! [`aede_core::model::AudioFile::lyrics_path`] and at the standard adjacent
-//! path. A completed download is reused before a rescan; a removed sidecar
+//! [`aede_core::model::AudioFile::lyrics_path`] and at the adjacent LRC
+//! spellings. A completed download is reused before a rescan; a removed sidecar
 //! does not count as existing words. Existing sidecar entries are left alone
 //! without a request, including ones whose text is unreadable.
 //!
@@ -55,8 +55,10 @@
 #![cfg_attr(not(feature = "fetch"), allow(dead_code))]
 
 use aede_core::lrclib::{self, Found};
+use aede_core::lyrics::find_local_sidecar;
 use aede_core::lyrics_lookup::{
     Candidate, Query, candidates, read_better, read_candidate, read_direct, read_plain,
+    validate_search,
 };
 use aede_core::model::Catalog;
 use aede_core::musicbrainz;
@@ -102,6 +104,8 @@ struct Skipped {
     tagged: usize,
     /// A `.lrc` is already beside it.
     sidecar: usize,
+    /// The adjacent lyrics paths could not be checked.
+    sidecar_unavailable: usize,
     /// No length, no artist or no title.
     ///
     /// Only the first two are the service's requirement — a live answer to the
@@ -140,6 +144,8 @@ pub fn run(
             "lyrics already exist in the selected track's tags; --lyrics-choice cannot replace them"
         } else if skipped.sidecar > 0 {
             "the lyrics destination is already occupied; --lyrics-choice cannot replace it"
+        } else if skipped.sidecar_unavailable > 0 {
+            "could not inspect the selected track's lyrics destination"
         } else {
             "no eligible track for --lyrics-choice; check the audio source and catalogue metadata"
         };
@@ -233,24 +239,25 @@ pub fn run(
         } else if let Some(hint) = &target.hint {
             let resolved = duration(transport, target, hint, backoff);
             resolved.and_then(|duration| {
-                match version_lookup(transport, target, duration, choice.unwrap_or(0), backoff)? {
-                    Version::Found(found) => Ok(found),
-                    Version::Options(versions) => {
-                        if choice.is_some() {
-                            result("choose", &versions);
-                            offered_versions = true;
-                        } else {
-                            println!("\n  {}", version_choices(&target.title, versions.len()));
-                        }
-                        Ok(Found::Nothing)
-                    }
-                }
+                current_source(target).map_err(Refusal::Failed)?;
+                let version =
+                    version_lookup(transport, target, duration, choice.unwrap_or(0), backoff)?;
+                current_source(target).map_err(Refusal::Failed)?;
+                Ok(version)
             })
         } else {
-            lookup(transport, target, backoff)
+            lookup(transport, target, backoff).map(Version::Found)
         };
         match fetched {
-            Ok(Found::Words(words)) => match current_source(target)
+            Ok(Version::Options(versions)) => {
+                if choice.is_some() {
+                    result("choose", &versions);
+                    offered_versions = true;
+                } else {
+                    println!("\n  {}", version_choices(&target.title, versions.len()));
+                }
+            }
+            Ok(Version::Found(Found::Words(words))) => match current_source(target)
                 .and_then(|()| write_beside(&target.sidecar, &words.text))
             {
                 Ok(()) => {
@@ -267,8 +274,8 @@ pub fn run(
                     super::fetch::report_failed(&target.title, &why);
                 }
             },
-            Ok(Found::Instrumental) => instrumental += 1,
-            Ok(Found::Nothing) => none += 1,
+            Ok(Version::Found(Found::Instrumental)) => instrumental += 1,
+            Ok(Version::Found(Found::Nothing)) => none += 1,
             // A track the service does not know is the ordinary case, not a
             // failure: it answers 404, and a library of any size holds plenty
             // it has never seen.
@@ -368,10 +375,12 @@ const BULK: usize = 500;
 /// overwritten by an answer that was asked for before it existed. The same
 /// reasoning as the cover art pass, and the same refusal.
 fn write_beside(path: &std::path::Path, text: &str) -> Result<(), String> {
-    if path.exists() {
+    if let Some(existing) = find_local_sidecar(path)
+        .map_err(|why| format!("could not check {}: {why}", path.display()))?
+    {
         return Err(format!(
             "{} appeared while this was running and was left alone",
-            path.display()
+            existing.display()
         ));
     }
     // A trailing newline, because this is a text file somebody will open in an
@@ -445,18 +454,28 @@ fn survey(
             skipped.tagged += 1;
             continue;
         }
-        let sidecar = aede_core::lyrics::sidecar_of(std::path::Path::new(&file.path));
+        let path = std::path::Path::new(&file.path);
         // The remembered path may have disappeared since scanning. Check both
         // it and a newly acquired sidecar without opening or replacing either.
         if file
             .lyrics_path
             .as_ref()
             .is_some_and(|path| std::fs::symlink_metadata(path).is_ok())
-            || std::fs::symlink_metadata(&sidecar).is_ok()
         {
             skipped.sidecar += 1;
             continue;
         }
+        let sidecar = match find_local_sidecar(path) {
+            Ok(None) => aede_core::lyrics::sidecar_of(path),
+            Ok(Some(_)) => {
+                skipped.sidecar += 1;
+                continue;
+            }
+            Err(_) => {
+                skipped.sidecar_unavailable += 1;
+                continue;
+            }
+        };
         // The album may be missing and the question still be a good one — it
         // is simply left out of the address. The length may not: see
         // [`Skipped::unaskable`].
@@ -585,6 +604,13 @@ fn direct_duration_is_supported(duration_ms: u64) -> bool {
     (1..=3600).contains(&(duration_ms / 1000))
 }
 
+fn checked_search_response(
+    response: aede_core::json::Json,
+) -> Result<aede_core::json::Json, Refusal> {
+    validate_search(&response).map_err(Refusal::Failed)?;
+    Ok(response)
+}
+
 fn version_lookup(
     transport: &mut dyn Ask,
     target: &Target,
@@ -620,7 +646,9 @@ fn version_lookup(
             "LRCLIB",
         )?)));
     }
-    let mut versions = match ask_with_backoff(transport, &query.search_url(), backoff) {
+    let mut versions = match ask_with_backoff(transport, &query.search_url(), backoff)
+        .and_then(checked_search_response)
+    {
         Ok(answer) => candidates(&answer, &query),
         Err(Refusal::Missing) => Vec::new(),
         Err(error) => return Err(error),
@@ -655,17 +683,13 @@ fn version_lookup(
     let plain = match initial {
         Ok(value) => {
             let direct = read_direct(&value, &query).map_err(Refusal::Failed)?;
-            // As with search, a timed response must match metadata and fit the timeline.
-            if let Some(words) = read_candidate(&value, &query) {
-                return Ok(Version::Found(Found::Words(attributed(
-                    words.words,
-                    "LRCLIB",
-                )?)));
-            }
             match direct {
                 Found::Instrumental => return Ok(Version::Found(Found::Instrumental)),
-                Found::Words(words) if !words.synced => Found::Words(words),
-                _ => read_plain(&value, &query).map_or(Found::Nothing, Found::Words),
+                Found::Words(words) if words.synced => {
+                    return Ok(Version::Found(Found::Words(attributed(words, "LRCLIB")?)));
+                }
+                Found::Words(words) => Found::Words(words),
+                Found::Nothing => read_plain(&value, &query).map_or(Found::Nothing, Found::Words),
             }
         }
         Err(Refusal::Missing) => Found::Nothing,
@@ -693,6 +717,13 @@ fn attributed(words: lrclib::Words, provider: &str) -> Result<lrclib::Words, Ref
 }
 
 fn result(status: &str, versions: &[Candidate]) {
+    println!(
+        "\nAEDE_LYRICS_RESULT {}",
+        result_payload(status, versions).to_string_compact()
+    );
+}
+
+fn result_payload(status: &str, versions: &[Candidate]) -> aede_core::json::Json {
     use aede_core::json::Json;
     let mut payload = Json::obj();
     payload.set("status", Json::Str(status.into()));
@@ -711,11 +742,9 @@ fn result(status: &str, versions: &[Candidate]) {
                     row.set("duration_secs", Json::Num(version.duration_secs as f64));
                     if let Some(cue) = aede_core::lyrics::parse(&version.words.text)
                         .iter()
-                        .find_map(|line| {
-                            (!line.text.trim().is_empty())
-                                .then_some(line.at_ms)
-                                .flatten()
-                        })
+                        .filter(|line| !line.text.trim().is_empty())
+                        .filter_map(|line| line.at_ms)
+                        .min()
                     {
                         row.set("first_cue_ms", Json::Num(cue as f64));
                     }
@@ -724,7 +753,7 @@ fn result(status: &str, versions: &[Candidate]) {
                 .collect(),
         ),
     );
-    println!("\nAEDE_LYRICS_RESULT {}", payload.to_string_compact());
+    payload
 }
 
 /// Try exact LRCLIB, its compatible timed alternatives, then Better Lyrics' anonymous cache.
@@ -754,8 +783,16 @@ fn lookup(
     if initial == Found::Instrumental || matches!(&initial,Found::Words(words) if words.synced) {
         return Ok(initial);
     }
+    let mut search_failure = None;
     for (url, better) in [(query.search_url(), false), (query.better_url(), true)] {
-        match ask_with_backoff(transport, &url, backoff) {
+        let response = ask_with_backoff(transport, &url, backoff).and_then(|answer| {
+            if better {
+                Ok(answer)
+            } else {
+                checked_search_response(answer)
+            }
+        });
+        match response {
             Ok(answer) => {
                 let words = if better {
                     read_better(&answer, &query)
@@ -773,9 +810,15 @@ fn lookup(
                     }
                 }
             }
-            Err(e @ (Refusal::RateLimited | Refusal::TooManyRequests)) => return Err(e),
+            Err(error) if error.must_stop() => return Err(error),
+            Err(error) if !better && error != Refusal::Missing => search_failure = Some(error),
             Err(_) => {}
         }
+    }
+    if initial == Found::Nothing
+        && let Some(error) = search_failure
+    {
+        return Err(error);
     }
     Ok(initial)
 }
@@ -798,6 +841,10 @@ fn report(skipped: &Skipped) {
         ),
         (skipped.tagged, "already carrying the words in the tags"),
         (skipped.sidecar, "already with a lyrics file alongside"),
+        (
+            skipped.sidecar_unavailable,
+            "whose lyrics destination could not be checked",
+        ),
         (
             skipped.unaskable,
             "with no artist, title or current audio source to ask about",

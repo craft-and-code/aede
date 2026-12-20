@@ -1,6 +1,6 @@
 use super::{
-    CurrentTrack, Metadata, Path, ReadError, audio_matches, confined, find_local_sidecar, fs,
-    read_current,
+    CurrentTrack, Metadata, Path, ReadError, audio_matches, confined, fs, preferred_sidecar,
+    read_current, sidecar_missing,
 };
 use std::collections::BTreeMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -77,10 +77,7 @@ pub struct TimingCache {
 impl TimingCache {
     /// Check current file metadata before reusing the parsed timing decision.
     pub fn read(&self, mut source: CurrentTrack<'_>) -> Result<Option<bool>, ReadError> {
-        if source.sidecar.is_some_and(|path| {
-            fs::symlink_metadata(path)
-                .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
-        }) {
+        if source.sidecar.is_some_and(sidecar_missing) {
             source.sidecar = None;
         }
         self.read_with(source, |source| {
@@ -88,12 +85,9 @@ impl TimingCache {
         })
     }
 
-    /// Also discover an adjacent LRC for a whole file with no catalogued sidecar.
+    /// Also discover an adjacent LRC when a whole file's catalogued sidecar is absent.
     pub fn read_with_adjacent(&self, source: CurrentTrack<'_>) -> Result<Option<bool>, ReadError> {
-        if source.sidecar.is_some() {
-            return self.read(source);
-        }
-        let adjacent = match find_local_sidecar(source.path) {
+        let adjacent = match preferred_sidecar(source.path, source.sidecar) {
             Ok(path) => path,
             Err(error) => {
                 // A failed probe must not hide valid embedded words.

@@ -356,6 +356,29 @@ fn source_hint_uses_cached_words_or_confined_sidecar_metadata_only() {
     assert!(!has_source(&fixture.audio, None, None));
 }
 
+#[test]
+fn a_replacement_sidecar_is_discovered_when_the_catalogued_spelling_disappears() {
+    let fixture = Fixture::new();
+    let cache = TimingCache::default();
+    fs::write(&fixture.sidecar, "Old plain words").unwrap();
+    assert_eq!(
+        cache.read_with_adjacent(fixture.source(None, true)),
+        Ok(Some(false))
+    );
+    fs::remove_file(&fixture.sidecar).unwrap();
+    let replacement = fixture.audio.with_extension("LRC");
+    fs::write(&replacement, "[00:02]Replacement words").unwrap();
+    let lyrics = read_current_with_adjacent(fixture.source(None, true))
+        .unwrap()
+        .unwrap();
+    assert_eq!(lyrics.lines[0].text, "Replacement words");
+    assert_eq!(
+        cache.read_with_adjacent(fixture.source(None, true)),
+        Ok(Some(true))
+    );
+    assert!(has_source(&fixture.audio, None, Some(&fixture.sidecar)));
+}
+
 #[cfg(unix)]
 #[test]
 fn source_hint_refuses_symlinked_sidecars() {
