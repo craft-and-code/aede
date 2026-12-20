@@ -40,6 +40,9 @@ fn image_member_tags_formats_and_release_groups_match_json_and_sqlite_pages() {
                     if index < 2 {
                         tags.insert("comment", format!("MemberNeedle{index}"));
                         tags.insert(&format!("memberfield{index}"), "Custom value");
+                        if index == 0 {
+                            tags.insert("key", "+++");
+                        }
                     } else {
                         tags.insert("ordinaryfield", "OrdinaryNeedle");
                     }
@@ -78,6 +81,7 @@ fn image_member_tags_formats_and_release_groups_match_json_and_sqlite_pages() {
         let mut image = files[0].clone();
         image.set("path", "/music/disc.iso".into());
         image.set("container", "iso".into());
+        image.set("codec", "".into());
         image.set("size", 4096u64.into());
         let mut container_tags = CoreJson::obj();
         container_tags.set(
@@ -142,6 +146,9 @@ fn image_member_tags_formats_and_release_groups_match_json_and_sqlite_pages() {
         let mut publication = crate::runtime::storage_stamp(&path);
         let (address, server) = start_server(state.clone()).await;
         let token = login(address, "alice");
+        let player = EntityRef::of(&catalog, EntityKind::Artist, catalog.artists[0].id)
+            .unwrap()
+            .to_token();
         let read = |path: &str| {
             let (status, value, _) = http(address, "GET", path, Some(&token), "");
             assert_eq!(status, 200, "{path}: {value}");
@@ -197,6 +204,8 @@ fn image_member_tags_formats_and_release_groups_match_json_and_sqlite_pages() {
                 ("containerfield", vec![]),
                 ("ordinaryfield", vec![2]),
                 ("OrdinaryNeedle", vec![2]),
+                ("+++", vec![0]),
+                ("????", vec![]),
             ] {
                 for offset in 0..=ids.len() {
                     let page = read(&format!(
@@ -229,6 +238,22 @@ fn image_member_tags_formats_and_release_groups_match_json_and_sqlite_pages() {
                     ));
                 }
             }
+            for album in [None, Some(album_refs[0].as_str()), Some(album_refs[1].as_str())] {
+                let mut url = format!(
+                    "/api/v1/presentation/tracks?artist={}&q={}",
+                    encoded(&player),
+                    encoded("+++")
+                );
+                if let Some(album) = album {
+                    url.push_str(&format!("&ref={}", encoded(album)));
+                }
+                let page = read(&url);
+                let expected = usize::from(album != Some(album_refs[1].as_str()));
+                assert_eq!(page["total"], expected, "sqlite={sqlite}: {url}: {page}");
+                if expected > 0 {
+                    assert_eq!(page["items"][0]["reference"], references[0]);
+                }
+            }
             let browse = json!({
                 "view":"tracks", "mode":"none", "query":"MemberNeedle0",
                 "years":[0,9999], "alphabet":[0,26], "includeUnknownYear":true
@@ -245,6 +270,17 @@ fn image_member_tags_formats_and_release_groups_match_json_and_sqlite_pages() {
             let detail = read(&format!("/api/v1/track?ref={}", encoded(&references[0])));
             assert_eq!(detail["tags"]["comment"], json!(["MemberNeedle0"]));
             assert!(detail["tags"].get("containerfield").is_none());
+            for (reference, (_, codec, _, _)) in album_refs.iter().zip(audio_formats) {
+                let choices = read(&format!(
+                    "/api/me/v1/preferred-edition?ref={}",
+                    encoded(reference)
+                ));
+                assert_eq!(
+                    choices["items"][0]["format"],
+                    json!(codec.to_ascii_uppercase()),
+                    "sqlite={sqlite}: {choices}"
+                );
+            }
         }
         server.abort();
         assert_eq!(actual, expected);
@@ -397,6 +433,13 @@ async fn m2_contracts_audit_album_artist_filters_resolve_the_same_identity_as_ar
             "",
         );
         assert_eq!(all["total"], 6);
+        for spelling in [UNIQUE.to_owned(), UNIQUE.to_ascii_uppercase()] {
+            let url = format!("/api/v1/presentation/artists?q={}", encoded(&spelling));
+            let (status, page, _) = http(address, "GET", &url, Some(&token), "");
+            assert_eq!(status, 200, "{url}: {page}");
+            assert_eq!(page["total"], 1, "{url}: {page}");
+            assert_eq!(page["items"][0]["reference"], artist_refs[4]);
+        }
         let (_, all_composers, _) = http(
             address, "GET", "/api/v1/presentation/albums?view=composers&composers=%5B%5D&limit=1",
             Some(&token), "",
@@ -678,6 +721,14 @@ fn analysis_coverage_partitions_retained_results_and_pages_albums_without_runnin
         0
     );
     assert_eq!(
+        analysis_coverage::page(&c, 0, 50, Some("/")).unwrap()["total"],
+        1
+    );
+    assert_eq!(
+        analysis_coverage::page(&c, 0, 50, Some("???")).unwrap()["total"],
+        0
+    );
+    assert_eq!(
         analysis_coverage::page(&c, 1, 50, None).unwrap()["items"]
             .as_array()
             .unwrap()
@@ -801,6 +852,29 @@ fn presentation_pagination_is_bounded_and_rejects_unknown_parameters() {
         bounds(Ok(Query(Paging::default()))).unwrap(),
         (0, DEFAULT_LIMIT)
     );
+    for key in [" ", "\t", "nul\0key"] {
+        let reference = format!("artist:{key}");
+        assert!(
+            CataloguePaging {
+                reference: Some(reference.clone()),
+                ..Default::default()
+            }
+            .selection(false)
+            .is_err()
+        );
+        assert!(
+            CataloguePaging {
+                view: Some("composers".into()),
+                composers: Some(json!([reference]).to_string()),
+                ..Default::default()
+            }
+            .facet_filters(true)
+            .is_err()
+        );
+        assert!(
+            parse_references(Some(&json!([reference]).to_string()), EntityKind::Artist).is_err()
+        );
+    }
 }
 
 #[tokio::test]
@@ -911,6 +985,10 @@ async fn personal_catalogue_pages_resolve_requested_references_without_listing_t
         "/api/v1/presentation/artists?refs={}",
         crate::test_support::encoded(&json!([batch_artist]).to_string())
     );
+    let grouped_exact = format!(
+        "/api/v1/presentation/albums?ref={}&separate_editions=false",
+        crate::test_support::encoded(&second)
+    );
     let mut accepted = Vec::new();
     for sqlite in [false, true] {
         if sqlite {
@@ -920,14 +998,18 @@ async fn personal_catalogue_pages_resolve_requested_references_without_listing_t
             crate::runtime::refresh_catalog(&path, state, &mut known, &mut None).await;
         }
         let app = routes().with_state(state.clone());
-        for (uri, expected) in [
+        let cases = [
             (batch.as_str(), second.as_str()),
             (artist_batch.as_str(), batch_artist.as_str()),
             (
                 "/api/v1/presentation/albums?separate_editions=false",
                 representative.as_str(),
             ),
-        ] {
+        ];
+        for (uri, expected) in cases
+            .into_iter()
+            .chain(sqlite.then_some((grouped_exact.as_str(), second.as_str())))
+        {
             let response = app
                 .clone()
                 .oneshot(
@@ -1245,6 +1327,43 @@ fn coverage_sort_precedes_paging_and_preserves_stable_title_ties() {
     assert_eq!(first["total"], 3);
     assert_eq!(first["summary"], asc["summary"]);
 }
+#[test]
+fn coverage_title_direction_keeps_homonymous_editions_in_catalogue_order() {
+    use analysis_coverage::{Direction, SortColumn};
+    let state = sample_state();
+    let mut catalog = state.catalog.blocking_read().clone().unwrap();
+    for (id, folder) in [(0, "/music/Z edition"), (1, "/music/A edition")] {
+        let mut release = catalog.releases[0].clone();
+        release.id = id;
+        release.title = "Shared title".into();
+        release.folder = folder.into();
+        release.track_ids.clear();
+        if id == 0 {
+            catalog.releases[0] = release;
+        } else {
+            catalog.releases.push(release);
+        }
+    }
+    for direction in [Direction::Asc, Direction::Desc] {
+        for offset in 0..2 {
+            let page = analysis_coverage::sorted_page(
+                &catalog,
+                offset,
+                1,
+                None,
+                SortColumn::Title,
+                direction,
+            )
+            .unwrap();
+            assert_eq!(page["total"], 2);
+            assert_eq!(
+                page["items"][0]["reference"],
+                reference_of(&catalog, EntityKind::Release, catalog.releases[offset].id).unwrap()
+            );
+        }
+    }
+}
+
 #[test]
 fn coverage_sort_rejects_unknown_columns_and_directions() {
     assert!(
@@ -1989,6 +2108,15 @@ async fn indexed_album_genres_include_associated_editions_and_count_all_pages() 
             value
         };
         let facets = read("/api/v1/presentation/facets?kind=album_genres");
+        let (status, refusal, _) = http(
+            address,
+            "GET",
+            "/api/v1/presentation/facets?kind=album_genres",
+            Some(&token),
+            "{}",
+        );
+        assert_eq!(status, 400, "{refusal}");
+        assert_eq!(refusal["error"]["code"], "invalid_body");
         assert_eq!(
             facets["items"],
             json!([{"key":"Jazz"},{"key":"Metal"},{"key":"Rock"}])
@@ -2341,6 +2469,21 @@ async fn running_server_switches_to_sqlite_and_waits_for_a_matching_catalog_revi
     assert_eq!(indexed["tracks_on_demand"], true);
     assert_eq!(indexed["items"], legacy["items"]);
     assert_eq!(indexed["total"], legacy["total"]);
+    for (selector, total) in [
+        ("year_min=9999&year_max=9999&unknown_year=false", 0),
+        ("initial_min=26&initial_max=26", 0),
+        ("order=desc", baselines[0]["total"].as_u64().unwrap()),
+    ] {
+        let (status, page, _) =
+            read(format!("/api/v1/presentation/artists?limit=1&{selector}")).await;
+        assert_eq!(status, 200, "{page}");
+        assert_eq!(page["total"], total);
+        assert!(
+            page.get("catalogue_on_demand").is_none(),
+            "{selector}: {page}"
+        );
+        assert_eq!(page["catalog_revision"], indexed["tracks_revision"]);
+    }
     let (status, summary, _) = read("/api/v1/library".into()).await;
     assert_eq!(status, 200, "{summary}");
     assert_eq!(
@@ -2402,6 +2545,16 @@ async fn running_server_switches_to_sqlite_and_waits_for_a_matching_catalog_revi
     let greeting = json!({"text":"AC/DC recorded \"Hells Bells\"."}).to_string();
     let biography_token = token.clone();
     let (status, mentions, _) = tokio::task::spawn_blocking(move || {
+        for (route, body) in [
+            (
+                "/api/v1/presentation/biography-links?ignored=true",
+                greeting.as_str(),
+            ),
+            ("/api/v1/presentation/biography-links", r#"["AC/DC"]"#),
+        ] {
+            let (status, refusal, _) = http(address, "POST", route, Some(&biography_token), body);
+            assert_eq!(status, 400, "{refusal}");
+        }
         http(
             address,
             "POST",

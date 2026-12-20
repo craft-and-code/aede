@@ -65,13 +65,35 @@ async fn read(
     };
     let principal = request.extensions().get::<auth::Principal>().cloned();
     personal::empty_body(&personal::body(request).await?)?;
+    let indexed = state.sqlite_scan.read().await.is_some();
     let content = inspection::inspect(state, move |state| {
-        let guard = state.catalog.blocking_read();
-        let catalog = guard.as_ref().ok_or_else(unavailable)?;
-        let id = entity
-            .resolve(catalog)
-            .ok_or_else(|| export_failure(ExportError::InvalidSelection))?;
-        let content = export::report(catalog, entity.kind, id).map_err(export_failure)?;
+        let missing = || export_failure(ExportError::InvalidSelection);
+        let render = |catalog: &Catalog, id| {
+            export::report(catalog, entity.kind, id).map_err(export_failure)
+        };
+        let content = if indexed
+            && let Some(content) = runtime::sqlite_page(state, |reader| {
+                if entity.kind == EntityKind::Release {
+                    let (catalog, id) = reader
+                        .release_tracks(&entity.key, Some(&state.data_dir))
+                        .map_err(runtime::sqlite_read_failed)?
+                        .ok_or_else(missing)?;
+                    render(&catalog, id)
+                } else {
+                    let catalog = reader
+                        .track_sources_with_analyses(std::slice::from_ref(&entity), &state.data_dir)
+                        .map_err(runtime::sqlite_read_failed)?;
+                    let id = entity.resolve(&catalog).ok_or_else(missing)?;
+                    render(&catalog, id)
+                }
+            })? {
+            content
+        } else {
+            let guard = state.catalog.blocking_read();
+            let catalog = guard.as_ref().ok_or_else(unavailable)?;
+            let id = entity.resolve(catalog).ok_or_else(missing)?;
+            render(catalog, id)?
+        };
         if let Some(principal) = principal.as_ref() {
             auth::recheck(state, principal)?;
         }

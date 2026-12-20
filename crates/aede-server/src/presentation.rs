@@ -3,6 +3,7 @@ use super::*;
 use aede_core::coverart::Kind;
 use aede_core::sources::{Facts, Prose, SourceRecord, Sources};
 use aede_core::{musicbrainz, wikipedia};
+use axum::extract::FromRequest;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 #[path = "analysis_coverage.rs"]
@@ -42,9 +43,13 @@ struct BiographyText {
 
 async fn biography_links(
     State(state): State<ApiState>,
-    body: Result<Json<BiographyText>, axum::extract::rejection::JsonRejection>,
+    request: Request,
 ) -> Result<Json<Value>, ApiError> {
-    let Json(body) = body.map_err(|failure| invalid_query(failure.body_text()))?;
+    personal::no_query(&request)?;
+    let Json(jobs::Object(body)) =
+        Json::<jobs::Object<BiographyText>>::from_request(request, &state)
+            .await
+            .map_err(|failure| invalid_query(failure.body_text()))?;
     if body.text.len() > 65_536 {
         return Err(invalid_query("biography text exceeds 65536 bytes"));
     }
@@ -184,7 +189,7 @@ impl CataloguePaging {
                         EntityRef::parse_token(&token)
                             .filter(|entity| {
                                 entity.kind == EntityKind::Artist
-                                    && !entity.key.is_empty()
+                                    && usable_catalogue_key(&entity.key)
                                     && token.len() <= MAX_REFERENCE_BYTES
                             })
                             .map(|entity| entity.key)
@@ -215,7 +220,10 @@ impl CataloguePaging {
                     let (prefix, key) = value
                         .split_once(':')
                         .ok_or_else(|| invalid_query("invalid reference"))?;
-                    if prefix != kind || key.is_empty() || value.len() > MAX_REFERENCE_BYTES {
+                    if prefix != kind
+                        || !usable_catalogue_key(key)
+                        || value.len() > MAX_REFERENCE_BYTES
+                    {
                         return Err(invalid_query("invalid reference"));
                     }
                     Ok(key)
@@ -299,6 +307,10 @@ struct FacetFilters {
     genres: Vec<String>,
     composers: Option<Vec<String>>,
 }
+fn usable_catalogue_key(key: &str) -> bool {
+    !key.trim().is_empty() && !key.contains('\0')
+}
+
 fn facet_list<T: serde::de::DeserializeOwned>(input: Option<&str>) -> Result<Vec<T>, ApiError> {
     if let Some(input) = input
         && input.len() <= 8192
@@ -324,6 +336,7 @@ struct FacetQuery {
 async fn facets(
     State(state): State<ApiState>,
     query: Result<Query<FacetQuery>, QueryRejection>,
+    request: Request,
 ) -> Result<Json<Page<Value>>, ApiError> {
     let Query(query) = query.map_err(|failure| invalid_query(failure.body_text()))?;
     let (offset, limit) = bounds(Ok(Query(Paging {
@@ -336,6 +349,7 @@ async fn facets(
     ) {
         return Err(invalid_query("invalid catalogue facet kind"));
     }
+    personal::empty_body(&personal::body(request).await?)?;
     inspection::inspect(state, move |state| {
         runtime::sqlite_page(state, |reader| {
             let rows: Vec<_> = if query.kind == "countries" {
@@ -388,8 +402,7 @@ fn parse_references(raw: Option<&str>, kind: EntityKind) -> Result<Option<Vec<St
             EntityRef::parse_token(&token)
                 .filter(|entity| {
                     entity.kind == kind
-                        && !entity.key.is_empty()
-                        && !entity.key.contains('\0')
+                        && usable_catalogue_key(&entity.key)
                         && token.len() <= MAX_REFERENCE_BYTES
                 })
                 .map(|entity| entity.key)
@@ -744,14 +757,7 @@ async fn artists(
                 .collect::<Result<_, _>>()?;
             let mut page = Page::new(items, window.total, offset, limit, reader.scanned_at)
                 .with_revision(reader.revision);
-            if offset == 0
-                && query.view.is_none()
-                && query.reference.is_none()
-                && references.is_none()
-                && query.sort.is_none()
-                && query.q.is_none()
-                && !selection.histogram
-            {
+            if offset == 0 && references.is_none() && !query.has_filters() {
                 let count = |kind| reader.count(kind).map_err(runtime::sqlite_read_failed);
                 page.catalogue_on_demand = Some(json!({
                     "artists": count("artist")?, "albums": count("release")?,
@@ -875,16 +881,12 @@ async fn albums(
         };
         let sources = inspection::held_sources(state)?;
         if let Some(page) = runtime::sqlite_page(state, |reader| {
-            let edition_ids = grouped
-                .then(|| reader.album_edition_representatives(&preferred))
-                .transpose()
-                .map_err(runtime::sqlite_read_failed)?;
             let window = reader
                 .select_albums(
                     offset,
                     limit,
                     &store::sqlite::browse::Selection {
-                        edition_ids: edition_ids.as_deref(),
+                        grouped_editions: grouped.then_some(preferred.as_slice()),
                         ..selection
                     },
                 )

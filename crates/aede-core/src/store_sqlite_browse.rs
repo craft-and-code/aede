@@ -229,11 +229,13 @@ fn initial_bucket(name: &str) -> usize {
 pub struct Selection<'a> {
     /// Trusted edition representatives selected before filtering and pagination.
     pub edition_ids: Option<&'a [Id]>,
+    /// Group matching editions before counting or paging, using these owner preferences.
+    pub grouped_editions: Option<&'a [crate::user::EntityRef]>,
     /// Exact canonical entity key, without the entity type prefix.
     pub reference: Option<&'a str>,
     /// An exclusive selection of exact keys, in request order.
     pub references: Option<&'a [String]>,
-    /// Normalized catalogue name or album-artist search.
+    /// Catalogue name or album-artist search, with literal matching for punctuation.
     pub query: &'a str,
     /// Order by the catalogue name rather than by identifier.
     pub by_name: bool,
@@ -277,6 +279,7 @@ pub struct Selection<'a> {
 impl Selection<'_> {
     fn plain(&self) -> bool {
         self.edition_ids.is_none()
+            && self.grouped_editions.is_none()
             && self.reference.is_none()
             && self.references.is_none()
             && self.query.is_empty()
@@ -584,6 +587,8 @@ impl Reader {
                 return Ok(SelectedRows::unsorted((tables, Vec::new(), 0)));
             }
         }
+        let query = text::SearchText::new(selection.query);
+        let literal = matches!(&query, Some(text::SearchText::Literal(_)));
         // Only fixed SQL expressions are interpolated. All request data is bound.
         let (name, title, join, artist_name) = if album {
             (
@@ -629,13 +634,19 @@ impl Reader {
             for record in &sources.records {
                 if let Some((name, aliases)) = crate::sources::display_names(record) {
                     names.entry(record.key.clone()).or_insert_with(|| {
-                        (
-                            text::normalize(name),
-                            aliases
-                                .iter()
-                                .map(|alias| text::normalize(alias))
-                                .collect::<Vec<_>>(),
-                        )
+                        let search_key = |value: &str| {
+                            if literal {
+                                value.to_owned()
+                            } else {
+                                text::normalize(value)
+                            }
+                        };
+                        let search_name = search_key(name);
+                        let aliases = aliases
+                            .iter()
+                            .map(|alias| search_key(alias))
+                            .collect::<Vec<_>>();
+                        (text::normalize(name), search_name, aliases)
                     });
                 }
             }
@@ -648,7 +659,7 @@ impl Reader {
                     rusqlite::functions::FunctionFlags::SQLITE_DETERMINISTIC,
                     move |context| {
                         let key = context.get_raw(0).as_str()?;
-                        Ok(sort_names.get(key).map(|(name, _)| name.clone()))
+                        Ok(sort_names.get(key).map(|(name, _, _)| name.clone()))
                     },
                 )?;
                 self.sql.create_scalar_function(
@@ -658,7 +669,7 @@ impl Reader {
                     move |context| {
                         let key = context.get_raw(0).as_str()?;
                         let needle = context.get_raw(1).as_str()?;
-                        Ok(names.get(key).is_some_and(|(name, aliases)| {
+                        Ok(names.get(key).is_some_and(|(_, name, aliases)| {
                             name.contains(needle)
                                 || aliases.iter().any(|alias| alias.contains(needle))
                         }))
@@ -700,16 +711,24 @@ impl Reader {
                 OR (:unknown AND NOT EXISTS (SELECT 1 FROM browse_artist_release ar WHERE ar.artist=r.ordinal)))".to_owned()
         };
         let composer_join = if selection.composers.is_some() {
-            "JOIN (
-                SELECT edge.release, min(aede_normalize(credit.name)) AS name
+            let search_name = if literal {
+                "credit.name"
+            } else {
+                "aede_normalize(credit.name)"
+            };
+            format!(
+                "JOIN (
+                SELECT edge.release, min(aede_normalize(credit.name)) AS name,
+                    max(instr({search_name},:q)>0) AS name_matches
                 FROM browse_composer_release edge JOIN catalog_artist credit
                     ON credit.kind='artist' AND credit.ordinal=edge.artist
                 WHERE json_array_length(:composers)=0 OR edge.artist IN
                     (SELECT value FROM json_each(:composers))
                 GROUP BY edge.release
              ) composer ON composer.release=r.ordinal"
+            )
         } else {
-            ""
+            String::new()
         };
         let initial = if album {
             // Collection filters use the title's first character, including
@@ -734,7 +753,7 @@ impl Reader {
             ""
         };
         let composer_text = if selection.composers.is_some() {
-            "OR instr(composer.name,:q)>0"
+            "OR composer.name_matches"
         } else {
             ""
         };
@@ -743,7 +762,7 @@ impl Reader {
              OR EXISTS(SELECT 1 FROM json_each(a.payload,'$.aliases') alias
                        WHERE instr(aede_normalize(alias.value),:q)>0)"
         } else {
-            "OR instr(r.mbid,:q)>0
+            "OR instr(aede_normalize(r.mbid),:q)>0
              OR EXISTS(SELECT 1 FROM json_each(r.payload,'$.aliases') alias
                        WHERE instr(aede_normalize(alias.value),:q)>0)"
         };
@@ -757,14 +776,57 @@ impl Reader {
             .map(serde_json::to_string)
             .transpose()
             .map_err(|_| StoreError::Invalid("invalid edition selection"))?;
-        let from = format!(
+        let matches_query = if literal && album {
+            "instr(r.title,:q)>0 OR instr(a.name,:q)>0
+             OR EXISTS(SELECT 1 FROM json_each(a.payload,'$.aliases') alias
+                       WHERE instr(alias.value,:q)>0)"
+                .to_owned()
+        } else if literal {
+            "instr(r.name,:q)>0 OR instr(r.sort_name,:q)>0
+             OR EXISTS(SELECT 1 FROM json_each(r.payload,'$.aliases') alias
+                       WHERE instr(alias.value,:q)>0)"
+                .to_owned()
+        } else {
+            format!(
+                "instr({title},:q)>0 OR instr(({artist_name}),:q)>0
+                     OR instr({name},:q)>0 {extra_search}"
+            )
+        };
+        let mut from = format!(
             "FROM catalog_{kind} r {join} {composer_join}
              WHERE r.kind='{kind}' {identity} {label_filter} {edition_filter}
-             AND (:q='' OR instr({title},:q)>0 OR instr(({artist_name}),:q)>0
-                  OR instr({name},:q)>0 {composer_text} {extra_search} {manual_artist_search})
+             AND (:q='' OR {matches_query} {composer_text} {manual_artist_search})
              AND (:alpha_low IS NULL OR ({initial}) BETWEEN :alpha_low AND :alpha_high)
              {release_filter}"
         );
+        if album && let Some(preferred) = selection.grouped_editions {
+            let catalog = self.album_edition_catalog()?;
+            let preferred = preferred.to_vec();
+            self.sql.create_scalar_function(
+                "aede_group_albums",
+                1,
+                rusqlite::functions::FunctionFlags::SQLITE_DETERMINISTIC,
+                move |context| {
+                    let ids: Vec<Id> = serde_json::from_str(context.get_raw(0).as_str()?)
+                        .map_err(|error| rusqlite::Error::UserFunctionError(Box::new(error)))?;
+                    let grouped = crate::user::preferred_editions::representatives_for(
+                        &catalog, &preferred, ids,
+                    );
+                    serde_json::to_string(&grouped)
+                        .map_err(|error| rusqlite::Error::UserFunctionError(Box::new(error)))
+                },
+            )?;
+            // Reuse these predicates in the subquery so each histogram rail also groups
+            // its own eligible editions after removing that rail's bounds.
+            let grouped = format!(
+                " AND r.ordinal IN (
+                    SELECT value FROM json_each((
+                        SELECT aede_group_albums(json_group_array(r.ordinal)) {from}
+                    ))
+                )"
+            );
+            from.push_str(&grouped);
+        }
         let (year_low, year_high, unknown) = selection
             .years
             .map_or((None, None, false), |(low, high, unknown)| {
@@ -796,7 +858,7 @@ impl Reader {
             .map(serde_json::to_string)
             .transpose()
             .map_err(|_| StoreError::Invalid("invalid composer selection"))?;
-        let query = text::normalize(selection.query);
+        let query = query.as_ref().map_or("", text::SearchText::needle);
         // A supplied unresolved identity remains an empty filter, never an absent one.
         let artist_id = match (album, selection.artist) {
             (true, Some(key)) => Some(self.artist_id(key)?.map_or(-1, i64::from)),

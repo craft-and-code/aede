@@ -1,5 +1,38 @@
 use super::*;
-use crate::test_support::sample_state;
+use crate::test_support::{json_response, request, sample_state, start_server, test_runtime};
+
+#[test]
+fn catalogue_lists_match_symbol_only_queries_literally() {
+    test_runtime().block_on(async {
+        let state = sample_state();
+        {
+            let mut held = state.catalog.write().await;
+            let catalog = held.as_mut().unwrap();
+            catalog.artists[0].aliases.push("!!!".into());
+            catalog.releases[0].title = "!!!".into();
+            catalog.tracks[0].title = "!!!".into();
+            catalog.recordings[0].title = "!!!".into();
+        }
+        let (address, server) = start_server(state).await;
+        for route in ["artists", "releases", "tracks", "recordings"] {
+            let url = format!("/api/v1/{route}?q=");
+            assert_eq!(
+                json_response(address, &format!("{url}%21%21%21"))["total"],
+                1
+            );
+            assert_eq!(
+                json_response(address, &format!("{url}%3F%3F%3F"))["total"],
+                0
+            );
+            assert!(request(address, &format!("{url}%20")).starts_with("HTTP/1.1 400"));
+        }
+        assert_eq!(
+            json_response(address, "/api/v1/artists?q=ac%2Fdc")["total"],
+            1
+        );
+        server.abort();
+    });
+}
 
 #[test]
 fn library_revision_matches_the_publication_read_after_a_catalogue_wait() {

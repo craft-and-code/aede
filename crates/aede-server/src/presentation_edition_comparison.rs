@@ -17,10 +17,12 @@ pub(super) struct Parameters {
 pub(super) async fn read(
     State(state): State<ApiState>,
     query: Result<Query<Parameters>, QueryRejection>,
+    request: Request,
 ) -> Result<Json<Value>, ApiError> {
     let Query(query) = query.map_err(|error| invalid_query(error.body_text()))?;
     bounded_text(&query.reference, "ref", MAX_REFERENCE_BYTES)?;
     bounded_text(&query.edition, "edition", MAX_REFERENCE_BYTES)?;
+    personal::empty_body(&personal::body(request).await?)?;
     inspection::inspect(state, move |state| {
         let guard = state.catalog.blocking_read();
         let catalog = guard.as_ref().ok_or_else(unavailable)?;
@@ -60,11 +62,7 @@ fn tracks<'a>(catalog: &'a Catalog, release: &Release) -> Result<Vec<&'a Track>,
 fn recording_counts(catalog: &Catalog, tracks: &[&Track]) -> HashMap<Id, (usize, usize)> {
     let mut counts = HashMap::new();
     for (index, track) in tracks.iter().enumerate() {
-        if catalog
-            .recording(track.recording_id)
-            .and_then(|recording| recording.mbid.as_deref())
-            .is_some_and(|id| !id.trim().is_empty())
-        {
+        if catalog.recording(track.recording_id).is_some() {
             counts.entry(track.recording_id).or_insert((0, index)).0 += 1;
         }
     }
@@ -135,14 +133,15 @@ fn comparison(
     }
     // Within two admitted editions this is a presentation comparison, not a claim
     // that equal titles/slots identify the same MusicBrainz recording.
+    let disc = |track: &Track| track.disc_no.unwrap_or(1).max(1);
     align_remaining(
         &left_tracks,
         &right_tracks,
         &mut aligned_right,
         &mut used,
         |track| {
-            let title = aede_core::text::normalize(&track.title);
-            (!title.is_empty()).then_some((track.disc_no.unwrap_or(1), title))
+            text::SearchText::new(&track.title)
+                .map(|title| (disc(track), title.needle().to_owned()))
         },
     );
     align_remaining(
@@ -150,12 +149,7 @@ fn comparison(
         &right_tracks,
         &mut aligned_right,
         &mut used,
-        |track| {
-            track
-                .track_no
-                .filter(|n| *n > 0)
-                .map(|n| (track.disc_no.unwrap_or(1), n))
-        },
+        |track| track.track_no.filter(|n| *n > 0).map(|n| (disc(track), n)),
     );
     let mut right_only = (0..right_tracks.len())
         .filter(|&position| !used[position])

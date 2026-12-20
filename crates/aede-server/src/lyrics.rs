@@ -242,6 +242,7 @@ async fn read(
             .get::<auth::AdministrativeAccess>()
             .is_some(),
     };
+    personal::empty_body(&personal::body(request).await?)?;
     let Json(bytes) = tokio::time::timeout(
         WORKER_TIMEOUT,
         inspection::inspect(state, move |state| {

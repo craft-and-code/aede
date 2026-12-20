@@ -1,6 +1,56 @@
 use super::super::identity_test_support::{self as fixture, PERSON, WORK};
 use super::*;
 
+#[tokio::test]
+async fn local_label_and_release_group_links_do_not_require_the_source_store() {
+    use crate::{accounts_test_support::Fixture, test_support::encoded};
+    use tower::ServiceExt;
+
+    let fixture = Fixture::new();
+    std::fs::write(
+        sources::sources_path(&fixture.0.data_dir),
+        b"invalid stored sources",
+    )
+    .unwrap();
+    let references = {
+        let catalog = fixture.0.catalog.read().await;
+        let catalog = catalog.as_ref().unwrap();
+        [
+            EntityKind::Label,
+            EntityKind::ReleaseGroup,
+            EntityKind::Artist,
+        ]
+        .map(|kind| reference(catalog, kind, 0).unwrap())
+    };
+    let app = crate::catalog_commands::routes().with_state(fixture.0.clone());
+    for (token, (status, reason)) in references.iter().zip([
+        (StatusCode::OK, "label_editions"),
+        (StatusCode::OK, "editions"),
+        (StatusCode::INTERNAL_SERVER_ERROR, ""),
+    ]) {
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/v1/relations?ref={}", encoded(token)))
+                    .body(axum::body::Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), status, "{token}");
+        let bytes = axum::body::to_bytes(response.into_body(), 8192)
+            .await
+            .unwrap();
+        let page: Value = serde_json::from_slice(&bytes).unwrap();
+        if status == StatusCode::OK {
+            assert_eq!(page["items"][0]["reason"], reason);
+        } else {
+            assert_eq!(page["error"]["code"], "sources_unavailable");
+        }
+    }
+}
+
 #[test]
 fn m1_audit_source_only_relation_links_keep_case_equivalent_edition_roles() {
     let catalog = fixture::library();

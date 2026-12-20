@@ -41,7 +41,7 @@ pub(super) fn read_preferred(
         .filter(|token| token.len() <= MAX_REFERENCE_BYTES)
         .as_deref()
         .and_then(EntityRef::parse_token)
-        .filter(|entity| entity.kind == EntityKind::Artist && !entity.key.is_empty())
+        .filter(|entity| entity.kind == EntityKind::Artist && usable_catalogue_key(&entity.key))
         .ok_or_else(invalid)?;
     let category = query
         .release_category
@@ -133,18 +133,42 @@ impl Browse {
                 && classified[&release.id] != ReleaseCategory::Compilation
                 && (!principal || release.album_artist_id == Some(artist))
         };
-        let representatives: BTreeSet<_> =
+        let representatives: BTreeSet<_> = if self.separate_editions {
+            BTreeSet::new()
+        } else {
+            let main = || releases.iter().copied().filter(move |row| is_main(row));
+            // A guest may be credited on several CUE copies without appearing on
+            // the tagged pressing that establishes their shared group.
+            let needs_cue_evidence = || {
+                main().any(|row| {
+                    row.release_group_id.is_none()
+                        && row.mbid.is_none()
+                        && row.year.is_some()
+                        && row.album_artist_id.is_some()
+                        && row
+                            .track_ids
+                            .first()
+                            .and_then(|id| catalog.track(*id))
+                            .and_then(|track| catalog.image_entry(track))
+                            .is_some_and(aede_core::data_image::Entry::is_cue)
+                })
+            };
+            let evidence = reader
+                .filter(|_| needs_cue_evidence())
+                .map(|reader| {
+                    reader
+                        .album_edition_catalog()
+                        .map_err(runtime::sqlite_read_failed)
+                })
+                .transpose()?;
             aede_core::user::preferred_editions::representatives_for(
-                catalog,
+                evidence.as_ref().unwrap_or(catalog),
                 preferred,
-                releases
-                    .iter()
-                    .copied()
-                    .filter(|row| is_main(row))
-                    .map(|row| row.id),
+                main().map(|row| row.id),
             )
             .into_iter()
-            .collect();
+            .collect()
+        };
         for release in releases {
             let category = classified[&release.id];
             if is_main(release) {

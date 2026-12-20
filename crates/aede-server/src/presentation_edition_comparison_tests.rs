@@ -2,8 +2,51 @@ use super::*;
 use aede_core::model::{AudioFile, Recording};
 
 #[test]
+fn pairs_reordered_symbolic_titles_before_falling_back_to_track_numbers() {
+    let tracks = ["!!!", "???", "???", "!!!"]
+        .into_iter()
+        .enumerate()
+        .map(|(index, title)| Track {
+            id: index as Id,
+            file_id: index as Id,
+            recording_id: index as Id,
+            title: title.into(),
+            disc_no: (index >= 2).then_some(0),
+            track_no: Some((index % 2 + 1) as u32),
+            ..Default::default()
+        })
+        .collect();
+    let catalog = Catalog {
+        tracks,
+        files: (0..4)
+            .map(|id| AudioFile {
+                id,
+                ..Default::default()
+            })
+            .collect(),
+        releases: (0..2)
+            .map(|id| Release {
+                id,
+                folder: format!("/music/edition-{id}"),
+                track_ids: vec![id * 2, id * 2 + 1],
+                ..Default::default()
+            })
+            .collect(),
+        ..Default::default()
+    };
+    let result = comparison(&catalog, &catalog.releases[0], &catalog.releases[1], false).unwrap();
+    let rows = result["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0][1]["title"], "!!!");
+    assert_eq!(rows[0][1]["track_no"], 2);
+    assert_eq!(rows[0][1]["disc_no"], 0);
+    assert_eq!(rows[1][1]["title"], "???");
+    assert_eq!(rows[1][1]["track_no"], 1);
+}
+
+#[test]
 fn aligns_unique_recordings_then_titles_and_disc_positions_without_losing_bonus_tracks() {
-    let recordings = (0..4)
+    let recordings = (0..5)
         .map(|id| Recording {
             id,
             mbid: (id < 3).then(|| format!("recording-{id}")),
@@ -24,7 +67,7 @@ fn aligns_unique_recordings_then_titles_and_disc_positions_without_losing_bonus_
             ..Default::default()
         })
         .collect();
-    let tracks = [0, 1, 1, 3, 2, 1, 0, 3]
+    let tracks = [0, 1, 1, 3, 2, 1, 0, 4]
         .into_iter()
         .enumerate()
         .map(|(id, recording_id)| Track {
@@ -84,6 +127,7 @@ fn aligns_unique_recordings_then_titles_and_disc_positions_without_losing_bonus_
     for recording in &mut catalog.recordings {
         recording.mbid = None;
     }
+    catalog.tracks[6].recording_id = 2;
     let comparable =
         comparison(&catalog, &catalog.releases[0], &catalog.releases[1], true).unwrap();
     let pairs = comparable["rows"].as_array().unwrap();
@@ -96,4 +140,15 @@ fn aligns_unique_recordings_then_titles_and_disc_positions_without_losing_bonus_
     assert_eq!(rows.len(), 4);
     assert!(rows[3][0].is_null());
     assert_eq!(rows[3][1]["title"], "Coda");
+
+    // Both editions can refer to the same local recording without an MBID.
+    catalog.tracks[0].recording_id = 4;
+    let result = comparison(&catalog, &catalog.releases[0], &catalog.releases[1], true).unwrap();
+    let matched = result["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row[0]["album_position"] == 1)
+        .unwrap();
+    assert_eq!(matched[1]["album_position"], 4);
 }

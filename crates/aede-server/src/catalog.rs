@@ -305,6 +305,7 @@ pub(super) async fn artists(
 ) -> Result<Json<Page<ArtistItem>>, ApiError> {
     let options = list_query(query, ListKind::Artist)?;
     inspection::inspect(state, move |state| {
+        let search = options.q.as_deref().and_then(text::SearchText::new);
         let guard = state.catalog.blocking_read();
         let catalog = guard.as_ref().ok_or_else(unavailable)?;
         let mut rows: Vec<_> = catalog
@@ -315,12 +316,9 @@ pub(super) async fn artists(
                     .mbid
                     .as_deref()
                     .is_none_or(|mbid| artist.mbid.as_deref() == Some(mbid))
-                    && options.q.as_deref().is_none_or(|q| {
-                        text::normalize(&artist.name).contains(q)
-                            || artist
-                                .aliases
-                                .iter()
-                                .any(|alias| text::normalize(alias).contains(q))
+                    && search.as_ref().is_none_or(|q| {
+                        q.occurs_in(&artist.name)
+                            || artist.aliases.iter().any(|alias| q.occurs_in(alias))
                     })
             })
             .collect();
@@ -366,6 +364,7 @@ pub(super) async fn releases(
 ) -> Result<Json<Page<ReleaseItem>>, ApiError> {
     let options = list_query(query, ListKind::Release)?;
     inspection::inspect(state, move |state| {
+        let search = options.q.as_deref().and_then(text::SearchText::new);
         let guard = state.catalog.blocking_read();
         let catalog = guard.as_ref().ok_or_else(unavailable)?;
         let artist_id = options
@@ -379,10 +378,7 @@ pub(super) async fn releases(
             .filter(|release| {
                 options.year.is_none_or(|year| release.year == Some(year))
                     && artist_id.is_none_or(|id| release.album_artist_id == Some(id))
-                    && options
-                        .q
-                        .as_deref()
-                        .is_none_or(|q| text::normalize(&release.title).contains(q))
+                    && search.as_ref().is_none_or(|q| q.occurs_in(&release.title))
             })
             .collect();
         match options.sort {
@@ -422,6 +418,7 @@ pub(super) async fn tracks(
 ) -> Result<Json<Page<TrackItem>>, ApiError> {
     let options = list_query(query, ListKind::Track)?;
     inspection::inspect(state, move |state| {
+        let search = options.q.as_deref().and_then(text::SearchText::new);
         let guard = state.catalog.blocking_read();
         let catalog = guard.as_ref().ok_or_else(unavailable)?;
         let release_id = options
@@ -434,10 +431,7 @@ pub(super) async fn tracks(
             .iter()
             .filter(|track| {
                 release_id.is_none_or(|id| track.release_id == Some(id))
-                    && options
-                        .q
-                        .as_deref()
-                        .is_none_or(|q| text::normalize(&track.title).contains(q))
+                    && search.as_ref().is_none_or(|q| q.occurs_in(&track.title))
             })
             .collect();
         match options.sort {
@@ -482,6 +476,7 @@ pub(super) async fn recordings(
 ) -> Result<Json<Page<RecordingItem>>, ApiError> {
     let options = list_query(query, ListKind::Recording)?;
     inspection::inspect(state, move |state| {
+        let search = options.q.as_deref().and_then(text::SearchText::new);
         let guard = state.catalog.blocking_read();
         let catalog = guard.as_ref().ok_or_else(unavailable)?;
         let work_id = options
@@ -494,10 +489,9 @@ pub(super) async fn recordings(
             .iter()
             .filter(|recording| {
                 work_id.is_none_or(|id| recording.work_ids.contains(&id))
-                    && options
-                        .q
-                        .as_deref()
-                        .is_none_or(|q| text::normalize(&recording.title).contains(q))
+                    && search
+                        .as_ref()
+                        .is_none_or(|q| q.occurs_in(&recording.title))
             })
             .collect();
         match options.sort {

@@ -38,11 +38,19 @@ pub(super) async fn detail(
 ) -> Result<Json<Value>, ApiError> {
     let Query(query) = query.map_err(|rejection| invalid_query(rejection.body_text()))?;
     bounded_text(&query.reference, "ref", MAX_REFERENCE_BYTES)?;
-    if query.offset.unwrap_or(0) > 1_000_000
-        || query.revision.as_ref().is_some_and(|r| r.len() != 16)
+    let offset = query.offset.unwrap_or_default();
+    if offset > 1_000_000
+        || query.revision.as_ref().is_some_and(|revision| {
+            revision.len() != 16 || !revision.bytes().all(|byte| byte.is_ascii_hexdigit())
+        })
         || (query.group.is_none() && query.revision.is_some())
     {
         return Err(invalid_query("invalid music group page"));
+    }
+    if query.group.is_some() && offset > 0 && query.revision.is_none() {
+        return Err(invalid_query(
+            "provide the revision of the previous music group page",
+        ));
     }
     let requested = EntityRef::parse_token(&query.reference)
         .filter(|entity| {
@@ -124,7 +132,7 @@ fn page_groups(mut value: Value, query: &MusicQuery) -> Result<Value, ApiError> 
             && query
                 .revision
                 .as_ref()
-                .is_some_and(|expected| expected != &revision)
+                .is_some_and(|expected| !expected.eq_ignore_ascii_case(&revision))
         {
             return Err(error(
                 StatusCode::CONFLICT,
@@ -405,7 +413,9 @@ fn recording(
     let recording = requested
         .resolve(catalog)
         .and_then(|id| catalog.recording(id))
-        .ok_or_else(missing)?;
+        .ok_or_else(|| {
+            super::ambiguous_musicbrainz_identity(catalog, requested).unwrap_or_else(missing)
+        })?;
     let links = sources.observed_work_links(catalog);
     let mut works = BTreeMap::<_, &str>::new();
     for link in links.iter().filter(|link| {
@@ -490,7 +500,9 @@ fn release_group(catalog: &Catalog, requested: &EntityRef) -> Result<Value, ApiE
     let release = requested
         .resolve(catalog)
         .and_then(|id| catalog.release_group(id))
-        .ok_or_else(missing)?;
+        .ok_or_else(|| {
+            super::ambiguous_musicbrainz_identity(catalog, requested).unwrap_or_else(missing)
+        })?;
     let mut releases: Vec<_> = release
         .release_ids
         .iter()

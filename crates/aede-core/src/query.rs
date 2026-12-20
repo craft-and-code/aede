@@ -642,19 +642,19 @@ pub struct Context<'a> {
 }
 
 impl<'a> Context<'a> {
-    pub(crate) fn searchable_work_links(&self) -> impl Iterator<Item = (Id, &str, &str)> {
+    pub(crate) fn searchable_work_links(&self) -> impl Iterator<Item = (Id, &str, &str, bool)> {
         self.sourced
             .works
             .iter()
             .flat_map(|(id, works)| {
                 works
                     .iter()
-                    .map(move |work| (*id, work.mbid.as_str(), work.title.as_str()))
+                    .map(move |work| (*id, work.mbid.as_str(), work.title.as_str(), true))
             })
             .chain(self.sourced.work_parents.iter().flat_map(|(id, parents)| {
                 parents
                     .iter()
-                    .map(move |parent| (*id, parent.mbid.as_str(), parent.title.as_str()))
+                    .map(move |parent| (*id, parent.mbid.as_str(), parent.title.as_str(), false))
             }))
     }
 

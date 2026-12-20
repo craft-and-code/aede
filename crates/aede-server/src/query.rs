@@ -89,17 +89,13 @@ pub(super) fn list_query(
         }
     }
     let (offset, limit) = page_bounds(query.offset.as_deref(), query.limit.as_deref())?;
-    let q = query
+    if query
         .q
-        .map(|value| text::normalize(&value))
-        .map(|normalized| {
-            if normalized.is_empty() {
-                Err(invalid_query("q must contain searchable text"))
-            } else {
-                Ok(normalized)
-            }
-        })
-        .transpose()?;
+        .as_deref()
+        .is_some_and(|value| value.trim().is_empty())
+    {
+        return Err(invalid_query("q must contain searchable text"));
+    }
     let sort = match query.sort.as_deref().unwrap_or("catalog") {
         "catalog" => SortMode::Catalog,
         "name" if kind == ListKind::Artist => SortMode::Name,
@@ -133,7 +129,7 @@ pub(super) fn list_query(
     Ok(ListOptions {
         offset,
         limit,
-        q,
+        q: query.q,
         sort,
         descending,
         mbid: query.mbid,

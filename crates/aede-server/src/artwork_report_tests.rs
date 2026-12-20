@@ -2,6 +2,31 @@ use super::*;
 use crate::accounts_test_support::Fixture;
 
 #[tokio::test]
+async fn artwork_report_refuses_a_request_body() {
+    let state = crate::test_support::sample_state();
+    for method in ["GET", "HEAD"] {
+        let request = Request::builder()
+            .method(method)
+            .body(axum::body::Body::from(r#"{"kind":"banner"}"#))
+            .unwrap();
+        let failure = read(
+            State(state.clone()),
+            Ok(Query(Parameters {
+                kind: Family::Logo,
+                offset: None,
+                limit: None,
+            })),
+            request,
+        )
+        .await
+        .err()
+        .unwrap();
+        assert_eq!(failure.status, StatusCode::BAD_REQUEST);
+        assert_eq!(failure.code, "invalid_body");
+    }
+}
+
+#[tokio::test]
 async fn reports_the_same_local_artist_artwork_in_legacy_and_sqlite_catalogues() {
     let Fixture(ref state) = Fixture::new();
     let artist = state.data_dir.join("ACDC");
@@ -53,6 +78,7 @@ async fn reports_the_same_local_artist_artwork_in_legacy_and_sqlite_catalogues()
                 offset: Some(offset.to_string()),
                 limit: Some("1".into()),
             })),
+            Request::new(axum::body::Body::empty()),
         )
         .await
         .unwrap()

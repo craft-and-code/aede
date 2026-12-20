@@ -1,6 +1,6 @@
 use super::{
-    CurrentTrack, Metadata, Path, ReadError, audio_matches, confined, fs, preferred_sidecar,
-    read_current, sidecar_missing,
+    CurrentTrack, Metadata, Path, ReadError, adjacent_name, audio_matches, confined, fs,
+    preferred_sidecar, read_current, sidecar_missing,
 };
 use std::collections::BTreeMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -77,7 +77,10 @@ pub struct TimingCache {
 impl TimingCache {
     /// Check current file metadata before reusing the parsed timing decision.
     pub fn read(&self, mut source: CurrentTrack<'_>) -> Result<Option<bool>, ReadError> {
-        if source.sidecar.is_some_and(sidecar_missing) {
+        if source
+            .sidecar
+            .is_some_and(|path| adjacent_name(source.path, path) && sidecar_missing(path))
+        {
             source.sidecar = None;
         }
         self.read_with(source, |source| {

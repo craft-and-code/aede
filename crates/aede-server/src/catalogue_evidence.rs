@@ -42,8 +42,15 @@ pub(super) fn artist_display(
 fn resolve(catalog: &Catalog, token: &str) -> Result<(EntityRef, Id), ApiError> {
     bounded_text(token, "ref", MAX_REFERENCE_BYTES)?;
     let requested = EntityRef::parse_token(token)
+        .filter(|reference| !reference.key.trim().is_empty())
         .ok_or_else(|| invalid_query("invalid catalogue reference"))?;
-    let id = requested.resolve(catalog).ok_or_else(unavailable)?;
+    let id = requested.resolve(catalog).ok_or_else(|| {
+        error(
+            StatusCode::NOT_FOUND,
+            "entity_not_found",
+            "no entity matches this reference in the current catalog",
+        )
+    })?;
     let canonical = EntityRef::of(catalog, requested.kind, id).ok_or_else(unavailable)?;
     Ok((canonical, id))
 }
@@ -58,8 +65,10 @@ struct Selection {
 async fn provenance(
     State(state): State<ApiState>,
     query: Result<Query<Selection>, QueryRejection>,
+    request: Request,
 ) -> Result<Json<Value>, ApiError> {
     let Query(query) = query.map_err(|failure| invalid_query(failure.body_text()))?;
+    personal::empty_body(&personal::body(request).await?)?;
     inspection::inspect(state, move |state| {
         let guard = state.catalog.blocking_read();
         let catalog = guard.as_ref().ok_or_else(unavailable)?;
@@ -77,7 +86,11 @@ async fn provenance(
             b.fetched_at
                 .cmp(&a.fetched_at)
                 .then_with(|| a.source.cmp(&b.source))
+                .then_with(|| (b.key == reference.key).cmp(&(a.key == reference.key)))
+                .then_with(|| a.key.cmp(&b.key))
         });
+        let mut seen = std::collections::BTreeSet::new();
+        records.retain(|&record| seen.insert(record.source.as_str()));
         let total = records.len();
         let hide_details = parental::filters_catalogue(state);
         let observations = records
@@ -253,7 +266,9 @@ pub(super) fn acoustic(
 #[serde(deny_unknown_fields)]
 struct ArtistChange {
     reference: String,
+    #[serde(deserialize_with = "jobs::object")]
     expected: ArtistDisplay,
+    #[serde(deserialize_with = "jobs::object")]
     value: ArtistDisplay,
 }
 

@@ -1,4 +1,5 @@
 //! Small, derived catalogue indexes for track filters and mentions in biographies.
+use super::super::{TRACK_SEARCH_JOINS, track_search_predicate};
 use super::*;
 use crate::query::browse::{TrackBins, TrackFilter, folded, initial};
 use crate::user::EntityRef;
@@ -77,30 +78,14 @@ impl Reader {
         )?;
         let empty = filter.term.is_empty();
         let base = if empty {
-            "FROM browse_track_navigation n WHERE :term = ''"
+            "FROM browse_track_navigation n WHERE :term = ''".to_owned()
         } else {
-            // Track identities and credit targets use the same integer vocabulary.
-            "FROM browse_track_navigation n
-             CROSS JOIN catalog_track t ON t.kind='track' AND t.ordinal=n.id
-             LEFT JOIN catalog_release r ON r.kind='release' AND r.ordinal=t.release_id
-             LEFT JOIN catalog_artist a ON a.kind='artist' AND a.ordinal=r.album_artist_id
-             LEFT JOIN catalog_file f ON f.kind='file' AND f.ordinal=t.file_id
-             WHERE (instr(aede_fold(t.title),:term)>0
-                OR instr(aede_fold(r.title),:term)>0
-                OR instr(aede_fold(a.name),:term)>0
-                OR EXISTS (SELECT 1 FROM json_each(
-                   CASE WHEN json_extract(t.metadata_json,'$.image_member') IS NULL THEN json_extract(f.metadata_json,'$.tags')
-                   ELSE (SELECT json_extract(member.value,'$.tags') FROM json_each(f.metadata_json,'$.data_image.entries') member
-                         WHERE json_extract(member.value,'$.path') = json_extract(t.metadata_json,'$.image_member'))
-                   END) j
-                   WHERE instr(aede_fold(j.key),:term)>0 OR EXISTS
-                     (SELECT 1 FROM json_each(j.value) v WHERE instr(aede_fold(v.value),:term)>0))
-                OR EXISTS (SELECT 1 FROM catalog_credit c LEFT JOIN catalog_artist ca
-                   ON ca.kind='artist' AND ca.ordinal=c.artist_id
-                   WHERE c.kind='credit' AND c.entity_kind='track'
-                     AND c.entity_id=+n.id
-                     AND (instr(aede_fold(c.role),:term)>0
-                       OR instr(aede_fold(ca.name),:term)>0)))"
+            format!(
+                "FROM browse_track_navigation n
+                     CROSS JOIN catalog_track t ON t.kind='track' AND t.ordinal=n.id
+                     {TRACK_SEARCH_JOINS} WHERE {}",
+                track_search_predicate("aede_fold", ":term")
+            )
         };
         let extra =
             "AND (:yl IS NULL OR n.year BETWEEN :yl AND :yh OR (:unknown AND n.year IS NULL))
@@ -465,25 +450,38 @@ impl Reader {
         let Some(artist) = self.artist_id(key)? else {
             return Ok(None);
         };
-        let query = text::normalize(query);
-        let from = "FROM (
+        let query = text::SearchText::new(query);
+        let needle = query.as_ref().map_or("", text::SearchText::needle);
+        let selected = "FROM (
               SELECT DISTINCT entity_id AS id FROM catalog_credit
               WHERE kind='credit' AND artist_id=?1
               AND entity_kind='track'
-            ) selected CROSS JOIN track_text t ON t.id=selected.id
-            WHERE ?2='' OR instr(t.searchable,?2)>0";
+            ) selected";
+        let from = if matches!(&query, Some(text::SearchText::Literal(_))) {
+            format!(
+                "{selected}
+                     CROSS JOIN catalog_track t ON t.kind='track' AND t.ordinal=selected.id
+                     {TRACK_SEARCH_JOINS} WHERE {}",
+                track_search_predicate("trim", "?2")
+            )
+        } else {
+            format!(
+                "{selected} CROSS JOIN track_text t ON t.id=selected.id
+                     WHERE ?2='' OR instr(t.searchable,?2)>0"
+            )
+        };
         let total = self.sql.query_row(
             &format!("SELECT count(*) {from}"),
-            params![artist, query],
+            params![artist, needle],
             |r| r.get::<_, u32>(0),
         )? as usize;
         let offset = offset.min(total);
         let mut statement = self.sql.prepare(&format!(
-            "SELECT t.id {from} ORDER BY t.id LIMIT ?3 OFFSET ?4"
+            "SELECT selected.id {from} ORDER BY selected.id LIMIT ?3 OFFSET ?4"
         ))?;
         let ids = statement
             .query_map(
-                params![artist, query, sql_count(limit)?, sql_count(offset)?],
+                params![artist, needle, sql_count(limit)?, sql_count(offset)?],
                 |r| r.get(0),
             )?
             .collect::<Result<Vec<_>, _>>()?;

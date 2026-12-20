@@ -3,6 +3,7 @@ use crate::{
     model::{EntityKind, Id},
     query::{self, Context, Field, Query, Scope, Term, Test},
     text,
+    user::UserData,
 };
 use std::collections::BTreeSet;
 
@@ -202,23 +203,34 @@ pub fn catalogue(context: &Context<'_>, value: &str) -> Matches {
     artists.sort_by_cached_key(|id| key(EntityKind::Artist, *id));
     albums.sort_by_cached_key(|id| key(EntityKind::Release, *id));
     tracks.sort_by_cached_key(|id| key(EntityKind::Track, *id));
-    let mut collections: Vec<_> = context
-        .data
-        .collections
-        .iter()
-        .enumerate()
-        .filter(|(_, row)| row.owner == context.owner && has(&row.name))
-        .map(|(index, _)| index)
-        .collect();
-    collections.sort_by_cached_key(|index| {
-        let row = &context.data.collections[*index];
-        let name = search.name_key(&row.name);
-        (name != needle, name.into_owned(), row.id.clone())
-    });
     Matches {
         artists,
         albums,
         tracks,
-        collections,
+        collections: matching_collections(context.data, context.owner, &search),
     }
+}
+
+/// Rank an owner's saved collection names without inspecting music or sources.
+pub fn collections(data: &UserData, owner: &str, value: &str) -> Vec<usize> {
+    text::SearchText::new(value).map_or_else(Vec::new, |search| {
+        matching_collections(data, owner, &search)
+    })
+}
+
+fn matching_collections(data: &UserData, owner: &str, search: &text::SearchText<'_>) -> Vec<usize> {
+    let needle = search.needle();
+    let mut collections: Vec<_> = data
+        .collections
+        .iter()
+        .enumerate()
+        .filter(|(_, row)| row.owner == owner && search.name_key(&row.name).contains(needle))
+        .map(|(index, _)| index)
+        .collect();
+    collections.sort_by_cached_key(|index| {
+        let row = &data.collections[*index];
+        let name = search.name_key(&row.name);
+        (name != needle, name.into_owned(), row.id.clone())
+    });
+    collections
 }

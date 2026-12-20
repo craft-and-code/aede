@@ -34,8 +34,10 @@ mod tests;
 pub(super) async fn read(
     State(state): State<ApiState>,
     input: Result<Query<Parameters>, QueryRejection>,
+    request: Request,
 ) -> Result<Json<Value>, ApiError> {
     let Query(input) = input.map_err(|failure| invalid_query(failure.body_text()))?;
+    personal::empty_body(&personal::body(request).await?)?;
     let (offset, limit) = page_bounds(input.offset.as_deref(), input.limit.as_deref())?;
     inspection::inspect(state, move |state| {
         let sources = inspection::held_sources(state)?;

@@ -29,7 +29,11 @@ pub(in crate::catalog_commands) async fn detail(
     crate::inspection::inspect(state, move |state| {
         let guard = state.catalog.blocking_read();
         let catalog = guard.as_ref().ok_or_else(unavailable)?;
-        let sources = crate::inspection::held_sources(state)?;
+        let sources = if matches!(requested.kind, EntityKind::Label | EntityKind::ReleaseGroup) {
+            Sources::default()
+        } else {
+            crate::inspection::held_sources(state)?
+        };
         project(catalog, &sources, &requested)
     })
     .await

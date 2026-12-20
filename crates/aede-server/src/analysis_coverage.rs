@@ -161,18 +161,16 @@ pub(super) fn sorted_page(
             (file.id, state)
         })
         .collect();
-    let query = query
-        .map(aede_core::text::normalize)
-        .filter(|q| !q.is_empty());
+    let query = query.and_then(aede_core::text::SearchText::new);
     let mut albums = c
         .releases
         .iter()
         .filter(|r| {
             query.as_ref().is_none_or(|q| {
-                aede_core::text::normalize(&r.title).contains(q)
+                q.occurs_in(&r.title)
                     || r.album_artist_id
                         .and_then(|id| c.artist(id))
-                        .is_some_and(|a| aede_core::text::normalize(&a.name).contains(q))
+                        .is_some_and(|a| q.occurs_in(&a.name))
             })
         })
         .map(|r| {
@@ -212,7 +210,7 @@ pub(super) fn sorted_page(
         .collect::<Result<Vec<_>, ApiError>>()?;
     albums.sort_by(|a, b| {
         let order = match sort {
-            SortColumn::Title => a.3.cmp(&b.3).then_with(|| a.0.id.cmp(&b.0.id)),
+            SortColumn::Title => a.3.cmp(&b.3),
             SortColumn::Current => a.1.current.cmp(&b.1.current),
             SortColumn::Missing => a.1.missing.cmp(&b.1.missing),
             SortColumn::Stale => a.1.stale.cmp(&b.1.stale),
@@ -228,6 +226,9 @@ pub(super) fn sorted_page(
             Direction::Asc => order,
             Direction::Desc => order.reverse(),
         };
+        if sort == SortColumn::Title {
+            return order.then_with(|| a.0.id.cmp(&b.0.id));
+        }
         // Equal counts keep deterministic pages regardless of direction or catalog insertion order.
         order
             .then_with(|| a.3.cmp(&b.3))

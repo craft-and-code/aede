@@ -239,7 +239,7 @@ impl Catalog {
     }
 
     /// Borrow the selected programme's properties without copying its tag map.
-    pub(crate) fn track_properties(&self, track: &Track) -> Option<&AudioProperties> {
+    pub fn track_properties(&self, track: &Track) -> Option<&AudioProperties> {
         self.image_entry(track)
             .map(|entry| &entry.tags.properties)
             .or_else(|| self.file(track.file_id).map(|file| &file.properties))

@@ -1,7 +1,8 @@
 //! Canonical music results and their local track expansion share one matcher.
 use super::{CollectionScope, Context};
 use crate::{
-    model::{EntityKind, Id},
+    model::{EntityKind, Id, Work},
+    musicbrainz::id_key,
     text,
     user::{EntityRef, ReferenceIndex},
 };
@@ -20,6 +21,14 @@ pub struct MusicalMatch {
     pub(super) track_ids: BTreeSet<Id>,
 }
 
+#[derive(Default)]
+struct WorkMatch<'a> {
+    local: Vec<&'a Work>,
+    source_titles: BTreeSet<&'a str>,
+    recordings: BTreeSet<Id>,
+    source_performances: BTreeSet<Id>,
+}
+
 /// Search only retained canonical identities and trusted relationships, without network access.
 pub fn musical(context: &Context<'_>, value: &str, scope: CollectionScope) -> Vec<MusicalMatch> {
     let catalog = context.catalog;
@@ -31,10 +40,12 @@ pub fn musical(context: &Context<'_>, value: &str, scope: CollectionScope) -> Ve
     let mut add = |reference: EntityRef,
                    title: &str,
                    detail: &str,
+                   alias_matches: bool,
                    track_ids: BTreeSet<Id>,
                    editions: BTreeSet<Id>| {
         let name = search.name_key(title);
         if name.contains(needle)
+            || alias_matches
             || reference.key.eq_ignore_ascii_case(value.trim())
             || (!detail.is_empty() && detail.eq_ignore_ascii_case(value.trim()))
         {
@@ -71,26 +82,54 @@ pub fn musical(context: &Context<'_>, value: &str, scope: CollectionScope) -> Ve
     };
     match scope {
         CollectionScope::Works => {
-            let mut works: BTreeMap<&str, (&str, BTreeSet<Id>)> = BTreeMap::new();
-            for (recording, key, title) in context.searchable_work_links() {
-                works
-                    .entry(key)
-                    .or_insert_with(|| (title, BTreeSet::new()))
-                    .1
-                    .insert(recording);
+            let mut works = BTreeMap::<_, WorkMatch<'_>>::new();
+            for (recording, key, title, performing) in context.searchable_work_links() {
+                let work = works.entry(id_key(key)).or_default();
+                if !title.trim().is_empty() {
+                    work.source_titles.insert(title);
+                }
+                work.recordings.insert(recording);
+                if performing {
+                    work.source_performances.insert(recording);
+                }
             }
             for work in &catalog.works {
-                let row = works.entry(&work.mbid).or_default();
-                row.0 = &work.title;
-                row.1.extend(work.recording_ids.iter().copied());
+                let row = works.entry(id_key(&work.mbid)).or_default();
+                row.local.push(work);
+                row.recordings.extend(work.recording_ids.iter().copied());
             }
-            for (key, (title, recordings)) in works {
-                let tracks = tracks_of(&recordings);
+            for (key, work) in works {
+                // A card can open a duplicated local work only when trusted performance
+                // evidence independently accounts for all of its local recordings.
+                if work.local.len() > 1
+                    && (work.source_performances.is_empty()
+                        || work.local.iter().any(|local| {
+                            local
+                                .recording_ids
+                                .iter()
+                                .any(|id| !work.source_performances.contains(id))
+                        }))
+                {
+                    continue;
+                }
+                let local_title = match work.local.as_slice() {
+                    [local] if !local.title.trim().is_empty() => Some(local.title.as_str()),
+                    _ => None,
+                };
+                let title = local_title
+                    .or_else(|| work.source_titles.first().copied())
+                    .unwrap_or(key.as_ref());
+                let alias_matches = work
+                    .source_titles
+                    .iter()
+                    .any(|title| search.occurs_in(title));
+                let tracks = tracks_of(&work.recordings);
                 let editions = editions_of(&tracks);
                 add(
-                    EntityRef::new(EntityKind::Work, key),
+                    EntityRef::new(EntityKind::Work, key.as_ref()),
                     title,
                     "",
+                    alias_matches,
                     tracks,
                     editions,
                 );
@@ -110,6 +149,7 @@ pub fn musical(context: &Context<'_>, value: &str, scope: CollectionScope) -> Ve
                         reference,
                         &recording.title,
                         recording.isrc.as_deref().unwrap_or_default(),
+                        false,
                         tracks,
                         editions,
                     );
@@ -117,7 +157,14 @@ pub fn musical(context: &Context<'_>, value: &str, scope: CollectionScope) -> Ve
             }
         }
         CollectionScope::ReleaseGroups => {
+            let mut identities = BTreeMap::new();
             for group in &catalog.release_groups {
+                *identities.entry(id_key(&group.mbid)).or_insert(0usize) += 1;
+            }
+            for group in &catalog.release_groups {
+                if identities[id_key(&group.mbid).as_ref()] != 1 {
+                    continue;
+                }
                 let editions: BTreeSet<_> = group.release_ids.iter().copied().collect();
                 let tracks = editions
                     .iter()
@@ -128,6 +175,7 @@ pub fn musical(context: &Context<'_>, value: &str, scope: CollectionScope) -> Ve
                     EntityRef::new(EntityKind::ReleaseGroup, &group.mbid),
                     &group.title,
                     "",
+                    false,
                     tracks,
                     editions,
                 );

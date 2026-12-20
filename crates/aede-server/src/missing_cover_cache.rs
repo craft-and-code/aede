@@ -89,17 +89,17 @@ fn obtain(
             .map(|rest| format!("https://{rest}"))
             .unwrap_or(url)
     };
-    let thumbnail = matches!(front.size, Size::Thumbnail(_));
-    let url = https(front.url);
-    // Both selections use the same front priority. A valid index guarantees
-    // a usable address for either size selection on each image row.
-    let original = thumbnail
-        .then(|| coverart::front(&index, Size::Original))
-        .flatten()
-        .filter(|front| front.size == Size::Original)
-        .map(|front| https(front.url))
-        .filter(|original| original != &url);
-    for candidate in [Some(url), original].into_iter().flatten() {
+    // Each size uses the same front priority and retains rows with any
+    // supported size. Try the remaining addresses of that front if needed.
+    let alternatives = [Size::Original, Size::Thumbnail(1200), Size::Thumbnail(250)]
+        .into_iter()
+        .filter_map(|size| coverart::front(&index, size));
+    let mut attempted = std::collections::BTreeSet::new();
+    for front in std::iter::once(front).chain(alternatives) {
+        let candidate = https(front.url);
+        if !attempted.insert(candidate.clone()) {
+            continue;
+        }
         if !archive_image(&candidate) {
             return Err("unsupported archive image authority".into());
         }

@@ -30,6 +30,74 @@ fn a_repeated_group_member_does_not_duplicate_the_local_edition() {
     assert_eq!(value["groups"][0]["total"], 1);
 }
 
+#[tokio::test]
+async fn ambiguous_recordings_and_release_groups_remain_conflicts_across_navigation_routes() {
+    use crate::test_support::{encoded, sample_state};
+    use aede_core::model::ReleaseGroup;
+    use tower::ServiceExt;
+
+    let mut catalog = fixture::library();
+    let recording = "beefcafe-1234-4567-89ab-0123456789ab";
+    let group = "f00dcafe-1234-4567-89ab-0123456789ab";
+    catalog.recordings[0].mbid = Some(recording.into());
+    catalog.recordings[1].mbid = Some(recording.to_ascii_uppercase());
+    catalog.release_groups = [group.to_owned(), group.to_ascii_uppercase()]
+        .into_iter()
+        .enumerate()
+        .map(|(index, mbid)| ReleaseGroup {
+            id: index as Id,
+            title: format!("Edition group {index}"),
+            mbid,
+            ..Default::default()
+        })
+        .collect();
+    let local = EntityRef::of(&catalog, EntityKind::Recording, 0)
+        .unwrap()
+        .to_token();
+    assert!(local.starts_with("recording:local:"));
+    let state = sample_state();
+    *state.catalog.write().await = Some(catalog);
+    let app = crate::catalog_commands::routes().with_state(state);
+
+    for (kind, route, id) in [
+        ("recording", "recording", recording),
+        ("release_group", "release-group", group),
+    ] {
+        for spelling in [id.to_owned(), id.to_ascii_uppercase()] {
+            let token = encoded(&format!("{kind}:{spelling}"));
+            for path in [route, "music", "relations"] {
+                let url = format!("/api/v1/{path}?ref={token}");
+                let response = app
+                    .clone()
+                    .oneshot(
+                        Request::builder()
+                            .uri(&url)
+                            .body(axum::body::Body::empty())
+                            .unwrap(),
+                    )
+                    .await
+                    .unwrap();
+                assert_eq!(response.status(), StatusCode::CONFLICT, "{url}");
+                let body = axum::body::to_bytes(response.into_body(), 4096)
+                    .await
+                    .unwrap();
+                let value: Value = serde_json::from_slice(&body).unwrap();
+                assert_eq!(value["error"]["code"], "ambiguous_entity", "{url}");
+            }
+        }
+    }
+    let response = app
+        .oneshot(
+            Request::builder()
+                .uri(format!("/api/v1/music?ref={}", encoded(&local)))
+                .body(axum::body::Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+}
+
 #[test]
 fn a_retained_work_credit_opens_the_composition_without_claiming_a_performance() {
     let catalog = fixture::library();

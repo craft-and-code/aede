@@ -4,6 +4,134 @@ use crate::test_support::{encoded, start_server};
 use aede_core::{model::ScannedFile, store_lock::StoreLock, tags::RawTags};
 
 #[test]
+fn guest_discography_groups_cue_copies_using_the_uncredited_tagged_edition() {
+    use aede_core::json::Json as CoreJson;
+
+    crate::test_support::test_runtime().block_on(async {
+        let fixture = Fixture::new();
+        let state = &fixture.0;
+        let path = store::catalog_path(&state.data_dir);
+        let files = (0..3)
+            .map(|index| {
+                let mut tags = RawTags::default();
+                for (key, value) in [
+                    ("title", "Opening"),
+                    ("album", "Example Album"),
+                    ("artist", if index == 0 { "Host" } else { "Guest" }),
+                    ("albumartist", "Host"),
+                    ("releasetype", "album"),
+                    ("date", "2003"),
+                    ("tracknumber", "1"),
+                ] {
+                    tags.insert(key, value);
+                }
+                tags.properties.duration_ms = Some(10_000);
+                tags.properties.sample_rate = Some(44_100);
+                tags.properties.bit_depth = Some(16);
+                tags.properties.channels = Some(2);
+                let format = if index == 0 { "flac" } else { "ape" };
+                tags.properties.container = format.into();
+                tags.properties.codec = format.into();
+                if index == 0 {
+                    tags.insert(
+                        "musicbrainz_releasegroupid",
+                        "11111111-1111-4111-8111-111111111111",
+                    );
+                }
+                ScannedFile {
+                    path: format!("/music/edition-{index}/Opening.{format}"),
+                    size: 100,
+                    mtime: 1,
+                    tags,
+                    folder_cover: None,
+                    sidecar: None,
+                    integrity: None,
+                    fingerprint: None,
+                }
+            })
+            .collect();
+        let mut catalog = aede_core::model::build(files, vec!["/music".into()], 42, &[]);
+        let member = "cue-track-01";
+        for track in &mut catalog.tracks {
+            if catalog.files[track.file_id as usize].path.ends_with(".ape") {
+                track.image_member = Some(member.into());
+            }
+        }
+        // Build retained CUE coordinates through the ordinary catalogue reader.
+        let mut document = store::to_json(&catalog);
+        let mut files = document.get("file").unwrap().as_arr().unwrap().to_vec();
+        for file in files
+            .iter_mut()
+            .filter(|file| file.field_str("path").unwrap().ends_with(".ape"))
+        {
+            let mut range = CoreJson::obj();
+            range.set("sheet", "Opening.cue".into());
+            range.set("number", 1u32.into());
+            range.set("start", 0u64.into());
+            range.set("end", 441_000u64.into());
+            let mut entry = file.clone();
+            entry.set("path", member.into());
+            entry.set("cue", range);
+            let mut image = CoreJson::obj();
+            image.set("filesystem", "cue".into());
+            image.set("entries", CoreJson::Arr(vec![entry]));
+            file.set("data_image", image);
+        }
+        document.set("file", CoreJson::Arr(files));
+        document.set("format_version", store::FORMAT_VERSION.into());
+        let catalog = store::from_json(&document).unwrap();
+        let guest = catalog
+            .artists
+            .iter()
+            .find(|row| row.name == "Guest")
+            .unwrap();
+        let artist = reference_of(&catalog, EntityKind::Artist, guest.id).unwrap();
+        let guest_editions = catalog.releases_of_artist(guest.id);
+        assert_eq!(guest_editions.len(), 2);
+        for &id in &guest_editions {
+            assert_eq!(
+                catalog.cue_edition_group(catalog.release(id).unwrap()),
+                Some(0)
+            );
+        }
+        let representative =
+            reference_of(&catalog, EntityKind::Release, guest_editions[0]).unwrap();
+        store::save_catalog_only(&catalog, &path).unwrap();
+        *state.catalog.write().await = Some(catalog);
+        let mut publication = crate::runtime::storage_stamp(&path);
+        let (address, server) = start_server(state.clone()).await;
+        let token = login(address, "alice");
+        for sqlite in [false, true] {
+            if sqlite {
+                {
+                    let _lock = StoreLock::acquire(&state.data_dir).unwrap();
+                    assert!(store::sqlite::migrate(&state.data_dir).unwrap());
+                }
+                crate::runtime::refresh_catalog(&path, state, &mut publication, &mut None).await;
+                assert!(state.catalog.read().await.is_none());
+            }
+            let route = format!(
+                "/api/v1/presentation/albums?discography=true&artist={}&limit=1",
+                encoded(&artist)
+            );
+            let (status, page, _) = http(address, "GET", &route, Some(&token), "");
+            assert_eq!(status, 200, "sqlite={sqlite}: {page}");
+            assert_eq!(page["total"], 1, "sqlite={sqlite}: {page}");
+            assert_eq!(page["categories"], json!({"album":1}));
+            assert_eq!(page["items"][0]["reference"], representative);
+            assert_eq!(page["principal"], false);
+            let separate = format!("{route}&separate_editions=true&offset=1");
+            let (status, page, _) = http(address, "GET", &separate, Some(&token), "");
+            assert_eq!(status, 200, "sqlite={sqlite}: {page}");
+            assert_eq!(page["total"], 2);
+            assert_eq!(page["categories"], json!({"album":2}));
+            assert_ne!(page["items"][0]["reference"], representative);
+        }
+        server.abort();
+    });
+}
+
+#[test]
 fn m2_surfaces_audit_discography_groups_only_the_selected_artists_editions() {
     crate::test_support::test_runtime().block_on(async {
         let fixture = Fixture::new();

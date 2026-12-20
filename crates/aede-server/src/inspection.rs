@@ -56,11 +56,13 @@ impl Window {
     }
 }
 
-fn parameters(
+async fn parameters(
     input: Result<Query<Parameters>, QueryRejection>,
     allowed: &[&str],
+    request: Request,
 ) -> Result<(Parameters, Window), ApiError> {
     let Query(params) = input.map_err(|rejection| invalid_query(rejection.body_text()))?;
+    personal::empty_body(&personal::body(request).await?)?;
     for (name, present) in [
         ("q", params.q.is_some()),
         ("comments", params.comments.is_some()),
@@ -279,8 +281,9 @@ fn diagnosis(
 async fn diagnose(
     State(state): State<ApiState>,
     input: Result<Query<Parameters>, QueryRejection>,
+    request: Request,
 ) -> Result<Json<Diagnosis>, ApiError> {
-    let (params, window) = parameters(input, &["severity"])?;
+    let (params, window) = parameters(input, &["severity"], request).await?;
     if params
         .severity
         .as_deref()
@@ -290,9 +293,9 @@ async fn diagnose(
     }
     inspect(state, move |state| {
         // A check/import can update conclusions without replacing the catalog.
-        // Read all diagnostic inputs under the writer lock instead of reporting
+        // Read all diagnostic inputs under a shared lock instead of reporting
         // stale integrity findings from the cached catalog snapshot.
-        let _guard = StoreLock::try_acquire(&state.data_dir).map_err(|failure| {
+        let _guard = StoreLock::try_read(&state.data_dir).map_err(|failure| {
             if failure.kind() == std::io::ErrorKind::WouldBlock {
                 error(
                     StatusCode::CONFLICT,
@@ -471,11 +474,22 @@ struct StatisticsReport {
 }
 
 impl StatisticsReport {
-    fn build(catalog: &Catalog, held: &sources::Sources, publication: u64) -> Self {
+    fn build(
+        catalog: &Catalog,
+        held: &sources::Sources,
+        publication: u64,
+        scope: Option<&crate::parental::Scope>,
+    ) -> Self {
         let countries = stats::country_buckets(catalog, held);
         // Country buckets also depend on source claims, which can change without a catalogue publication.
         let mut revision = DefaultHasher::new();
         publication.hash(&mut revision);
+        if let Some(scope) = scope.filter(|scope| scope.policy.filters_catalogue()) {
+            scope.owner.hash(&mut revision);
+            scope.policy.blocked_artists.hash(&mut revision);
+            scope.policy.blocked_albums.hash(&mut revision);
+            scope.policy.blocked_tracks.hash(&mut revision);
+        }
         for country in &countries {
             (&country.label, country.count).hash(&mut revision);
         }
@@ -556,15 +570,22 @@ fn statistics_key(data_dir: &Path, publication: u64) -> std::io::Result<Statisti
 async fn statistics(
     State(state): State<ApiState>,
     input: Result<Query<Parameters>, QueryRejection>,
+    request: Request,
 ) -> Result<Json<Statistics>, ApiError> {
-    let (_, window) = parameters(input, &[])?;
+    let (_, window) = parameters(input, &[], request).await?;
     inspect(state, move |state| {
         let guard = state.catalog.blocking_read();
         let catalog = guard.as_ref().ok_or_else(unavailable)?;
         let publication = state.parental.catalog_revision();
         let build = || {
-            held_sources(state)
-                .map(|sources| StatisticsReport::build(catalog, &sources, publication))
+            held_sources(state).map(|sources| {
+                StatisticsReport::build(
+                    catalog,
+                    &sources,
+                    publication,
+                    state.parental_scope.as_ref(),
+                )
+            })
         };
         // The shared slot holds only the unrestricted projection. Supervised catalogues
         // must neither read it nor fill it with another account's visibility.
@@ -594,8 +615,9 @@ async fn statistics(
 async fn roles(
     State(state): State<ApiState>,
     input: Result<Query<Parameters>, QueryRejection>,
+    request: Request,
 ) -> Result<Json<Page<RoleItem>>, ApiError> {
-    let (_, window) = parameters(input, &[])?;
+    let (_, window) = parameters(input, &[], request).await?;
     inspect(state, move |state| {
         let guard = state.catalog.blocking_read();
         let catalog = guard.as_ref().ok_or_else(unavailable)?;
@@ -705,8 +727,9 @@ struct Roots {
 async fn roots(
     State(state): State<ApiState>,
     input: Result<Query<Parameters>, QueryRejection>,
+    request: Request,
 ) -> Result<Json<Roots>, ApiError> {
-    let (_, window) = parameters(input, &[])?;
+    let (_, window) = parameters(input, &[], request).await?;
     inspect(state, move |state| {
         let guard = state.catalog.blocking_read();
         let catalog = guard.as_ref().ok_or_else(unavailable)?;
@@ -771,8 +794,9 @@ fn search_items(catalog: &Catalog, wanted: &str, comments: bool) -> Vec<SearchIt
 async fn search(
     State(state): State<ApiState>,
     input: Result<Query<Parameters>, QueryRejection>,
+    request: Request,
 ) -> Result<Json<Page<SearchItem>>, ApiError> {
-    let (params, window) = parameters(input, &["q", "comments"])?;
+    let (params, window) = parameters(input, &["q", "comments"], request).await?;
     let wanted = required_text(&params)?.to_string();
     let comments = match params.comments.as_deref().unwrap_or("false") {
         "true" => true,
@@ -905,8 +929,9 @@ fn query_items(
 async fn run_query(
     State(state): State<ApiState>,
     input: Result<Query<Parameters>, QueryRejection>,
+    request: Request,
 ) -> Result<Json<Page<TrackItem>>, ApiError> {
-    let (params, window) = parameters(input, &["q", "sort"])?;
+    let (params, window) = parameters(input, &["q", "sort"], request).await?;
     let parsed = public_query(required_text(&params)?)?;
     let sort = query::Sort::parse(params.sort.as_deref().unwrap_or("catalog"))
         .map_err(|failure| invalid_query(failure.to_string()))?;
@@ -1009,8 +1034,9 @@ fn country_rows(
 async fn countries(
     State(state): State<ApiState>,
     input: Result<Query<Parameters>, QueryRejection>,
+    request: Request,
 ) -> Result<Json<Countries>, ApiError> {
-    let (params, window) = parameters(input, &["q"])?;
+    let (params, window) = parameters(input, &["q"], request).await?;
     let wanted = params
         .q
         .as_ref()
@@ -1047,7 +1073,7 @@ fn year_rows(catalog: &Catalog, window: Window) -> Years {
     let mut dated_tracks = std::collections::BTreeSet::new();
     let mut albums_without_year = 0;
     for release in &catalog.releases {
-        let Some(year) = release.year else {
+        let Some(year) = release.year.filter(|&year| year != 0) else {
             albums_without_year += 1;
             continue;
         };
@@ -1080,8 +1106,9 @@ fn year_rows(catalog: &Catalog, window: Window) -> Years {
 async fn years(
     State(state): State<ApiState>,
     input: Result<Query<Parameters>, QueryRejection>,
+    request: Request,
 ) -> Result<Json<Years>, ApiError> {
-    let (_, window) = parameters(input, &[])?;
+    let (_, window) = parameters(input, &[], request).await?;
     inspect(state, move |state| {
         let guard = state.catalog.blocking_read();
         let catalog = guard.as_ref().ok_or_else(unavailable)?;

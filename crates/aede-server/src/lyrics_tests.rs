@@ -115,6 +115,11 @@ fn native_lyrics_refuse_unknown_duplicate_missing_and_non_track_parameters() {
             "entity_not_found",
         );
         assert_eq!(http(address, "HEAD", &valid, Some(&token), "").0, 200);
+        for uri in [&valid, &format!("{valid}&summary=true")] {
+            let (status, body, _) = http(address, "GET", uri, Some(&token), "{}");
+            assert_eq!(status, 400, "{body}");
+            assert_eq!(body["error"]["code"], "invalid_body");
+        }
         let (status, body, _) = http(address, "POST", &valid, Some(&token), "{}");
         assert_eq!(status, 405, "{body}");
         assert_eq!(body["error"]["code"], "method_not_allowed");
@@ -235,6 +240,13 @@ fn native_lyrics_reject_non_adjacent_or_non_regular_sidecars() {
             409,
             "lyrics_changed",
         );
+        std::fs::remove_file(&other).unwrap();
+        for url in [
+            path(&track.reference),
+            format!("{}&summary=true", path(&track.reference)),
+        ] {
+            failure(address, &url, Some(&token), 409, "lyrics_changed");
+        }
         let sidecar = track.path.with_extension("lrc");
         std::fs::create_dir(&sidecar).unwrap();
         set_words(&fixture, None, Some(&sidecar)).await;
@@ -247,6 +259,7 @@ fn native_lyrics_reject_non_adjacent_or_non_regular_sidecars() {
         );
         #[cfg(unix)]
         {
+            std::fs::write(&other, "private words").unwrap();
             std::fs::remove_dir(&sidecar).unwrap();
             std::os::unix::fs::symlink(&other, &sidecar).unwrap();
             failure(

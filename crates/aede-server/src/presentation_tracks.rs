@@ -211,22 +211,19 @@ pub(crate) fn listing(
             .collect();
         ids.retain(|id| credited.contains(id));
     }
-    let query = query
-        .map(aede_core::text::normalize)
-        .filter(|q| !q.is_empty());
+    let query = query.and_then(text::SearchText::new);
     // A search visits each credit once rather than rescanning the credit table per track.
     let mut credited = std::collections::HashSet::new();
     if let Some(query) = &query {
         let artists: std::collections::HashSet<_> = c
             .artists
             .iter()
-            .filter(|a| aede_core::text::normalize(&a.name).contains(query))
+            .filter(|a| query.occurs_in(&a.name))
             .map(|a| a.id)
             .collect();
         for credit in &c.credits {
             if credit.entity_kind == EntityKind::Track
-                && (artists.contains(&credit.artist_id)
-                    || aede_core::text::normalize(&credit.role).contains(query))
+                && (artists.contains(&credit.artist_id) || query.occurs_in(&credit.role))
             {
                 credited.insert(credit.entity_id);
             }
@@ -237,8 +234,7 @@ pub(crate) fn listing(
         .filter(|id| {
             c.track(*id).is_some_and(|t| {
                 query.as_ref().is_none_or(|q| {
-                    store::sqlite::track_search_fields(c, t)
-                        .any(|field| text::normalize(field).contains(q))
+                    store::sqlite::track_search_fields(c, t).any(|field| q.occurs_in(field))
                         || credited.contains(id)
                 })
             })

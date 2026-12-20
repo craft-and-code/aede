@@ -264,6 +264,48 @@ fn a_broken_or_missing_index_thumbnail_can_use_the_original_from_the_same_front(
 }
 
 #[test]
+fn an_index_with_only_thumbnails_can_fall_back_to_another_size() {
+    const SMALL: &str = "https://archive.org/front-250.png";
+    const MEDIUM: &str = "https://archive.org/front-500.png";
+    const LARGE: &str = "https://archive.org/front-1200.png";
+    const PNG: &[u8] = include_bytes!("../../aede-core/tests/fixtures/images/rgba.png");
+    #[derive(Default)]
+    struct Indexed(Vec<String>);
+    impl Archive for Indexed {
+        fn index(&mut self, _: &str) -> Result<Option<Json>, String> {
+            aede_core::json::parse(&format!(
+                r#"{{"images":[{{"front":true,"approved":true,"thumbnails":{{
+                    "250":"{SMALL}","500":"{MEDIUM}","1200":"{LARGE}"
+                }}}}]}}"#
+            ))
+            .map(Some)
+            .map_err(|error| error.to_string())
+        }
+        fn image(&mut self, url: &str) -> Result<Option<Vec<u8>>, String> {
+            self.0.push(url.into());
+            match url {
+                MEDIUM => Ok(None),
+                LARGE => Ok(Some(b"invalid image".to_vec())),
+                SMALL => Ok(Some(PNG.to_vec())),
+                _ => panic!("unexpected image {url}"),
+            }
+        }
+    }
+
+    let fixture = Fixture::new();
+    let mut archive = Indexed::default();
+    let image = obtain(&fixture.0.data_dir, GROUP, &mut archive)
+        .unwrap()
+        .unwrap();
+    assert_eq!(archive.0, [MEDIUM, LARGE, SMALL]);
+    assert_eq!(image.bytes, PNG);
+    assert_eq!(
+        cached(&fixture.0.data_dir, GROUP).unwrap().unwrap().bytes,
+        PNG
+    );
+}
+
+#[test]
 fn a_broken_curated_front_without_index_art_is_an_error_not_an_absence() {
     struct Broken;
     impl Archive for Broken {

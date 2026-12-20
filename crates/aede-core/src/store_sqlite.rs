@@ -458,10 +458,11 @@ pub fn track_search_fields<'a>(
     track: &'a Track,
 ) -> impl Iterator<Item = &'a str> {
     let release = track.release_id.and_then(|id| catalog.release(id));
-    let tags = catalog
-        .image_entry(track)
-        .map(|entry| &entry.tags.fields)
-        .or_else(|| catalog.file(track.file_id).map(|file| &file.tags));
+    let tags = if track.image_member.is_some() {
+        catalog.image_entry(track).map(|entry| &entry.tags.fields)
+    } else {
+        catalog.file(track.file_id).map(|file| &file.tags)
+    };
     std::iter::once(track.title.as_str())
         .chain(tags.into_iter().flat_map(|tags| {
             tags.iter().flat_map(|(key, values)| {
@@ -475,6 +476,35 @@ pub fn track_search_fields<'a>(
                 .and_then(|id| catalog.artist(id))
                 .map(|artist| artist.name.as_str()),
         )
+}
+
+// Targeted SQL reads of the same fields, including raw punctuation which the
+// normalized substring index cannot represent. All SQL fragments are internal.
+const TRACK_SEARCH_JOINS: &str =
+    "LEFT JOIN catalog_release r ON r.kind='release' AND r.ordinal=t.release_id
+    LEFT JOIN catalog_artist a ON a.kind='artist' AND a.ordinal=r.album_artist_id
+    LEFT JOIN catalog_file f ON f.kind='file' AND f.ordinal=t.file_id";
+
+fn track_search_predicate(transform: &str, needle: &str) -> String {
+    format!(
+        "(instr({transform}(t.title),{needle})>0
+         OR instr({transform}(r.title),{needle})>0
+         OR instr({transform}(a.name),{needle})>0
+         OR EXISTS (SELECT 1 FROM json_each(
+             CASE WHEN json_extract(t.metadata_json,'$.image_member') IS NULL
+                  THEN json_extract(f.metadata_json,'$.tags')
+                  ELSE (SELECT json_extract(member.value,'$.tags')
+                        FROM json_each(f.metadata_json,'$.data_image.entries') member
+                        WHERE json_extract(member.value,'$.path') =
+                              json_extract(t.metadata_json,'$.image_member'))
+             END) j
+             WHERE instr({transform}(j.key),{needle})>0 OR EXISTS
+                 (SELECT 1 FROM json_each(j.value) v WHERE instr({transform}(v.value),{needle})>0))
+         OR EXISTS (SELECT 1 FROM catalog_credit c LEFT JOIN catalog_artist ca
+             ON ca.kind='artist' AND ca.ordinal=c.artist_id
+             WHERE c.kind='credit' AND c.entity_kind='track' AND c.entity_id=+t.ordinal
+               AND (instr({transform}(c.role),{needle})>0 OR instr({transform}(ca.name),{needle})>0)))"
+    )
 }
 
 /// Ordered identities from an indexed track page and the revision that supplied them.
@@ -516,31 +546,37 @@ fn track_window_on(
         [],
         |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
     )?;
-    let query = text::normalize(query);
+    let query = text::SearchText::new(query);
     let mut ids = Vec::new();
-    if query.is_empty() {
-        let mut page =
-            connection.prepare("SELECT id FROM track_text WHERE id>=? ORDER BY id LIMIT ?")?;
-        for row in page.query_map(params![offset, limit], |row| row.get(0))? {
-            ids.push(row?);
-        }
-    } else {
-        let phrase = format!("\"{}\"", query.replace('"', "\"\""));
-        let from = if query.chars().count() >= 3 {
+    if let Some(term) = &query {
+        let needle = term.needle();
+        let phrase = format!("\"{}\"", needle.replace('"', "\"\""));
+        let from = if matches!(term, text::SearchText::Literal(_)) {
+            format!("track_text CROSS JOIN catalog_track t ON t.kind='track' AND t.ordinal=track_text.id
+                     {TRACK_SEARCH_JOINS} WHERE {} AND ?2 IS NOT NULL",
+                     track_search_predicate("trim", "?1"))
+        } else if needle.chars().count() >= 3 {
             "track_search JOIN track_text ON track_text.id=track_search.rowid
              WHERE track_search MATCH ?2 AND instr(track_text.searchable,?1)>0"
+                .into()
         } else {
-            "track_text WHERE instr(searchable,?1)>0 AND ?2 IS NOT NULL"
+            "track_text WHERE instr(searchable,?1)>0 AND ?2 IS NOT NULL".into()
         };
         total = connection.query_row(
             &format!("SELECT count(*) FROM {from}"),
-            params![query, phrase],
+            params![needle, phrase],
             |row| row.get(0),
         )?;
         let mut page = connection.prepare(&format!(
             "SELECT track_text.id FROM {from} ORDER BY track_text.id LIMIT ?3 OFFSET ?4"
         ))?;
-        for row in page.query_map(params![query, phrase, limit, offset], |row| row.get(0))? {
+        for row in page.query_map(params![needle, phrase, limit, offset], |row| row.get(0))? {
+            ids.push(row?);
+        }
+    } else {
+        let mut page =
+            connection.prepare("SELECT id FROM track_text WHERE id>=? ORDER BY id LIMIT ?")?;
+        for row in page.query_map(params![offset, limit], |row| row.get(0))? {
             ids.push(row?);
         }
     }
@@ -549,7 +585,7 @@ fn track_window_on(
     // Only the unfiltered catalogue has dense IDs. A missing index row cannot
     // shift a page to its neighbour or return that neighbour twice.
     if ids.len() != (limit as usize).min(total.saturating_sub(offset as usize))
-        || (query.is_empty()
+        || (query.is_none()
             && ids
                 .iter()
                 .enumerate()

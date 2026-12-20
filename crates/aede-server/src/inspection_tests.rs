@@ -808,6 +808,90 @@ fn inspection_query_uses_public_core_semantics_and_refuses_personal_fields() {
 }
 
 #[test]
+fn doctor_shares_the_data_lock_and_leaves_the_sqlite_graph_cold() {
+    use crate::accounts_test_support::http;
+    use crate::test_support::{start_server, test_runtime};
+    let runtime = test_runtime();
+    let fixture = Fixture::new();
+    let path = store::catalog_path(&fixture.dir);
+    let mut stamp = runtime::storage_stamp(&path);
+    {
+        let _writer = StoreLock::try_acquire(&fixture.dir).unwrap();
+        assert!(store::sqlite::migrate(&fixture.dir).unwrap());
+    }
+    runtime.block_on(runtime::refresh_catalog(
+        &path,
+        &fixture.state,
+        &mut stamp,
+        &mut None,
+    ));
+    assert!(fixture.state.catalog.blocking_read().is_none());
+    let (address, server) = runtime.block_on(start_server(fixture.state.clone()));
+    let route = "/api/v1/doctor?limit=1";
+    {
+        let _reader = StoreLock::try_read(&fixture.dir).unwrap();
+        for method in ["GET", "HEAD"] {
+            let (status, page, _) = http(address, method, route, None, "");
+            assert_eq!(status, 200, "{method}: {page}");
+        }
+        assert!(fixture.state.catalog.blocking_read().is_none());
+    }
+    let _writer = StoreLock::try_acquire(&fixture.dir).unwrap();
+    error_response(address, route, 409, "store_busy");
+    assert!(fixture.state.catalog.blocking_read().is_none());
+    server.abort();
+}
+
+#[test]
+fn statistics_revisions_distinguish_supervised_projections_with_equal_counts() {
+    use crate::accounts_test_support::{Fixture, http, login};
+    use crate::parental_test_support::{policy, save_policy};
+    use crate::test_support::{start_server, test_runtime};
+    let runtime = test_runtime();
+    let fixture = Fixture::new();
+    let state = &fixture.0;
+    let catalog = test_catalog();
+    let tracks: Vec<_> = catalog
+        .tracks
+        .iter()
+        .map(|track| {
+            EntityRef::of(&catalog, EntityKind::Track, track.id)
+                .unwrap()
+                .to_token()
+        })
+        .collect();
+    store::save_catalog_only(&catalog, &store::catalog_path(&state.data_dir)).unwrap();
+    *state.catalog.blocking_write() = Some(catalog);
+    let (address, server) = runtime.block_on(start_server(state.clone()));
+    let admin = login(address, "operator");
+    let alice = login(address, "alice");
+    let bob = login(address, "bob");
+    for (name, track) in [("alice", &tracks[0]), ("bob", &tracks[1])] {
+        let mut rules = policy(vec![]);
+        rules["blocked_tracks"] = serde_json::json!([track]);
+        save_policy(address, &admin, name, rules);
+    }
+    let read = |token, offset| {
+        let route = format!("/api/v1/stats?limit=1&offset={offset}");
+        let (status, page, _) = http(address, "GET", &route, Some(token), "");
+        assert_eq!(status, 200, "{page}");
+        page
+    };
+    let first = read(&alice, 0);
+    let second = read(&bob, 0);
+    assert_eq!(first["scanned_at"], second["scanned_at"]);
+    assert_eq!(first["tracks"], tracks.len() - 1);
+    assert_eq!(first["tracks"], second["tracks"]);
+    assert_eq!(first["by_country"], second["by_country"]);
+    assert_ne!(first["catalog_revision"], second["catalog_revision"]);
+    assert_eq!(
+        first["catalog_revision"],
+        read(&alice, 1)["catalog_revision"]
+    );
+    server.abort();
+}
+
+#[test]
 fn inspection_doctor_reloads_conclusions_and_reports_source_errors_without_private_data() {
     with_server(|address, fixture| {
         std::fs::write(fixture.dir.join("user.json"), "private invalid document").unwrap();
@@ -1025,6 +1109,32 @@ fn inspection_routes_reject_unknown_duplicate_and_unsupported_parameters() {
 }
 
 #[test]
+fn inspection_get_and_head_refuse_filters_sent_in_the_body() {
+    use crate::accounts_test_support::http;
+
+    with_server(|address, _| {
+        for path in [
+            "/api/v1/doctor",
+            "/api/v1/stats",
+            "/api/v1/roots",
+            "/api/v1/roles",
+            "/api/v1/search?q=echo",
+            "/api/v1/query?q=title:echo",
+            "/api/v1/countries",
+            "/api/v1/years",
+        ] {
+            for method in ["GET", "HEAD"] {
+                let (status, reply, _) = http(address, method, path, None, r#"{"limit":1}"#);
+                assert_eq!(status, 400, "{method} {path}: {reply}");
+                if method == "GET" {
+                    assert_eq!(reply["error"]["code"], "invalid_body");
+                }
+            }
+        }
+    });
+}
+
+#[test]
 fn inspection_worker_capacity_is_rejected_without_starting_extra_work() {
     with_server(|address, fixture| {
         let permits = fixture.state.inspection_slots.try_acquire_many(2).unwrap();
@@ -1161,6 +1271,40 @@ fn inspection_years_order_and_coverage_distinguish_undated_and_orphaned_tracks()
     );
     assert_eq!(years.albums_without_year, 1);
     assert_eq!(years.tracks_without_dated_album, 2);
+}
+
+#[test]
+fn a_legacy_zero_year_is_unknown_in_year_and_decade_reports() {
+    let mut catalog = test_catalog();
+    catalog
+        .releases
+        .iter_mut()
+        .find(|release| release.year == Some(2000))
+        .unwrap()
+        .year = Some(0);
+    let years = year_rows(
+        &catalog,
+        Window {
+            offset: 0,
+            limit: 50,
+        },
+    );
+    assert_eq!(years.albums_total, 2);
+    assert_eq!(years.albums_without_year, 1);
+    assert_eq!(years.tracks_without_dated_album, 2);
+    assert_eq!(years.page.items.len(), 1);
+    assert_eq!(years.page.items[0].year, 2001);
+
+    let decades = stats::compute(&catalog).by_decade;
+    assert_eq!(
+        decades
+            .iter()
+            .map(|row| row.label.as_str())
+            .collect::<Vec<_>>(),
+        ["2000", "No year"]
+    );
+    assert_eq!(decades[1].count, 1);
+    assert_eq!(decades[1].bytes, 42);
 }
 
 #[test]

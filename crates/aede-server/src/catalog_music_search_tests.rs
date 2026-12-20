@@ -85,3 +85,82 @@ fn a_known_cover_is_preferred_and_a_removed_edition_is_not_referenced() {
         expected
     );
 }
+
+#[test]
+fn work_search_combines_uuid_spellings_and_preserves_every_matching_performance() {
+    use super::super::identity_test_support as fixture;
+    use aede_core::{
+        model::Work,
+        search::{CollectionScope, collection_expression},
+    };
+
+    let mut catalog = fixture::library();
+    let uppercase = fixture::WORK.to_ascii_uppercase();
+    let mut sources =
+        fixture::contributions(&catalog, [fixture::PERSON; 2], [fixture::WORK, &uppercase]);
+    for record in &mut sources.records {
+        if let Facts::Track(facts) = &mut record.facts {
+            facts.works[0].title = if record.fetched_at == 1 {
+                "Title from the booklet".into()
+            } else {
+                "Alternative work title".into()
+            };
+        }
+    }
+    catalog.works.push(Work {
+        id: 0,
+        mbid: uppercase.clone(),
+        title: "Local title".into(),
+        recording_ids: vec![catalog.tracks[0].recording_id],
+        ..Default::default()
+    });
+    let data = aede_core::user::UserData::default();
+    let context =
+        aede_core::query::Context::new(&catalog, &data, "listener").with_sources(&sources);
+    for query in [
+        "Title from the booklet",
+        "Alternative work title",
+        &uppercase,
+    ] {
+        let rows = super::items(&context, "works", query);
+        assert_eq!(rows.len(), 1, "{query}: {rows:?}");
+        assert_eq!(rows[0]["reference"], format!("work:{}", fixture::WORK));
+        assert_eq!(rows[0]["title"], "Local title");
+        let rule = collection_expression(query, CollectionScope::Works).unwrap();
+        let selected = aede_core::query::run(&aede_core::query::parse(&rule).unwrap(), &context);
+        assert_eq!(selected, vec![0, 1], "{query}");
+    }
+}
+
+#[test]
+fn ambiguous_release_groups_do_not_offer_links_that_cannot_open() {
+    let mut catalog = catalog();
+    let id = "fedcba98-7654-4321-8abc-fedcba987654";
+    let mut group = catalog.release_groups[0].clone();
+    group.id = 1;
+    group.mbid = id.into();
+    catalog.release_groups.push(group.clone());
+    group.id = 2;
+    group.mbid = id.to_ascii_uppercase();
+    catalog.release_groups.push(group);
+    let sources = Sources::default();
+    let rows = items(&catalog, &sources, "release_groups", "Back in Black");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["reference"], "release_group:group-1");
+    assert!(items(&catalog, &sources, "release_groups", id).is_empty());
+}
+
+#[test]
+fn ambiguous_work_search_requires_the_same_complete_evidence_as_its_card() {
+    use super::super::identity_test_support as fixture;
+
+    let uppercase = fixture::WORK.to_ascii_uppercase();
+    let catalog = fixture::legacy_work_catalog(fixture::WORK, &uppercase);
+    let full = fixture::contributions(&catalog, [fixture::PERSON; 2], [fixture::WORK, &uppercase]);
+    let mut partial = full.clone();
+    partial.records.retain(|record| record.fetched_at != 2);
+    assert!(items(&catalog, &partial, "works", fixture::WORK).is_empty());
+    let rows = items(&catalog, &full, "works", fixture::WORK);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["reference"], format!("work:{}", fixture::WORK));
+}

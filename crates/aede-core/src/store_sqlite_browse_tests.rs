@@ -793,6 +793,7 @@ fn edition_grouping_precedes_pagination_and_keeps_the_preferred_cover_row() {
         store_lock::test_support::Directory,
         user::EntityRef,
     };
+    use serde_json::json;
     let directory = Directory::new("edition-pages");
     let catalog = Catalog {
         artists: vec![Artist {
@@ -808,6 +809,7 @@ fn edition_grouping_precedes_pagination_and_keeps_the_preferred_cover_row() {
                 album_artist_id: Some(0),
                 key: "example".into(),
                 folder: format!("/music/{id}"),
+                year: Some(if id == 0 { 1990 } else { 2010 }),
                 release_group_id: (id < 2).then_some(0),
                 ..Default::default()
             })
@@ -837,7 +839,9 @@ fn edition_grouping_precedes_pagination_and_keeps_the_preferred_cover_row() {
             preferred.clone()
         )]
     );
-    let ids = reader.album_edition_representatives(&[preferred]).unwrap();
+    let ids = reader
+        .album_edition_representatives(std::slice::from_ref(&preferred))
+        .unwrap();
     assert_eq!(ids, vec![1, 2, 3]);
     let selection = Selection {
         edition_ids: Some(&ids),
@@ -854,6 +858,30 @@ fn edition_grouping_precedes_pagination_and_keeps_the_preferred_cover_row() {
     assert_eq!(next.total, 3);
     assert_eq!(next.ids, vec![2, 3]);
     assert_eq!(first.order.unwrap().alphabet.unwrap()[0].count, 3);
+    let grouped = reader
+        .select_albums(
+            0,
+            1,
+            &Selection {
+                grouped_editions: Some(std::slice::from_ref(&preferred)),
+                years: Some((1990, 1990, false)),
+                by_name: true,
+                alphabet_index: true,
+                histogram: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(grouped.ids, vec![0]);
+    assert_eq!(grouped.total, 1);
+    assert_eq!(grouped.order.unwrap().alphabet.unwrap()[0].count, 1);
+    assert_eq!(
+        serde_json::to_value(grouped.histogram.unwrap()).unwrap(),
+        json!({
+            "years": [{"value":2010,"count":3}],
+            "alphabet": [{"value":5,"count":1}]
+        })
+    );
     assert_eq!(
         reader
             .select_albums(0, 10, &Selection::default())
@@ -861,6 +889,189 @@ fn edition_grouping_precedes_pagination_and_keeps_the_preferred_cover_row() {
             .total,
         4
     );
+}
+
+#[test]
+fn indexed_punctuation_search_filters_albums_and_artists_before_paging() {
+    use crate::{model, sources, store, store_lock::test_support::Directory};
+
+    let catalogue = model::build(
+        vec![
+            model::tests::track(
+                "/music/first/01.flac",
+                &[
+                    ("album", "…Échos"),
+                    ("artist", "Groupe A?"),
+                    ("albumartist", "Groupe A?"),
+                ],
+                1000,
+            ),
+            model::tests::track(
+                "/music/second/01.flac",
+                &[
+                    ("album", "Ordinary Album"),
+                    ("artist", "Groupe B"),
+                    ("albumartist", "Groupe B"),
+                ],
+                1000,
+            ),
+        ],
+        vec!["/music".into()],
+        42,
+        &[],
+    );
+    let directory = Directory::new("literal-browse-search");
+    let path = directory.path().join(super::super::FILE);
+    store::save_catalog_only(&catalogue, &path).unwrap();
+    let reader = Reader::open(&path).unwrap().unwrap();
+    let with_alias = catalogue
+        .artists
+        .iter()
+        .find(|row| row.name == "Groupe B")
+        .unwrap();
+    let mut display = sources::Sources::default();
+    display.set(sources::SourceRecord {
+        key: with_alias.key.clone(),
+        source: sources::ARTIST_DISPLAY.into(),
+        source_id: None,
+        fetched_at: 42,
+        confidence: sources::Confidence::Identified,
+        facts: sources::Facts::Artist(sources::ArtistFacts {
+            sort_name: Some("Groupe B".into()),
+            aliases: vec!["Alias +++".into()],
+            ..Default::default()
+        }),
+    });
+    for (query, expected) in [("…", Some("…Échos")), ("?", Some("…Échos")), ("!!!", None)] {
+        let selection = Selection {
+            query,
+            by_name: true,
+            alphabet_index: true,
+            histogram: true,
+            ..Default::default()
+        };
+        let page = reader.select_albums(0, 1, &selection).unwrap();
+        assert_eq!(page.total, usize::from(expected.is_some()), "{query}");
+        let title = page
+            .ids
+            .first()
+            .and_then(|id| page.catalog.release(*id))
+            .map(|release| release.title.as_str());
+        assert_eq!(title, expected, "{query}");
+        assert!(
+            reader
+                .select_albums(1, 1, &selection)
+                .unwrap()
+                .ids
+                .is_empty()
+        );
+    }
+    for (query, expected) in [
+        ("?", Some("Groupe A?")),
+        ("+++", Some("Groupe B")),
+        ("!!!", None),
+    ] {
+        let page = reader
+            .select_artists(
+                0,
+                1,
+                &Selection {
+                    query,
+                    artist_display: Some(&display),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(page.total, usize::from(expected.is_some()), "{query}");
+        let name = page
+            .ids
+            .first()
+            .and_then(|id| page.catalog.artist(*id))
+            .map(|artist| artist.name.as_str());
+        assert_eq!(name, expected, "{query}");
+    }
+}
+
+#[test]
+fn sqlite_composer_search_matches_each_selected_credit_without_changing_the_sort_key() {
+    use crate::{
+        model::{Artist, Credit, Release},
+        store,
+        store_lock::test_support::Directory,
+    };
+
+    let directory = Directory::new("composer-credit-search");
+    let catalog = Catalog {
+        artists: ["Ada Writer", "Zoe Writer?"]
+            .into_iter()
+            .enumerate()
+            .map(|(id, name)| Artist {
+                id: id as Id,
+                name: name.into(),
+                key: text::normalize(name),
+                ..Default::default()
+            })
+            .collect(),
+        releases: vec![Release {
+            id: 0,
+            title: "Selections".into(),
+            key: "selections".into(),
+            folder: "/music/selections".into(),
+            ..Default::default()
+        }],
+        credits: (0..2)
+            .map(|artist_id| Credit {
+                artist_id,
+                entity_kind: EntityKind::Release,
+                entity_id: 0,
+                role: "composer".into(),
+                credited_as: None,
+                attributes: Vec::new(),
+                began: None,
+                ended: None,
+                order: None,
+                source: "tags".into(),
+                source_id: None,
+            })
+            .collect(),
+        ..Default::default()
+    };
+    let path = directory.path().join(super::super::FILE);
+    store::save_catalog_only(&catalog, &path).unwrap();
+    let reader = Reader::open(&path).unwrap().unwrap();
+    let selection = Selection {
+        composers: Some(&[]),
+        query: "Zoe Writer",
+        by_name: true,
+        ..Default::default()
+    };
+    let matching = reader.select_albums(0, 10, &selection).unwrap();
+    assert_eq!(matching.ids, vec![0]);
+    assert_eq!(matching.order.unwrap().keys[0].name, "ada writer");
+    let literal = reader
+        .select_albums(
+            0,
+            1,
+            &Selection {
+                query: "?",
+                ..selection
+            },
+        )
+        .unwrap();
+    assert_eq!(literal.ids, vec![0]);
+    assert_eq!(literal.order.unwrap().keys[0].name, "ada writer");
+    let names = [catalog.artists[0].key.clone()];
+    let ignored = reader
+        .select_albums(
+            0,
+            10,
+            &Selection {
+                composers: Some(&names),
+                ..selection
+            },
+        )
+        .unwrap();
+    assert_eq!(ignored.total, 0);
 }
 
 #[test]

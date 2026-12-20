@@ -14,8 +14,10 @@ pub(super) struct Selection {
 pub(super) async fn read(
     State(state): State<ApiState>,
     selection: Result<Query<Selection>, QueryRejection>,
+    request: Request,
 ) -> Result<Json<Value>, ApiError> {
     let Query(selection) = selection.map_err(|failure| invalid_query(failure.body_text()))?;
+    personal::empty_body(&personal::body(request).await?)?;
     let (offset, limit) = page_bounds(selection.offset.as_deref(), selection.limit.as_deref())?;
     if selection.status.as_deref().is_some_and(|status| {
         !matches!(

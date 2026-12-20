@@ -216,7 +216,10 @@ pub fn compute(catalog: &Catalog) -> Stats {
     // --- Breakdown by decade ----------------------------------------------
     let mut decades: BTreeMap<(bool, u32), (usize, BTreeSet<Id>)> = BTreeMap::new();
     for release in &catalog.releases {
-        let decade = release.year.map(|year| (year / 10) * 10);
+        let decade = release
+            .year
+            .filter(|&year| year != 0)
+            .map(|year| (year / 10) * 10);
         let entry = decades
             .entry((decade.is_none(), decade.unwrap_or_default()))
             .or_default();

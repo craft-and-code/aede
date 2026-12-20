@@ -129,6 +129,15 @@ fn catalogue_evidence_keeps_acoustic_claims_separate_and_edits_names_as_admin() 
     .to_string();
     let route = "/api/admin/v1/artist-display";
     assert_eq!(http(address, "PUT", route, Some(&user), &write).0, 403);
+    for field in ["expected", "value"] {
+        let mut positional: Value = serde_json::from_str(&write).unwrap();
+        let display = &positional[field];
+        positional[field] = json!([display["sort_name"], display["aliases"]]);
+        let (status, refusal, _) =
+            http(address, "PUT", route, Some(&admin), &positional.to_string());
+        assert_eq!(status, 400, "{refusal}");
+        assert_eq!(refusal["error"]["code"], "invalid_body");
+    }
     let (status, reply, _) = http(address, "PUT", route, Some(&admin), &write);
     assert_eq!(status, 200, "{reply}");
     assert_eq!(http(address, "PUT", route, Some(&admin), &write).0, 409);
@@ -144,6 +153,56 @@ fn catalogue_evidence_keeps_acoustic_claims_separate_and_edits_names_as_admin() 
         "",
     );
     assert_eq!(result["groups"]["artists"]["total"], 1, "{result}");
+    server.abort();
+}
+
+#[test]
+fn provenance_keeps_one_latest_observation_per_provider_for_equivalent_references() {
+    let fixture = Fixture::new();
+    let mbid = "22222222-2222-4222-8222-222222222222";
+    let canonical = {
+        let mut guard = fixture.0.catalog.blocking_write();
+        let catalog = guard.as_mut().unwrap();
+        catalog.artists[0].mbid = Some(mbid.into());
+        EntityRef::of(catalog, EntityKind::Artist, 0).unwrap()
+    };
+    let alias = format!("mbid:{mbid}");
+    let mut held = Sources::default();
+    for (provider, key, fetched_at, area) in [
+        (sources::MUSICBRAINZ, canonical.key.as_str(), 10, "Older"),
+        (sources::MUSICBRAINZ, alias.as_str(), 20, "Newer"),
+        ("test-provider", canonical.key.as_str(), 15, "Canonical tie"),
+        ("test-provider", alias.as_str(), 15, "Alias tie"),
+    ] {
+        held.set(SourceRecord {
+            key: key.into(),
+            source: provider.into(),
+            source_id: Some(mbid.into()),
+            fetched_at,
+            confidence: Confidence::Identified,
+            facts: Facts::Artist(ArtistFacts {
+                area: Some(area.into()),
+                ..Default::default()
+            }),
+        });
+    }
+    sources::save(&held, &sources::sources_path(&fixture.0.data_dir)).unwrap();
+    let runtime = test_runtime();
+    let (address, server) = runtime.block_on(start_server(fixture.0.clone()));
+    let user = login(address, "alice");
+    let route = format!("/api/v1/provenance?ref={}", encoded(&canonical.to_token()));
+    let (status, evidence, _) = http(address, "GET", &route, Some(&user), "");
+    assert_eq!(status, 200, "{evidence}");
+    assert_eq!(evidence["total"], 2);
+    assert_eq!(evidence["records"][0]["facts"]["area"], "Newer");
+    assert_eq!(evidence["records"][1]["facts"]["area"], "Canonical tie");
+    let (status, refusal, _) = http(address, "GET", &route, Some(&user), "{}");
+    assert_eq!(status, 400, "{refusal}");
+    assert_eq!(refusal["error"]["code"], "invalid_body");
+    let missing = "/api/v1/provenance?ref=artist%3Aabsent";
+    let (status, refusal, _) = http(address, "GET", missing, Some(&user), "");
+    assert_eq!(status, 404, "{refusal}");
+    assert_eq!(refusal["error"]["code"], "entity_not_found");
     server.abort();
 }
 

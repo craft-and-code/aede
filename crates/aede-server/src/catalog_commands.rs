@@ -353,8 +353,22 @@ fn named_ids(catalog: &Catalog, kind: EntityKind, name: &str) -> Vec<Id> {
     found
 }
 
-fn ambiguous_musicbrainz_identity(catalog: &Catalog, reference: &EntityRef) -> Option<ApiError> {
+pub(super) fn ambiguous_musicbrainz_identity(
+    catalog: &Catalog,
+    reference: &EntityRef,
+) -> Option<ApiError> {
     let matching = match reference.kind {
+        EntityKind::Recording => catalog
+            .recordings
+            .iter()
+            .filter(|recording| {
+                recording
+                    .mbid
+                    .as_deref()
+                    .is_some_and(|mbid| aede_core::musicbrainz::same_id(mbid, &reference.key))
+            })
+            .take(2)
+            .count(),
         EntityKind::Work => catalog
             .works
             .iter()
@@ -385,15 +399,14 @@ fn resolve_selection(
 ) -> Result<EntityRef, ApiError> {
     if let Some(token) = &query.reference {
         let requested = selected_reference(token, kind)?;
-        if let Some(error) = ambiguous_musicbrainz_identity(catalog, &requested) {
-            return Err(error);
-        }
         let id = requested.resolve(catalog).ok_or_else(|| {
-            error(
-                StatusCode::NOT_FOUND,
-                "entity_not_found",
-                "no entity matches this reference",
-            )
+            ambiguous_musicbrainz_identity(catalog, &requested).unwrap_or_else(|| {
+                error(
+                    StatusCode::NOT_FOUND,
+                    "entity_not_found",
+                    "no entity matches this reference",
+                )
+            })
         })?;
         // Source attribution is stored under the catalog's canonical key;
         // an accepted alternate reference must not hide an existing claim.
@@ -412,7 +425,10 @@ fn resolve_selection(
         )),
         [id] => {
             let reference = EntityRef::of(catalog, kind, *id).ok_or_else(unavailable)?;
-            if let Some(error) = ambiguous_musicbrainz_identity(catalog, &reference) {
+            // Recording references already verify that they resolve to their own row.
+            if kind != EntityKind::Recording
+                && let Some(error) = ambiguous_musicbrainz_identity(catalog, &reference)
+            {
                 return Err(error);
             }
             Ok(reference)
@@ -423,7 +439,9 @@ fn resolve_selection(
                 .take(MAX_LIMIT)
                 .map(|&id| {
                     let reference = EntityRef::of(catalog, kind, id).ok_or_else(unavailable)?;
-                    if let Some(error) = ambiguous_musicbrainz_identity(catalog, &reference) {
+                    if kind != EntityKind::Recording
+                        && let Some(error) = ambiguous_musicbrainz_identity(catalog, &reference)
+                    {
                         return Err(error);
                     }
                     Ok(EntityCandidate {

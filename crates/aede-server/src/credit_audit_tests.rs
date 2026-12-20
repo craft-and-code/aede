@@ -3,6 +3,35 @@ use crate::test_support::{start_server, test_runtime};
 use serde_json::json;
 
 #[test]
+fn credit_audit_refuses_filters_sent_in_the_request_body() {
+    let fixture = Fixture::new();
+    let runtime = test_runtime();
+    let (address, server) = runtime.block_on(start_server(fixture.0.clone()));
+    let user = login(address, "alice");
+    let path = "/api/v1/credit-audit";
+    let (status, body, _) = http(
+        address,
+        "GET",
+        path,
+        Some(&user),
+        r#"{"status":"credited"}"#,
+    );
+    assert_eq!(status, 400, "{body}");
+    assert_eq!(body["error"]["code"], "invalid_body");
+
+    let (status, page, _) = http(
+        address,
+        "GET",
+        &format!("{path}?status=credited"),
+        Some(&user),
+        "",
+    );
+    assert_eq!(status, 200, "{page}");
+    assert_eq!(page["items"], json!([]));
+    server.abort();
+}
+
+#[test]
 fn credit_audit_keeps_catalogue_totals_while_filtering_editions() {
     let fixture = Fixture::new();
     let runtime = test_runtime();
