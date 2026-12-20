@@ -824,7 +824,14 @@ fn a_file_that_disappears_after_discovery_is_kept_until_the_next_listing() {
 
     let (current, report) = scan(roots, Some(&retained), &options, |_| {}).unwrap();
     assert!(current.files.is_empty());
-    assert_eq!(report.removed_paths, [track.to_str().unwrap()]);
+    assert_eq!(
+        report
+            .removed_paths
+            .iter()
+            .map(Path::new)
+            .collect::<Vec<_>>(),
+        [track.as_path()]
+    );
     assert!(report.failures.is_empty());
 }
 
