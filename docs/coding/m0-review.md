@@ -76,6 +76,12 @@ Relation rule 10 requires matching compilation status for inferred duplicate and
 
 Relation rule 11 refuses inferred duplicate and other-edition links when corresponding tracks carry different valid MusicBrainz recording UUIDs. Full JSON and SQLite loads rebuild older inferred relations. A normal scan republishes the indexed relation projection.
 
+Relation rule 13 keeps an explicit track number zero separate from a missing number. It also trims codec names and treats zero-valued encoding properties as unknown. For lossless audio, a retained bitrate only becomes redundant when both the sample rate and bit depth are known. Full catalogue loads rederive stale links from stored metadata, and the next scan republishes the indexed relation rows.
+
+Relation rule 14 derives a single structural link in each direction for a repeated recording–work or release–label membership. Full JSON and SQLite loads also rebuild the relation table when tracks are present and there are no relation rows. Validated memberships stay in their stored order, with the next scan publishing the repaired relation projection.
+
+Blank recording identifiers fall back to the local placement for graph navigation and indexed user references. For owned-edition matching and cached release types, a valid catalogue group UUID takes precedence over an opaque edition tag. A valid UUID from the edition still takes precedence, and opaque legacy keys remain usable when neither candidate is a UUID.
+
 Symbol-only genres and labels use their trimmed literal spelling for interning and direct lookup. This keeps distinct track and edition memberships and references through JSON and SQLite. A normal scan rebuilds existing facets from retained raw tags.
 
 Artist names that normalize to an empty key retain their literal spelling too. A normal rescan separates unrelated symbolic names from the retained tags. Matching unambiguous MusicBrainz identifiers can still establish an alias.
@@ -150,6 +156,8 @@ A partial scan keeps cached folder covers only where the walk cannot check their
 
 Lyrics attachment follows independent walk evidence. A reachable replacement sidecar updates the attachment even when the audio is retained from cache. Confirmed removal clears it. An unreadable sidecar may retain its previous attachment until its presence can be checked, subject to the same exclusions as the scan.
 
+Complete whole-file lyric lookup and timing hints can select a regular alternate LRC spelling when the preferred name is occupied by a non-regular entry. The catalogue-only reader reports an invalid retained entry. A live folder-cover check uses the default scan's regular-file rule. Album booklet discovery ignores hidden companions and resolves file exclusions written through a directory alias.
+
 The album mixed-quality diagnostic also consumes selected-programme codecs/sample rates. A real ISO's FLAC and PCM members must produce the warning in both human and JSON CLI output; retained rate differences remain visible. Ordinary albums and homogeneous ISO/CUE/SACD programmes retain their existing results and physical report paths. This diagnostic needs no rescan because it reuses retained member facts.
 
 Mixed-quality diagnosis compares trimmed codec names case-insensitively and ignores zero sample rates. Incomplete-album, mixed-quality and track-duplicate issues keep one path per physical source in track order. CLI paths and the HTTP file count reflect shared disc images even when several selected programmes are involved.
@@ -177,6 +185,8 @@ Checksum batches publish only attempted verdicts to the conclusions store. The c
 The CLI track history lists native and client-declared listens in one timestamp-ordered window for the local owner. Scrobbles retain their millisecond order and display a declaration label in place of duration or completion evidence.
 
 Personal entity and relation annotation edits retain their latest known timestamp when the system clock moves backwards. The shared collection import resolves stable-ID rename chains and swaps before falling back to owner-scoped names, independently of the order of collection rows. A name that remains held locally still blocks the corresponding rename.
+
+Private ordered playlist edits also retain their latest update timestamp after a clock correction. An older imported copy cannot regain priority because of that correction.
 
 Closed-vocabulary queries check literal symbol names as well as folded spellings. Negation does not bypass that check. Freezing an intelligent collection admits its referenced values with the same check as an ordinary query before taking the snapshot, including conditions nested in saved browsing filters.
 
@@ -237,6 +247,10 @@ Export and positional-backup guards reserve unresolved ASCII case aliases of pri
 Explicit file exports, positional backups and copy plans share the same reserved paths. The guard checks parent components as well as final paths, so an output cannot occupy a future store as a directory. It also reserves numbered schema-1 SQLite snapshots in the data directory. A copy with a colliding companion refuses before any final output, even during preview or with replacement selected.
 
 A dangling store link keeps its missing target reserved. Structural catalogue exports can still write elsewhere when the independent conclusions target is unavailable.
+
+CLI and HTTP graph exports share one read of each independent layer and refuse dangling store links. Genuinely absent layers still use their documented empty or legacy defaults.
+
+Explicit exports, positional backups and copy admission reserve the EAC observation directory and its descendants. Report imports read a shared path only once when explicitly named and discovered through overlapping folders. Explicit format validation still applies to that path.
 
 Explicit exports reuse protected atomic writes. Unix reports start with owner-only permissions and retain their existing permissions on replacement. Exports and positional backups reserve the managed photograph directory and its descendants. During restoration, a selected SQLite file with an unreadable header and pending recovery files refuses the archive before changing the current integrity references or any other store.
 
@@ -306,9 +320,15 @@ Fractional duration boundaries shift decimal units before float conversion, so 1
 
 Numeric equality compares the admitted boundary directly, like an inclusive point range and the paired ordering comparisons. A tiny positive finite bound cannot select a known zero through an absolute epsilon. Unknown properties remain absent from comparisons; boolean composition, exports and pagination retain the same selection through built, JSON and SQLite catalogues.
 
+Track year comparisons and sorts use the same known-year rule as the album inventory. A retained year of zero is undated and sorts after dated tracks in either direction.
+
+Saved artist alphabet filters use the normalized SQLite filing key, including administrator names with leading articles or punctuation. Composer browsing collections search composers attached to works and recordings. The indexed composer view also searches aliases of its selected composers, including literal punctuation-only aliases.
+
 The catalogue JSON codec retains exact unsigned integer values beyond the contiguous range of a double, both in legacy JSON files and in SQLite row payloads. SQLite's `INTEGER` projections and source discography timestamps retain signed 64-bit bounds. File-size rules compare exact byte counts against decimal bounds, including fractional and scientific notation, and preserve the original bound through the visual editor. Size and duration sorts use stored integers. The `lossless` flag and raw technical properties agree when the selected codec is unknown, and `lossless:false` still means the negation of the flag.
 
 Explicit country sorting shares the other listings' ascending/descending rules and alphabetical tie breaking before pagination. The default largest-artist-count-first order remains unchanged.
+
+Explicit CLI catalogue sorts compute each row's measures once for comparison. Equal measures use the same name tie-break in both directions before pagination.
 
 Genre, label and country bar charts use the largest count in the complete listing as their scale. Reordering and pagination leave the scale unchanged.
 
@@ -320,7 +340,9 @@ Human album, artist and release-group tables follow the same selected-programme 
 
 Genre rankings, completeness and CLI tables use the same direct-track/edition-membership union as queries. A borrowed per-link expansion visits each assertion once and expands edition membership directly, without rescanning all assertions per genre. Duplicate track memberships count once; empty editions and other entity kinds add no implied tracks.
 
-CLI statistics report physical audio files and track placements separately. Album-artist totals include local co-credits and the primary album-artist fallback. The writing and production ranking counts its specific track credits and leaves engineering and mixing in the role breakdown. `artists --role` measures only the selected credits, expanding edition-level roles to their tracks before calculating counts, durations and physical bytes.
+CLI statistics report physical audio files and track placements separately. Album-artist totals include local co-credits and the primary album-artist fallback. The rankings project local recording credits onto their placements and local work credits onto the placements of their recordings. Writers and producers count once per track across the applicable credit levels. The performer ranking admits track and recording credits. Engineering and mixing appear in the role breakdown. `artists --role` measures only the selected credits, expanding edition, recording and work placements before calculating counts, durations and physical bytes.
+
+Root summaries count every retained physical source in byte totals, including files without track placements. Individual rows deduplicate image-backed sources per folder; whole-catalogue totals count them once even for overlapping roots. The unwatched row also covers retained files with no tracks.
 
 The CLI catalogue weight includes recovery and shared-memory files when SQLite is selected. Pending recovery files retain the SQLite selection when the main database is missing, so normal statistics require recovery before reading the catalogue.
 
@@ -350,7 +372,7 @@ Undoing a retained native visit preserves any strictly newer last-listened times
 
 Native plays and cumulative counts require a readable, nonempty track reference. Missing or wrong-kind references refuse personal-store reads and imports instead of losing rows or attaching native listens to another entity kind. Valid references remain readable while their tracks are absent from the catalogue.
 
-Malformed track relocation evidence fails personal-store and import admission. A supplied fingerprint, stream property or identifying tag cannot be discarded before an automatic match. Missing or null optional values remain compatible with older documents.
+Malformed track relocation evidence fails personal-store and import admission. A supplied fingerprint, stream property or identifying tag cannot be discarded before an automatic match. Missing or null optional values remain compatible with older documents. Identical rows for the same path are read once. Conflicting rows refuse the document before reconciliation can choose one by row order.
 
 History-removal preflight and domain deletion share one read-only owner-scoped count of native plays, client scrobbles, radio/podcast/video visits and per-track counters. External-only imports require confirmation and can be cleared; the announced scope agrees with the result. Other owners, annotations, durable external totals and retry evidence retain their separate lifetime.
 
@@ -358,7 +380,9 @@ Restore previews align all seven store files with their actual destinations and 
 
 ## Retained analyses
 
-Independent integrity conclusions validate supplied non-null method/detail text and unsigned checked_at dates before either catalogue or conclusions publication. Missing/null provenance, valid zero dates and unknown extra fields retain compatibility. The legacy catalogue's unknown-verdict degradation remains separate; malformed native evidence must not be silently rewritten with defaults.
+Required file paths in the catalogue, relocation evidence, retained analyses and current conclusions must be nonempty and contain no NUL character. The original spelling of valid paths is preserved, including Windows and network paths.
+
+Independent integrity conclusions and known legacy inline verdicts validate supplied non-null `method` and `detail` text and unsigned `checked_at` dates. A malformed inline verdict prevents SQLite migration before either destination is published. Missing or null provenance, explicit zero dates and unknown extra fields remain compatible. Unknown inline verdict states still load as absent evidence.
 
 The CLI album integrity summary counts each physical file once for native verdicts and imported analyses. Imported MD5 success requires an explicit `Match` on current bytes. Incomplete comparison coverage shows the total file count, even when every file has an analysis.
 
@@ -389,6 +413,8 @@ Import summaries and stored/pending analysis tables literalize external folder a
 A generated folder playlist uses the shared snapshot-aware byte check for an unchanged destination. Its private replacement is synced before publication, and staging requires the existing album or artist folder. Original SACD DFF extraction rechecks the source descriptor and pathname after syncing the output, before the caller can publish it.
 
 The available-space preflight reads POSIX `df` capacity columns without assuming the filesystem name is a single word. Shares with spaces retain their reported space, negative availability counts as zero, and unrepresentable capacity returns no estimate.
+
+Artist playlist destinations are inferred from the complete catalogue. A scoped publication updates a shared destination only when all of its contributing releases are selected. Its chronological track order places undated releases after known years, including legacy zero-year rows.
 
 The copy command refuses a selection with no transferable audio before reporting a preview or creating a selection playlist. Catalogue tracks outside watched folders are reported once per source alongside an otherwise transferable selection. Their old folders are excluded before companion discovery.
 
