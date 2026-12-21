@@ -11,7 +11,8 @@ Use **Aède**, preserving its accent. The phonetic desktop title is distinct fro
 | Background | `#111213` |
 | Surface | `#1A1C1D` |
 | Text | `#F1F0EB` |
-| Accent / dot / active controls | `#D8F36A` |
+| Accent dot | `#E8FA52` |
+| Active controls | `#D8F36A` |
 | Muted text | `#A4A6A7` |
 | Border | `#303234` |
 
