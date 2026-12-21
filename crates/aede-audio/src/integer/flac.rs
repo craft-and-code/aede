@@ -17,12 +17,19 @@ use symphonia::core::errors::Error as SymError;
 use symphonia::core::formats::FormatReader;
 
 use super::{Error, FlacMd5Status};
+use crate::decode::flac_native::ReferenceDecoder;
+
+#[cfg(feature = "flac-encode")]
+#[path = "flac_encode.rs"]
+mod encode;
+#[cfg(feature = "flac-encode")]
+pub use encode::{FlacReencodeError, reencode_flac_frames};
 
 pub(super) type IntegerFlacStream = FlacDecoder<i32>;
 
 pub struct FlacDecoder<S: ConvertibleSample> {
     format: Box<dyn FormatReader>,
-    decoder: Box<dyn Decoder>,
+    decoder: Box<ReferenceDecoder>,
     track_id: u32,
     spec: SignalSpec,
     buffer: Option<SampleBuffer<S>>,
@@ -72,7 +79,9 @@ impl<S: ConvertibleSample> FlacDecoder<S> {
             .as_deref()
             .and_then(|info| info.get(18..34))
             .is_some_and(|digest| digest.iter().any(|&byte| byte != 0));
-        let decoder = crate::decode::make_decoder(
+        // The stream catches codec failures at open, seek and decode. Keeping
+        // the concrete FLAC codec also lets a full read return its PCM digest.
+        let decoder = ReferenceDecoder::try_new(
             &track.codec_params,
             &DecoderOptions {
                 verify: has_signature,
@@ -92,7 +101,7 @@ impl<S: ConvertibleSample> FlacDecoder<S> {
         let track_id = track.id;
         Ok(Some(Self {
             format: probed.format,
-            decoder,
+            decoder: Box::new(decoder),
             track_id,
             spec: SignalSpec::new(sample_rate, mask),
             buffer: None,
@@ -365,6 +374,32 @@ impl IntegerFlacStream {
     pub(super) fn bits_per_sample(&self) -> u32 {
         self.bits_per_sample
     }
+}
+
+/// Compute the FLAC STREAMINFO MD5 from a complete, validated original PCM
+/// stream. Works when the stored MD5 is absent and never edits the input.
+pub fn compute_flac_md5(path: &Path, cancelled: &dyn Fn() -> bool) -> Result<[u8; 16], Error> {
+    let mut stream = FlacDecoder::<i32>::open(path)?
+        .ok_or_else(|| decode_error("not a supported FLAC stream"))?;
+    stream.decoder.enable_md5();
+    loop {
+        if cancelled() {
+            return Err(decode_error("cancelled"));
+        }
+        if stream.next_chunk()?.is_none() {
+            break;
+        }
+    }
+    if cancelled() {
+        return Err(decode_error("cancelled"));
+    }
+    if stream.decoded_frames == 0 {
+        return Err(decode_error("FLAC stream contains no audio frames"));
+    }
+    stream
+        .decoder
+        .decoded_md5()
+        .ok_or_else(|| decode_error("FLAC decoder did not compute an MD5"))
 }
 
 // Ogg's FLAC mapper checks frame CRCs, but unlike the native reader it does

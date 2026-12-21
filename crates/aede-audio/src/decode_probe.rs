@@ -92,8 +92,8 @@ pub(super) fn probe_file_with_options(
     } else {
         original.clone()
     };
-    if let Some(channels) = aiff_layout {
-        params.channels = Some(channels);
+    if let Some(layout) = aiff_layout {
+        format = layout.configure(format, track_id, &mut params);
     }
     if let Some(layout) = matroska {
         let container_title = layout.title.clone();

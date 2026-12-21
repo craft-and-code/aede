@@ -46,7 +46,7 @@ mod aiff_layout;
 #[path = "decode_flac_layout.rs"]
 mod flac_layout;
 #[path = "decode_flac_native.rs"]
-mod flac_native;
+pub(crate) mod flac_native;
 #[cfg(feature = "dsp")]
 #[path = "decode_flac_seek.rs"]
 pub(crate) mod flac_seek;
@@ -798,6 +798,14 @@ mod guard_tests;
 #[cfg(test)]
 #[path = "decode_aac_tests.rs"]
 mod aac_tests;
+
+#[cfg(test)]
+#[path = "decode_aiff_tests.rs"]
+mod aiff_tests;
+
+#[cfg(test)]
+#[path = "decode_test_fixtures.rs"]
+mod fixtures;
 
 /// Bounded user-supplied WAV impulse responses for the shared DSP.
 #[cfg(feature = "dsp")]

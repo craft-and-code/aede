@@ -8,7 +8,7 @@ repository.workspace = true
 rust-version.workspace = true
 
 [features]
-# Bounded in-memory native FLAC encoder ABI for caller-owned live muxers.
+# Bounded native FLAC encoding for live muxers and original PCM.
 flac-encode = ["dep:cc"]
 default = []
 # Explicit test/profiling instrumentation; ordinary clients do not enable it.

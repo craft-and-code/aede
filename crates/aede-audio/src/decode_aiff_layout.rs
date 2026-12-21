@@ -1,22 +1,32 @@
-//! Read source-established AIFF speaker roles before the count-only demuxer.
+//! Validate AIFF channel roles and PCM boundaries before handing packets to a decoder.
 use super::DecodeError;
 use std::{
     fs::File,
     io::{Read, Seek, SeekFrom},
 };
-use symphonia::core::audio::Channels;
+use symphonia::core::{
+    audio::Channels,
+    codecs::CodecParameters,
+    errors::{Error, Result, end_of_stream_error},
+    formats::{Cue, FormatOptions, FormatReader, Packet, SeekMode, SeekTo, SeekedTo, Track},
+    io::MediaSourceStream,
+    meta::Metadata,
+};
 
 fn invalid() -> DecodeError {
     DecodeError("invalid or unsupported AIFF channel layout".into())
 }
 
-pub(super) fn inspect(file: &mut File, start: u64) -> Result<Option<Channels>, DecodeError> {
+pub(super) fn inspect(
+    file: &mut File,
+    start: u64,
+) -> std::result::Result<Option<Layout>, DecodeError> {
     let result = inspect_inner(file, start);
     file.seek(SeekFrom::Start(0))
         .map_err(|e| DecodeError(e.to_string()))?;
     result
 }
-fn inspect_inner(file: &mut File, start: u64) -> Result<Option<Channels>, DecodeError> {
+fn inspect_inner(file: &mut File, start: u64) -> std::result::Result<Option<Layout>, DecodeError> {
     let mut header = [0; 12];
     file.seek(SeekFrom::Start(start)).map_err(|_| invalid())?;
     if file.read_exact(&mut header).is_err()
@@ -35,7 +45,7 @@ fn inspect_inner(file: &mut File, start: u64) -> Result<Option<Channels>, Decode
     let mut at = start + 12;
     let mut count = None;
     let mut layout = None;
-    let mut pcm_bytes = None;
+    let mut pcm = None;
     let mut sound_bytes = None;
     let mut chunks = 0;
     while at < length {
@@ -85,8 +95,10 @@ fn inspect_inner(file: &mut File, start: u64) -> Result<Option<Channels>, Decode
                     b"alaw" | b"ALAW" | b"ulaw" | b"ULAW" => Some(1),
                     _ => None,
                 };
-                pcm_bytes =
-                    width.map(|width| u64::from(frames) * u64::from(channels) * u64::from(width));
+                pcm = width.map(|width| PcmExtent {
+                    frames: u64::from(frames),
+                    frame_bytes: usize::from(channels) * usize::from(width),
+                });
             }
             b"SSND" => {
                 if sound_bytes.is_some() || size < 8 {
@@ -94,9 +106,8 @@ fn inspect_inner(file: &mut File, start: u64) -> Result<Option<Channels>, Decode
                 }
                 let mut alignment = [0; 8];
                 file.read_exact(&mut alignment).map_err(|_| invalid())?;
-                // The pinned reader already refuses offsets and block alignment.
-                // For this unblocked PCM profile no hidden padding may replace
-                // COMM's source count with a duration inferred from SSND size.
+                // The pinned reader refuses offsets and block alignment. In
+                // this profile the PCM payload begins immediately after them.
                 if alignment != [0; 8] {
                     return Err(DecodeError(
                         "AIFF sound offsets/block alignment are unsupported".into(),
@@ -118,7 +129,9 @@ fn inspect_inner(file: &mut File, start: u64) -> Result<Option<Channels>, Decode
         }
         at = end;
     }
-    if pcm_bytes.is_some_and(|expected| sound_bytes != Some(expected)) {
+    if pcm.is_some_and(|extent| {
+        extent.frame_bytes == 0 || sound_bytes != Some(extent.frames * extent.frame_bytes as u64)
+    }) {
         return Err(DecodeError(
             "AIFF PCM extent disagrees with its declared frame count".into(),
         ));
@@ -144,5 +157,91 @@ fn inspect_inner(file: &mut File, start: u64) -> Result<Option<Channels>, Decode
     let mask = Channels::from_bits(mask)
         .filter(|m| m.count() == usize::from(count) && (1..=8).contains(&count))
         .ok_or_else(invalid)?;
-    Ok(Some(mask))
+    Ok(Some(Layout { mask, pcm }))
+}
+
+pub(super) struct Layout {
+    mask: Channels,
+    pcm: Option<PcmExtent>,
+}
+
+#[derive(Clone, Copy)]
+struct PcmExtent {
+    frames: u64,
+    frame_bytes: usize,
+}
+
+impl Layout {
+    pub(super) fn configure(
+        self,
+        format: Box<dyn FormatReader>,
+        track_id: u32,
+        params: &mut CodecParameters,
+    ) -> Box<dyn FormatReader> {
+        params.channels = Some(self.mask);
+        let Some(pcm) = self.pcm else {
+            return format;
+        };
+        // Symphonia 0.5.5 includes SSND's offset and block-size fields in
+        // the audio length. Use the validated COMM sample count instead.
+        params.n_frames = Some(pcm.frames);
+        let mut tracks = format.tracks().to_vec();
+        if let Some(track) = tracks.iter_mut().find(|track| track.id == track_id) {
+            track.codec_params = params.clone();
+        }
+        Box::new(BoundedAiff {
+            format,
+            tracks,
+            pcm,
+        })
+    }
+}
+
+struct BoundedAiff {
+    format: Box<dyn FormatReader>,
+    tracks: Vec<Track>,
+    pcm: PcmExtent,
+}
+
+impl FormatReader for BoundedAiff {
+    fn try_new(_: MediaSourceStream, _: &FormatOptions) -> Result<Self> {
+        Err(Error::Unsupported("AIFF boundaries require a probed file"))
+    }
+
+    fn cues(&self) -> &[Cue] {
+        self.format.cues()
+    }
+
+    fn metadata(&mut self) -> Metadata<'_> {
+        self.format.metadata()
+    }
+
+    fn seek(&mut self, mode: SeekMode, to: SeekTo) -> Result<SeekedTo> {
+        self.format.seek(mode, to)
+    }
+
+    fn tracks(&self) -> &[Track] {
+        &self.tracks
+    }
+
+    fn next_packet(&mut self) -> Result<Packet> {
+        let mut packet = self.format.next_packet()?;
+        // Use the packet timestamp so the bound also holds after a seek.
+        let remaining = self.pcm.frames.saturating_sub(packet.ts());
+        let complete = (packet.data.len() / self.pcm.frame_bytes) as u64;
+        let frames = remaining.min(complete);
+        if frames == 0 {
+            return end_of_stream_error();
+        }
+        let bytes = frames as usize * self.pcm.frame_bytes;
+        if bytes < packet.data.len() {
+            packet.data = packet.data[..bytes].into();
+        }
+        packet.dur = frames;
+        Ok(packet)
+    }
+
+    fn into_inner(self: Box<Self>) -> MediaSourceStream {
+        self.format.into_inner()
+    }
 }
