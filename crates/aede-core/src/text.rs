@@ -432,6 +432,11 @@ pub fn parse_track_number(raw: &str) -> (Option<u32>, Option<u32>) {
     (number, total)
 }
 
+/// The first declared position, independently of any total-only values.
+pub(crate) fn first_track_number(values: &[String]) -> Option<u32> {
+    values.iter().find_map(|value| parse_track_number(value).0)
+}
+
 /// Last component of a path, extension included.
 ///
 /// Recognizes native Windows paths even when reading their catalog on Unix.

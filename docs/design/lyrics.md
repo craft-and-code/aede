@@ -61,9 +61,9 @@ reasoning that makes cover art a property of the folder rather than of the file.
 A direct local read can also find a sidecar with an uppercase or mixed-case
 extension. With several spellings for the audio basename, the lowercase `.lrc`
 comes first, followed by the same path ordering as a scan.
-A remembered sidecar keeps priority while it exists. If it disappears and a
-replacement with another spelling is present, complete whole-file reads,
-timing summaries and catalogue hints can use it without rescanning.
+A remembered regular sidecar keeps priority. When it disappears or its entry
+ceases to be a regular file, complete whole-file reads, timing summaries and
+catalogue hints can use a regular alternate spelling without rescanning.
 
 They are shown behind `--lyrics` rather than on the track page by default: a
 song is longer than everything else that page says put together, and the page is

@@ -58,11 +58,17 @@ Le texte MP4 de type 2 est décodé en UTF-16BE, conformément aux [types défin
 
 Le scan incrémental actualise les anciennes métadonnées des fichiers ordinaires et des morceaux à l’intérieur des images. La révision requise est le maximum de celles de leurs lecteurs. Les preuves d’intégrité des octets inchangés sont conservées ; une empreinte retenue exige des durées de programme inchangées, y compris pour chaque membre d’image.
 
+Matroska et WebM utilisent le titre du segment si aucun tag `TITLE` exploitable n’est disponible, comme dans l’éditeur de tags. Un scan incrémental actualise automatiquement les anciennes métadonnées Matroska.
+
 Les métadonnées Xing, VBRI et LAME doivent tenir dans la première trame MPEG : une trame suivante ne peut pas compléter un compteur de durée ou un champ gapless. Un en-tête complet reste lisible si l’audio suivant est tronqué ; les contrôles d’intégrité restent distincts. Les entrées MPEG déjà cataloguées actualisent ces faits dérivés une fois au prochain scan incrémental. Les preuves d’intégrité des octets inchangés sont conservées ; une durée de programme corrigée invalide son ancienne empreinte partielle.
+
+Pour un MP3 à débit constant, un en-tête `Info` dont le compteur de trames est absent ou nul laisse la durée être estimée à partir de la taille des données si la première trame est complète. Un compteur exploitable reste prioritaire. Utilisez `scan --full` pour actualiser les métadonnées déjà en cache. [Implémentation de l’en-tête `Info` dans LAME](https://android.googlesource.com/platform/external/lame/%2B/refs/heads/jumper-stable-alt/libmp3lame/VbrTag.c)
 
 La désynchronisation ID3v2.3 est annulée sur le tag entier ; en ID3v2.4, elle l’est sur chaque trame après consommation de sa taille encodée, pour conserver la frontière des trames suivantes. L’identité de groupe et l’éventuel indicateur de longueur sont retirés avant le décodage du texte. Les jours/mois ID3 historiques `TDAT`/`TDA` sont conservés dans `recordingdaymonth`, séparément des valeurs `date` contenant une année.
 
 Le lecteur ID3v1 natif utilise Latin-1 lorsque les octets du texte ne forment pas un UTF-8 valide ; les tags UTF-8 existants et la priorité des valeurs ID3v2 sont préservés. Les commentaires et paroles non synchronisées séparent le descripteur du corps : un corps vide ou sans séparation valide ne devient pas le texte du descripteur. Le champ ID3v2.3 `TCON` conserve les parenthèses initiales littérales échappées par `((`, y compris après un genre numérique, conformément à la [spécification des trames ID3v2.3](https://mutagen-specs.readthedocs.io/en/latest/id3/id3v2.3.0.html). Utiliser `scan --full` pour relire les tags déjà en cache.
+
+Quand ID3v2 ne fournit aucun commentaire, le lecteur natif utilise celui d’ID3v1 ou d’ID3v1.1. Le commentaire ID3v1.1 est plus court et l’octet réservé au numéro de piste reste séparé. Le catalogue peut reprendre ce numéro si ID3v2 ne fournit aucune position exploitable, notamment s’il indique seulement un total. `scan --full` récupère ces commentaires ou numéros de piste dans un catalogue existant. [Spécification ID3v1](https://id3.org/ID3v1)
 
 Le propriétaire d’un UFID ID3 désigne le namespace de sa base, comme décrit par [ID3](https://mutagen-specs.readthedocs.io/en/latest/id3/id3v2.4.0-frames.html) ; [Picard associe l’identifiant d’enregistrement MusicBrainz](https://picard-docs.musicbrainz.org/en/latest/appendices/tag_mapping.html) à `UFID:http://musicbrainz.org`. Aède conserve aussi sa compatibilité HTTPS, casse du protocole/hôte et barre oblique finale unique. Un autre propriétaire ne fournit pas cette identité simplement parce que son hôte, chemin ou paramètre contient « musicbrainz ». Cela vaut aussi pour UFI historique. `scan --full` actualise les tags en cache sans réécrire les tags ni l’audio originaux.
 
@@ -80,6 +86,8 @@ Les propriétés MP4 proviennent des pistes audio, sans remplacement par une pis
 
 Un WAV qui contient plusieurs blocs `fmt ` ou `data` est signalé comme mal formé. Lorsque les deux blocs sont présents une seule fois, la durée se calcule à partir de la taille des données et du débit en octets, quel que soit leur ordre.
 
+Dans un WAV extensible, tous les octets supplémentaires annoncés par `cbSize` doivent tenir dans le bloc `fmt `. L’octet d’alignement et le bloc suivant ne peuvent pas compléter l’extension. Utilisez `scan --full` pour revérifier les entrées en cache. [Référence WAVEFORMATEX de Microsoft](https://learn.microsoft.com/windows/win32/api/mmreg/ns-mmreg-waveformatex)
+
 Une fréquence AIFF/AIFC qui ne peut pas être représentée par une fréquence positive du catalogue laisse la fréquence, la durée et le débit inconnus. Les autres tags lisibles, le nombre de canaux et la précision restent disponibles. Utiliser `scan --full` pour actualiser les métadonnées déjà en cache ; cette opération ne réécrit pas l’en-tête source.
 
 Pour AAC dans MP4, les fréquences supérieures à 65535 Hz proviennent de la configuration du décodeur `esds`, lue avec des limites strictes, car elles ne tiennent pas dans le champ 16.16 de l’entrée audio. Les fréquences ordinaires conservent leur interprétation existante ; il ne s’agit pas d’un validateur complet des extensions HE-AAC ni d’un décodeur. Une configuration tronquée ou non prise en charge ne remplace pas la fréquence de l’entrée. Utiliser `scan --full` pour appliquer la fréquence corrigée aux métadonnées déjà en cache.
@@ -89,6 +97,10 @@ La recherche de durée Ogg suit les limites des pages complètes. Dans la fenêt
 Les positions de granule négatives sont ignorées pour calculer la durée Ogg. Vorbis et Ogg FLAC utilisent leur propre chronologie, indépendamment du pre-skip d’Opus. Un paquet dont la continuation est rompue ou que la fin du fichier laisse incomplet ne fournit pas de tags. À la limite de lecture du scan, les champs complets d’un commentaire long peuvent encore être retenus. `scan --full` actualise les métadonnées Ogg et WAV déjà en cache.
 
 La durée Opus vient de l’inspecteur partagé sans décodage, après retrait de l’origine des granules et du pre-skip. Elle suit le même flux logique que les tags, y compris dans un fichier multiplexé. Le [décalage d’origine du RFC 7845 §4.5](https://www.rfc-editor.org/rfc/rfc7845.html#section-4.5) n’ajoute aucune durée audio. L’admission en lecture reste distincte. `scan --full` actualise les anciennes durées en cache.
+
+Dans un fichier Ogg multiplexé, Aède choisit le premier flux audio pris en charge parmi les en-têtes initiaux. L’extraction de la pochette Ogg FLAC utilise le même flux. Le Vorbis multiplexé conserve ses métadonnées et laisse la durée inconnue quand l’inspecteur de flux unique ne peut pas l’établir. [Regroupement des flux Ogg](https://www.rfc-editor.org/rfc/rfc3533.html#section-4)
+
+Ogg FLAC accepte un bloc de métadonnées complet avant les commentaires Vorbis. Il peut aussi indexer un flux qui contient un autre bloc de métadonnées sans commentaires. [Intégration de FLAC dans Ogg](https://www.rfc-editor.org/rfc/rfc9639.html#section-10.1)
 
 <div id="dependencies-and-playback" data-legacy-anchor></div>
 

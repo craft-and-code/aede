@@ -52,6 +52,9 @@ impl std::fmt::Display for Error {
 impl std::error::Error for Error {}
 /// Match Digital Booklet PDF filenames case-insensitively, including common separators.
 pub fn is_booklet(name: &str) -> bool {
+    if name.starts_with('.') {
+        return false;
+    }
     let Some(stem) = name
         .get(..name.len().saturating_sub(4))
         .filter(|_| name.to_ascii_lowercase().ends_with(".pdf"))
@@ -139,6 +142,13 @@ fn discover_named(
     selected: impl Fn(&Booklet) -> bool,
 ) -> Result<Vec<Booklet>, Error> {
     let folder = allowed(folder, roots, excluded)?;
+    // Entries from this walk have canonical parents. Apply file-level rules
+    // in the same namespace when a rule was stored through a directory alias.
+    let physical_exclusions: Vec<_> = excluded
+        .iter()
+        .filter_map(|path| Path::new(path).canonicalize().ok())
+        .filter(|path| path.starts_with(&folder))
+        .collect();
     let mut result = Vec::new();
     for (count, item) in fs::read_dir(folder)
         .map_err(|_| Error::Unavailable)?
@@ -150,7 +160,11 @@ fn discover_named(
         let item = item.map_err(|_| Error::Unavailable)?;
         if item.file_name().to_str().is_some_and(&accepts) {
             let path = item.path();
-            if excluded.iter().any(|excluded| path.starts_with(excluded)) {
+            if excluded.iter().any(|excluded| path.starts_with(excluded))
+                || physical_exclusions
+                    .iter()
+                    .any(|excluded| path.starts_with(excluded))
+            {
                 continue;
             }
             let Ok(found) = entry(path) else {

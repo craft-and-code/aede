@@ -129,6 +129,16 @@ pub struct RawTags {
     pub has_embedded_art: bool,
 }
 
+pub(crate) fn nonblank_text(value: &str) -> Option<&str> {
+    let value = value.trim_matches(|c: char| c == '\0' || c.is_whitespace());
+    (!value.is_empty()).then_some(value)
+}
+
+/// A retained tag can begin with values the native reader would have skipped.
+pub(crate) fn first_text_value(values: &[String]) -> Option<&str> {
+    values.iter().find_map(|value| nonblank_text(value))
+}
+
 impl RawTags {
     /// Adds a value under `key`, after normalising the key to the Vorbis
     /// Comment vocabulary.
@@ -138,9 +148,7 @@ impl RawTags {
     /// labels and their identifiers: these two lists are paired by position.
     pub fn insert(&mut self, key: &str, value: impl Into<String>) {
         let value: String = value.into();
-        let value = value
-            .trim_matches(|c: char| c == '\0' || c.is_whitespace())
-            .to_string();
+        let value = nonblank_text(&value).unwrap_or_default().to_owned();
         let key = canonical_key(key);
         let positional = matches!(key.as_str(), "label" | "musicbrainz_labelid");
         if value.is_empty() && !positional {

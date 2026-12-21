@@ -14,6 +14,8 @@ fn booklet_names_are_case_insensitive_and_do_not_include_other_documents() {
         "Digital Booklet.pdf.exe",
         "Digital Booklet.jpg",
         "booklet.pdf",
+        ".Digital Booklet.pdf",
+        "._Digital Booklet.pdf",
     ] {
         assert!(!is_booklet(name));
     }
@@ -65,6 +67,11 @@ fn only_adjacent_named_pdfs_are_exposed_and_original_bytes_remain_unchanged() {
     let bytes = b"%PDF-1.7\nexample\n%%EOF";
     fs::write(&path, bytes).unwrap();
     fs::write(fixture.0.join("cover.pdf"), bytes).unwrap();
+    fs::write(
+        fixture.0.join("._Digital Booklet.PDF"),
+        b"filesystem companion",
+    )
+    .unwrap();
     fs::create_dir(fixture.0.join("extra")).unwrap();
     fs::write(fixture.0.join("extra/Digital Booklet.pdf"), bytes).unwrap();
     let found = discover(&fixture.0, &fixture.roots(), &[]).unwrap();
@@ -242,6 +249,38 @@ fn symlinks_never_turn_other_files_into_album_booklets() {
             .unwrap()
             .is_empty()
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn booklet_file_exclusions_use_the_same_folder_identity_as_discovery() {
+    let fixture = Fixture::new();
+    let album = fixture.0.join("Album");
+    fs::create_dir(&album).unwrap();
+    let alias = fixture.0.join("Alias");
+    std::os::unix::fs::symlink(&album, &alias).unwrap();
+    let omitted = "Digital Booklet - draft.pdf";
+    let retained = "Digital Booklet.pdf";
+    for name in [omitted, retained] {
+        fs::write(album.join(name), b"%PDF-1.7\nfixture").unwrap();
+    }
+    let roots = fixture.roots();
+    let original = discover(&album, &roots, &[]).unwrap();
+    let draft = original.iter().find(|row| row.name == omitted).unwrap();
+    let exclusions = [alias.join(omitted).to_str().unwrap().to_owned()];
+    for folder in [&album, &alias] {
+        let rows = discover(folder, &roots, &exclusions).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].name, retained);
+        assert_eq!(
+            read(folder, &roots, &exclusions, &draft.id),
+            Err(Error::Changed)
+        );
+        assert_eq!(
+            read(folder, &roots, &exclusions, &rows[0].id).unwrap(),
+            b"%PDF-1.7\nfixture"
+        );
+    }
 }
 
 #[test]

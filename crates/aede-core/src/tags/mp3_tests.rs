@@ -91,6 +91,43 @@ fn mpeg_cbr_properties_require_a_complete_frame_before_the_id3v1_trailer() {
 }
 
 #[test]
+fn cbr_info_without_a_frame_count_keeps_the_duration_estimate() {
+    let header = header_128();
+    let frame_len = parse_frame_header(&header).unwrap().frame_len;
+    for (marker, count, audio_len, expected) in [
+        (b"Info", None, frame_len * 2, Some((52, 128))),
+        (b"Info", Some(0_u32), frame_len * 2, Some((52, 128))),
+        (b"Info", Some(4), frame_len * 2, Some((104, 64))),
+        (b"Xing", None, frame_len * 2, None),
+        (b"Info", None, 70, None),
+    ] {
+        let mut bytes = vec![0; audio_len];
+        bytes[..4].copy_from_slice(&header);
+        if audio_len >= frame_len * 2 {
+            bytes[frame_len..frame_len + 4].copy_from_slice(&header);
+        }
+        bytes[36..40].copy_from_slice(marker);
+        bytes[40..44].copy_from_slice(&u32::from(count.is_some()).to_be_bytes());
+        let lame = if let Some(count) = count {
+            bytes[44..48].copy_from_slice(&count.to_be_bytes());
+            48
+        } else {
+            44
+        };
+        bytes[lame..lame + 4].copy_from_slice(b"LAME");
+        bytes[lame + 21..lame + 24].copy_from_slice(&[0, 0xc0, 34]);
+
+        let fixture = super::super::test_support::BinaryFile::new("mp3", &bytes);
+        for tags in [fixture.read().unwrap(), fixture.read_from_file().unwrap()] {
+            assert_eq!(tags.properties.duration_ms, expected.map(|(ms, _)| ms));
+            assert_eq!(tags.properties.bitrate_kbps, expected.map(|(_, kbps)| kbps));
+            assert_eq!(tags.first("encoder_delay"), Some("12"));
+            assert_eq!(tags.first("encoder_padding"), Some("34"));
+        }
+    }
+}
+
+#[test]
 fn real_mpeg_layer_two_is_not_labelled_as_layer_three() {
     let Some(ffmpeg) = crate::ffmpeg::find() else {
         assert!(

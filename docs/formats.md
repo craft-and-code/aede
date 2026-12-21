@@ -51,11 +51,17 @@ MP4 text data type 2 is decoded as UTF-16BE, as defined by [Apple’s well-known
 
 Incremental scans refresh outdated reader metadata for ordinary files and audio members inside images. The required revision is the highest one among their readers. Unchanged-byte integrity survives this refresh; a retained fingerprint requires unchanged programme durations, including every image member.
 
+Matroska and WebM use the segment title when no usable `TITLE` tag is available, matching the tag editor. An incremental scan refreshes older Matroska metadata automatically.
+
 Xing, VBRI and LAME metadata must fit inside the first MPEG frame: a following frame cannot complete a duration count or gapless field. A complete header remains readable when later audio is truncated; integrity checks remain separate. Existing MPEG catalogue entries refresh these derived facts once on the next incremental scan. Unchanged-byte integrity evidence survives; a changed programme duration invalidates its old prefix fingerprint.
+
+A constant-bitrate MP3 whose `Info` tag omits the frame count or declares it as zero retains the size-based duration estimate when the first frame is complete. A usable frame count still takes priority. Use `scan --full` to refresh existing cached metadata. [LAME's `Info` tag implementation](https://android.googlesource.com/platform/external/lame/%2B/refs/heads/jumper-stable-alt/libmp3lame/VbrTag.c)
 
 ID3v2.3 unsynchronisation is undone at tag scope; ID3v2.4 is undone at frame scope after consuming the encoded frame size, so following frames keep their boundaries. Group identity and optional data-length headers are removed before decoding text. Legacy ID3 `TDAT`/`TDA` day/month values are retained as `recordingdaymonth`, separately from year-bearing `date` values.
 
 The native ID3v1 reader falls back to Latin-1 when the text bytes are not valid UTF-8; existing UTF-8 tags and primary ID3v2 values retain their priority. Comments and unsynchronised lyrics keep the content descriptor separate from the body: an empty body or missing descriptor terminator cannot turn the descriptor into body text. ID3v2.3 `TCON` preserves literal opening parentheses escaped as `((`, including refinements after a numeric genre, as defined in the [ID3v2.3 frame specification](https://mutagen-specs.readthedocs.io/en/latest/id3/id3v2.3.0.html). Use `scan --full` to reread existing cached tags.
+
+When ID3v2 supplies no comment, the native reader uses the ID3v1 or ID3v1.1 comment. The shorter ID3v1.1 comment leaves its track-number byte separate. A catalogue track can use that number when ID3v2 provides no usable position, including when it only declares a total. Use `scan --full` to recover these comments or track numbers in an existing catalogue. [ID3v1 specification](https://id3.org/ID3v1)
 
 The ID3 UFID owner identifies its database namespace, as described by [ID3](https://mutagen-specs.readthedocs.io/en/latest/id3/id3v2.4.0-frames.html); [Picard maps the MusicBrainz recording ID](https://picard-docs.musicbrainz.org/en/latest/appendices/tag_mapping.html) to `UFID:http://musicbrainz.org`. Aède also retains its HTTPS, scheme/host-case and single trailing-slash compatibility. Other owners cannot provide this identity merely by containing “musicbrainz” in a host, path or query. This applies to legacy UFI too. Use `scan --full` to refresh cached tag reads; original tags/audio stay unchanged.
 
@@ -73,6 +79,8 @@ MP4 stream properties are read from audio tracks, so a video track cannot replac
 
 WAV files with repeated `fmt ` or `data` chunks are reported as malformed. When both chunks are present once, duration uses their data size and byte rate regardless of chunk order.
 
+For extensible WAV, all extra bytes declared by `cbSize` must fit in the `fmt ` payload. An alignment byte or the next chunk cannot complete the extension. Use `scan --full` to recheck cached entries. [Microsoft WAVEFORMATEX reference](https://learn.microsoft.com/windows/win32/api/mmreg/ns-mmreg-waveformatex)
+
 An AIFF/AIFC clock that cannot be represented as a positive catalogue rate leaves the rate, duration and bitrate unknown. Other readable tags, channel counts and precision remain available. Use `scan --full` to refresh previously cached metadata; this does not rewrite the source header.
 
 For AAC in MP4, the approved scalar Rust decoder covers qualified LC and explicit HE-AAC v1/v2 configurations. Rates above 65535 Hz use the bounded `esds` decoder configuration because they cannot fit the sample entry's 16.16 field. Ordinary-rate entries retain their existing interpretation; the output rate/channel configuration is resolved before decoding. Unsupported or ambiguous configurations remain explicit failures. Truncated or unsupported configurations do not replace the entry's rate. Reread existing cached metadata with `scan --full` to apply the corrected high rate.
@@ -80,6 +88,10 @@ For AAC in MP4, the approved scalar Rust decoder covers qualified LC and explici
 Ogg duration lookup follows complete page boundaries. Its end window uses the existing page CRC to recognise a page while resynchronising at an unknown byte boundary; this bounded lookup is not a whole-file integrity check and does not decode the audio.
 
 Ogg page timing ignores negative granule positions. Vorbis and Ogg FLAC use their own timing independently of Opus pre-skip. Broken packet continuations and packets cut short at the actual end of the file cannot supply tags. The scan can still retain complete fields from a long comment at its bounded read limit. Use `scan --full` to refresh metadata already in the catalogue for these Ogg and WAV changes.
+
+In multiplexed Ogg files, Aède selects the first supported audio stream among the initial stream headers. Ogg FLAC cover extraction uses the same stream. Multiplexed Vorbis retains its metadata and leaves duration unknown when the single-stream timing inspector cannot qualify it. [Ogg stream grouping](https://www.rfc-editor.org/rfc/rfc3533.html#section-4)
+
+Ogg FLAC accepts a complete metadata block before the Vorbis comments. It can index a stream with another metadata block and no comments. [FLAC mapping in Ogg](https://www.rfc-editor.org/rfc/rfc9639.html#section-10.1)
 
 Opus duration uses the shared header-only inspector's programme length, excluding the initial granule origin and pre-skip. Timing follows the same logical stream as its tags, including multiplexed files. The [RFC 7845 §4.5 origin offset](https://www.rfc-editor.org/rfc/rfc7845.html#section-4.5) adds no audio duration. Playback admission is separate. Use `scan --full` to refresh previously cached durations.
 

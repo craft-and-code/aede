@@ -107,11 +107,13 @@ pub fn read_id3v1(file: &mut File, file_size: u64, tags: &mut RawTags) -> Result
             .to_string()
     };
 
+    let has_track = block[125] == 0 && block[126] != 0;
     for (key, value) in [
         ("title", field(3, 30)),
         ("artist", field(33, 30)),
         ("album", field(63, 30)),
         ("date", field(93, 4)),
+        ("comment", field(97, if has_track { 28 } else { 30 })),
     ] {
         if tags.first(key).is_none() {
             tags.insert(key, value);
@@ -119,7 +121,7 @@ pub fn read_id3v1(file: &mut File, file_size: u64, tags: &mut RawTags) -> Result
     }
 
     // ID3v1.1: when byte 125 is zero, byte 126 carries the track number.
-    if block[125] == 0 && block[126] != 0 && tags.first("tracknumber").is_none() {
+    if has_track && crate::text::first_track_number(tags.all("tracknumber")).is_none() {
         tags.insert("tracknumber", block[126].to_string());
     }
     if tags.first("genre").is_none()

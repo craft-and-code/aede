@@ -357,6 +357,32 @@ fn source_hint_uses_cached_words_or_confined_sidecar_metadata_only() {
 }
 
 #[test]
+fn a_nonregular_lowercase_sidecar_does_not_hide_regular_adjacent_lyrics() {
+    let fixture = Fixture::new();
+    fs::create_dir(&fixture.sidecar).unwrap();
+    let alternate = fixture.audio.with_extension("LRC");
+    if alternate.exists() {
+        // A case-insensitive volume cannot hold both spellings.
+        return;
+    }
+    fs::write(&alternate, "[00:02]Alternate words").unwrap();
+    assert_eq!(find_local_sidecar(&fixture.audio).unwrap(), Some(alternate));
+    for lyrics in [
+        read_local(&fixture.audio),
+        read_current_with_adjacent(fixture.source(None, true)),
+    ] {
+        let lyrics = lyrics.unwrap().unwrap();
+        assert_eq!(lyrics.lines[0].text, "Alternate words");
+        assert_eq!(lyrics.lines[0].at_ms, Some(2_000));
+    }
+    assert!(has_source(&fixture.audio, None, Some(&fixture.sidecar)));
+    assert_eq!(
+        read_current(fixture.source(None, true)),
+        Err(ReadError::SidecarChanged)
+    );
+}
+
+#[test]
 fn a_replacement_sidecar_is_discovered_when_the_catalogued_spelling_disappears() {
     let fixture = Fixture::new();
     let cache = TimingCache::default();

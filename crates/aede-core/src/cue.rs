@@ -80,12 +80,29 @@ struct Track {
 // Follow the CD reader's FILE WAVE convention for APE and use INDEX 01 as the
 // beginning of each track. INDEX 00 does not introduce synthetic silence.
 fn parse(text: &str) -> Result<Option<Sheet>, &'static str> {
-    let mut sheet = Sheet::default();
-    let mut ape = false;
-    for line in text.trim_start_matches('\u{feff}').lines() {
-        let Some((command, value)) = split(line) else {
-            continue;
-        };
+    let lines = || {
+        text.trim_start_matches('\u{feff}')
+            .lines()
+            .filter_map(split)
+    };
+    let mut sources = lines()
+        .filter_map(|(command, value)| command.eq_ignore_ascii_case("FILE").then_some(value));
+    let Some((name, kind)) = sources.next().and_then(file_fields) else {
+        return Ok(None);
+    };
+    // Validate metadata only for the single-source layout this reader owns.
+    if sources.next().is_some() || !valid_basename(name, "ape") {
+        return Ok(None);
+    }
+    if !kind.eq_ignore_ascii_case("WAVE") && !kind.eq_ignore_ascii_case("APE") {
+        return Err("CUE FILE type does not match APE");
+    }
+    let mut sheet = Sheet {
+        source: name.to_owned(),
+        ..Default::default()
+    };
+    let mut seen_file = false;
+    for (command, value) in lines() {
         if command.eq_ignore_ascii_case("REM") {
             if sheet.tracks.is_empty()
                 && let Some((key, value)) = split(value)
@@ -100,23 +117,8 @@ fn parse(text: &str) -> Result<Option<Sheet>, &'static str> {
             continue;
         }
         match command.to_ascii_uppercase().as_str() {
-            "FILE" => {
-                if ape {
-                    return Ok(None);
-                }
-                let Some((name, kind)) = file_fields(value) else {
-                    return Ok(None);
-                };
-                if !valid_basename(name, "ape") {
-                    return Ok(None);
-                }
-                if !kind.eq_ignore_ascii_case("WAVE") && !kind.eq_ignore_ascii_case("APE") {
-                    return Err("CUE FILE type does not match APE");
-                }
-                sheet.source = name.to_owned();
-                ape = true;
-            }
-            "TRACK" if ape => {
+            "FILE" => seen_file = true,
+            "TRACK" if seen_file => {
                 let (number, kind) = split(value).ok_or("invalid CUE TRACK")?;
                 let number = number
                     .parse::<u8>()
@@ -139,7 +141,7 @@ fn parse(text: &str) -> Result<Option<Sheet>, &'static str> {
                     previous: None,
                 });
             }
-            "INDEX" if ape => {
+            "INDEX" if seen_file => {
                 let (index, value) = split(value).ok_or("invalid CUE INDEX")?;
                 let index = index
                     .parse::<u8>()
@@ -178,12 +180,9 @@ fn parse(text: &str) -> Result<Option<Sheet>, &'static str> {
                         v.eq_ignore_ascii_case("DCP") || v.eq_ignore_ascii_case("SCMS")
                     }) => {}
             "CATALOG" | "ISRC" | "SONGWRITER" | "CDTEXTFILE" => {}
-            _ if !ape => {}
+            _ if !seen_file => {}
             _ => return Err("unsupported CUE directive for an APE programme"),
         }
-    }
-    if !ape {
-        return Ok(None);
     }
     if sheet.tracks.is_empty() || sheet.tracks.iter().any(|t| t.index.is_none()) {
         return Err("APE CUE requires INDEX 01 for every track");
@@ -339,12 +338,20 @@ fn metadata(
             "genre",
             "discnumber",
             "label",
+            "musicbrainz_labelid",
             "musicbrainz_albumid",
             "musicbrainz_releasegroupid",
         ] {
             if let Some(value) = file.tags.fields.get(key) {
                 tags.fields.insert(key.to_owned(), value.clone());
             }
+        }
+        // An inherited DATE still follows the APE's original-date priority.
+        // A date written on the sheet takes precedence over both source tags.
+        if sheet.date.is_none()
+            && let Some(value) = file.tags.fields.get("originaldate")
+        {
+            tags.fields.insert("originaldate".to_owned(), value.clone());
         }
         for (key, value) in [
             ("album", album),
@@ -357,14 +364,9 @@ fn metadata(
                 tags.fields.insert(key.to_owned(), vec![value.to_owned()]);
             }
         }
-        tags.fields.insert(
-            "title".to_owned(),
-            vec![
-                track
-                    .title
-                    .unwrap_or_else(|| format!("Track {}", track.number)),
-            ],
-        );
+        if let Some(title) = track.title {
+            tags.insert("title", title);
+        }
         tags.fields
             .insert("tracknumber".to_owned(), vec![track.number.to_string()]);
         entries.push(Entry {
@@ -386,8 +388,17 @@ pub(crate) fn attach<'a>(
     failures: &mut Vec<(String, String)>,
     fractions: &BTreeMap<String, u32>,
     previous: impl Fn(&ScannedFile) -> Option<&'a Metadata>,
+    unavailable: impl FnMut(&Path) -> bool,
 ) {
-    attach_with_reader(files, sheets, failures, fractions, previous, read_sheet);
+    attach_with_reader(
+        files,
+        sheets,
+        failures,
+        fractions,
+        previous,
+        unavailable,
+        read_sheet,
+    );
 }
 
 fn attach_with_reader<'a>(
@@ -396,9 +407,10 @@ fn attach_with_reader<'a>(
     failures: &mut Vec<(String, String)>,
     fractions: &BTreeMap<String, u32>,
     previous: impl Fn(&ScannedFile) -> Option<&'a Metadata>,
+    mut unavailable: impl FnMut(&Path) -> bool,
     mut read: impl FnMut(&Path) -> Result<Option<Sheet>, TagError>,
 ) {
-    let folders: HashSet<_> = sheets.iter().filter_map(|path| path.parent()).collect();
+    let observed: HashSet<_> = sheets.iter().map(PathBuf::as_path).collect();
     let mut eligible = HashMap::new();
     for (index, file) in files.iter_mut().enumerate() {
         if file
@@ -409,11 +421,8 @@ fn attach_with_reader<'a>(
         {
             file.tags.data_image = None;
         }
-        let path = Path::new(&file.path);
-        if file.tags.properties.codec == "ape"
-            && path.parent().is_some_and(|folder| folders.contains(folder))
-        {
-            eligible.insert(path.to_path_buf(), index);
+        if file.tags.properties.codec == "ape" {
+            eligible.insert(PathBuf::from(&file.path), index);
         }
     }
     let eligible_folders: HashSet<_> = eligible.keys().filter_map(|file| file.parent()).collect();
@@ -465,12 +474,17 @@ fn attach_with_reader<'a>(
                 Ok(image) => file.tags.data_image = Some(image),
                 Err(error) => failures.push((path.to_string_lossy().into_owned(), error)),
             }
-        } else if !unreadable.is_empty()
-            && let Some(image) = previous(file).filter(|image| image.filesystem == FORMAT)
+        } else if let Some(image) = previous(file).filter(|image| image.filesystem == FORMAT)
             && let Some(range) = image.entries.first().and_then(|entry| entry.cue.as_ref())
-            && unreadable.contains(source.with_file_name(&range.sheet).as_path())
         {
-            file.tags.data_image = Some(image.clone());
+            let sheet = source.with_file_name(&range.sheet);
+            // A sheet that failed before discovery may be absent from `sheets`.
+            // A discovered sheet that was parsed and rejected stays rejected.
+            if unreadable.contains(sheet.as_path())
+                || (!observed.contains(sheet.as_path()) && unavailable(&sheet))
+            {
+                file.tags.data_image = Some(image.clone());
+            }
         }
     }
 }

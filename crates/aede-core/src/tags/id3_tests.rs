@@ -400,6 +400,93 @@ fn m0_audit_id3v1_text_keeps_latin1_names_utf8_compatibility_and_primary_tag_pre
 }
 
 #[test]
+fn legacy_comments_are_searchable_without_confusing_the_id3v11_track_number() {
+    let audio = mp3_audio_without_tags();
+    for (comment, track, primary, expected) in [
+        (
+            b"First pressing, notes included".as_slice(),
+            None,
+            false,
+            "First pressing, notes included",
+        ),
+        (
+            b"Pressage d'\xe9poque".as_slice(),
+            Some(7),
+            false,
+            "Pressage d'époque",
+        ),
+        (b"Old pressing".as_slice(), Some(7), true, "Newer note"),
+    ] {
+        let mut bytes = Vec::new();
+        if primary {
+            let body = text_frame("COMM", 3, b"eng\0Newer note");
+            bytes.extend_from_slice(&[b'I', b'D', b'3', 4, 0, 0, 0, 0, 0, body.len() as u8]);
+            bytes.extend(body);
+        }
+        bytes.extend_from_slice(&audio);
+        let mut footer = [0; 128];
+        footer[..3].copy_from_slice(b"TAG");
+        footer[97..97 + comment.len()].copy_from_slice(comment);
+        if let Some(track) = track {
+            footer[126] = track;
+        }
+        bytes.extend(footer);
+        let fixture = super::super::test_support::BinaryFile::new("mp3", &bytes);
+
+        for tags in [fixture.read().unwrap(), fixture.read_from_file().unwrap()] {
+            assert_eq!(tags.first("comment"), Some(expected));
+            assert_eq!(tags.all("comment").len(), 1);
+            assert_eq!(tags.first("tracknumber"), track.map(|_| "7"));
+            let catalog = crate::model::build(
+                vec![crate::model::ScannedFile {
+                    path: fixture.path().to_str().unwrap().into(),
+                    size: bytes.len() as u64,
+                    mtime: 1,
+                    tags,
+                    folder_cover: None,
+                    sidecar: None,
+                    integrity: None,
+                    fingerprint: None,
+                }],
+                vec![],
+                1,
+                &[],
+            );
+            assert_eq!(catalog.matching_comments(expected), [(0, expected)]);
+        }
+        assert_eq!(std::fs::read(fixture.path()).unwrap(), bytes);
+    }
+}
+
+#[test]
+fn id3v1_supplies_a_track_position_when_id3v2_only_declares_the_total() {
+    let audio = mp3_audio_without_tags();
+    let mut footer = [0; 128];
+    footer[..3].copy_from_slice(b"TAG");
+    footer[126] = 7;
+
+    for (primary, expected) in [("/12", 7), ("0/12", 0), ("3/12", 3)] {
+        let body = text_frame("TRCK", 0, primary.as_bytes());
+        let mut bytes = vec![b'I', b'D', b'3', 4, 0, 0, 0, 0, 0, body.len() as u8];
+        bytes.extend(body);
+        bytes.extend_from_slice(&audio);
+        bytes.extend_from_slice(&footer);
+        let fixture = super::super::test_support::BinaryFile::new("mp3", &bytes);
+
+        let tags = fixture.read().unwrap();
+        assert_eq!(tags.first("tracknumber"), Some(primary));
+        assert_eq!(
+            crate::text::first_track_number(tags.all("tracknumber")),
+            Some(expected)
+        );
+        assert_eq!(
+            tags.all("tracknumber").len(),
+            if expected == 7 { 2 } else { 1 }
+        );
+    }
+}
+
+#[test]
 fn m0_audit_id3_described_text_never_promotes_descriptors_to_comments_or_lyrics() {
     fn encoded(text: &str, encoding: u8, big_endian: bool) -> Vec<u8> {
         if matches!(encoding, 0 | 3) {

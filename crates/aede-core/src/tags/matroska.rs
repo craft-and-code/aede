@@ -69,9 +69,6 @@ fn read_inner(file: &mut File) -> Result<RawTags, TagError> {
             .checked_mul(1000)?
             .checked_add((time.frac * 1000.0).round() as u64)
     });
-    if let Some(title) = &probed.container_title {
-        tags.insert("title", title);
-    }
     if let Some(revision) = probed.format.metadata().current() {
         for tag in revision.tags() {
             let Value::String(value) = &tag.value else {
@@ -90,6 +87,11 @@ fn read_inner(file: &mut File) -> Result<RawTags, TagError> {
             };
             tags.insert(key, value.as_str());
         }
+    }
+    if tags.first("title").is_none()
+        && let Some(title) = &probed.container_title
+    {
+        tags.insert("title", title);
     }
     Ok(tags)
 }

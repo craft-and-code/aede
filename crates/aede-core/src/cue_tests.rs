@@ -1,6 +1,18 @@
 use super::*;
 
 #[test]
+fn malformed_metadata_is_diagnosed_only_for_single_ape_sheets() {
+    let text = "TITLE \"\"\nFILE \"programme.wav\" WAVE\nTRACK 01 AUDIO\nINDEX 01 00:00:00\n";
+    assert!(parse(text).unwrap().is_none());
+
+    let ape = text.replace("programme.wav", "programme.ape");
+    assert_eq!(parse(&ape).err(), Some("invalid CUE title or performer"));
+
+    let multi = format!("{ape}FILE \"second.ape\" WAVE\nTRACK 02 AUDIO\nINDEX 01 00:00:00\n");
+    assert!(parse(&multi).unwrap().is_none());
+}
+
+#[test]
 fn cue_does_not_index_a_source_that_changed_within_the_same_second() {
     let directory = crate::store_lock::test_support::Directory::new("cue_audio_stamp");
     let path = directory.path().join("programme.ape");
@@ -37,6 +49,94 @@ fn cue_does_not_index_a_source_that_changed_within_the_same_second() {
 }
 
 #[test]
+fn cue_releases_keep_the_position_of_inherited_label_ids() {
+    let directory = crate::store_lock::test_support::Directory::new("cue_label_ids");
+    let path = directory.path().join("programme.ape");
+    let audio = include_bytes!("../../aede-audio/tests/fixtures/native-extra/ramp.ape");
+    fs::write(&path, audio).unwrap();
+    let mut tags = crate::tags::read(&path).unwrap();
+    let label_mbid = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    tags.insert("label", "Unidentified Records");
+    tags.insert("label", "Named Records");
+    tags.insert("musicbrainz_labelid", "");
+    tags.insert("musicbrainz_labelid", label_mbid);
+    let mut source = ScannedFile {
+        path: path.to_str().unwrap().into(),
+        size: audio.len() as u64,
+        mtime: crate::clock::mtime_seconds(&fs::metadata(&path).unwrap()),
+        tags,
+        folder_cover: None,
+        sidecar: None,
+        integrity: None,
+        fingerprint: None,
+    };
+    let sheet = parse(
+        "TITLE \"Edition\"\nFILE \"programme.ape\" WAVE\nTRACK 01 AUDIO\nINDEX 01 00:00:00\n",
+    )
+    .unwrap()
+    .unwrap();
+    source.tags.data_image =
+        Some(metadata(&directory.path().join("disc.cue"), sheet, &source, None).unwrap());
+    let catalog = crate::model::build(vec![source], Vec::new(), 0, &[]);
+    let labels: Vec<_> = catalog.releases[0]
+        .label_ids
+        .iter()
+        .map(|&id| catalog.label(id).unwrap())
+        .map(|label| (label.name.as_str(), label.mbid.as_deref()))
+        .collect();
+
+    assert_eq!(
+        labels,
+        [
+            ("Unidentified Records", None),
+            ("Named Records", Some(label_mbid))
+        ]
+    );
+}
+
+#[test]
+fn cue_decade_uses_the_original_ape_date_when_the_sheet_has_no_usable_date() {
+    let directory = crate::store_lock::test_support::Directory::new("cue_decade");
+    let path = directory.path().join("programme.ape");
+    let audio = include_bytes!("../../aede-audio/tests/fixtures/native-extra/ramp.ape");
+    fs::write(&path, audio).unwrap();
+    let mut tags = crate::tags::read(&path).unwrap();
+    tags.fields.insert("date".into(), vec!["2003".into()]);
+    tags.fields
+        .insert("originaldate".into(), vec!["1985".into()]);
+    let source = ScannedFile {
+        path: path.to_str().unwrap().into(),
+        size: audio.len() as u64,
+        mtime: crate::clock::mtime_seconds(&fs::metadata(&path).unwrap()),
+        tags,
+        folder_cover: None,
+        sidecar: None,
+        integrity: None,
+        fingerprint: None,
+    };
+    for (date, expected_year, expected_bucket) in [
+        ("", 1985, "1980"),
+        ("REM DATE 2003\n", 2003, "2000"),
+        ("REM DATE 1991\n", 1991, "1990"),
+        ("REM DATE unknown\n", 1985, "1980"),
+    ] {
+        let text = format!(
+            "{date}TITLE \"Edition\"\nFILE \"programme.ape\" WAVE\nTRACK 01 AUDIO\nINDEX 01 00:00:00\n"
+        );
+        let sheet = parse(&text).unwrap().unwrap();
+        let mut scanned = source.clone();
+        scanned.tags.data_image =
+            Some(metadata(&directory.path().join("disc.cue"), sheet, &source, None).unwrap());
+        let catalog = crate::model::build(vec![scanned], Vec::new(), 0, &[]);
+        assert_eq!(catalog.releases[0].year, Some(expected_year), "{date:?}");
+        let stats = crate::stats::compute(&catalog);
+        assert_eq!(stats.by_decade[0].label, expected_bucket, "{date:?}");
+        assert_eq!(stats.by_decade[0].count, 1);
+        assert_eq!(stats.year_ratio, 1.0);
+    }
+}
+
+#[test]
 fn temporarily_unreadable_cue_preserves_only_the_unchanged_sources_previous_tracks() {
     let directory = crate::store_lock::test_support::Directory::new("unreadable_cue");
     let path = directory.path().join("programme.ape");
@@ -70,6 +170,7 @@ fn temporarily_unreadable_cue_preserves_only_the_unchanged_sources_previous_trac
             &mut failures,
             &BTreeMap::new(),
             |_| unchanged.then_some(&cached),
+            |_| true,
             |_| Err(io::Error::from(error).into()),
         );
         assert_eq!(files[0].tags.data_image.as_ref(), keep.then_some(&cached));
@@ -79,8 +180,13 @@ fn temporarily_unreadable_cue_preserves_only_the_unchanged_sources_previous_trac
 
     let mut files = [source];
     files[0].tags.data_image = Some(cached.clone());
-    attach(&mut files, &[], &mut Vec::new(), &BTreeMap::new(), |_| {
-        Some(&cached)
-    });
+    attach(
+        &mut files,
+        &[],
+        &mut Vec::new(),
+        &BTreeMap::new(),
+        |_| Some(&cached),
+        |_| false,
+    );
     assert!(files[0].tags.data_image.is_none(), "the CUE was removed");
 }

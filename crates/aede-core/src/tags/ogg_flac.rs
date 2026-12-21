@@ -16,7 +16,11 @@ pub(super) fn header_packets(packet: &[u8]) -> Result<usize, TagError> {
     Ok(if count == 0 { usize::MAX } else { count + 1 })
 }
 
-pub(super) fn read(packets: &[Vec<u8>], tags: &mut RawTags) -> Result<(), TagError> {
+pub(super) fn read(
+    packets: &[Vec<u8>],
+    bounded_head: bool,
+    tags: &mut RawTags,
+) -> Result<(), TagError> {
     let identification = packets
         .first()
         .ok_or(TagError::Malformed("missing Ogg FLAC header"))?;
@@ -24,10 +28,19 @@ pub(super) fn read(packets: &[Vec<u8>], tags: &mut RawTags) -> Result<(), TagErr
     tags.properties.codec = "flac".into();
     tags.properties.lossless = true;
     flac::read_streaminfo(&identification[17..], tags)?;
-    if packets.get(1).and_then(|p| p.first()).map(|b| b & 0x7f) != Some(4) {
-        return Err(TagError::Malformed("missing Ogg FLAC comments"));
+    // The mapping recommends comments first, but another metadata block is valid.
+    if packets
+        .get(1)
+        .and_then(|packet| packet.get(..4))
+        .is_none_or(|header| !matches!(header[0] & 0x7f, 1..=126))
+    {
+        return Err(TagError::Malformed("missing Ogg FLAC metadata"));
     }
-    for (kind, body) in blocks(packets) {
+    let mut blocks = blocks(packets).peekable();
+    if !bounded_head && blocks.peek().is_none() {
+        return Err(TagError::Malformed("missing Ogg FLAC metadata"));
+    }
+    for (kind, body) in blocks {
         match kind {
             4 => flac::parse_vorbis_comment(body, tags),
             6 if !tags.has_embedded_art => tags.has_embedded_art = picture_has_data(body)?,

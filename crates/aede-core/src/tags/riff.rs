@@ -53,7 +53,7 @@ pub fn read_wav(file: &mut File, file_size: u64) -> Result<RawTags, TagError> {
                 c.u16_le().ok_or_else(truncated)?; // block alignment
                 let mut bits = c.u16_le().ok_or_else(truncated)?;
                 if format == 0xfffe {
-                    let (subtype, valid_bits) = extensible_subtype(&mut c)?;
+                    let (subtype, valid_bits) = extensible_subtype(&mut c, size)?;
                     format = subtype;
                     // The extensible format separates sample precision from
                     // the padded storage width used by block alignment.
@@ -122,11 +122,14 @@ pub fn read_wav(file: &mut File, file_size: u64) -> Result<RawTags, TagError> {
 /// standard WAVEFORMATEX suffix permits interpreting its first word as a
 /// format tag; an unknown GUID remains unknown and is never called lossless.
 /// See <https://learn.microsoft.com/en-us/windows/win32/api/mmreg/ns-mmreg-waveformatextensible>.
-fn extensible_subtype(cursor: &mut Cursor<'_>) -> Result<(u16, u16), TagError> {
+fn extensible_subtype(cursor: &mut Cursor<'_>, chunk_size: u64) -> Result<(u16, u16), TagError> {
     let truncated = || TagError::Malformed("truncated extensible WAV format");
     let extension_size = cursor.u16_le().ok_or_else(truncated)?;
     if extension_size < 22 {
         return Err(TagError::Malformed("undersized extensible WAV format"));
+    }
+    if u64::from(extension_size) > chunk_size.saturating_sub(cursor.position() as u64) {
+        return Err(truncated());
     }
     let valid_bits = cursor.u16_le().ok_or_else(truncated)?;
     cursor.u32_le().ok_or_else(truncated)?; // channel mask

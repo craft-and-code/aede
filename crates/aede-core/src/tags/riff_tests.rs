@@ -149,11 +149,12 @@ fn read_container(
 
 fn read_format(format: &[u8]) -> Result<RawTags, TagError> {
     let mut bytes = b"RIFF".to_vec();
-    bytes.extend((20u32 + format.len() as u32).to_le_bytes());
+    let padding = format.len() % 2;
+    bytes.extend((20 + (format.len() + padding) as u32).to_le_bytes());
     bytes.extend(b"WAVEfmt ");
     bytes.extend((format.len() as u32).to_le_bytes());
     bytes.extend(format);
-    if format.len() % 2 == 1 {
+    if padding != 0 {
         bytes.push(0);
     }
     bytes.extend(b"data");
@@ -194,6 +195,27 @@ fn aifc_floating_pcm_is_uncompressed_audio_not_a_lossy_codec() {
             "AIFC {bits}-bit floating PCM must be preserved"
         );
     }
+}
+
+#[test]
+fn extensible_wav_extension_cannot_borrow_its_pad_or_the_next_chunk() {
+    let mut format = extensible_format(1);
+    format[16..18].copy_from_slice(&23_u16.to_le_bytes());
+    assert!(matches!(
+        read_format(&format),
+        Err(TagError::Malformed("truncated extensible WAV format"))
+    ));
+
+    format.push(0);
+    let tags = read_format(&format).unwrap();
+    assert_eq!(tags.properties.codec, "pcm");
+    assert_eq!(tags.properties.bit_depth, Some(32));
+
+    format[16..18].copy_from_slice(&24_u16.to_le_bytes());
+    assert!(matches!(
+        read_format(&format),
+        Err(TagError::Malformed("truncated extensible WAV format"))
+    ));
 }
 
 #[test]

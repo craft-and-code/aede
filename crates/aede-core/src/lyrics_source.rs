@@ -173,7 +173,7 @@ fn confined(audio: &Path, sidecar: &Path) -> Result<(), ReadError> {
 /// Bounded cached tag words or a nonempty regular adjacent LRC are sufficient.
 /// Sidecar content and current audio identity are validated only by `read_current`;
 /// a hint may become stale or refer to metadata-only text. No acquisition is performed.
-/// A catalogued sidecar takes precedence while its path still exists.
+/// A catalogued regular sidecar takes precedence over newly discovered spellings.
 pub fn has_source(path: &Path, tag: Option<&str>, sidecar: Option<&Path>) -> bool {
     if tag.is_some_and(|text| {
         text.len() as u64 <= MAX_INPUT_BYTES
@@ -272,7 +272,7 @@ pub fn read_current(source: CurrentTrack<'_>) -> Result<Option<Lyrics>, ReadErro
 /// Read verified catalogue lyrics for a whole file, also checking adjacent LRC spellings.
 ///
 /// Without usable tag lyrics, this can discover an adjacent LRC when the
-/// catalogue has no sidecar or its remembered path has disappeared.
+/// catalogue has no sidecar or its remembered path no longer names a regular file.
 /// Selected programmes inside a file must use [`read_current`] instead.
 pub fn read_current_with_adjacent(source: CurrentTrack<'_>) -> Result<Option<Lyrics>, ReadError> {
     read_catalogued(source, true)
@@ -314,14 +314,18 @@ fn sidecar_missing(path: &Path) -> bool {
     fs::symlink_metadata(path).is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
 }
 
-/// Select a catalogued sidecar or discover an adjacent replacement when it disappeared.
+/// Select a catalogued regular sidecar or discover an adjacent replacement.
 /// If no replacement exists, retain the remembered path for read diagnostics.
 pub fn preferred_sidecar<'a>(
     audio: &Path,
     catalogued: Option<&'a Path>,
 ) -> Result<Option<Cow<'a, Path>>, ReadError> {
     if let Some(path) = catalogued
-        && (!adjacent_name(audio, path) || !sidecar_missing(path))
+        && (!adjacent_name(audio, path)
+            || fs::symlink_metadata(path).map_or_else(
+                |error| error.kind() != io::ErrorKind::NotFound,
+                |metadata| regular(&metadata),
+            ))
     {
         return Ok(Some(Cow::Borrowed(path)));
     }
@@ -334,6 +338,7 @@ pub fn preferred_sidecar<'a>(
 pub fn find_local_sidecar(audio: &Path) -> Result<Option<PathBuf>, ReadError> {
     // Probe only names an LRC could have, even in a very large album directory.
     // Keep lowercase priority and use the scanner's path order for other cases.
+    let mut occupied_lowercase = None;
     for extension in [
         super::EXTENSION,
         "LRC",
@@ -346,15 +351,16 @@ pub fn find_local_sidecar(audio: &Path) -> Result<Option<PathBuf>, ReadError> {
     ] {
         let path = audio.with_extension(extension);
         match fs::symlink_metadata(&path) {
-            Ok(metadata) if extension == super::EXTENSION || regular(&metadata) => {
-                return Ok(Some(path));
-            }
+            Ok(metadata) if regular(&metadata) => return Ok(Some(path)),
+            // Preserve a blocker for diagnostics and no-replace writers when
+            // no readable spelling exists, without hiding a regular alternate.
+            Ok(_) if extension == super::EXTENSION => occupied_lowercase = Some(path),
             Ok(_) => {}
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(_) => return Err(ReadError::SidecarUnavailable),
         }
     }
-    Ok(None)
+    Ok(occupied_lowercase)
 }
 
 /// Read complete lyrics for a local audio path without catalog evidence.

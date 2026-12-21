@@ -946,7 +946,7 @@ fn play_selection_with<O: SessionOutput>(
     );
     for (index, label) in labels.iter_mut().enumerate() {
         if let Some(member) = normalization.source_member(index) {
-            *label = playback_member_label(member.tags.first("title"), &member.path);
+            *label = playback_member_label(member.display_title().as_deref(), &member.path);
         }
     }
     // Index catalog evidence once, restricted to this selection. Repeated

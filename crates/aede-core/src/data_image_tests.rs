@@ -94,6 +94,17 @@ fn data_images_build_distinct_stable_tracks_and_survive_cached_roundtrip_and_res
     let stored = crate::store::to_json(&catalog);
     assert_eq!(stored.field_u32("format_version"), Some(3));
     let copy = crate::store::from_json(&stored).unwrap();
+    let mut legacy = stored.clone();
+    legacy.set("recording", crate::json::Json::Arr(Vec::new()));
+    let migrated = crate::store::from_json(&legacy).unwrap();
+    assert_eq!(migrated.files.len(), 1);
+    assert_eq!(migrated.recordings.len(), 2);
+    for (track, reference) in migrated.tracks.iter().zip(&references) {
+        assert_eq!(reference.resolve(&migrated), Some(track.id));
+        let recording = migrated.recording(track.recording_id).unwrap();
+        assert_eq!(recording.track_ids, [track.id]);
+        assert_eq!(recording.title, track.title);
+    }
     let (rescanned, report) = crate::scan::scan(
         std::slice::from_ref(&root),
         Some(&copy),

@@ -54,6 +54,68 @@ fn page(serial: u32, granule: u64, continued: bool, segments: &[&[u8]]) -> Vec<u
     out
 }
 
+fn with_auxiliary_stream(original: &[u8], auxiliary_first: bool) -> Vec<u8> {
+    let serial = parse_pages(original)[0].serial.wrapping_add(1);
+    let mut auxiliary_header = page(serial, 0, false, &[b"auxiliary headers"]);
+    auxiliary_header[5] = 2;
+    let crc = crate::audit::crc::crc32_ogg_page(&auxiliary_header);
+    auxiliary_header[22..26].copy_from_slice(&crc.to_le_bytes());
+
+    let mut auxiliary_end = page(serial, 0, false, &[]);
+    auxiliary_end[5] = 4;
+    auxiliary_end[18..22].copy_from_slice(&1u32.to_le_bytes());
+    let crc = crate::audit::crc::crc32_ogg_page(&auxiliary_end);
+    auxiliary_end[22..26].copy_from_slice(&crc.to_le_bytes());
+
+    let segments_end = 27 + usize::from(original[26]);
+    let first_page_end = segments_end
+        + original[27..segments_end]
+            .iter()
+            .map(|&len| usize::from(len))
+            .sum::<usize>();
+    let split = if auxiliary_first { 0 } else { first_page_end };
+    let (beginning, rest) = original.split_at(split);
+    let mut bytes = beginning.to_vec();
+    bytes.extend_from_slice(&auxiliary_header);
+    bytes.extend_from_slice(rest);
+    bytes.extend_from_slice(&auxiliary_end);
+    bytes
+}
+
+#[test]
+fn a_leading_ogg_auxiliary_stream_does_not_hide_flac_metadata_or_artwork() {
+    let original = include_bytes!("../../../aede-audio/tests/fixtures/ogg-flac/mono16.oga");
+    let bytes = with_auxiliary_stream(original, true);
+    let fixture = super::super::test_support::BinaryFile::new("oga", &bytes);
+    for tags in [fixture.read().unwrap(), fixture.read_from_file().unwrap()] {
+        assert_eq!(tags.properties.codec, "flac");
+        assert_eq!(tags.properties.duration_ms, Some(1000));
+        assert_eq!(tags.first("title"), Some("Ogg catalogue reference"));
+        assert!(tags.has_embedded_art);
+    }
+    let pictures = flac_pictures(&mut File::open(fixture.path()).unwrap());
+    assert_eq!(pictures.unwrap().unwrap().len(), 1);
+}
+
+#[test]
+fn grouped_vorbis_keeps_metadata_without_treating_the_final_granule_as_length() {
+    let original = include_bytes!("../../tests/fixtures/track.ogg");
+    let ordinary = super::super::test_support::BinaryFile::new("ogg", original)
+        .read()
+        .unwrap();
+    assert!(ordinary.first("title").is_some());
+    assert!(ordinary.properties.duration_ms.is_some());
+    for auxiliary_first in [false, true] {
+        let bytes = with_auxiliary_stream(original, auxiliary_first);
+        let fixture = super::super::test_support::BinaryFile::new("ogg", &bytes);
+        let tags = fixture.read().unwrap();
+        assert_eq!(tags.properties.codec, "vorbis");
+        assert_eq!(tags.first("title"), ordinary.first("title"));
+        assert_eq!(tags.properties.sample_rate, ordinary.properties.sample_rate);
+        assert_eq!(tags.properties.duration_ms, None);
+    }
+}
+
 #[test]
 fn vorbis_identification() {
     let mut packet = b"\x01vorbis".to_vec();
@@ -315,7 +377,7 @@ fn ogg_flac_requires_a_completed_comment_packet_at_eof() {
     for result in [truncated.read(), truncated.read_from_file()] {
         assert!(matches!(
             result,
-            Err(TagError::Malformed("missing Ogg FLAC comments"))
+            Err(TagError::Malformed("missing Ogg FLAC metadata"))
         ));
     }
 
@@ -325,6 +387,49 @@ fn ogg_flac_requires_a_completed_comment_packet_at_eof() {
         assert_eq!(tags.first("title"), Some("Packet boundary"));
         assert_eq!(tags.properties.duration_ms, Some(1000));
     }
+}
+
+#[test]
+fn ogg_flac_admits_padding_before_comments_and_streams_without_comments() {
+    let original = include_bytes!("../../../aede-audio/tests/fixtures/ogg-flac/mono16.oga");
+    let pages = parse_pages(original);
+    let mut headers = reassemble_packets(&pages, pages[0].serial, 2, false);
+    let mut comment = headers.pop().unwrap();
+    comment[0] |= 0x80;
+    let mut identification = headers.pop().unwrap();
+
+    for with_comments in [false, true] {
+        let count = if with_comments { 2u16 } else { 1u16 };
+        identification[7..9].copy_from_slice(&count.to_be_bytes());
+        let padding = [if with_comments { 1 } else { 0x81 }, 0, 0, 0];
+        let mut bytes = page(7, 0, false, &[&identification]);
+        bytes.extend(page(7, 0, false, &[&padding]));
+        if with_comments {
+            bytes.extend(page(7, 0, false, &[&comment]));
+        }
+        let fixture = super::super::test_support::BinaryFile::new("oga", &bytes);
+        for tags in [fixture.read().unwrap(), fixture.read_from_file().unwrap()] {
+            assert_eq!(tags.properties.sample_rate, Some(44_100));
+            assert_eq!(tags.properties.bit_depth, Some(16));
+            assert_eq!(tags.properties.duration_ms, Some(1000));
+            assert_eq!(
+                tags.first("title"),
+                with_comments.then_some("Ogg catalogue reference")
+            );
+        }
+    }
+
+    identification[7..9].copy_from_slice(&1u16.to_be_bytes());
+    let truncated = [
+        page(7, 0, false, &[&identification]),
+        page(7, 0, false, &[&[0x81, 0, 0, 1]]),
+    ]
+    .concat();
+    let fixture = super::super::test_support::BinaryFile::new("oga", &truncated);
+    assert!(matches!(
+        fixture.read(),
+        Err(TagError::Malformed("missing Ogg FLAC metadata"))
+    ));
 }
 
 #[test]

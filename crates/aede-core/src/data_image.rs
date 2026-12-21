@@ -4,6 +4,7 @@
 //! currently require a regular file, so only the selected member is streamed
 //! to an isolated temporary file; the complete image is never extracted.
 
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom, Write};
@@ -62,6 +63,17 @@ impl Entry {
     /// Whether this selection is a timed track from a CUE sheet.
     pub fn is_cue(&self) -> bool {
         self.cue.is_some()
+    }
+
+    /// Member title for display, with a numbered fallback for untitled CUE tracks.
+    pub fn display_title(&self) -> Option<Cow<'_, str>> {
+        crate::tags::first_text_value(self.tags.all("title"))
+            .map(Cow::Borrowed)
+            .or_else(|| {
+                self.cue
+                    .as_ref()
+                    .map(|range| Cow::Owned(format!("Track {}", range.number)))
+            })
     }
 
     /// Source timing identity for caches and in-flight playback checks.

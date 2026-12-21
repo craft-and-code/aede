@@ -32,10 +32,9 @@ pub fn read(file: &mut File, file_size: u64) -> Result<RawTags, TagError> {
     let head = read_at_most(file, 0, HEAD_WINDOW)?;
     let bounded_head = head.len() == HEAD_WINDOW && (head.len() as u64) < file_size;
     let pages = parse_pages(&head);
-    if pages.is_empty() {
+    let Some(serial) = audio_serial(&pages) else {
         return Err(TagError::UnrecognizedFormat);
-    }
-    let serial = pages[0].serial;
+    };
     let packets = reassemble_packets(&pages, serial, 2, bounded_head);
 
     let Some(identification) = packets.first() else {
@@ -52,7 +51,7 @@ pub fn read(file: &mut File, file_size: u64) -> Result<RawTags, TagError> {
     } else if identification.starts_with(b"\x7fFLAC") {
         let limit = flac_mapping::header_packets(identification)?;
         let headers = reassemble_packets(&pages, serial, limit, bounded_head);
-        flac_mapping::read(&headers, &mut tags)?;
+        flac_mapping::read(&headers, bounded_head, &mut tags)?;
         known_flac_duration = tags.properties.duration_ms.is_some();
         tags.properties.sample_rate
     } else {
@@ -70,6 +69,10 @@ pub fn read(file: &mut File, file_size: u64) -> Result<RawTags, TagError> {
             super::flac::parse_vorbis_comment(body, &mut tags);
         }
     }
+
+    // The exact Vorbis chain inspector expects sequential, single-stream links.
+    // A grouped stream's final granule alone cannot determine its programme span.
+    let grouped_vorbis = tags.properties.codec == "vorbis" && pages.get(1).is_some_and(|p| p.bos);
 
     // An Opus granule may start at a nonzero origin. The shared header-only
     // inspector subtracts that origin without constructing an audio decoder.
@@ -99,7 +102,8 @@ pub fn read(file: &mut File, file_size: u64) -> Result<RawTags, TagError> {
             .n_frames
             .and_then(|frames| frames.checked_sub(tags.pre_skip()))
             .and_then(|frames| duration_ms(frames, 48_000));
-    } else if let Some(rate) = rate_for_granule.filter(|_| !known_flac_duration) {
+    } else if let Some(rate) = rate_for_granule.filter(|_| !known_flac_duration && !grouped_vorbis)
+    {
         let tail_start = file_size.saturating_sub(TAIL_WINDOW as u64);
         let tail = read_at_most(file, tail_start, TAIL_WINDOW)?;
         if let Some(granule) = last_granule(&tail, serial) {
@@ -108,6 +112,7 @@ pub fn read(file: &mut File, file_size: u64) -> Result<RawTags, TagError> {
     }
 
     if tags.properties.codec == "vorbis"
+        && !grouped_vorbis
         && let (Some(frames), Some(rate)) = (
             aede_audio::decode::vorbis_chain_frames(file)
                 .map_err(|_| TagError::Malformed("invalid sequential Ogg/Vorbis stream"))?,
@@ -128,15 +133,14 @@ pub fn read(file: &mut File, file_size: u64) -> Result<RawTags, TagError> {
 pub(crate) fn flac_pictures(
     file: &mut File,
 ) -> Result<Option<Vec<lofty::picture::Picture>>, TagError> {
-    let probe = read_at_most(file, 0, 4096)?;
-    if !probe.starts_with(b"OggS") {
+    if !read_at_most(file, 0, 4)?.starts_with(b"OggS") {
         return Ok(None);
     }
+    let probe = read_at_most(file, 0, HEAD_WINDOW)?;
     let pages = parse_pages(&probe);
-    let Some(page) = pages.first() else {
+    let Some(serial) = audio_serial(&pages) else {
         return Ok(None);
     };
-    let serial = page.serial;
     let identification = reassemble_packets(&pages, serial, 1, false);
     let Some(first) = identification
         .first()
@@ -184,7 +188,28 @@ struct Page<'a> {
     granule: i64,
     /// Whether the first packet of this page continues the previous packet.
     continued: bool,
+    bos: bool,
     segments: Vec<&'a [u8]>,
+}
+
+fn audio_serial(pages: &[Page<'_>]) -> Option<u32> {
+    let first = pages.first()?;
+    // Multiplexed logical streams announce themselves in consecutive BOS pages.
+    // Keep the first physical stream as a fallback for legacy unflagged files.
+    let audio = pages
+        .iter()
+        .enumerate()
+        .take_while(|(index, page)| *index == 0 || page.bos)
+        .map(|(_, page)| page)
+        .filter(|page| !page.continued)
+        .find(|page| {
+            page.segments.first().is_some_and(|segment| {
+                segment.starts_with(b"\x01vorbis")
+                    || segment.starts_with(b"OpusHead")
+                    || segment.starts_with(b"\x7fFLAC")
+            })
+        });
+    Some(audio.unwrap_or(first).serial)
 }
 
 fn parse_pages(data: &[u8]) -> Vec<Page<'_>> {
@@ -269,6 +294,7 @@ fn parse_page_window(data: &[u8], resynchronise: bool) -> Vec<Page<'_>> {
                 data[offset + 13],
             ]),
             continued: header_type & 0x01 != 0,
+            bos: header_type & 0x02 != 0,
             segments,
         });
         offset = body;

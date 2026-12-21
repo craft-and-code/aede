@@ -95,9 +95,10 @@ fn analyze_stream(
     let frame = &window[offset..];
     let audio_len = payload_len.saturating_sub(offset as u64);
     let vbr = read_vbr_header(frame, &header);
+    let complete_frame = audio_len >= header.frame_len as u64;
     // Keep complete VBR metadata in damaged audio, but an isolated frame
     // header cannot establish CBR stream properties.
-    if audio_len < header.frame_len as u64
+    if !complete_frame
         && !vbr
             .as_ref()
             .is_some_and(|info| info.frames > 0 || info.gapless.is_some())
@@ -114,7 +115,7 @@ fn analyze_stream(
     tags.properties.sample_rate = Some(header.sample_rate);
     tags.properties.channels = Some(header.channels);
 
-    if let Some(vbr) = vbr {
+    if let Some(vbr) = &vbr {
         if vbr.frames > 0 {
             let samples = vbr.frames as u64 * header.samples_per_frame as u64;
             let duration_ms = samples * 1000 / header.sample_rate as u64;
@@ -132,8 +133,13 @@ fn analyze_stream(
             tags.insert("encoder_delay", delay.to_string());
             tags.insert("encoder_padding", padding.to_string());
         }
-    } else if header.bitrate_kbps > 0 {
-        // Constant bitrate: the duration follows from the size.
+    }
+    if complete_frame
+        && vbr
+            .as_ref()
+            .is_none_or(|info| info.constant_bitrate && info.frames == 0)
+    {
+        // An Info tag identifies CBR even without a usable frame count.
         tags.properties.bitrate_kbps = Some(header.bitrate_kbps);
         tags.properties.duration_ms =
             u64::try_from((u128::from(audio_len) * 8) / u128::from(header.bitrate_kbps)).ok();
@@ -271,6 +277,7 @@ fn bitrate_table(version: MpegVersion, layer: u8, index: u8) -> Option<u32> {
 struct VbrInfo {
     frames: u32,
     bytes: u32,
+    constant_bitrate: bool,
     /// Encoder delay and trailing padding, both required for gapless playback.
     gapless: Option<(u32, u32)>,
 }
@@ -303,7 +310,10 @@ fn read_xing(frame: &[u8], offset: usize) -> Option<VbrInfo> {
     }
     let mut c = Cursor::new(&frame[offset + 4..]);
     let flags = c.u32_be()?;
-    let mut info = VbrInfo::default();
+    let mut info = VbrInfo {
+        constant_bitrate: magic == b"Info",
+        ..Default::default()
+    };
     if flags & 0x0001 != 0 {
         info.frames = c.u32_be()?;
     }
@@ -343,7 +353,7 @@ fn read_vbri(frame: &[u8], offset: usize) -> Option<VbrInfo> {
     Some(VbrInfo {
         frames,
         bytes,
-        gapless: None,
+        ..Default::default()
     })
 }
 
