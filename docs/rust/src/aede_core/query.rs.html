@@ -951,7 +951,7 @@
 <a href=#951 id=951 data-nosnippet>951</a>        Field::Year =&gt; track_row
 <a href=#952 id=952 data-nosnippet>952</a>            .release_id
 <a href=#953 id=953 data-nosnippet>953</a>            .and_then(|r| catalog.release(r))
-<a href=#954 id=954 data-nosnippet>954</a>            .and_then(|r| r.year)
+<a href=#954 id=954 data-nosnippet>954</a>            .and_then(<span class="kw">crate</span>::model::Release::known_year)
 <a href=#955 id=955 data-nosnippet>955</a>            .map(u64::from),
 <a href=#956 id=956 data-nosnippet>956</a>        Field::Duration =&gt; track_row.duration_ms,
 <a href=#957 id=957 data-nosnippet>957</a>        Field::Size =&gt; catalog

@@ -12,6 +12,7 @@
 <p>Unlike ordinary local pages, label may explicitly check a needed Discogs profile when opening the card. --offline prevents any network request; --online requests a fresh check and cannot be combined with --offline. Downloaded prose remains attributed, displayed as text with label/artist links; local tags are unchanged.</p>
 <p>The label page displays trusted Wikipedia and Discogs biographies. An untrusted profile retains its provenance and review status on the page. A stored, unusable Discogs link can be refreshed through the label&#x27;s verified MusicBrainz identity.</p>
 <p>CSV/JSON/M3U export the related local track selection, not the whole remote profile. Use the displayed precise identity when names collide. fetch --labels retrieves MusicBrainz identities, while label’s profile check is a contextual fallback when Wikipedia prose is unavailable.</p>
+<p>Each <strong>Filtered albums</strong> shortcut uses an exact label-name query, even when the page shows several partial matches.</p>
 <h2 id="syntax-and-arguments">Syntax and arguments<a class="heading-link" href="#syntax-and-arguments" aria-label="Syntax and arguments">#</a></h2>
 <pre><code class="language-text">aede label &lt;name&gt; [--offline]
 </code></pre>

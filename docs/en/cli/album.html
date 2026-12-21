@@ -19,6 +19,7 @@
 <p>Duplicate and other-edition suggestions use the same disc rule and preserve literal album and track titles made entirely of punctuation or symbols. Empty editions do not provide evidence of duplication. Encoding comparisons use exact sample rates even when the displayed format labels round to the same value.</p>
 <p>The integrity summary counts each source file once, including images shared by several tracks. For each tool, the latest report that still applies takes precedence. An imported MD5 result counts as a match only when the report explicitly says <code>Match</code>. Analyses without a comparison can still appear in the summary.</p>
 <p>Human album titles show <code>📄</code> when an adjacent Digital Booklet PDF is available, using the same core discovery as the server. Matching ignores filename case and accepts spaces/underscores/hyphens. It also covers artist discographies, album facets and release-group lists. New/removed booklets are reflected without rescanning; no PDF content is opened by this hint. <code>[PDF?]</code> means discovery exceeded a supported budget. JSON/CSV/M3U keep undecorated source titles.</p>
+<p>Hidden entries such as macOS companion files are omitted. Booklet discovery applies file exclusions even when a rule was stored using a directory alias.</p>
 <h2 id="syntax-and-arguments">Syntax and arguments<a class="heading-link" href="#syntax-and-arguments" aria-label="Syntax and arguments">#</a></h2>
 <pre><code class="language-text">aede album &lt;title|MusicBrainz release ID&gt;
 </code></pre>

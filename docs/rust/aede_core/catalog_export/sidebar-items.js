@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"fn":["album_artist_label","album_rows","csv","edge_json","escape","graph_document","integrity_of","personal_for_owner","push_row","rows_json","track_rows"]};
+window.SIDEBAR_ITEMS = {"fn":["album_artist_label","album_rows","csv","edge_json","escape","graph_document","graph_document_from_store","integrity_of","personal_for_owner","push_row","rows_json","track_rows"]};

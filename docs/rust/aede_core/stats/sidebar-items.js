@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"enum":["QualityTier"],"fn":["compute","country_buckets","quality_tier","top_artists","top_genres","top_labels","top_writers"],"struct":["Bucket","Stats"]};
+window.SIDEBAR_ITEMS = {"enum":["QualityTier"],"fn":["compute","country_buckets","quality_tier","root_totals","top_artists","top_genres","top_labels","top_writers"],"struct":["Bucket","SourceTotals","Stats"]};

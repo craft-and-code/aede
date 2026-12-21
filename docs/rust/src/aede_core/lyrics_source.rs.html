@@ -173,7 +173,7 @@
 <a href=#173 id=173 data-nosnippet>173</a>/// Bounded cached tag words or a nonempty regular adjacent LRC are sufficient.
 <a href=#174 id=174 data-nosnippet>174</a>/// Sidecar content and current audio identity are validated only by `read_current`;
 <a href=#175 id=175 data-nosnippet>175</a>/// a hint may become stale or refer to metadata-only text. No acquisition is performed.
-<a href=#176 id=176 data-nosnippet>176</a>/// A catalogued sidecar takes precedence while its path still exists.
+<a href=#176 id=176 data-nosnippet>176</a>/// A catalogued regular sidecar takes precedence over newly discovered spellings.
 <a href=#177 id=177 data-nosnippet>177</a></span><span class="kw">pub fn </span>has_source(path: <span class="kw-2">&amp;</span>Path, tag: <span class="prelude-ty">Option</span>&lt;<span class="kw-2">&amp;</span>str&gt;, sidecar: <span class="prelude-ty">Option</span>&lt;<span class="kw-2">&amp;</span>Path&gt;) -&gt; bool {
 <a href=#178 id=178 data-nosnippet>178</a>    <span class="kw">if </span>tag.is_some_and(|text| {
 <a href=#179 id=179 data-nosnippet>179</a>        text.len() <span class="kw">as </span>u64 &lt;= MAX_INPUT_BYTES
@@ -272,7 +272,7 @@
 <a href=#272 id=272 data-nosnippet>272</a><span class="doccomment">/// Read verified catalogue lyrics for a whole file, also checking adjacent LRC spellings.
 <a href=#273 id=273 data-nosnippet>273</a>///
 <a href=#274 id=274 data-nosnippet>274</a>/// Without usable tag lyrics, this can discover an adjacent LRC when the
-<a href=#275 id=275 data-nosnippet>275</a>/// catalogue has no sidecar or its remembered path has disappeared.
+<a href=#275 id=275 data-nosnippet>275</a>/// catalogue has no sidecar or its remembered path no longer names a regular file.
 <a href=#276 id=276 data-nosnippet>276</a>/// Selected programmes inside a file must use [`read_current`] instead.
 <a href=#277 id=277 data-nosnippet>277</a></span><span class="kw">pub fn </span>read_current_with_adjacent(source: CurrentTrack&lt;<span class="lifetime">'_</span>&gt;) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="prelude-ty">Option</span>&lt;Lyrics&gt;, ReadError&gt; {
 <a href=#278 id=278 data-nosnippet>278</a>    read_catalogued(source, <span class="bool-val">true</span>)
@@ -314,105 +314,111 @@
 <a href=#314 id=314 data-nosnippet>314</a>    fs::symlink_metadata(path).is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
 <a href=#315 id=315 data-nosnippet>315</a>}
 <a href=#316 id=316 data-nosnippet>316</a>
-<a href=#317 id=317 data-nosnippet>317</a><span class="doccomment">/// Select a catalogued sidecar or discover an adjacent replacement when it disappeared.
+<a href=#317 id=317 data-nosnippet>317</a><span class="doccomment">/// Select a catalogued regular sidecar or discover an adjacent replacement.
 <a href=#318 id=318 data-nosnippet>318</a>/// If no replacement exists, retain the remembered path for read diagnostics.
 <a href=#319 id=319 data-nosnippet>319</a></span><span class="kw">pub fn </span>preferred_sidecar&lt;<span class="lifetime">'a</span>&gt;(
 <a href=#320 id=320 data-nosnippet>320</a>    audio: <span class="kw-2">&amp;</span>Path,
 <a href=#321 id=321 data-nosnippet>321</a>    catalogued: <span class="prelude-ty">Option</span>&lt;<span class="kw-2">&amp;</span><span class="lifetime">'a </span>Path&gt;,
 <a href=#322 id=322 data-nosnippet>322</a>) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="prelude-ty">Option</span>&lt;Cow&lt;<span class="lifetime">'a</span>, Path&gt;&gt;, ReadError&gt; {
 <a href=#323 id=323 data-nosnippet>323</a>    <span class="kw">if let </span><span class="prelude-val">Some</span>(path) = catalogued
-<a href=#324 id=324 data-nosnippet>324</a>        &amp;&amp; (!adjacent_name(audio, path) || !sidecar_missing(path))
-<a href=#325 id=325 data-nosnippet>325</a>    {
-<a href=#326 id=326 data-nosnippet>326</a>        <span class="kw">return </span><span class="prelude-val">Ok</span>(<span class="prelude-val">Some</span>(Cow::Borrowed(path)));
-<a href=#327 id=327 data-nosnippet>327</a>    }
-<a href=#328 id=328 data-nosnippet>328</a>    <span class="prelude-val">Ok</span>(find_local_sidecar(audio)<span class="question-mark">?
-<a href=#329 id=329 data-nosnippet>329</a>        </span>.map(Cow::Owned)
-<a href=#330 id=330 data-nosnippet>330</a>        .or(catalogued.map(Cow::Borrowed)))
-<a href=#331 id=331 data-nosnippet>331</a>}
-<a href=#332 id=332 data-nosnippet>332</a>
-<a href=#333 id=333 data-nosnippet>333</a><span class="doccomment">/// Find the preferred adjacent LRC spelling. Complete readers revalidate the candidate.
-<a href=#334 id=334 data-nosnippet>334</a></span><span class="kw">pub fn </span>find_local_sidecar(audio: <span class="kw-2">&amp;</span>Path) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="prelude-ty">Option</span>&lt;PathBuf&gt;, ReadError&gt; {
-<a href=#335 id=335 data-nosnippet>335</a>    <span class="comment">// Probe only names an LRC could have, even in a very large album directory.
-<a href=#336 id=336 data-nosnippet>336</a>    // Keep lowercase priority and use the scanner's path order for other cases.
-<a href=#337 id=337 data-nosnippet>337</a>    </span><span class="kw">for </span>extension <span class="kw">in </span>[
-<a href=#338 id=338 data-nosnippet>338</a>        <span class="kw">super</span>::EXTENSION,
-<a href=#339 id=339 data-nosnippet>339</a>        <span class="string">"LRC"</span>,
-<a href=#340 id=340 data-nosnippet>340</a>        <span class="string">"LRc"</span>,
-<a href=#341 id=341 data-nosnippet>341</a>        <span class="string">"LrC"</span>,
-<a href=#342 id=342 data-nosnippet>342</a>        <span class="string">"Lrc"</span>,
-<a href=#343 id=343 data-nosnippet>343</a>        <span class="string">"lRC"</span>,
-<a href=#344 id=344 data-nosnippet>344</a>        <span class="string">"lRc"</span>,
-<a href=#345 id=345 data-nosnippet>345</a>        <span class="string">"lrC"</span>,
-<a href=#346 id=346 data-nosnippet>346</a>    ] {
-<a href=#347 id=347 data-nosnippet>347</a>        <span class="kw">let </span>path = audio.with_extension(extension);
-<a href=#348 id=348 data-nosnippet>348</a>        <span class="kw">match </span>fs::symlink_metadata(<span class="kw-2">&amp;</span>path) {
-<a href=#349 id=349 data-nosnippet>349</a>            <span class="prelude-val">Ok</span>(metadata) <span class="kw">if </span>extension == <span class="kw">super</span>::EXTENSION || regular(<span class="kw-2">&amp;</span>metadata) =&gt; {
-<a href=#350 id=350 data-nosnippet>350</a>                <span class="kw">return </span><span class="prelude-val">Ok</span>(<span class="prelude-val">Some</span>(path));
-<a href=#351 id=351 data-nosnippet>351</a>            }
-<a href=#352 id=352 data-nosnippet>352</a>            <span class="prelude-val">Ok</span>(<span class="kw">_</span>) =&gt; {}
-<a href=#353 id=353 data-nosnippet>353</a>            <span class="prelude-val">Err</span>(error) <span class="kw">if </span>error.kind() == io::ErrorKind::NotFound =&gt; {}
-<a href=#354 id=354 data-nosnippet>354</a>            <span class="prelude-val">Err</span>(<span class="kw">_</span>) =&gt; <span class="kw">return </span><span class="prelude-val">Err</span>(ReadError::SidecarUnavailable),
-<a href=#355 id=355 data-nosnippet>355</a>        }
-<a href=#356 id=356 data-nosnippet>356</a>    }
-<a href=#357 id=357 data-nosnippet>357</a>    <span class="prelude-val">Ok</span>(<span class="prelude-val">None</span>)
-<a href=#358 id=358 data-nosnippet>358</a>}
-<a href=#359 id=359 data-nosnippet>359</a>
-<a href=#360 id=360 data-nosnippet>360</a><span class="doccomment">/// Read complete lyrics for a local audio path without catalog evidence.
-<a href=#361 id=361 data-nosnippet>361</a>///
-<a href=#362 id=362 data-nosnippet>362</a>/// Existing tag parsers read the audio once; its descriptor and precise identity
-<a href=#363 id=363 data-nosnippet>363</a>/// are checked before and after that read. A nonempty lyrics tag wins over the
-<a href=#364 id=364 data-nosnippet>364</a>/// adjacent `.lrc` sidecar. The lowercase suffix takes precedence over other
-<a href=#365 id=365 data-nosnippet>365</a>/// extension spellings. This operation never scans, fetches or writes. For a
-<a href=#366 id=366 data-nosnippet>366</a>/// catalogued track, prefer [`read_current`] so stale stored tags cannot be
-<a href=#367 id=367 data-nosnippet>367</a>/// published against an audio file that changed since its scan.
-<a href=#368 id=368 data-nosnippet>368</a></span><span class="kw">pub fn </span>read_local(path: <span class="kw-2">&amp;</span>Path) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="prelude-ty">Option</span>&lt;Lyrics&gt;, ReadError&gt; {
-<a href=#369 id=369 data-nosnippet>369</a>    <span class="kw">let </span>before = fs::symlink_metadata(path).map_err(|<span class="kw">_</span>| ReadError::SourceUnavailable)<span class="question-mark">?</span>;
-<a href=#370 id=370 data-nosnippet>370</a>    <span class="kw">if </span>!regular(<span class="kw-2">&amp;</span>before) {
-<a href=#371 id=371 data-nosnippet>371</a>        <span class="kw">return </span><span class="prelude-val">Err</span>(ReadError::SourceChanged);
-<a href=#372 id=372 data-nosnippet>372</a>    }
-<a href=#373 id=373 data-nosnippet>373</a>    <span class="kw">let </span>modified = modification(<span class="kw-2">&amp;</span>before).ok_or(ReadError::SourceChanged)<span class="question-mark">?</span>;
-<a href=#374 id=374 data-nosnippet>374</a>    <span class="kw">let </span>absolute = fs::canonicalize(path).map_err(|<span class="kw">_</span>| ReadError::SourceUnavailable)<span class="question-mark">?</span>;
-<a href=#375 id=375 data-nosnippet>375</a>    <span class="kw">let </span>source = CurrentTrack {
-<a href=#376 id=376 data-nosnippet>376</a>        path: <span class="kw-2">&amp;</span>absolute,
-<a href=#377 id=377 data-nosnippet>377</a>        size: before.len(),
-<a href=#378 id=378 data-nosnippet>378</a>        mtime: modified.as_secs(),
-<a href=#379 id=379 data-nosnippet>379</a>        mtime_subseconds: modified.subsec_nanos(),
-<a href=#380 id=380 data-nosnippet>380</a>        tag: <span class="prelude-val">None</span>,
-<a href=#381 id=381 data-nosnippet>381</a>        sidecar: <span class="prelude-val">None</span>,
-<a href=#382 id=382 data-nosnippet>382</a>    };
-<a href=#383 id=383 data-nosnippet>383</a>    <span class="kw">let </span>(audio, opened) = open_audio(<span class="kw-2">&amp;</span>source)<span class="question-mark">?</span>;
-<a href=#384 id=384 data-nosnippet>384</a>    <span class="kw">if </span>!unchanged(<span class="kw-2">&amp;</span>before, <span class="kw-2">&amp;</span>opened) {
-<a href=#385 id=385 data-nosnippet>385</a>        <span class="kw">return </span><span class="prelude-val">Err</span>(ReadError::SourceChanged);
-<a href=#386 id=386 data-nosnippet>386</a>    }
-<a href=#387 id=387 data-nosnippet>387</a>    <span class="kw">let </span>tags = <span class="kw">crate</span>::tags::read(<span class="kw-2">&amp;</span>absolute).map_err(|<span class="kw">_</span>| ReadError::TagsUnavailable)<span class="question-mark">?</span>;
-<a href=#388 id=388 data-nosnippet>388</a>    <span class="kw">if </span>!unchanged(
-<a href=#389 id=389 data-nosnippet>389</a>        <span class="kw-2">&amp;</span>opened,
-<a href=#390 id=390 data-nosnippet>390</a>        <span class="kw-2">&amp;</span>audio.metadata().map_err(|<span class="kw">_</span>| ReadError::SourceChanged)<span class="question-mark">?</span>,
-<a href=#391 id=391 data-nosnippet>391</a>    ) || !unchanged(
-<a href=#392 id=392 data-nosnippet>392</a>        <span class="kw-2">&amp;</span>opened,
-<a href=#393 id=393 data-nosnippet>393</a>        <span class="kw-2">&amp;</span>fs::symlink_metadata(path).map_err(|<span class="kw">_</span>| ReadError::SourceChanged)<span class="question-mark">?</span>,
-<a href=#394 id=394 data-nosnippet>394</a>    ) {
-<a href=#395 id=395 data-nosnippet>395</a>        <span class="kw">return </span><span class="prelude-val">Err</span>(ReadError::SourceChanged);
-<a href=#396 id=396 data-nosnippet>396</a>    }
-<a href=#397 id=397 data-nosnippet>397</a>    <span class="kw">let </span>lyrics = <span class="kw">match </span>tag_lyrics(<span class="kw-2">&amp;</span>absolute, tags.first(<span class="string">"lyrics"</span>))<span class="question-mark">? </span>{
-<a href=#398 id=398 data-nosnippet>398</a>        <span class="prelude-val">Some</span>(lyrics) =&gt; <span class="prelude-val">Some</span>(lyrics),
-<a href=#399 id=399 data-nosnippet>399</a>        <span class="prelude-val">None </span>=&gt; <span class="kw">match </span>find_local_sidecar(<span class="kw-2">&amp;</span>absolute)<span class="question-mark">? </span>{
-<a href=#400 id=400 data-nosnippet>400</a>            <span class="prelude-val">Some</span>(sidecar) =&gt; read_sidecar(<span class="kw-2">&amp;</span>absolute, <span class="kw-2">&amp;</span>sidecar)<span class="question-mark">?</span>,
-<a href=#401 id=401 data-nosnippet>401</a>            <span class="prelude-val">None </span>=&gt; <span class="prelude-val">None</span>,
-<a href=#402 id=402 data-nosnippet>402</a>        },
-<a href=#403 id=403 data-nosnippet>403</a>    };
-<a href=#404 id=404 data-nosnippet>404</a>    <span class="kw">if </span>!unchanged(
-<a href=#405 id=405 data-nosnippet>405</a>        <span class="kw-2">&amp;</span>opened,
-<a href=#406 id=406 data-nosnippet>406</a>        <span class="kw-2">&amp;</span>audio.metadata().map_err(|<span class="kw">_</span>| ReadError::SourceChanged)<span class="question-mark">?</span>,
-<a href=#407 id=407 data-nosnippet>407</a>    ) || !unchanged(
-<a href=#408 id=408 data-nosnippet>408</a>        <span class="kw-2">&amp;</span>opened,
-<a href=#409 id=409 data-nosnippet>409</a>        <span class="kw-2">&amp;</span>fs::symlink_metadata(path).map_err(|<span class="kw">_</span>| ReadError::SourceChanged)<span class="question-mark">?</span>,
-<a href=#410 id=410 data-nosnippet>410</a>    ) {
-<a href=#411 id=411 data-nosnippet>411</a>        <span class="kw">return </span><span class="prelude-val">Err</span>(ReadError::SourceChanged);
-<a href=#412 id=412 data-nosnippet>412</a>    }
-<a href=#413 id=413 data-nosnippet>413</a>    <span class="prelude-val">Ok</span>(lyrics)
-<a href=#414 id=414 data-nosnippet>414</a>}
-<a href=#415 id=415 data-nosnippet>415</a>
-<a href=#416 id=416 data-nosnippet>416</a><span class="attr">#[cfg(test)]
-<a href=#417 id=417 data-nosnippet>417</a>#[path = <span class="string">"lyrics_source_tests.rs"</span>]
-<a href=#418 id=418 data-nosnippet>418</a></span><span class="kw">mod </span>tests;</code></pre></div></section></main></body></html>
+<a href=#324 id=324 data-nosnippet>324</a>        &amp;&amp; (!adjacent_name(audio, path)
+<a href=#325 id=325 data-nosnippet>325</a>            || fs::symlink_metadata(path).map_or_else(
+<a href=#326 id=326 data-nosnippet>326</a>                |error| error.kind() != io::ErrorKind::NotFound,
+<a href=#327 id=327 data-nosnippet>327</a>                |metadata| regular(<span class="kw-2">&amp;</span>metadata),
+<a href=#328 id=328 data-nosnippet>328</a>            ))
+<a href=#329 id=329 data-nosnippet>329</a>    {
+<a href=#330 id=330 data-nosnippet>330</a>        <span class="kw">return </span><span class="prelude-val">Ok</span>(<span class="prelude-val">Some</span>(Cow::Borrowed(path)));
+<a href=#331 id=331 data-nosnippet>331</a>    }
+<a href=#332 id=332 data-nosnippet>332</a>    <span class="prelude-val">Ok</span>(find_local_sidecar(audio)<span class="question-mark">?
+<a href=#333 id=333 data-nosnippet>333</a>        </span>.map(Cow::Owned)
+<a href=#334 id=334 data-nosnippet>334</a>        .or(catalogued.map(Cow::Borrowed)))
+<a href=#335 id=335 data-nosnippet>335</a>}
+<a href=#336 id=336 data-nosnippet>336</a>
+<a href=#337 id=337 data-nosnippet>337</a><span class="doccomment">/// Find the preferred adjacent LRC spelling. Complete readers revalidate the candidate.
+<a href=#338 id=338 data-nosnippet>338</a></span><span class="kw">pub fn </span>find_local_sidecar(audio: <span class="kw-2">&amp;</span>Path) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="prelude-ty">Option</span>&lt;PathBuf&gt;, ReadError&gt; {
+<a href=#339 id=339 data-nosnippet>339</a>    <span class="comment">// Probe only names an LRC could have, even in a very large album directory.
+<a href=#340 id=340 data-nosnippet>340</a>    // Keep lowercase priority and use the scanner's path order for other cases.
+<a href=#341 id=341 data-nosnippet>341</a>    </span><span class="kw">let </span><span class="kw-2">mut </span>occupied_lowercase = <span class="prelude-val">None</span>;
+<a href=#342 id=342 data-nosnippet>342</a>    <span class="kw">for </span>extension <span class="kw">in </span>[
+<a href=#343 id=343 data-nosnippet>343</a>        <span class="kw">super</span>::EXTENSION,
+<a href=#344 id=344 data-nosnippet>344</a>        <span class="string">"LRC"</span>,
+<a href=#345 id=345 data-nosnippet>345</a>        <span class="string">"LRc"</span>,
+<a href=#346 id=346 data-nosnippet>346</a>        <span class="string">"LrC"</span>,
+<a href=#347 id=347 data-nosnippet>347</a>        <span class="string">"Lrc"</span>,
+<a href=#348 id=348 data-nosnippet>348</a>        <span class="string">"lRC"</span>,
+<a href=#349 id=349 data-nosnippet>349</a>        <span class="string">"lRc"</span>,
+<a href=#350 id=350 data-nosnippet>350</a>        <span class="string">"lrC"</span>,
+<a href=#351 id=351 data-nosnippet>351</a>    ] {
+<a href=#352 id=352 data-nosnippet>352</a>        <span class="kw">let </span>path = audio.with_extension(extension);
+<a href=#353 id=353 data-nosnippet>353</a>        <span class="kw">match </span>fs::symlink_metadata(<span class="kw-2">&amp;</span>path) {
+<a href=#354 id=354 data-nosnippet>354</a>            <span class="prelude-val">Ok</span>(metadata) <span class="kw">if </span>regular(<span class="kw-2">&amp;</span>metadata) =&gt; <span class="kw">return </span><span class="prelude-val">Ok</span>(<span class="prelude-val">Some</span>(path)),
+<a href=#355 id=355 data-nosnippet>355</a>            <span class="comment">// Preserve a blocker for diagnostics and no-replace writers when
+<a href=#356 id=356 data-nosnippet>356</a>            // no readable spelling exists, without hiding a regular alternate.
+<a href=#357 id=357 data-nosnippet>357</a>            </span><span class="prelude-val">Ok</span>(<span class="kw">_</span>) <span class="kw">if </span>extension == <span class="kw">super</span>::EXTENSION =&gt; occupied_lowercase = <span class="prelude-val">Some</span>(path),
+<a href=#358 id=358 data-nosnippet>358</a>            <span class="prelude-val">Ok</span>(<span class="kw">_</span>) =&gt; {}
+<a href=#359 id=359 data-nosnippet>359</a>            <span class="prelude-val">Err</span>(error) <span class="kw">if </span>error.kind() == io::ErrorKind::NotFound =&gt; {}
+<a href=#360 id=360 data-nosnippet>360</a>            <span class="prelude-val">Err</span>(<span class="kw">_</span>) =&gt; <span class="kw">return </span><span class="prelude-val">Err</span>(ReadError::SidecarUnavailable),
+<a href=#361 id=361 data-nosnippet>361</a>        }
+<a href=#362 id=362 data-nosnippet>362</a>    }
+<a href=#363 id=363 data-nosnippet>363</a>    <span class="prelude-val">Ok</span>(occupied_lowercase)
+<a href=#364 id=364 data-nosnippet>364</a>}
+<a href=#365 id=365 data-nosnippet>365</a>
+<a href=#366 id=366 data-nosnippet>366</a><span class="doccomment">/// Read complete lyrics for a local audio path without catalog evidence.
+<a href=#367 id=367 data-nosnippet>367</a>///
+<a href=#368 id=368 data-nosnippet>368</a>/// Existing tag parsers read the audio once; its descriptor and precise identity
+<a href=#369 id=369 data-nosnippet>369</a>/// are checked before and after that read. A nonempty lyrics tag wins over the
+<a href=#370 id=370 data-nosnippet>370</a>/// adjacent `.lrc` sidecar. The lowercase suffix takes precedence over other
+<a href=#371 id=371 data-nosnippet>371</a>/// extension spellings. This operation never scans, fetches or writes. For a
+<a href=#372 id=372 data-nosnippet>372</a>/// catalogued track, prefer [`read_current`] so stale stored tags cannot be
+<a href=#373 id=373 data-nosnippet>373</a>/// published against an audio file that changed since its scan.
+<a href=#374 id=374 data-nosnippet>374</a></span><span class="kw">pub fn </span>read_local(path: <span class="kw-2">&amp;</span>Path) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="prelude-ty">Option</span>&lt;Lyrics&gt;, ReadError&gt; {
+<a href=#375 id=375 data-nosnippet>375</a>    <span class="kw">let </span>before = fs::symlink_metadata(path).map_err(|<span class="kw">_</span>| ReadError::SourceUnavailable)<span class="question-mark">?</span>;
+<a href=#376 id=376 data-nosnippet>376</a>    <span class="kw">if </span>!regular(<span class="kw-2">&amp;</span>before) {
+<a href=#377 id=377 data-nosnippet>377</a>        <span class="kw">return </span><span class="prelude-val">Err</span>(ReadError::SourceChanged);
+<a href=#378 id=378 data-nosnippet>378</a>    }
+<a href=#379 id=379 data-nosnippet>379</a>    <span class="kw">let </span>modified = modification(<span class="kw-2">&amp;</span>before).ok_or(ReadError::SourceChanged)<span class="question-mark">?</span>;
+<a href=#380 id=380 data-nosnippet>380</a>    <span class="kw">let </span>absolute = fs::canonicalize(path).map_err(|<span class="kw">_</span>| ReadError::SourceUnavailable)<span class="question-mark">?</span>;
+<a href=#381 id=381 data-nosnippet>381</a>    <span class="kw">let </span>source = CurrentTrack {
+<a href=#382 id=382 data-nosnippet>382</a>        path: <span class="kw-2">&amp;</span>absolute,
+<a href=#383 id=383 data-nosnippet>383</a>        size: before.len(),
+<a href=#384 id=384 data-nosnippet>384</a>        mtime: modified.as_secs(),
+<a href=#385 id=385 data-nosnippet>385</a>        mtime_subseconds: modified.subsec_nanos(),
+<a href=#386 id=386 data-nosnippet>386</a>        tag: <span class="prelude-val">None</span>,
+<a href=#387 id=387 data-nosnippet>387</a>        sidecar: <span class="prelude-val">None</span>,
+<a href=#388 id=388 data-nosnippet>388</a>    };
+<a href=#389 id=389 data-nosnippet>389</a>    <span class="kw">let </span>(audio, opened) = open_audio(<span class="kw-2">&amp;</span>source)<span class="question-mark">?</span>;
+<a href=#390 id=390 data-nosnippet>390</a>    <span class="kw">if </span>!unchanged(<span class="kw-2">&amp;</span>before, <span class="kw-2">&amp;</span>opened) {
+<a href=#391 id=391 data-nosnippet>391</a>        <span class="kw">return </span><span class="prelude-val">Err</span>(ReadError::SourceChanged);
+<a href=#392 id=392 data-nosnippet>392</a>    }
+<a href=#393 id=393 data-nosnippet>393</a>    <span class="kw">let </span>tags = <span class="kw">crate</span>::tags::read(<span class="kw-2">&amp;</span>absolute).map_err(|<span class="kw">_</span>| ReadError::TagsUnavailable)<span class="question-mark">?</span>;
+<a href=#394 id=394 data-nosnippet>394</a>    <span class="kw">if </span>!unchanged(
+<a href=#395 id=395 data-nosnippet>395</a>        <span class="kw-2">&amp;</span>opened,
+<a href=#396 id=396 data-nosnippet>396</a>        <span class="kw-2">&amp;</span>audio.metadata().map_err(|<span class="kw">_</span>| ReadError::SourceChanged)<span class="question-mark">?</span>,
+<a href=#397 id=397 data-nosnippet>397</a>    ) || !unchanged(
+<a href=#398 id=398 data-nosnippet>398</a>        <span class="kw-2">&amp;</span>opened,
+<a href=#399 id=399 data-nosnippet>399</a>        <span class="kw-2">&amp;</span>fs::symlink_metadata(path).map_err(|<span class="kw">_</span>| ReadError::SourceChanged)<span class="question-mark">?</span>,
+<a href=#400 id=400 data-nosnippet>400</a>    ) {
+<a href=#401 id=401 data-nosnippet>401</a>        <span class="kw">return </span><span class="prelude-val">Err</span>(ReadError::SourceChanged);
+<a href=#402 id=402 data-nosnippet>402</a>    }
+<a href=#403 id=403 data-nosnippet>403</a>    <span class="kw">let </span>lyrics = <span class="kw">match </span>tag_lyrics(<span class="kw-2">&amp;</span>absolute, tags.first(<span class="string">"lyrics"</span>))<span class="question-mark">? </span>{
+<a href=#404 id=404 data-nosnippet>404</a>        <span class="prelude-val">Some</span>(lyrics) =&gt; <span class="prelude-val">Some</span>(lyrics),
+<a href=#405 id=405 data-nosnippet>405</a>        <span class="prelude-val">None </span>=&gt; <span class="kw">match </span>find_local_sidecar(<span class="kw-2">&amp;</span>absolute)<span class="question-mark">? </span>{
+<a href=#406 id=406 data-nosnippet>406</a>            <span class="prelude-val">Some</span>(sidecar) =&gt; read_sidecar(<span class="kw-2">&amp;</span>absolute, <span class="kw-2">&amp;</span>sidecar)<span class="question-mark">?</span>,
+<a href=#407 id=407 data-nosnippet>407</a>            <span class="prelude-val">None </span>=&gt; <span class="prelude-val">None</span>,
+<a href=#408 id=408 data-nosnippet>408</a>        },
+<a href=#409 id=409 data-nosnippet>409</a>    };
+<a href=#410 id=410 data-nosnippet>410</a>    <span class="kw">if </span>!unchanged(
+<a href=#411 id=411 data-nosnippet>411</a>        <span class="kw-2">&amp;</span>opened,
+<a href=#412 id=412 data-nosnippet>412</a>        <span class="kw-2">&amp;</span>audio.metadata().map_err(|<span class="kw">_</span>| ReadError::SourceChanged)<span class="question-mark">?</span>,
+<a href=#413 id=413 data-nosnippet>413</a>    ) || !unchanged(
+<a href=#414 id=414 data-nosnippet>414</a>        <span class="kw-2">&amp;</span>opened,
+<a href=#415 id=415 data-nosnippet>415</a>        <span class="kw-2">&amp;</span>fs::symlink_metadata(path).map_err(|<span class="kw">_</span>| ReadError::SourceChanged)<span class="question-mark">?</span>,
+<a href=#416 id=416 data-nosnippet>416</a>    ) {
+<a href=#417 id=417 data-nosnippet>417</a>        <span class="kw">return </span><span class="prelude-val">Err</span>(ReadError::SourceChanged);
+<a href=#418 id=418 data-nosnippet>418</a>    }
+<a href=#419 id=419 data-nosnippet>419</a>    <span class="prelude-val">Ok</span>(lyrics)
+<a href=#420 id=420 data-nosnippet>420</a>}
+<a href=#421 id=421 data-nosnippet>421</a>
+<a href=#422 id=422 data-nosnippet>422</a><span class="attr">#[cfg(test)]
+<a href=#423 id=423 data-nosnippet>423</a>#[path = <span class="string">"lyrics_source_tests.rs"</span>]
+<a href=#424 id=424 data-nosnippet>424</a></span><span class="kw">mod </span>tests;</code></pre></div></section></main></body></html>

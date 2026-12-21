@@ -87,8 +87,8 @@
 <a href=#87 id=87 data-nosnippet>87</a>                track_search_predicate(<span class="string">"aede_fold"</span>, <span class="string">":term"</span>)
 <a href=#88 id=88 data-nosnippet>88</a>            )
 <a href=#89 id=89 data-nosnippet>89</a>        };
-<a href=#90 id=90 data-nosnippet>90</a>        <span class="kw">let </span>extra =
-<a href=#91 id=91 data-nosnippet>91</a>            <span class="string">"AND (:yl IS NULL OR n.year BETWEEN :yl AND :yh OR (:unknown AND n.year IS NULL))
+<a href=#90 id=90 data-nosnippet>90</a>        <span class="kw">let </span>extra = <span class="string">"AND (:yl IS NULL OR (n.year &gt; 0 AND n.year BETWEEN :yl AND :yh)
+<a href=#91 id=91 data-nosnippet>91</a>                 OR (:unknown AND (n.year IS NULL OR n.year=0)))
 <a href=#92 id=92 data-nosnippet>92</a>                     AND n.initial BETWEEN :al AND :ah"</span>;
 <a href=#93 id=93 data-nosnippet>93</a>        <span class="kw">let </span>(yl, yh, unknown) = filter
 <a href=#94 id=94 data-nosnippet>94</a>            .years

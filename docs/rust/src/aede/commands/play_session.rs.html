@@ -946,7 +946,7 @@
 <a href=#946 id=946 data-nosnippet>946</a>    );
 <a href=#947 id=947 data-nosnippet>947</a>    <span class="kw">for </span>(index, label) <span class="kw">in </span>labels.iter_mut().enumerate() {
 <a href=#948 id=948 data-nosnippet>948</a>        <span class="kw">if let </span><span class="prelude-val">Some</span>(member) = normalization.source_member(index) {
-<a href=#949 id=949 data-nosnippet>949</a>            <span class="kw-2">*</span>label = playback_member_label(member.tags.first(<span class="string">"title"</span>), <span class="kw-2">&amp;</span>member.path);
+<a href=#949 id=949 data-nosnippet>949</a>            <span class="kw-2">*</span>label = playback_member_label(member.display_title().as_deref(), <span class="kw-2">&amp;</span>member.path);
 <a href=#950 id=950 data-nosnippet>950</a>        }
 <a href=#951 id=951 data-nosnippet>951</a>    }
 <a href=#952 id=952 data-nosnippet>952</a>    <span class="comment">// Index catalog evidence once, restricted to this selection. Repeated

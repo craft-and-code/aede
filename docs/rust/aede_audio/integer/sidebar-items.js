@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"enum":["Error","FlacMd5Status"],"struct":["FlacDecoder","IntegerFileDecoder","SeekResult"]};
+window.SIDEBAR_ITEMS = {"enum":["Error","FlacMd5Status"],"fn":["compute_flac_md5"],"struct":["FlacDecoder","IntegerFileDecoder","SeekResult"]};

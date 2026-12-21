@@ -2,6 +2,6 @@
     source: <a class="struct" href="struct.CurrentTrack.html" title="struct aede_core::lyrics::CurrentTrack">CurrentTrack</a>&lt;'_&gt;,
 ) -&gt; <a class="enum" href="https://doc.rust-lang.org/1.89.0/core/result/enum.Result.html" title="enum core::result::Result">Result</a>&lt;<a class="enum" href="https://doc.rust-lang.org/1.89.0/core/option/enum.Option.html" title="enum core::option::Option">Option</a>&lt;<a class="struct" href="struct.Lyrics.html" title="struct aede_core::lyrics::Lyrics">Lyrics</a>&gt;, <a class="enum" href="enum.ReadError.html" title="enum aede_core::lyrics::ReadError">ReadError</a>&gt;</code></pre><details class="toggle top-doc" open><summary class="hideme"><span>Expand description</span></summary><div class="docblock"><p>Read verified catalogue lyrics for a whole file, also checking adjacent LRC spellings.</p>
 <p>Without usable tag lyrics, this can discover an adjacent LRC when the
-catalogue has no sidecar or its remembered path has disappeared.
+catalogue has no sidecar or its remembered path no longer names a regular file.
 Selected programmes inside a file must use <a href="fn.read_current.html" title="fn aede_core::lyrics::read_current"><code>read_current</code></a> instead.</p>
 </div></details></section></div></main></body></html>

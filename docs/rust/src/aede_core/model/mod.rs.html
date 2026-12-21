@@ -271,320 +271,334 @@
 <a href=#271 id=271 data-nosnippet>271</a>    </span><span class="kw">pub </span>track_ids: Vec&lt;Id&gt;,
 <a href=#272 id=272 data-nosnippet>272</a>}
 <a href=#273 id=273 data-nosnippet>273</a>
-<a href=#274 id=274 data-nosnippet>274</a><span class="doccomment">/// A work's release identity shared by its editions.
-<a href=#275 id=275 data-nosnippet>275</a>///
-<a href=#276 id=276 data-nosnippet>276</a>/// This is MusicBrainz's release group, not a title-based folder grouping:
-<a href=#277 id=277 data-nosnippet>277</a>/// original pressings, remasters and regional editions meet here only when an
-<a href=#278 id=278 data-nosnippet>278</a>/// explicit release-group identifier says they are the same musical release.
-<a href=#279 id=279 data-nosnippet>279</a></span><span class="attr">#[derive(Debug, Clone, Default)]
-<a href=#280 id=280 data-nosnippet>280</a></span><span class="kw">pub struct </span>ReleaseGroup {
-<a href=#281 id=281 data-nosnippet>281</a>    <span class="doccomment">/// Position in [`Catalog::release_groups`].
-<a href=#282 id=282 data-nosnippet>282</a>    </span><span class="kw">pub </span>id: Id,
-<a href=#283 id=283 data-nosnippet>283</a>    <span class="doccomment">/// Title from the first local edition carrying the identifier.
-<a href=#284 id=284 data-nosnippet>284</a>    </span><span class="kw">pub </span>title: String,
-<a href=#285 id=285 data-nosnippet>285</a>    <span class="doccomment">/// Normalized title for display, never identity on its own.
-<a href=#286 id=286 data-nosnippet>286</a>    </span><span class="kw">pub </span>key: String,
-<a href=#287 id=287 data-nosnippet>287</a>    <span class="doccomment">/// MusicBrainz release-group identifier.
-<a href=#288 id=288 data-nosnippet>288</a>    </span><span class="kw">pub </span>mbid: String,
-<a href=#289 id=289 data-nosnippet>289</a>    <span class="doccomment">/// Local editions belonging to this group.
-<a href=#290 id=290 data-nosnippet>290</a>    </span><span class="kw">pub </span>release_ids: Vec&lt;Id&gt;,
-<a href=#291 id=291 data-nosnippet>291</a>}
-<a href=#292 id=292 data-nosnippet>292</a>
-<a href=#293 id=293 data-nosnippet>293</a><span class="doccomment">/// A local placement of a recording: one file at one position within a release.
-<a href=#294 id=294 data-nosnippet>294</a></span><span class="attr">#[derive(Debug, Clone, Default)]
-<a href=#295 id=295 data-nosnippet>295</a></span><span class="kw">pub struct </span>Track {
-<a href=#296 id=296 data-nosnippet>296</a>    <span class="doccomment">/// Exact relative member in the file's data image, never a host path.
-<a href=#297 id=297 data-nosnippet>297</a>    </span><span class="kw">pub </span>image_member: <span class="prelude-ty">Option</span>&lt;String&gt;,
-<a href=#298 id=298 data-nosnippet>298</a>    <span class="doccomment">/// Exact native source selection; absent for whole-file tracks.
-<a href=#299 id=299 data-nosnippet>299</a>    </span><span class="kw">pub </span>sacd: <span class="prelude-ty">Option</span>&lt;<span class="kw">crate</span>::sacd::Selection&gt;,
-<a href=#300 id=300 data-nosnippet>300</a>    <span class="doccomment">/// Position in [`Catalog::tracks`].
-<a href=#301 id=301 data-nosnippet>301</a>    </span><span class="kw">pub </span>id: Id,
-<a href=#302 id=302 data-nosnippet>302</a>    <span class="doccomment">/// File this track was read from; there is exactly one per track.
-<a href=#303 id=303 data-nosnippet>303</a>    </span><span class="kw">pub </span>file_id: Id,
-<a href=#304 id=304 data-nosnippet>304</a>    <span class="doccomment">/// Release it belongs to; absent when the file carried no `album` tag.
-<a href=#305 id=305 data-nosnippet>305</a>    </span><span class="kw">pub </span>release_id: <span class="prelude-ty">Option</span>&lt;Id&gt;,
-<a href=#306 id=306 data-nosnippet>306</a>    <span class="doccomment">/// Recording heard at this position.
-<a href=#307 id=307 data-nosnippet>307</a>    ///
-<a href=#308 id=308 data-nosnippet>308</a>    /// Every local placement names exactly one recording. Several placements
-<a href=#309 id=309 data-nosnippet>309</a>    /// share it only when the files carry the same MusicBrainz recording ID;
-<a href=#310 id=310 data-nosnippet>310</a>    /// a matching title alone is never evidence that two performances are one.
-<a href=#311 id=311 data-nosnippet>311</a>    </span><span class="kw">pub </span>recording_id: Id,
-<a href=#312 id=312 data-nosnippet>312</a>    <span class="doccomment">/// Title as tagged, or rebuilt from the file name when the tag is missing.
-<a href=#313 id=313 data-nosnippet>313</a>    </span><span class="kw">pub </span>title: String,
-<a href=#314 id=314 data-nosnippet>314</a>    <span class="doccomment">/// Disc within a multi-disc set; a missing value is ordered as the first.
-<a href=#315 id=315 data-nosnippet>315</a>    </span><span class="kw">pub </span>disc_no: <span class="prelude-ty">Option</span>&lt;u32&gt;,
-<a href=#316 id=316 data-nosnippet>316</a>    <span class="doccomment">/// Position on the disc, taken from the tags or, failing that, inferred
-<a href=#317 id=317 data-nosnippet>317</a>    /// from the digits opening the file name.
-<a href=#318 id=318 data-nosnippet>318</a>    </span><span class="kw">pub </span>track_no: <span class="prelude-ty">Option</span>&lt;u32&gt;,
-<a href=#319 id=319 data-nosnippet>319</a>    <span class="doccomment">/// Playing time measured on the stream, not read from a tag.
-<a href=#320 id=320 data-nosnippet>320</a>    </span><span class="kw">pub </span>duration_ms: <span class="prelude-ty">Option</span>&lt;u64&gt;,
-<a href=#321 id=321 data-nosnippet>321</a>    <span class="doccomment">/// Industry code identifying the recording across releases.
-<a href=#322 id=322 data-nosnippet>322</a>    </span><span class="kw">pub </span>isrc: <span class="prelude-ty">Option</span>&lt;String&gt;,
-<a href=#323 id=323 data-nosnippet>323</a>    <span class="doccomment">/// MusicBrainz identifier of the recording.
-<a href=#324 id=324 data-nosnippet>324</a>    </span><span class="kw">pub </span>mbid: <span class="prelude-ty">Option</span>&lt;String&gt;,
-<a href=#325 id=325 data-nosnippet>325</a>}
-<a href=#326 id=326 data-nosnippet>326</a>
-<a href=#327 id=327 data-nosnippet>327</a><span class="doccomment">/// One recorded performance, independent of the local files and editions
-<a href=#328 id=328 data-nosnippet>328</a>/// carrying it.
-<a href=#329 id=329 data-nosnippet>329</a>///
-<a href=#330 id=330 data-nosnippet>330</a>/// A recording without a MusicBrainz identifier starts as local to one track
-<a href=#331 id=331 data-nosnippet>331</a>/// placement. It is deliberately not merged by title, duration or ISRC alone:
-<a href=#332 id=332 data-nosnippet>332</a>/// the studio take, a live take and a cover often share some of those clues.
-<a href=#333 id=333 data-nosnippet>333</a></span><span class="attr">#[derive(Debug, Clone, Default)]
-<a href=#334 id=334 data-nosnippet>334</a></span><span class="kw">pub struct </span>Recording {
-<a href=#335 id=335 data-nosnippet>335</a>    <span class="doccomment">/// Position in [`Catalog::recordings`].
-<a href=#336 id=336 data-nosnippet>336</a>    </span><span class="kw">pub </span>id: Id,
-<a href=#337 id=337 data-nosnippet>337</a>    <span class="doccomment">/// Display title from the first local placement that identified it.
-<a href=#338 id=338 data-nosnippet>338</a>    </span><span class="kw">pub </span>title: String,
-<a href=#339 id=339 data-nosnippet>339</a>    <span class="doccomment">/// Normalized title, useful for display searches but never identity alone.
-<a href=#340 id=340 data-nosnippet>340</a>    </span><span class="kw">pub </span>key: String,
-<a href=#341 id=341 data-nosnippet>341</a>    <span class="doccomment">/// Industry code when the local placement carried one.
-<a href=#342 id=342 data-nosnippet>342</a>    </span><span class="kw">pub </span>isrc: <span class="prelude-ty">Option</span>&lt;String&gt;,
-<a href=#343 id=343 data-nosnippet>343</a>    <span class="doccomment">/// MusicBrainz recording identifier, when local metadata supplied one.
-<a href=#344 id=344 data-nosnippet>344</a>    </span><span class="kw">pub </span>mbid: <span class="prelude-ty">Option</span>&lt;String&gt;,
-<a href=#345 id=345 data-nosnippet>345</a>    <span class="doccomment">/// Every local placement carrying this recording.
-<a href=#346 id=346 data-nosnippet>346</a>    </span><span class="kw">pub </span>track_ids: Vec&lt;Id&gt;,
-<a href=#347 id=347 data-nosnippet>347</a>    <span class="doccomment">/// Compositions this performance realizes, when explicitly identified.
-<a href=#348 id=348 data-nosnippet>348</a>    </span><span class="kw">pub </span>work_ids: Vec&lt;Id&gt;,
-<a href=#349 id=349 data-nosnippet>349</a>}
-<a href=#350 id=350 data-nosnippet>350</a>
-<a href=#351 id=351 data-nosnippet>351</a><span class="doccomment">/// A musical composition, distinct from every recording that realizes it.
-<a href=#352 id=352 data-nosnippet>352</a>///
-<a href=#353 id=353 data-nosnippet>353</a>/// An œuvre is created only from an explicit MusicBrainz work identifier. A
-<a href=#354 id=354 data-nosnippet>354</a>/// title is descriptive, not identity: a cover, a live performance and an
-<a href=#355 id=355 data-nosnippet>355</a>/// unrelated song may all share it.
-<a href=#356 id=356 data-nosnippet>356</a></span><span class="attr">#[derive(Debug, Clone, Default)]
-<a href=#357 id=357 data-nosnippet>357</a></span><span class="kw">pub struct </span>Work {
-<a href=#358 id=358 data-nosnippet>358</a>    <span class="doccomment">/// Position in [`Catalog::works`].
-<a href=#359 id=359 data-nosnippet>359</a>    </span><span class="kw">pub </span>id: Id,
-<a href=#360 id=360 data-nosnippet>360</a>    <span class="doccomment">/// Title supplied by the local work tag, or the recording title as a
-<a href=#361 id=361 data-nosnippet>361</a>    /// display fallback when the identifier is known but no title is tagged.
-<a href=#362 id=362 data-nosnippet>362</a>    </span><span class="kw">pub </span>title: String,
-<a href=#363 id=363 data-nosnippet>363</a>    <span class="doccomment">/// Normalized display/search key; never used to merge works.
-<a href=#364 id=364 data-nosnippet>364</a>    </span><span class="kw">pub </span>key: String,
-<a href=#365 id=365 data-nosnippet>365</a>    <span class="doccomment">/// MusicBrainz work identifier.
-<a href=#366 id=366 data-nosnippet>366</a>    </span><span class="kw">pub </span>mbid: String,
-<a href=#367 id=367 data-nosnippet>367</a>    <span class="doccomment">/// Recordings known to realize this composition.
-<a href=#368 id=368 data-nosnippet>368</a>    </span><span class="kw">pub </span>recording_ids: Vec&lt;Id&gt;,
-<a href=#369 id=369 data-nosnippet>369</a>}
-<a href=#370 id=370 data-nosnippet>370</a>
-<a href=#371 id=371 data-nosnippet>371</a><span class="doccomment">/// A record company, as named by the `label` tag.
-<a href=#372 id=372 data-nosnippet>372</a></span><span class="attr">#[derive(Debug, Clone, Default)]
-<a href=#373 id=373 data-nosnippet>373</a></span><span class="kw">pub struct </span>Label {
-<a href=#374 id=374 data-nosnippet>374</a>    <span class="doccomment">/// Position in [`Catalog::labels`].
-<a href=#375 id=375 data-nosnippet>375</a>    </span><span class="kw">pub </span>id: Id,
-<a href=#376 id=376 data-nosnippet>376</a>    <span class="doccomment">/// Name as written in the tags.
-<a href=#377 id=377 data-nosnippet>377</a>    </span><span class="kw">pub </span>name: String,
-<a href=#378 id=378 data-nosnippet>378</a>    <span class="doccomment">/// Normalized key, or the literal name if normalization erases it.
-<a href=#379 id=379 data-nosnippet>379</a>    </span><span class="kw">pub </span>key: String,
-<a href=#380 id=380 data-nosnippet>380</a>    <span class="doccomment">/// MusicBrainz label identifier when local metadata explicitly carries it.
-<a href=#381 id=381 data-nosnippet>381</a>    /// A fetched search result remains in the attributed source layer until a
-<a href=#382 id=382 data-nosnippet>382</a>    /// later review accepts it; a name is never promoted into this field.
-<a href=#383 id=383 data-nosnippet>383</a>    </span><span class="kw">pub </span>mbid: <span class="prelude-ty">Option</span>&lt;String&gt;,
-<a href=#384 id=384 data-nosnippet>384</a>}
-<a href=#385 id=385 data-nosnippet>385</a>
-<a href=#386 id=386 data-nosnippet>386</a><span class="doccomment">/// A genre, interned once however many entities carry it.
-<a href=#387 id=387 data-nosnippet>387</a></span><span class="attr">#[derive(Debug, Clone, Default)]
-<a href=#388 id=388 data-nosnippet>388</a></span><span class="kw">pub struct </span>Genre {
-<a href=#389 id=389 data-nosnippet>389</a>    <span class="doccomment">/// Position in [`Catalog::genres`].
-<a href=#390 id=390 data-nosnippet>390</a>    </span><span class="kw">pub </span>id: Id,
-<a href=#391 id=391 data-nosnippet>391</a>    <span class="doccomment">/// Name as written in the tags.
-<a href=#392 id=392 data-nosnippet>392</a>    </span><span class="kw">pub </span>name: String,
-<a href=#393 id=393 data-nosnippet>393</a>    <span class="doccomment">/// Normalized key, or the literal name if normalization erases it.
-<a href=#394 id=394 data-nosnippet>394</a>    </span><span class="kw">pub </span>key: String,
-<a href=#395 id=395 data-nosnippet>395</a>}
-<a href=#396 id=396 data-nosnippet>396</a>
-<a href=#397 id=397 data-nosnippet>397</a><span class="doccomment">/// One attribute modifying a credit relationship.
-<a href=#398 id=398 data-nosnippet>398</a></span><span class="attr">#[derive(Debug, Clone, PartialEq, Eq)]
-<a href=#399 id=399 data-nosnippet>399</a></span><span class="kw">pub struct </span>CreditAttribute {
-<a href=#400 id=400 data-nosnippet>400</a>    <span class="doccomment">/// Stable source identifier of the attribute type, when one exists.
-<a href=#401 id=401 data-nosnippet>401</a>    </span><span class="kw">pub </span>id: <span class="prelude-ty">Option</span>&lt;String&gt;,
-<a href=#402 id=402 data-nosnippet>402</a>    <span class="doccomment">/// Stable attribute name, such as `guitar`, `additional` or `guest`.
-<a href=#403 id=403 data-nosnippet>403</a>    </span><span class="kw">pub </span>name: String,
-<a href=#404 id=404 data-nosnippet>404</a>    <span class="doccomment">/// Structured value when the attribute type accepts one.
-<a href=#405 id=405 data-nosnippet>405</a>    </span><span class="kw">pub </span>value: <span class="prelude-ty">Option</span>&lt;String&gt;,
-<a href=#406 id=406 data-nosnippet>406</a>    <span class="doccomment">/// Exact wording printed in the original credit.
-<a href=#407 id=407 data-nosnippet>407</a>    </span><span class="kw">pub </span>credited_as: <span class="prelude-ty">Option</span>&lt;String&gt;,
-<a href=#408 id=408 data-nosnippet>408</a>}
-<a href=#409 id=409 data-nosnippet>409</a>
-<a href=#410 id=410 data-nosnippet>410</a><span class="doccomment">/// "Who does what, on what". The heart of the graph.
-<a href=#411 id=411 data-nosnippet>411</a></span><span class="attr">#[derive(Debug, Clone)]
-<a href=#412 id=412 data-nosnippet>412</a></span><span class="kw">pub struct </span>Credit {
-<a href=#413 id=413 data-nosnippet>413</a>    <span class="doccomment">/// The artist being credited.
-<a href=#414 id=414 data-nosnippet>414</a>    </span><span class="kw">pub </span>artist_id: Id,
-<a href=#415 id=415 data-nosnippet>415</a>    <span class="doccomment">/// Which table `entity_id` indexes.
-<a href=#416 id=416 data-nosnippet>416</a>    </span><span class="kw">pub </span>entity_kind: EntityKind,
-<a href=#417 id=417 data-nosnippet>417</a>    <span class="doccomment">/// The track or release the artist is credited on.
-<a href=#418 id=418 data-nosnippet>418</a>    </span><span class="kw">pub </span>entity_id: Id,
-<a href=#419 id=419 data-nosnippet>419</a>    <span class="doccomment">/// `main`, `featured`, `composer`, `conductor`, `remixer`, `lyricist`…
-<a href=#420 id=420 data-nosnippet>420</a>    ///
-<a href=#421 id=421 data-nosnippet>421</a>    /// [`is_performing_role`] splits these in two: heard on the recording, or
-<a href=#422 id=422 data-nosnippet>422</a>    /// merely behind it.
-<a href=#423 id=423 data-nosnippet>423</a>    </span><span class="kw">pub </span>role: String,
-<a href=#424 id=424 data-nosnippet>424</a>    <span class="doccomment">/// Exact name used by the credit when it differs from the artist entity.
-<a href=#425 id=425 data-nosnippet>425</a>    </span><span class="kw">pub </span>credited_as: <span class="prelude-ty">Option</span>&lt;String&gt;,
-<a href=#426 id=426 data-nosnippet>426</a>    <span class="doccomment">/// Instruments and qualifiers carried by the relationship itself.
-<a href=#427 id=427 data-nosnippet>427</a>    </span><span class="kw">pub </span>attributes: Vec&lt;CreditAttribute&gt;,
-<a href=#428 id=428 data-nosnippet>428</a>    <span class="doccomment">/// Optional beginning of the credit's date span.
-<a href=#429 id=429 data-nosnippet>429</a>    </span><span class="kw">pub </span>began: <span class="prelude-ty">Option</span>&lt;String&gt;,
-<a href=#430 id=430 data-nosnippet>430</a>    <span class="doccomment">/// Optional end of the credit's date span.
-<a href=#431 id=431 data-nosnippet>431</a>    </span><span class="kw">pub </span>ended: <span class="prelude-ty">Option</span>&lt;String&gt;,
-<a href=#432 id=432 data-nosnippet>432</a>    <span class="doccomment">/// Explicit relationship order, when supplied.
-<a href=#433 id=433 data-nosnippet>433</a>    </span><span class="kw">pub </span>order: <span class="prelude-ty">Option</span>&lt;u32&gt;,
-<a href=#434 id=434 data-nosnippet>434</a>    <span class="doccomment">/// Provenance, normally `tags` for catalog credits.
-<a href=#435 id=435 data-nosnippet>435</a>    </span><span class="kw">pub </span>source: String,
-<a href=#436 id=436 data-nosnippet>436</a>    <span class="doccomment">/// Identifier of the source relationship, when one exists.
-<a href=#437 id=437 data-nosnippet>437</a>    </span><span class="kw">pub </span>source_id: <span class="prelude-ty">Option</span>&lt;String&gt;,
-<a href=#438 id=438 data-nosnippet>438</a>}
-<a href=#439 id=439 data-nosnippet>439</a>
-<a href=#440 id=440 data-nosnippet>440</a><span class="doccomment">/// A typed link between two canonical entities.
-<a href=#441 id=441 data-nosnippet>441</a>///
-<a href=#442 id=442 data-nosnippet>442</a>/// Structural links and summaries inferred from local tags live here. Rich
-<a href=#443 id=443 data-nosnippet>443</a>/// dated external relationships stay in the attributed source layer, where
-<a href=#444 id=444 data-nosnippet>444</a>/// their source identity and every relationship detail remain intact.
-<a href=#445 id=445 data-nosnippet>445</a></span><span class="attr">#[derive(Debug, Clone)]
-<a href=#446 id=446 data-nosnippet>446</a></span><span class="kw">pub struct </span>Relation {
-<a href=#447 id=447 data-nosnippet>447</a>    <span class="doccomment">/// Which table `source_id` indexes.
-<a href=#448 id=448 data-nosnippet>448</a>    </span><span class="kw">pub </span>source_kind: EntityKind,
-<a href=#449 id=449 data-nosnippet>449</a>    <span class="doccomment">/// Entity the link starts from.
-<a href=#450 id=450 data-nosnippet>450</a>    </span><span class="kw">pub </span>source_id: Id,
-<a href=#451 id=451 data-nosnippet>451</a>    <span class="doccomment">/// Which table `target_id` indexes.
-<a href=#452 id=452 data-nosnippet>452</a>    </span><span class="kw">pub </span>target_kind: EntityKind,
-<a href=#453 id=453 data-nosnippet>453</a>    <span class="doccomment">/// Entity the link reaches.
-<a href=#454 id=454 data-nosnippet>454</a>    </span><span class="kw">pub </span>target_id: Id,
-<a href=#455 id=455 data-nosnippet>455</a>    <span class="doccomment">/// Nature of the link: `placement_of`, `performance_of`, `edition_of`,
-<a href=#456 id=456 data-nosnippet>456</a>    /// `released_by`, `discography`, `credit:&lt;role&gt;`, `collaborated`…
-<a href=#457 id=457 data-nosnippet>457</a>    </span><span class="kw">pub </span>kind: String,
-<a href=#458 id=458 data-nosnippet>458</a>    <span class="doccomment">/// Number of observed occurrences: used to rank links by strength.
-<a href=#459 id=459 data-nosnippet>459</a>    </span><span class="kw">pub </span>weight: u32,
-<a href=#460 id=460 data-nosnippet>460</a>    <span class="doccomment">/// Provenance: `tags`, `musicbrainz`, `manual`.
-<a href=#461 id=461 data-nosnippet>461</a>    </span><span class="kw">pub </span>source: String,
-<a href=#462 id=462 data-nosnippet>462</a>}
-<a href=#463 id=463 data-nosnippet>463</a>
-<a href=#464 id=464 data-nosnippet>464</a><span class="doccomment">/// Attachment of a genre to an entity.
-<a href=#465 id=465 data-nosnippet>465</a></span><span class="attr">#[derive(Debug, Clone)]
-<a href=#466 id=466 data-nosnippet>466</a></span><span class="kw">pub struct </span>GenreLink {
-<a href=#467 id=467 data-nosnippet>467</a>    <span class="doccomment">/// The genre being attached.
-<a href=#468 id=468 data-nosnippet>468</a>    </span><span class="kw">pub </span>genre_id: Id,
-<a href=#469 id=469 data-nosnippet>469</a>    <span class="doccomment">/// Which table `entity_id` indexes.
-<a href=#470 id=470 data-nosnippet>470</a>    </span><span class="kw">pub </span>entity_kind: EntityKind,
-<a href=#471 id=471 data-nosnippet>471</a>    <span class="doccomment">/// The entity the genre is attached to.
-<a href=#472 id=472 data-nosnippet>472</a>    </span><span class="kw">pub </span>entity_id: Id,
-<a href=#473 id=473 data-nosnippet>473</a>}
-<a href=#474 id=474 data-nosnippet>474</a>
-<a href=#475 id=475 data-nosnippet>475</a><span class="doccomment">/// Roles that contribute to the performance, as opposed to composing or
-<a href=#476 id=476 data-nosnippet>476</a>/// producing it. A conductor shapes a performance without being audible.
-<a href=#477 id=477 data-nosnippet>477</a>///
-<a href=#478 id=478 data-nosnippet>478</a>/// The distinction drives the artist page: singing one guest verse on somebody
-<a href=#479 id=479 data-nosnippet>479</a>/// else's album must not put that album in your discography.
-<a href=#480 id=480 data-nosnippet>480</a></span><span class="kw">pub const </span>PERFORMING_ROLES: <span class="kw-2">&amp;</span>[<span class="kw-2">&amp;</span>str] = <span class="kw-2">&amp;</span>[
-<a href=#481 id=481 data-nosnippet>481</a>    <span class="string">"main"</span>,
-<a href=#482 id=482 data-nosnippet>482</a>    <span class="string">"album"</span>,
-<a href=#483 id=483 data-nosnippet>483</a>    <span class="string">"featured"</span>,
-<a href=#484 id=484 data-nosnippet>484</a>    <span class="string">"performer"</span>,
-<a href=#485 id=485 data-nosnippet>485</a>    <span class="comment">// MusicBrainz names many performance relationships by their
-<a href=#486 id=486 data-nosnippet>486</a>    // relationship type rather than by the generic local `performer` tag.
-<a href=#487 id=487 data-nosnippet>487</a>    </span><span class="string">"instrument"</span>,
-<a href=#488 id=488 data-nosnippet>488</a>    <span class="string">"vocal"</span>,
-<a href=#489 id=489 data-nosnippet>489</a>    <span class="string">"background_vocals"</span>,
-<a href=#490 id=490 data-nosnippet>490</a>    <span class="string">"performing orchestra"</span>,
-<a href=#491 id=491 data-nosnippet>491</a>    <span class="string">"orchestra"</span>,
-<a href=#492 id=492 data-nosnippet>492</a>    <span class="string">"choir"</span>,
-<a href=#493 id=493 data-nosnippet>493</a>    <span class="string">"ensemble"</span>,
-<a href=#494 id=494 data-nosnippet>494</a>    <span class="string">"soloist"</span>,
-<a href=#495 id=495 data-nosnippet>495</a>    <span class="string">"conductor"</span>,
-<a href=#496 id=496 data-nosnippet>496</a>    <span class="string">"remixer"</span>,
-<a href=#497 id=497 data-nosnippet>497</a>];
-<a href=#498 id=498 data-nosnippet>498</a>
-<a href=#499 id=499 data-nosnippet>499</a><span class="doccomment">/// `true` when the role belongs to the performance side of the credit graph.
-<a href=#500 id=500 data-nosnippet>500</a></span><span class="kw">pub fn </span>is_performing_role(role: <span class="kw-2">&amp;</span>str) -&gt; bool {
-<a href=#501 id=501 data-nosnippet>501</a>    PERFORMING_ROLES.contains(<span class="kw-2">&amp;</span>role)
-<a href=#502 id=502 data-nosnippet>502</a>}
-<a href=#503 id=503 data-nosnippet>503</a>
-<a href=#504 id=504 data-nosnippet>504</a><span class="doccomment">/// The complete catalog.
-<a href=#505 id=505 data-nosnippet>505</a></span><span class="attr">#[derive(Debug, Clone, Default)]
-<a href=#506 id=506 data-nosnippet>506</a></span><span class="kw">pub struct </span>Catalog {
-<a href=#507 id=507 data-nosnippet>507</a>    <span class="doccomment">/// Scanned root folders.
-<a href=#508 id=508 data-nosnippet>508</a>    </span><span class="kw">pub </span>roots: Vec&lt;String&gt;,
-<a href=#509 id=509 data-nosnippet>509</a>    <span class="doccomment">/// Folders never read, however deep under a root they sit.
-<a href=#510 id=510 data-nosnippet>510</a>    ///
-<a href=#511 id=511 data-nosnippet>511</a>    /// Kept beside the roots rather than passed to each scan, because a plain
-<a href=#512 id=512 data-nosnippet>512</a>    /// `aede scan` re-reads every root: an exclusion that had to be retyped
-<a href=#513 id=513 data-nosnippet>513</a>    /// would be forgotten precisely when it mattered. Canonical, like the
-<a href=#514 id=514 data-nosnippet>514</a>    /// roots, so the comparison against a walked path is the same string
-<a href=#515 id=515 data-nosnippet>515</a>    /// comparison everywhere else in the program makes.
-<a href=#516 id=516 data-nosnippet>516</a>    </span><span class="kw">pub </span>excluded: Vec&lt;String&gt;,
-<a href=#517 id=517 data-nosnippet>517</a>    <span class="doccomment">/// Date of the last scan (Unix epoch, seconds).
-<a href=#518 id=518 data-nosnippet>518</a>    </span><span class="kw">pub </span>scanned_at: u64,
-<a href=#519 id=519 data-nosnippet>519</a>    <span class="doccomment">/// The files that were read, in the order the scan settled on.
-<a href=#520 id=520 data-nosnippet>520</a>    </span><span class="kw">pub </span>files: Vec&lt;AudioFile&gt;,
-<a href=#521 id=521 data-nosnippet>521</a>    <span class="doccomment">/// Nanosecond fractions of file modification dates, keyed by native path.
-<a href=#522 id=522 data-nosnippet>522</a>    ///
-<a href=#523 id=523 data-nosnippet>523</a>    /// Stored as an optional `mtime_subseconds` field on each file row. Legacy
-<a href=#524 id=524 data-nosnippet>524</a>    /// rows without that field need one fresh read before they can be reused;
-<a href=#525 id=525 data-nosnippet>525</a>    /// guessing zero would miss real same-second changes. Keeping the fraction
-<a href=#526 id=526 data-nosnippet>526</a>    /// apart from epoch seconds avoids losing precision in JSON numbers.
-<a href=#527 id=527 data-nosnippet>527</a>    </span><span class="kw">pub </span>file_mtime_subseconds: BTreeMap&lt;String, u32&gt;,
-<a href=#528 id=528 data-nosnippet>528</a>    <span class="doccomment">/// Per-file parser admission revisions; legacy Vorbis needs one fresh chain inspection.
-<a href=#529 id=529 data-nosnippet>529</a>    </span><span class="kw">pub </span>file_metadata_revisions: BTreeMap&lt;String, u32&gt;,
-<a href=#530 id=530 data-nosnippet>530</a>    <span class="doccomment">/// First successful catalog observation by path, in Unix seconds.
-<a href=#531 id=531 data-nosnippet>531</a>    /// Absent legacy dates remain unknown; file modification dates are not substitutes.
-<a href=#532 id=532 data-nosnippet>532</a>    </span><span class="kw">pub </span>file_added_at: BTreeMap&lt;String, u64&gt;,
-<a href=#533 id=533 data-nosnippet>533</a>    <span class="doccomment">/// Deep analyses imported from another tool, one row per path and source.
-<a href=#534 id=534 data-nosnippet>534</a>    ///
-<a href=#535 id=535 data-nosnippet>535</a>    /// Optional by nature: a catalog without a single one works exactly the
-<a href=#536 id=536 data-nosnippet>536</a>    /// same. They are kept apart from the files rather than merged into them,
-<a href=#537 id=537 data-nosnippet>537</a>    /// so that a measurement always answers "who says so".
-<a href=#538 id=538 data-nosnippet>538</a>    ///
-<a href=#539 id=539 data-nosnippet>539</a>    /// Keyed by path, which means some of them may describe files the catalog
-<a href=#540 id=540 data-nosnippet>540</a>    /// does not hold — a library analysed before it was ever scanned. Those
-<a href=#541 id=541 data-nosnippet>541</a>    /// wait here until a scan brings the file in.
-<a href=#542 id=542 data-nosnippet>542</a>    </span><span class="kw">pub </span>analyses: Vec&lt;<span class="kw">crate</span>::analysis::FileAnalysis&gt;,
-<a href=#543 id=543 data-nosnippet>543</a>    <span class="doccomment">/// Artists, one entry per normalized key.
-<a href=#544 id=544 data-nosnippet>544</a>    </span><span class="kw">pub </span>artists: Vec&lt;Artist&gt;,
-<a href=#545 id=545 data-nosnippet>545</a>    <span class="doccomment">/// Releases, one entry per title, owner and folder.
-<a href=#546 id=546 data-nosnippet>546</a>    </span><span class="kw">pub </span>releases: Vec&lt;Release&gt;,
-<a href=#547 id=547 data-nosnippet>547</a>    <span class="doccomment">/// Literal release keys still addressed by their old empty title component.
-<a href=#548 id=548 data-nosnippet>548</a>    /// Absent in older catalogues. Retained across scans even if the album is missing.
-<a href=#549 id=549 data-nosnippet>549</a>    </span><span class="kw">pub </span>legacy_symbolic_releases: <span class="prelude-ty">Option</span>&lt;BTreeSet&lt;String&gt;&gt;,
-<a href=#550 id=550 data-nosnippet>550</a>    <span class="doccomment">/// Release groups shared by explicitly identified local editions.
-<a href=#551 id=551 data-nosnippet>551</a>    </span><span class="kw">pub </span>release_groups: Vec&lt;ReleaseGroup&gt;,
-<a href=#552 id=552 data-nosnippet>552</a>    <span class="doccomment">/// Tracks, one entry per file that carried readable tags.
-<a href=#553 id=553 data-nosnippet>553</a>    </span><span class="kw">pub </span>tracks: Vec&lt;Track&gt;,
-<a href=#554 id=554 data-nosnippet>554</a>    <span class="doccomment">/// Recorded performances, distinct from their local track placements.
-<a href=#555 id=555 data-nosnippet>555</a>    </span><span class="kw">pub </span>recordings: Vec&lt;Recording&gt;,
-<a href=#556 id=556 data-nosnippet>556</a>    <span class="doccomment">/// Musical compositions explicitly linked to local recordings.
-<a href=#557 id=557 data-nosnippet>557</a>    </span><span class="kw">pub </span>works: Vec&lt;Work&gt;,
-<a href=#558 id=558 data-nosnippet>558</a>    <span class="doccomment">/// Labels, one entry per normalized key.
-<a href=#559 id=559 data-nosnippet>559</a>    </span><span class="kw">pub </span>labels: Vec&lt;Label&gt;,
-<a href=#560 id=560 data-nosnippet>560</a>    <span class="doccomment">/// Genres, one entry per normalized key.
-<a href=#561 id=561 data-nosnippet>561</a>    </span><span class="kw">pub </span>genres: Vec&lt;Genre&gt;,
-<a href=#562 id=562 data-nosnippet>562</a>    <span class="doccomment">/// Every "who did what, on what" observation, without repeats.
-<a href=#563 id=563 data-nosnippet>563</a>    </span><span class="kw">pub </span>credits: Vec&lt;Credit&gt;,
-<a href=#564 id=564 data-nosnippet>564</a>    <span class="doccomment">/// Links between entities; symmetric ones are stored in both directions.
-<a href=#565 id=565 data-nosnippet>565</a>    </span><span class="kw">pub </span>relations: Vec&lt;Relation&gt;,
-<a href=#566 id=566 data-nosnippet>566</a>    <span class="doccomment">/// Attachments of genres to tracks and to releases.
-<a href=#567 id=567 data-nosnippet>567</a>    </span><span class="kw">pub </span>genre_links: Vec&lt;GenreLink&gt;,
-<a href=#568 id=568 data-nosnippet>568</a>}
-<a href=#569 id=569 data-nosnippet>569</a>
-<a href=#570 id=570 data-nosnippet>570</a><span class="doccomment">/// Fixtures shared by the tests of every sibling module.
-<a href=#571 id=571 data-nosnippet>571</a>///
-<a href=#572 id=572 data-nosnippet>572</a>/// One library described once: a catalog built by hand in four files would
-<a href=#573 id=573 data-nosnippet>573</a>/// drift, and a test asserting on a different library than the one it names is
-<a href=#574 id=574 data-nosnippet>574</a>/// worse than no test.
-<a href=#575 id=575 data-nosnippet>575</a></span><span class="attr">#[cfg(test)]
-<a href=#576 id=576 data-nosnippet>576</a>#[path = <span class="string">"mod_tests.rs"</span>]
-<a href=#577 id=577 data-nosnippet>577</a></span><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">mod </span>tests;
-<a href=#578 id=578 data-nosnippet>578</a>
-<a href=#579 id=579 data-nosnippet>579</a><span class="kw">impl </span>Track {
-<a href=#580 id=580 data-nosnippet>580</a>    <span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>matches_source_key(<span class="kw-2">&amp;</span><span class="self">self</span>, path: <span class="kw-2">&amp;</span>str, key: <span class="kw-2">&amp;</span>str) -&gt; bool {
-<a href=#581 id=581 data-nosnippet>581</a>        <span class="self">self</span>.source_key(path) == key
-<a href=#582 id=582 data-nosnippet>582</a>    }
-<a href=#583 id=583 data-nosnippet>583</a>    <span class="doccomment">/// Stable owner/queue identity; never use this key as a filesystem path.
-<a href=#584 id=584 data-nosnippet>584</a>    </span><span class="kw">pub fn </span>source_key(<span class="kw-2">&amp;</span><span class="self">self</span>, path: <span class="kw-2">&amp;</span>str) -&gt; String {
-<a href=#585 id=585 data-nosnippet>585</a>        <span class="kw">if let </span><span class="prelude-val">Some</span>(member) = <span class="kw-2">&amp;</span><span class="self">self</span>.image_member {
-<a href=#586 id=586 data-nosnippet>586</a>            <span class="kw">return </span><span class="kw">crate</span>::data_image::key(path, member);
-<a href=#587 id=587 data-nosnippet>587</a>        }
-<a href=#588 id=588 data-nosnippet>588</a>        <span class="self">self</span>.sacd.map_or_else(|| path.to_owned(), |s| s.key(path))
-<a href=#589 id=589 data-nosnippet>589</a>    }
-<a href=#590 id=590 data-nosnippet>590</a>}</code></pre></div></section></main></body></html>
+<a href=#274 id=274 data-nosnippet>274</a><span class="kw">impl </span>Release {
+<a href=#275 id=275 data-nosnippet>275</a>    <span class="doccomment">/// Year for catalogue views; a legacy zero denotes an undated edition.
+<a href=#276 id=276 data-nosnippet>276</a>    </span><span class="kw">pub fn </span>known_year(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; <span class="prelude-ty">Option</span>&lt;u32&gt; {
+<a href=#277 id=277 data-nosnippet>277</a>        <span class="self">self</span>.year.filter(|<span class="kw-2">&amp;</span>year| year != <span class="number">0</span>)
+<a href=#278 id=278 data-nosnippet>278</a>    }
+<a href=#279 id=279 data-nosnippet>279</a>}
+<a href=#280 id=280 data-nosnippet>280</a>
+<a href=#281 id=281 data-nosnippet>281</a><span class="doccomment">/// A work's release identity shared by its editions.
+<a href=#282 id=282 data-nosnippet>282</a>///
+<a href=#283 id=283 data-nosnippet>283</a>/// This is MusicBrainz's release group, not a title-based folder grouping:
+<a href=#284 id=284 data-nosnippet>284</a>/// original pressings, remasters and regional editions meet here only when an
+<a href=#285 id=285 data-nosnippet>285</a>/// explicit release-group identifier says they are the same musical release.
+<a href=#286 id=286 data-nosnippet>286</a></span><span class="attr">#[derive(Debug, Clone, Default)]
+<a href=#287 id=287 data-nosnippet>287</a></span><span class="kw">pub struct </span>ReleaseGroup {
+<a href=#288 id=288 data-nosnippet>288</a>    <span class="doccomment">/// Position in [`Catalog::release_groups`].
+<a href=#289 id=289 data-nosnippet>289</a>    </span><span class="kw">pub </span>id: Id,
+<a href=#290 id=290 data-nosnippet>290</a>    <span class="doccomment">/// Title from the first local edition carrying the identifier.
+<a href=#291 id=291 data-nosnippet>291</a>    </span><span class="kw">pub </span>title: String,
+<a href=#292 id=292 data-nosnippet>292</a>    <span class="doccomment">/// Normalized title for display, never identity on its own.
+<a href=#293 id=293 data-nosnippet>293</a>    </span><span class="kw">pub </span>key: String,
+<a href=#294 id=294 data-nosnippet>294</a>    <span class="doccomment">/// MusicBrainz release-group identifier.
+<a href=#295 id=295 data-nosnippet>295</a>    </span><span class="kw">pub </span>mbid: String,
+<a href=#296 id=296 data-nosnippet>296</a>    <span class="doccomment">/// Local editions belonging to this group.
+<a href=#297 id=297 data-nosnippet>297</a>    </span><span class="kw">pub </span>release_ids: Vec&lt;Id&gt;,
+<a href=#298 id=298 data-nosnippet>298</a>}
+<a href=#299 id=299 data-nosnippet>299</a>
+<a href=#300 id=300 data-nosnippet>300</a><span class="doccomment">/// A local placement of a recording: one file at one position within a release.
+<a href=#301 id=301 data-nosnippet>301</a></span><span class="attr">#[derive(Debug, Clone, Default)]
+<a href=#302 id=302 data-nosnippet>302</a></span><span class="kw">pub struct </span>Track {
+<a href=#303 id=303 data-nosnippet>303</a>    <span class="doccomment">/// Exact relative member in the file's data image, never a host path.
+<a href=#304 id=304 data-nosnippet>304</a>    </span><span class="kw">pub </span>image_member: <span class="prelude-ty">Option</span>&lt;String&gt;,
+<a href=#305 id=305 data-nosnippet>305</a>    <span class="doccomment">/// Exact native source selection; absent for whole-file tracks.
+<a href=#306 id=306 data-nosnippet>306</a>    </span><span class="kw">pub </span>sacd: <span class="prelude-ty">Option</span>&lt;<span class="kw">crate</span>::sacd::Selection&gt;,
+<a href=#307 id=307 data-nosnippet>307</a>    <span class="doccomment">/// Position in [`Catalog::tracks`].
+<a href=#308 id=308 data-nosnippet>308</a>    </span><span class="kw">pub </span>id: Id,
+<a href=#309 id=309 data-nosnippet>309</a>    <span class="doccomment">/// File this track was read from; there is exactly one per track.
+<a href=#310 id=310 data-nosnippet>310</a>    </span><span class="kw">pub </span>file_id: Id,
+<a href=#311 id=311 data-nosnippet>311</a>    <span class="doccomment">/// Release it belongs to; absent when the file carried no `album` tag.
+<a href=#312 id=312 data-nosnippet>312</a>    </span><span class="kw">pub </span>release_id: <span class="prelude-ty">Option</span>&lt;Id&gt;,
+<a href=#313 id=313 data-nosnippet>313</a>    <span class="doccomment">/// Recording heard at this position.
+<a href=#314 id=314 data-nosnippet>314</a>    ///
+<a href=#315 id=315 data-nosnippet>315</a>    /// Every local placement names exactly one recording. Several placements
+<a href=#316 id=316 data-nosnippet>316</a>    /// share it only when the files carry the same MusicBrainz recording ID;
+<a href=#317 id=317 data-nosnippet>317</a>    /// a matching title alone is never evidence that two performances are one.
+<a href=#318 id=318 data-nosnippet>318</a>    </span><span class="kw">pub </span>recording_id: Id,
+<a href=#319 id=319 data-nosnippet>319</a>    <span class="doccomment">/// Title as tagged, or rebuilt from the file name when the tag is missing.
+<a href=#320 id=320 data-nosnippet>320</a>    </span><span class="kw">pub </span>title: String,
+<a href=#321 id=321 data-nosnippet>321</a>    <span class="doccomment">/// Disc within a multi-disc set; a missing value is ordered as the first.
+<a href=#322 id=322 data-nosnippet>322</a>    </span><span class="kw">pub </span>disc_no: <span class="prelude-ty">Option</span>&lt;u32&gt;,
+<a href=#323 id=323 data-nosnippet>323</a>    <span class="doccomment">/// Position on the disc, taken from the tags or, failing that, inferred
+<a href=#324 id=324 data-nosnippet>324</a>    /// from the digits opening the file name.
+<a href=#325 id=325 data-nosnippet>325</a>    </span><span class="kw">pub </span>track_no: <span class="prelude-ty">Option</span>&lt;u32&gt;,
+<a href=#326 id=326 data-nosnippet>326</a>    <span class="doccomment">/// Playing time measured on the stream, not read from a tag.
+<a href=#327 id=327 data-nosnippet>327</a>    </span><span class="kw">pub </span>duration_ms: <span class="prelude-ty">Option</span>&lt;u64&gt;,
+<a href=#328 id=328 data-nosnippet>328</a>    <span class="doccomment">/// Industry code identifying the recording across releases.
+<a href=#329 id=329 data-nosnippet>329</a>    </span><span class="kw">pub </span>isrc: <span class="prelude-ty">Option</span>&lt;String&gt;,
+<a href=#330 id=330 data-nosnippet>330</a>    <span class="doccomment">/// MusicBrainz identifier of the recording.
+<a href=#331 id=331 data-nosnippet>331</a>    </span><span class="kw">pub </span>mbid: <span class="prelude-ty">Option</span>&lt;String&gt;,
+<a href=#332 id=332 data-nosnippet>332</a>}
+<a href=#333 id=333 data-nosnippet>333</a>
+<a href=#334 id=334 data-nosnippet>334</a><span class="doccomment">/// One recorded performance, independent of the local files and editions
+<a href=#335 id=335 data-nosnippet>335</a>/// carrying it.
+<a href=#336 id=336 data-nosnippet>336</a>///
+<a href=#337 id=337 data-nosnippet>337</a>/// A recording without a MusicBrainz identifier starts as local to one track
+<a href=#338 id=338 data-nosnippet>338</a>/// placement. It is deliberately not merged by title, duration or ISRC alone:
+<a href=#339 id=339 data-nosnippet>339</a>/// the studio take, a live take and a cover often share some of those clues.
+<a href=#340 id=340 data-nosnippet>340</a></span><span class="attr">#[derive(Debug, Clone, Default)]
+<a href=#341 id=341 data-nosnippet>341</a></span><span class="kw">pub struct </span>Recording {
+<a href=#342 id=342 data-nosnippet>342</a>    <span class="doccomment">/// Position in [`Catalog::recordings`].
+<a href=#343 id=343 data-nosnippet>343</a>    </span><span class="kw">pub </span>id: Id,
+<a href=#344 id=344 data-nosnippet>344</a>    <span class="doccomment">/// Display title from the first local placement that identified it.
+<a href=#345 id=345 data-nosnippet>345</a>    </span><span class="kw">pub </span>title: String,
+<a href=#346 id=346 data-nosnippet>346</a>    <span class="doccomment">/// Normalized title, useful for display searches but never identity alone.
+<a href=#347 id=347 data-nosnippet>347</a>    </span><span class="kw">pub </span>key: String,
+<a href=#348 id=348 data-nosnippet>348</a>    <span class="doccomment">/// Industry code when the local placement carried one.
+<a href=#349 id=349 data-nosnippet>349</a>    </span><span class="kw">pub </span>isrc: <span class="prelude-ty">Option</span>&lt;String&gt;,
+<a href=#350 id=350 data-nosnippet>350</a>    <span class="doccomment">/// MusicBrainz recording identifier, when local metadata supplied one.
+<a href=#351 id=351 data-nosnippet>351</a>    </span><span class="kw">pub </span>mbid: <span class="prelude-ty">Option</span>&lt;String&gt;,
+<a href=#352 id=352 data-nosnippet>352</a>    <span class="doccomment">/// Every local placement carrying this recording.
+<a href=#353 id=353 data-nosnippet>353</a>    </span><span class="kw">pub </span>track_ids: Vec&lt;Id&gt;,
+<a href=#354 id=354 data-nosnippet>354</a>    <span class="doccomment">/// Compositions this performance realizes, when explicitly identified.
+<a href=#355 id=355 data-nosnippet>355</a>    </span><span class="kw">pub </span>work_ids: Vec&lt;Id&gt;,
+<a href=#356 id=356 data-nosnippet>356</a>}
+<a href=#357 id=357 data-nosnippet>357</a>
+<a href=#358 id=358 data-nosnippet>358</a><span class="kw">impl </span>Recording {
+<a href=#359 id=359 data-nosnippet>359</a>    <span class="doccomment">/// External identifier usable for navigation, including nonempty legacy keys.
+<a href=#360 id=360 data-nosnippet>360</a>    </span><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>nonblank_mbid(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; <span class="prelude-ty">Option</span>&lt;<span class="kw-2">&amp;</span>str&gt; {
+<a href=#361 id=361 data-nosnippet>361</a>        <span class="self">self</span>.mbid.as_deref().filter(|id| !id.trim().is_empty())
+<a href=#362 id=362 data-nosnippet>362</a>    }
+<a href=#363 id=363 data-nosnippet>363</a>}
+<a href=#364 id=364 data-nosnippet>364</a>
+<a href=#365 id=365 data-nosnippet>365</a><span class="doccomment">/// A musical composition, distinct from every recording that realizes it.
+<a href=#366 id=366 data-nosnippet>366</a>///
+<a href=#367 id=367 data-nosnippet>367</a>/// An œuvre is created only from an explicit MusicBrainz work identifier. A
+<a href=#368 id=368 data-nosnippet>368</a>/// title is descriptive, not identity: a cover, a live performance and an
+<a href=#369 id=369 data-nosnippet>369</a>/// unrelated song may all share it.
+<a href=#370 id=370 data-nosnippet>370</a></span><span class="attr">#[derive(Debug, Clone, Default)]
+<a href=#371 id=371 data-nosnippet>371</a></span><span class="kw">pub struct </span>Work {
+<a href=#372 id=372 data-nosnippet>372</a>    <span class="doccomment">/// Position in [`Catalog::works`].
+<a href=#373 id=373 data-nosnippet>373</a>    </span><span class="kw">pub </span>id: Id,
+<a href=#374 id=374 data-nosnippet>374</a>    <span class="doccomment">/// Title supplied by the local work tag, or the recording title as a
+<a href=#375 id=375 data-nosnippet>375</a>    /// display fallback when the identifier is known but no title is tagged.
+<a href=#376 id=376 data-nosnippet>376</a>    </span><span class="kw">pub </span>title: String,
+<a href=#377 id=377 data-nosnippet>377</a>    <span class="doccomment">/// Normalized display/search key; never used to merge works.
+<a href=#378 id=378 data-nosnippet>378</a>    </span><span class="kw">pub </span>key: String,
+<a href=#379 id=379 data-nosnippet>379</a>    <span class="doccomment">/// MusicBrainz work identifier.
+<a href=#380 id=380 data-nosnippet>380</a>    </span><span class="kw">pub </span>mbid: String,
+<a href=#381 id=381 data-nosnippet>381</a>    <span class="doccomment">/// Recordings known to realize this composition.
+<a href=#382 id=382 data-nosnippet>382</a>    </span><span class="kw">pub </span>recording_ids: Vec&lt;Id&gt;,
+<a href=#383 id=383 data-nosnippet>383</a>}
+<a href=#384 id=384 data-nosnippet>384</a>
+<a href=#385 id=385 data-nosnippet>385</a><span class="doccomment">/// A record company, as named by the `label` tag.
+<a href=#386 id=386 data-nosnippet>386</a></span><span class="attr">#[derive(Debug, Clone, Default)]
+<a href=#387 id=387 data-nosnippet>387</a></span><span class="kw">pub struct </span>Label {
+<a href=#388 id=388 data-nosnippet>388</a>    <span class="doccomment">/// Position in [`Catalog::labels`].
+<a href=#389 id=389 data-nosnippet>389</a>    </span><span class="kw">pub </span>id: Id,
+<a href=#390 id=390 data-nosnippet>390</a>    <span class="doccomment">/// Name as written in the tags.
+<a href=#391 id=391 data-nosnippet>391</a>    </span><span class="kw">pub </span>name: String,
+<a href=#392 id=392 data-nosnippet>392</a>    <span class="doccomment">/// Normalized key, or the literal name if normalization erases it.
+<a href=#393 id=393 data-nosnippet>393</a>    </span><span class="kw">pub </span>key: String,
+<a href=#394 id=394 data-nosnippet>394</a>    <span class="doccomment">/// MusicBrainz label identifier when local metadata explicitly carries it.
+<a href=#395 id=395 data-nosnippet>395</a>    /// A fetched search result remains in the attributed source layer until a
+<a href=#396 id=396 data-nosnippet>396</a>    /// later review accepts it; a name is never promoted into this field.
+<a href=#397 id=397 data-nosnippet>397</a>    </span><span class="kw">pub </span>mbid: <span class="prelude-ty">Option</span>&lt;String&gt;,
+<a href=#398 id=398 data-nosnippet>398</a>}
+<a href=#399 id=399 data-nosnippet>399</a>
+<a href=#400 id=400 data-nosnippet>400</a><span class="doccomment">/// A genre, interned once however many entities carry it.
+<a href=#401 id=401 data-nosnippet>401</a></span><span class="attr">#[derive(Debug, Clone, Default)]
+<a href=#402 id=402 data-nosnippet>402</a></span><span class="kw">pub struct </span>Genre {
+<a href=#403 id=403 data-nosnippet>403</a>    <span class="doccomment">/// Position in [`Catalog::genres`].
+<a href=#404 id=404 data-nosnippet>404</a>    </span><span class="kw">pub </span>id: Id,
+<a href=#405 id=405 data-nosnippet>405</a>    <span class="doccomment">/// Name as written in the tags.
+<a href=#406 id=406 data-nosnippet>406</a>    </span><span class="kw">pub </span>name: String,
+<a href=#407 id=407 data-nosnippet>407</a>    <span class="doccomment">/// Normalized key, or the literal name if normalization erases it.
+<a href=#408 id=408 data-nosnippet>408</a>    </span><span class="kw">pub </span>key: String,
+<a href=#409 id=409 data-nosnippet>409</a>}
+<a href=#410 id=410 data-nosnippet>410</a>
+<a href=#411 id=411 data-nosnippet>411</a><span class="doccomment">/// One attribute modifying a credit relationship.
+<a href=#412 id=412 data-nosnippet>412</a></span><span class="attr">#[derive(Debug, Clone, PartialEq, Eq)]
+<a href=#413 id=413 data-nosnippet>413</a></span><span class="kw">pub struct </span>CreditAttribute {
+<a href=#414 id=414 data-nosnippet>414</a>    <span class="doccomment">/// Stable source identifier of the attribute type, when one exists.
+<a href=#415 id=415 data-nosnippet>415</a>    </span><span class="kw">pub </span>id: <span class="prelude-ty">Option</span>&lt;String&gt;,
+<a href=#416 id=416 data-nosnippet>416</a>    <span class="doccomment">/// Stable attribute name, such as `guitar`, `additional` or `guest`.
+<a href=#417 id=417 data-nosnippet>417</a>    </span><span class="kw">pub </span>name: String,
+<a href=#418 id=418 data-nosnippet>418</a>    <span class="doccomment">/// Structured value when the attribute type accepts one.
+<a href=#419 id=419 data-nosnippet>419</a>    </span><span class="kw">pub </span>value: <span class="prelude-ty">Option</span>&lt;String&gt;,
+<a href=#420 id=420 data-nosnippet>420</a>    <span class="doccomment">/// Exact wording printed in the original credit.
+<a href=#421 id=421 data-nosnippet>421</a>    </span><span class="kw">pub </span>credited_as: <span class="prelude-ty">Option</span>&lt;String&gt;,
+<a href=#422 id=422 data-nosnippet>422</a>}
+<a href=#423 id=423 data-nosnippet>423</a>
+<a href=#424 id=424 data-nosnippet>424</a><span class="doccomment">/// "Who does what, on what". The heart of the graph.
+<a href=#425 id=425 data-nosnippet>425</a></span><span class="attr">#[derive(Debug, Clone)]
+<a href=#426 id=426 data-nosnippet>426</a></span><span class="kw">pub struct </span>Credit {
+<a href=#427 id=427 data-nosnippet>427</a>    <span class="doccomment">/// The artist being credited.
+<a href=#428 id=428 data-nosnippet>428</a>    </span><span class="kw">pub </span>artist_id: Id,
+<a href=#429 id=429 data-nosnippet>429</a>    <span class="doccomment">/// Which table `entity_id` indexes.
+<a href=#430 id=430 data-nosnippet>430</a>    </span><span class="kw">pub </span>entity_kind: EntityKind,
+<a href=#431 id=431 data-nosnippet>431</a>    <span class="doccomment">/// The track or release the artist is credited on.
+<a href=#432 id=432 data-nosnippet>432</a>    </span><span class="kw">pub </span>entity_id: Id,
+<a href=#433 id=433 data-nosnippet>433</a>    <span class="doccomment">/// `main`, `featured`, `composer`, `conductor`, `remixer`, `lyricist`…
+<a href=#434 id=434 data-nosnippet>434</a>    ///
+<a href=#435 id=435 data-nosnippet>435</a>    /// [`is_performing_role`] splits these in two: heard on the recording, or
+<a href=#436 id=436 data-nosnippet>436</a>    /// merely behind it.
+<a href=#437 id=437 data-nosnippet>437</a>    </span><span class="kw">pub </span>role: String,
+<a href=#438 id=438 data-nosnippet>438</a>    <span class="doccomment">/// Exact name used by the credit when it differs from the artist entity.
+<a href=#439 id=439 data-nosnippet>439</a>    </span><span class="kw">pub </span>credited_as: <span class="prelude-ty">Option</span>&lt;String&gt;,
+<a href=#440 id=440 data-nosnippet>440</a>    <span class="doccomment">/// Instruments and qualifiers carried by the relationship itself.
+<a href=#441 id=441 data-nosnippet>441</a>    </span><span class="kw">pub </span>attributes: Vec&lt;CreditAttribute&gt;,
+<a href=#442 id=442 data-nosnippet>442</a>    <span class="doccomment">/// Optional beginning of the credit's date span.
+<a href=#443 id=443 data-nosnippet>443</a>    </span><span class="kw">pub </span>began: <span class="prelude-ty">Option</span>&lt;String&gt;,
+<a href=#444 id=444 data-nosnippet>444</a>    <span class="doccomment">/// Optional end of the credit's date span.
+<a href=#445 id=445 data-nosnippet>445</a>    </span><span class="kw">pub </span>ended: <span class="prelude-ty">Option</span>&lt;String&gt;,
+<a href=#446 id=446 data-nosnippet>446</a>    <span class="doccomment">/// Explicit relationship order, when supplied.
+<a href=#447 id=447 data-nosnippet>447</a>    </span><span class="kw">pub </span>order: <span class="prelude-ty">Option</span>&lt;u32&gt;,
+<a href=#448 id=448 data-nosnippet>448</a>    <span class="doccomment">/// Provenance, normally `tags` for catalog credits.
+<a href=#449 id=449 data-nosnippet>449</a>    </span><span class="kw">pub </span>source: String,
+<a href=#450 id=450 data-nosnippet>450</a>    <span class="doccomment">/// Identifier of the source relationship, when one exists.
+<a href=#451 id=451 data-nosnippet>451</a>    </span><span class="kw">pub </span>source_id: <span class="prelude-ty">Option</span>&lt;String&gt;,
+<a href=#452 id=452 data-nosnippet>452</a>}
+<a href=#453 id=453 data-nosnippet>453</a>
+<a href=#454 id=454 data-nosnippet>454</a><span class="doccomment">/// A typed link between two canonical entities.
+<a href=#455 id=455 data-nosnippet>455</a>///
+<a href=#456 id=456 data-nosnippet>456</a>/// Structural links and summaries inferred from local tags live here. Rich
+<a href=#457 id=457 data-nosnippet>457</a>/// dated external relationships stay in the attributed source layer, where
+<a href=#458 id=458 data-nosnippet>458</a>/// their source identity and every relationship detail remain intact.
+<a href=#459 id=459 data-nosnippet>459</a></span><span class="attr">#[derive(Debug, Clone)]
+<a href=#460 id=460 data-nosnippet>460</a></span><span class="kw">pub struct </span>Relation {
+<a href=#461 id=461 data-nosnippet>461</a>    <span class="doccomment">/// Which table `source_id` indexes.
+<a href=#462 id=462 data-nosnippet>462</a>    </span><span class="kw">pub </span>source_kind: EntityKind,
+<a href=#463 id=463 data-nosnippet>463</a>    <span class="doccomment">/// Entity the link starts from.
+<a href=#464 id=464 data-nosnippet>464</a>    </span><span class="kw">pub </span>source_id: Id,
+<a href=#465 id=465 data-nosnippet>465</a>    <span class="doccomment">/// Which table `target_id` indexes.
+<a href=#466 id=466 data-nosnippet>466</a>    </span><span class="kw">pub </span>target_kind: EntityKind,
+<a href=#467 id=467 data-nosnippet>467</a>    <span class="doccomment">/// Entity the link reaches.
+<a href=#468 id=468 data-nosnippet>468</a>    </span><span class="kw">pub </span>target_id: Id,
+<a href=#469 id=469 data-nosnippet>469</a>    <span class="doccomment">/// Nature of the link: `placement_of`, `performance_of`, `edition_of`,
+<a href=#470 id=470 data-nosnippet>470</a>    /// `released_by`, `discography`, `credit:&lt;role&gt;`, `collaborated`…
+<a href=#471 id=471 data-nosnippet>471</a>    </span><span class="kw">pub </span>kind: String,
+<a href=#472 id=472 data-nosnippet>472</a>    <span class="doccomment">/// Number of observed occurrences: used to rank links by strength.
+<a href=#473 id=473 data-nosnippet>473</a>    </span><span class="kw">pub </span>weight: u32,
+<a href=#474 id=474 data-nosnippet>474</a>    <span class="doccomment">/// Provenance: `tags`, `musicbrainz`, `manual`.
+<a href=#475 id=475 data-nosnippet>475</a>    </span><span class="kw">pub </span>source: String,
+<a href=#476 id=476 data-nosnippet>476</a>}
+<a href=#477 id=477 data-nosnippet>477</a>
+<a href=#478 id=478 data-nosnippet>478</a><span class="doccomment">/// Attachment of a genre to an entity.
+<a href=#479 id=479 data-nosnippet>479</a></span><span class="attr">#[derive(Debug, Clone)]
+<a href=#480 id=480 data-nosnippet>480</a></span><span class="kw">pub struct </span>GenreLink {
+<a href=#481 id=481 data-nosnippet>481</a>    <span class="doccomment">/// The genre being attached.
+<a href=#482 id=482 data-nosnippet>482</a>    </span><span class="kw">pub </span>genre_id: Id,
+<a href=#483 id=483 data-nosnippet>483</a>    <span class="doccomment">/// Which table `entity_id` indexes.
+<a href=#484 id=484 data-nosnippet>484</a>    </span><span class="kw">pub </span>entity_kind: EntityKind,
+<a href=#485 id=485 data-nosnippet>485</a>    <span class="doccomment">/// The entity the genre is attached to.
+<a href=#486 id=486 data-nosnippet>486</a>    </span><span class="kw">pub </span>entity_id: Id,
+<a href=#487 id=487 data-nosnippet>487</a>}
+<a href=#488 id=488 data-nosnippet>488</a>
+<a href=#489 id=489 data-nosnippet>489</a><span class="doccomment">/// Roles that contribute to the performance, as opposed to composing or
+<a href=#490 id=490 data-nosnippet>490</a>/// producing it. A conductor shapes a performance without being audible.
+<a href=#491 id=491 data-nosnippet>491</a>///
+<a href=#492 id=492 data-nosnippet>492</a>/// The distinction drives the artist page: singing one guest verse on somebody
+<a href=#493 id=493 data-nosnippet>493</a>/// else's album must not put that album in your discography.
+<a href=#494 id=494 data-nosnippet>494</a></span><span class="kw">pub const </span>PERFORMING_ROLES: <span class="kw-2">&amp;</span>[<span class="kw-2">&amp;</span>str] = <span class="kw-2">&amp;</span>[
+<a href=#495 id=495 data-nosnippet>495</a>    <span class="string">"main"</span>,
+<a href=#496 id=496 data-nosnippet>496</a>    <span class="string">"album"</span>,
+<a href=#497 id=497 data-nosnippet>497</a>    <span class="string">"featured"</span>,
+<a href=#498 id=498 data-nosnippet>498</a>    <span class="string">"performer"</span>,
+<a href=#499 id=499 data-nosnippet>499</a>    <span class="comment">// MusicBrainz names many performance relationships by their
+<a href=#500 id=500 data-nosnippet>500</a>    // relationship type rather than by the generic local `performer` tag.
+<a href=#501 id=501 data-nosnippet>501</a>    </span><span class="string">"instrument"</span>,
+<a href=#502 id=502 data-nosnippet>502</a>    <span class="string">"vocal"</span>,
+<a href=#503 id=503 data-nosnippet>503</a>    <span class="string">"background_vocals"</span>,
+<a href=#504 id=504 data-nosnippet>504</a>    <span class="string">"performing orchestra"</span>,
+<a href=#505 id=505 data-nosnippet>505</a>    <span class="string">"orchestra"</span>,
+<a href=#506 id=506 data-nosnippet>506</a>    <span class="string">"choir"</span>,
+<a href=#507 id=507 data-nosnippet>507</a>    <span class="string">"ensemble"</span>,
+<a href=#508 id=508 data-nosnippet>508</a>    <span class="string">"soloist"</span>,
+<a href=#509 id=509 data-nosnippet>509</a>    <span class="string">"conductor"</span>,
+<a href=#510 id=510 data-nosnippet>510</a>    <span class="string">"remixer"</span>,
+<a href=#511 id=511 data-nosnippet>511</a>];
+<a href=#512 id=512 data-nosnippet>512</a>
+<a href=#513 id=513 data-nosnippet>513</a><span class="doccomment">/// `true` when the role belongs to the performance side of the credit graph.
+<a href=#514 id=514 data-nosnippet>514</a></span><span class="kw">pub fn </span>is_performing_role(role: <span class="kw-2">&amp;</span>str) -&gt; bool {
+<a href=#515 id=515 data-nosnippet>515</a>    PERFORMING_ROLES.contains(<span class="kw-2">&amp;</span>role)
+<a href=#516 id=516 data-nosnippet>516</a>}
+<a href=#517 id=517 data-nosnippet>517</a>
+<a href=#518 id=518 data-nosnippet>518</a><span class="doccomment">/// The complete catalog.
+<a href=#519 id=519 data-nosnippet>519</a></span><span class="attr">#[derive(Debug, Clone, Default)]
+<a href=#520 id=520 data-nosnippet>520</a></span><span class="kw">pub struct </span>Catalog {
+<a href=#521 id=521 data-nosnippet>521</a>    <span class="doccomment">/// Scanned root folders.
+<a href=#522 id=522 data-nosnippet>522</a>    </span><span class="kw">pub </span>roots: Vec&lt;String&gt;,
+<a href=#523 id=523 data-nosnippet>523</a>    <span class="doccomment">/// Folders never read, however deep under a root they sit.
+<a href=#524 id=524 data-nosnippet>524</a>    ///
+<a href=#525 id=525 data-nosnippet>525</a>    /// Kept beside the roots rather than passed to each scan, because a plain
+<a href=#526 id=526 data-nosnippet>526</a>    /// `aede scan` re-reads every root: an exclusion that had to be retyped
+<a href=#527 id=527 data-nosnippet>527</a>    /// would be forgotten precisely when it mattered. Canonical, like the
+<a href=#528 id=528 data-nosnippet>528</a>    /// roots, so the comparison against a walked path is the same string
+<a href=#529 id=529 data-nosnippet>529</a>    /// comparison everywhere else in the program makes.
+<a href=#530 id=530 data-nosnippet>530</a>    </span><span class="kw">pub </span>excluded: Vec&lt;String&gt;,
+<a href=#531 id=531 data-nosnippet>531</a>    <span class="doccomment">/// Date of the last scan (Unix epoch, seconds).
+<a href=#532 id=532 data-nosnippet>532</a>    </span><span class="kw">pub </span>scanned_at: u64,
+<a href=#533 id=533 data-nosnippet>533</a>    <span class="doccomment">/// The files that were read, in the order the scan settled on.
+<a href=#534 id=534 data-nosnippet>534</a>    </span><span class="kw">pub </span>files: Vec&lt;AudioFile&gt;,
+<a href=#535 id=535 data-nosnippet>535</a>    <span class="doccomment">/// Nanosecond fractions of file modification dates, keyed by native path.
+<a href=#536 id=536 data-nosnippet>536</a>    ///
+<a href=#537 id=537 data-nosnippet>537</a>    /// Stored as an optional `mtime_subseconds` field on each file row. Legacy
+<a href=#538 id=538 data-nosnippet>538</a>    /// rows without that field need one fresh read before they can be reused;
+<a href=#539 id=539 data-nosnippet>539</a>    /// guessing zero would miss real same-second changes. Keeping the fraction
+<a href=#540 id=540 data-nosnippet>540</a>    /// apart from epoch seconds avoids losing precision in JSON numbers.
+<a href=#541 id=541 data-nosnippet>541</a>    </span><span class="kw">pub </span>file_mtime_subseconds: BTreeMap&lt;String, u32&gt;,
+<a href=#542 id=542 data-nosnippet>542</a>    <span class="doccomment">/// Per-file parser admission revisions; legacy Vorbis needs one fresh chain inspection.
+<a href=#543 id=543 data-nosnippet>543</a>    </span><span class="kw">pub </span>file_metadata_revisions: BTreeMap&lt;String, u32&gt;,
+<a href=#544 id=544 data-nosnippet>544</a>    <span class="doccomment">/// First successful catalog observation by path, in Unix seconds.
+<a href=#545 id=545 data-nosnippet>545</a>    /// Absent legacy dates remain unknown; file modification dates are not substitutes.
+<a href=#546 id=546 data-nosnippet>546</a>    </span><span class="kw">pub </span>file_added_at: BTreeMap&lt;String, u64&gt;,
+<a href=#547 id=547 data-nosnippet>547</a>    <span class="doccomment">/// Deep analyses imported from another tool, one row per path and source.
+<a href=#548 id=548 data-nosnippet>548</a>    ///
+<a href=#549 id=549 data-nosnippet>549</a>    /// Optional by nature: a catalog without a single one works exactly the
+<a href=#550 id=550 data-nosnippet>550</a>    /// same. They are kept apart from the files rather than merged into them,
+<a href=#551 id=551 data-nosnippet>551</a>    /// so that a measurement always answers "who says so".
+<a href=#552 id=552 data-nosnippet>552</a>    ///
+<a href=#553 id=553 data-nosnippet>553</a>    /// Keyed by path, which means some of them may describe files the catalog
+<a href=#554 id=554 data-nosnippet>554</a>    /// does not hold — a library analysed before it was ever scanned. Those
+<a href=#555 id=555 data-nosnippet>555</a>    /// wait here until a scan brings the file in.
+<a href=#556 id=556 data-nosnippet>556</a>    </span><span class="kw">pub </span>analyses: Vec&lt;<span class="kw">crate</span>::analysis::FileAnalysis&gt;,
+<a href=#557 id=557 data-nosnippet>557</a>    <span class="doccomment">/// Artists, one entry per normalized key.
+<a href=#558 id=558 data-nosnippet>558</a>    </span><span class="kw">pub </span>artists: Vec&lt;Artist&gt;,
+<a href=#559 id=559 data-nosnippet>559</a>    <span class="doccomment">/// Releases, one entry per title, owner and folder.
+<a href=#560 id=560 data-nosnippet>560</a>    </span><span class="kw">pub </span>releases: Vec&lt;Release&gt;,
+<a href=#561 id=561 data-nosnippet>561</a>    <span class="doccomment">/// Literal release keys still addressed by their old empty title component.
+<a href=#562 id=562 data-nosnippet>562</a>    /// Absent in older catalogues. Retained across scans even if the album is missing.
+<a href=#563 id=563 data-nosnippet>563</a>    </span><span class="kw">pub </span>legacy_symbolic_releases: <span class="prelude-ty">Option</span>&lt;BTreeSet&lt;String&gt;&gt;,
+<a href=#564 id=564 data-nosnippet>564</a>    <span class="doccomment">/// Release groups shared by explicitly identified local editions.
+<a href=#565 id=565 data-nosnippet>565</a>    </span><span class="kw">pub </span>release_groups: Vec&lt;ReleaseGroup&gt;,
+<a href=#566 id=566 data-nosnippet>566</a>    <span class="doccomment">/// Tracks, one entry per file that carried readable tags.
+<a href=#567 id=567 data-nosnippet>567</a>    </span><span class="kw">pub </span>tracks: Vec&lt;Track&gt;,
+<a href=#568 id=568 data-nosnippet>568</a>    <span class="doccomment">/// Recorded performances, distinct from their local track placements.
+<a href=#569 id=569 data-nosnippet>569</a>    </span><span class="kw">pub </span>recordings: Vec&lt;Recording&gt;,
+<a href=#570 id=570 data-nosnippet>570</a>    <span class="doccomment">/// Musical compositions explicitly linked to local recordings.
+<a href=#571 id=571 data-nosnippet>571</a>    </span><span class="kw">pub </span>works: Vec&lt;Work&gt;,
+<a href=#572 id=572 data-nosnippet>572</a>    <span class="doccomment">/// Labels, one entry per normalized key.
+<a href=#573 id=573 data-nosnippet>573</a>    </span><span class="kw">pub </span>labels: Vec&lt;Label&gt;,
+<a href=#574 id=574 data-nosnippet>574</a>    <span class="doccomment">/// Genres, one entry per normalized key.
+<a href=#575 id=575 data-nosnippet>575</a>    </span><span class="kw">pub </span>genres: Vec&lt;Genre&gt;,
+<a href=#576 id=576 data-nosnippet>576</a>    <span class="doccomment">/// Every "who did what, on what" observation, without repeats.
+<a href=#577 id=577 data-nosnippet>577</a>    </span><span class="kw">pub </span>credits: Vec&lt;Credit&gt;,
+<a href=#578 id=578 data-nosnippet>578</a>    <span class="doccomment">/// Links between entities; symmetric ones are stored in both directions.
+<a href=#579 id=579 data-nosnippet>579</a>    </span><span class="kw">pub </span>relations: Vec&lt;Relation&gt;,
+<a href=#580 id=580 data-nosnippet>580</a>    <span class="doccomment">/// Attachments of genres to tracks and to releases.
+<a href=#581 id=581 data-nosnippet>581</a>    </span><span class="kw">pub </span>genre_links: Vec&lt;GenreLink&gt;,
+<a href=#582 id=582 data-nosnippet>582</a>}
+<a href=#583 id=583 data-nosnippet>583</a>
+<a href=#584 id=584 data-nosnippet>584</a><span class="doccomment">/// Fixtures shared by the tests of every sibling module.
+<a href=#585 id=585 data-nosnippet>585</a>///
+<a href=#586 id=586 data-nosnippet>586</a>/// One library described once: a catalog built by hand in four files would
+<a href=#587 id=587 data-nosnippet>587</a>/// drift, and a test asserting on a different library than the one it names is
+<a href=#588 id=588 data-nosnippet>588</a>/// worse than no test.
+<a href=#589 id=589 data-nosnippet>589</a></span><span class="attr">#[cfg(test)]
+<a href=#590 id=590 data-nosnippet>590</a>#[path = <span class="string">"mod_tests.rs"</span>]
+<a href=#591 id=591 data-nosnippet>591</a></span><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">mod </span>tests;
+<a href=#592 id=592 data-nosnippet>592</a>
+<a href=#593 id=593 data-nosnippet>593</a><span class="kw">impl </span>Track {
+<a href=#594 id=594 data-nosnippet>594</a>    <span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>matches_source_key(<span class="kw-2">&amp;</span><span class="self">self</span>, path: <span class="kw-2">&amp;</span>str, key: <span class="kw-2">&amp;</span>str) -&gt; bool {
+<a href=#595 id=595 data-nosnippet>595</a>        <span class="self">self</span>.source_key(path) == key
+<a href=#596 id=596 data-nosnippet>596</a>    }
+<a href=#597 id=597 data-nosnippet>597</a>    <span class="doccomment">/// Stable owner/queue identity; never use this key as a filesystem path.
+<a href=#598 id=598 data-nosnippet>598</a>    </span><span class="kw">pub fn </span>source_key(<span class="kw-2">&amp;</span><span class="self">self</span>, path: <span class="kw-2">&amp;</span>str) -&gt; String {
+<a href=#599 id=599 data-nosnippet>599</a>        <span class="kw">if let </span><span class="prelude-val">Some</span>(member) = <span class="kw-2">&amp;</span><span class="self">self</span>.image_member {
+<a href=#600 id=600 data-nosnippet>600</a>            <span class="kw">return </span><span class="kw">crate</span>::data_image::key(path, member);
+<a href=#601 id=601 data-nosnippet>601</a>        }
+<a href=#602 id=602 data-nosnippet>602</a>        <span class="self">self</span>.sacd.map_or_else(|| path.to_owned(), |s| s.key(path))
+<a href=#603 id=603 data-nosnippet>603</a>    }
+<a href=#604 id=604 data-nosnippet>604</a>}</code></pre></div></section></main></body></html>

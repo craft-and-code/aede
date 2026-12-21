@@ -15,6 +15,7 @@
 <p>Bare rating/tag/note concern tracks. Use album.rating or artist.note for those levels. Bare loved inherits track, album or artist favorites; track.loved restricts it. Lyrics come from tags/.lrc sidecars. Trusted sourced graph links participate; pending/rejected claims remain evidence only.</p>
 <p>Save recurring questions with collection. --m3u exports local track paths; --csv/--json return the selected rows; pagination affects that output. Supported sorting: title, artist, album, year, duration, size, rating, played and catalog, with a trailing - to reverse. The linked grammar guide is the authoritative field/operator reference.</p>
 <p><code>--sort album</code> groups tracks by release even when several releases share a title. Within a release it orders by disc and track position, treating a missing or zero disc number as disc one.</p>
+<p>A legacy release year of <code>0</code> is unknown. Its tracks do not match numeric year comparisons and sort with the undated tracks at the end in both directions.</p>
 <p>Alias: <code>aede find</code>. Options and behavior are identical.</p>
 <h2 id="syntax-and-arguments">Syntax and arguments<a class="heading-link" href="#syntax-and-arguments" aria-label="Syntax and arguments">#</a></h2>
 <pre><code class="language-text">aede query &lt;expression&gt;

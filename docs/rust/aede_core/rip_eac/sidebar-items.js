@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"struct":["Coverage","Entry","Report","Source"]};
+window.SIDEBAR_ITEMS = {"constant":["DIRECTORY"],"struct":["Coverage","Entry","Report","Source"]};
