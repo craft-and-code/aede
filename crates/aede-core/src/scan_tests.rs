@@ -187,6 +187,43 @@ fn a_damaged_analysis_report_is_reported_without_hiding_audio_or_unrelated_json(
 }
 
 #[test]
+fn scan_and_explicit_import_admit_analysis_reports_with_a_utf8_bom() {
+    let sandbox = Sandbox::new();
+    let audio = sandbox.track("song.flac");
+    let metadata = std::fs::metadata(&audio).unwrap();
+    let path = sandbox.0.join("analysis.json");
+    let document = serde_json::json!({
+        "format": "flaccompagnon-report",
+        "version": 1,
+        "report": { "files": [{
+            "path": audio.to_str().unwrap(),
+            "size_bytes": metadata.len(),
+            "modified_unix": mtime_seconds(&metadata)
+        }] }
+    });
+    std::fs::write(&path, format!("\u{feff}{document}")).unwrap();
+    std::fs::write(
+        sandbox.0.join("unrelated.json"),
+        "\u{feff}{\"format\":\"another-tool\"}",
+    )
+    .unwrap();
+
+    let imported = analysis::read_report(&path).unwrap();
+    assert_eq!(imported.files.len(), 1);
+    let (catalog, report) = scan(
+        std::slice::from_ref(&sandbox.0),
+        None,
+        &ScanOptions::default(),
+        |_| {},
+    )
+    .unwrap();
+    assert_eq!(report.reports, 1);
+    assert!(report.failures.is_empty());
+    assert_eq!(catalog.analyses.len(), 1);
+    assert_eq!(catalog.analyses[0].path, audio.to_str().unwrap());
+}
+
+#[test]
 fn incremental_scan_rechecks_old_pcm_guesses_for_a_wav_missing_its_format() {
     let sandbox = Sandbox::new();
     let path = sandbox.0.join("no-format.wav");
@@ -1003,6 +1040,33 @@ fn cover_choice_is_deterministic_when_preference_ranks_tie() {
     assert_eq!(actual, Some(expected.as_path()));
 }
 
+#[cfg(unix)]
+#[test]
+fn live_cover_lookup_and_default_scan_ignore_linked_candidates() {
+    let sandbox = Sandbox::new();
+    sandbox.track("01.flac");
+    let original = sandbox.0.join("source-art.bin");
+    std::fs::write(&original, b"linked artwork").unwrap();
+    let link = sandbox.0.join("cover.jpg");
+    std::os::unix::fs::symlink(&original, &link).unwrap();
+    assert_eq!(cover_in(&sandbox.0), None);
+
+    let regular = sandbox.0.join("folder.jpg");
+    std::fs::write(&regular, b"ordinary artwork").unwrap();
+    let roots = std::slice::from_ref(&sandbox.0);
+    for (follow_symlinks, expected) in [(false, &regular), (true, &link)] {
+        let options = ScanOptions {
+            follow_symlinks,
+            ..Default::default()
+        };
+        let (catalog, _) = scan(roots, None, &options, |_| {}).unwrap();
+        let cover = catalog.releases[0].cover_path.as_deref().map(Path::new);
+        assert_eq!(cover, Some(expected.as_path()));
+    }
+    assert_eq!(cover_in(&sandbox.0), Some(regular));
+    assert_eq!(std::fs::read_link(link).unwrap(), original);
+}
+
 #[test]
 fn hidden_artwork_does_not_block_a_visible_cover_for_an_ordinary_scan() {
     let sandbox = Sandbox::new();
@@ -1588,6 +1652,99 @@ fn incremental_scan_removes_binary_matroska_values_from_text_tags() {
     let (_, cached) = scan(roots, Some(&current), &options, |_| {}).unwrap();
     assert_eq!((cached.read, cached.reused), (0, 1));
     assert_eq!(std::fs::read(path).unwrap(), bytes);
+}
+
+#[test]
+fn incremental_scan_prefers_the_matroska_title_tag_to_the_segment_title() {
+    let sandbox = Sandbox::new();
+    let path = sandbox.0.join("track.mka");
+    let mut bytes =
+        include_bytes!("../../aede-audio/tests/fixtures/format-parity/stereo-flac.mka").to_vec();
+    let old_tag = b"\x45\xa3\x86ARTIST\x44\x87\x8cAede fixture";
+    let new_tag = b"\x45\xa3\x85TITLE\x44\x87\x8dTrack example";
+    let at = bytes
+        .windows(old_tag.len())
+        .position(|w| w == old_tag)
+        .unwrap();
+    bytes[at..at + old_tag.len()].copy_from_slice(new_tag);
+    let tags = b"\x12\x54\xc3\x67\x40\x99\xbf\x84";
+    let at = bytes.windows(tags.len()).position(|w| w == tags).unwrap();
+    bytes[at + 6] = 0xec; // Void the checksum of the modified Tags element.
+    std::fs::write(&path, &bytes).unwrap();
+
+    assert_eq!(
+        crate::tag_edit::read(&path.canonicalize().unwrap())
+            .unwrap()
+            .fields["title"],
+        ["Track example"]
+    );
+    let roots = std::slice::from_ref(&sandbox.0);
+    let options = ScanOptions::default();
+    let (mut previous, _) = scan(roots, None, &options, |_| {}).unwrap();
+    let old_file = &mut previous.files[0];
+    old_file.tags.insert(
+        "title".into(),
+        vec!["Format reference".into(), "Track example".into()],
+    );
+    previous.tracks[0].title = "Format reference".into();
+    let path_key = old_file.path.clone();
+    previous.file_metadata_revisions.insert(path_key.clone(), 8);
+
+    let (catalog, report) = scan(roots, Some(&previous), &options, |_| {}).unwrap();
+    assert!(report.failures.is_empty());
+    assert_eq!((report.read, report.reused), (1, 0));
+    assert_eq!(catalog.tracks[0].title, "Track example");
+    assert_eq!(catalog.files[0].tags["title"], ["Track example"]);
+    assert_eq!(report.changed_paths, [path_key]);
+    let (_, cached) = scan(roots, Some(&catalog), &options, |_| {}).unwrap();
+    assert_eq!((cached.read, cached.reused), (0, 1));
+    assert_eq!(std::fs::read(path).unwrap(), bytes);
+}
+
+#[test]
+fn incremental_scan_ignores_blank_retained_titles_without_losing_valid_alternatives() {
+    let sandbox = Sandbox::new();
+    let untitled = sandbox.track("01 - Intro.flac");
+    let tagged = sandbox.track("02 - Outro.flac");
+    let roots = std::slice::from_ref(&sandbox.0);
+    let options = ScanOptions::default();
+    let (mut previous, _) = scan(roots, None, &options, |_| {}).unwrap();
+    for (file, title, album) in [
+        (&untitled, vec![" \0\t".into()], vec![" ".into()]),
+        (
+            &tagged,
+            vec![" \t".into(), "!!!".into()],
+            vec!["".into(), "Actual album".into()],
+        ),
+    ] {
+        let cached = previous
+            .files
+            .iter_mut()
+            .find(|f| Path::new(&f.path) == file.as_path())
+            .unwrap();
+        cached.tags.insert("title".into(), title);
+        cached.tags.insert("album".into(), album);
+    }
+    let (catalog, report) = scan(roots, Some(&previous), &options, |_| {}).unwrap();
+    assert!(report.failures.is_empty());
+    assert_eq!(report.reused, 2);
+    let [first, second] = catalog.tracks.as_slice() else {
+        panic!("expected two tracks")
+    };
+    assert_eq!(first.title, "Intro");
+    assert_eq!(first.release_id, None);
+    assert_eq!(second.title, "!!!");
+    assert_eq!(catalog.releases.len(), 1);
+    assert_eq!(catalog.releases[0].title, "Actual album");
+    assert_eq!(catalog.files[0].tags, previous.files[0].tags);
+    assert_eq!(catalog.files[1].tags, previous.files[1].tags);
+    let issues = crate::doctor::diagnose(&catalog, &Default::default());
+    let missing: Vec<_> = issues
+        .iter()
+        .filter(|issue| issue.kind == crate::doctor::IssueKind::MissingTitle)
+        .collect();
+    assert_eq!(missing.len(), 1);
+    assert_eq!(missing[0].files, [untitled.to_str().unwrap()]);
 }
 
 #[test]

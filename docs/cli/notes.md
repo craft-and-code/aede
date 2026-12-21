@@ -26,6 +26,8 @@ Each reattachment has a unique local ID. A personal document with duplicate loca
 
 Automatic track relocation requires matching retained identity evidence, including singular and plural artist/album-artist tags. Missing legacy evidence does not prove a move; the reference stays waiting until it can be matched or explicitly reattached. Reconciliation at the original path refreshes the evidence before a later move.
 
+A personal document can repeat identical relocation evidence for one file path. Aède keeps one copy. Conflicting evidence for that path stops the load or import and preserves the original document.
+
 ## Syntax and arguments
 
 ```text

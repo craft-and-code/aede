@@ -55,7 +55,7 @@ fn dated_reports_remain_readable_upstream_without_losing_integer_precision() {
         enriched["report"]["files"][0]["aede_result_at_ns"],
         exact_date
     );
-    let saved = saved_report(&output, date + 200).unwrap();
+    let saved = saved_report(&format!("\u{feff}{output}"), date + 200).unwrap();
     let reused = BTreeMap::from([(saved[0].analysis.path.clone(), &saved[0])]);
     report.files[0].album_loudness = None;
     let output = report_json_with_dates(&report, &dates, &reused).unwrap();

@@ -161,8 +161,12 @@ fn cached_discography_types_follow_group_uuid_case_and_catalogue_membership() {
     catalog.releases[0].release_group_id = Some(0);
     assert_eq!(categories(&catalog, &sources)[&0], ReleaseCategory::Single);
 
+    catalog.releases[0].release_group_mbid = Some("legacy-group".into());
+    assert_eq!(categories(&catalog, &sources)[&0], ReleaseCategory::Single);
+
     catalog.releases[0].release_group_mbid = Some("cccccccc-cccc-4ccc-8ccc-cccccccccccc".into());
     assert_eq!(categories(&catalog, &sources)[&0], ReleaseCategory::Unknown);
+    catalog.releases[0].release_group_id = None;
     catalog.releases[0].release_group_mbid = Some("LEGACY-GROUP".into());
     sources.records[0] = discography_claim(&catalog, "legacy-group");
     assert_eq!(categories(&catalog, &sources)[&0], ReleaseCategory::Unknown);

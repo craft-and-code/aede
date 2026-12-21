@@ -3,6 +3,58 @@ use crate::model::build;
 use crate::model::tests::track;
 
 #[test]
+fn repeated_work_and_label_memberships_create_one_link_in_each_direction() {
+    let mut catalog = build(
+        vec![track(
+            "/music/Album/01.flac",
+            &[
+                ("artist", "Artist"),
+                ("album", "Album"),
+                ("title", "Track"),
+                ("musicbrainz_workid", "11111111-1111-4111-8111-111111111111"),
+                ("label", "Independent"),
+            ],
+            60_000,
+        )],
+        vec!["/music".into()],
+        0,
+        &[],
+    );
+    let work = catalog.recordings[0].work_ids[0];
+    let label = catalog.releases[0].label_ids[0];
+    catalog.recordings[0].work_ids.push(work);
+    catalog.releases[0].label_ids.push(label);
+    let mut previous = crate::store::to_json(&catalog);
+    previous.set("relation_rules", 13u32.into());
+    let mut previous_relations = previous.get("relation").unwrap().as_arr().unwrap().to_vec();
+    let duplicated: Vec<_> = previous_relations
+        .iter()
+        .filter(|relation| {
+            relation.field_str("kind").is_some_and(|kind| {
+                [PERFORMANCE_OF, HAS_RECORDING, RELEASED_BY, RELEASED].contains(&kind.as_str())
+            })
+        })
+        .cloned()
+        .collect();
+    assert_eq!(duplicated.len(), 4);
+    previous_relations.extend(duplicated);
+    previous.set("relation", crate::json::Json::Arr(previous_relations));
+    let loaded = crate::store::from_json(&previous).unwrap();
+
+    assert_eq!(loaded.recordings[0].work_ids, [work, work]);
+    assert_eq!(loaded.releases[0].label_ids, [label, label]);
+    for kind in [PERFORMANCE_OF, HAS_RECORDING, RELEASED_BY, RELEASED] {
+        let weights: Vec<_> = loaded
+            .relations
+            .iter()
+            .filter(|relation| relation.kind == kind)
+            .map(|relation| relation.weight)
+            .collect();
+        assert_eq!(weights, [1], "{kind}");
+    }
+}
+
+#[test]
 fn the_same_album_twice_is_linked_and_qualified() {
     // Same album in two folders: a copy when the encoding matches, another
     // edition when it does not. The model keeps both — they are two sets of
@@ -43,6 +95,88 @@ fn the_same_album_twice_is_linked_and_qualified() {
     assert_ne!(copies[0], others[0]);
     // Symmetric: the link is navigable from either side.
     assert!(c.related_releases(copies[0], DUPLICATE).contains(&a));
+}
+
+#[test]
+fn edition_quality_normalizes_cached_encoding_placeholders() {
+    let make = |folder: &str, placeholders: bool, bitrate_kbps| {
+        let mut file = track(
+            &format!("/m/{folder}/Song.flac"),
+            &[("artist", "Band"), ("album", "Record"), ("title", "Song")],
+            60_000,
+        );
+        let properties = &mut file.tags.properties;
+        if placeholders {
+            properties.codec = " FLAC\t".into();
+            properties.sample_rate = Some(0);
+            properties.bit_depth = Some(0);
+            properties.channels = Some(0);
+        }
+        properties.bitrate_kbps = bitrate_kbps;
+        file
+    };
+    let catalog = build(
+        vec![
+            make("A", true, Some(320)),
+            make("B", false, Some(320)),
+            make("C", true, Some(480)),
+            make("D", true, Some(0)),
+            make("E", false, None),
+        ],
+        vec!["/m".into()],
+        0,
+        &[],
+    );
+
+    assert_eq!(catalog.related_releases(0, DUPLICATE), [1]);
+    assert!(catalog.related_releases(2, DUPLICATE).is_empty());
+    assert_eq!(catalog.related_releases(3, DUPLICATE), [4]);
+    assert!(catalog.related_releases(0, OTHER_EDITION).contains(&2));
+}
+
+#[test]
+fn album_links_keep_track_zero_distinct_from_an_unnumbered_track() {
+    let make = |folder: &str, number: Option<&str>| {
+        let mut file = track(
+            &format!("/m/{folder}/Song.flac"),
+            &[("artist", "Band"), ("album", "Record"), ("title", "Song")],
+            60_000,
+        );
+        if let Some(number) = number {
+            file.tags.insert("tracknumber", number);
+        }
+        file
+    };
+    let catalog = build(
+        vec![make("A", Some("0")), make("B", None), make("C", Some("0"))],
+        vec!["/m".into()],
+        0,
+        &[],
+    );
+    assert_eq!(catalog.tracks[0].track_no, Some(0));
+    assert_eq!(catalog.tracks[1].track_no, None);
+
+    let mut stale = catalog.clone();
+    for (source_id, target_id) in [(0, 1), (1, 0)] {
+        stale.relations.push(Relation {
+            source_kind: EntityKind::Release,
+            source_id,
+            target_kind: EntityKind::Release,
+            target_id,
+            kind: DUPLICATE.into(),
+            weight: 1,
+            source: "tags".into(),
+        });
+    }
+    let mut document = crate::store::to_json(&stale);
+    document.set("relation_rules", 12u32.into());
+    let reloaded = crate::store::from_json(&document).unwrap();
+
+    for catalog in [&catalog, &reloaded] {
+        assert_eq!(catalog.related_releases(0, DUPLICATE), [2]);
+        assert!(catalog.related_releases(1, DUPLICATE).is_empty());
+        assert!(catalog.related_releases(0, OTHER_EDITION).is_empty());
+    }
 }
 
 #[test]

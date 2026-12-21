@@ -16,6 +16,8 @@ Un sous-dossier signalé comme indisponible par l’hôte reste surveillé même
 
 Un sous-dossier nommé explicitement peut être scanné même si son dossier parent ne peut pas être listé. Si la liste du sous-dossier est complète, le scan peut détecter les fichiers qui en ont été retirés. Les entrées des dossiers voisins illisibles sont conservées.
 
+Le choix d’inclure ou d’ignorer les éléments cachés s’applique aussi aux entrées conservées depuis le cache quand un dossier est indisponible. Un dossier caché explicitement suivi conserve ses fichiers visibles.
+
 Le résumé indique fichiers, albums, artistes et problèmes de lecture. Un scan réussi produit un index, pas un verdict d’intégrité audio. Les rapports FlacCompagnon présents sont rattachés aux fichiers correspondants ; les fichiers modifiés rendent leurs anciennes conclusions obsolètes. L’audio et ses tags restent intacts.
 
 Un chemin nouvellement catalogué reçoit la date de son premier scan si l’horloge fournit une valeur exploitable. Les scans suivants conservent cette date. Une date absente ou un ancien horodatage à zéro reste inconnu dans la navigation par date d’ajout.
@@ -30,7 +32,11 @@ Aède prépare le catalogue de remplacement avant de publier les conclusions du 
 
 En l’absence de tag titre, le titre provient du nom du fichier. Un numéro de piste initial est reconnu quand un à trois chiffres sont seuls ou suivis d’une espace, d’un tiret, d’un point ou d’un trait de soulignement. `01 - Intro.flac` devient `Intro`. `100gecs.flac` et `2024 - Retrospective.flac` gardent leur préfixe numérique. Les tags explicites restent prioritaires.
 
+Pour les titres de piste et d’album, Aède retient la première valeur non vide, même si les tags bruts proviennent du cache. `doctor` signale un titre de piste manquant lorsque son affichage vient du nom du fichier. Pour les numéros de piste et de disque, la première position lisible l’emporte sur le nom du fichier ou du dossier. Une valeur qui fournit seulement le total ne masque pas une position valide située plus loin dans le même tag.
+
 Pour chaque piste, le scan parcourt dans l’ordre toutes les valeurs de la date d’origine avant de consulter le tag de date. La première valeur qui fournit une année exploitable est retenue. Les pistes audio contenues dans une image disque utilisent leurs propres tags. Un scan normal applique ces règles de date et de nommage même lorsque les métadonnées des fichiers sont réutilisées.
+
+Pour les pistes APE indexées à partir d’un fichier CUE, une date `REM DATE` exploitable reste prioritaire. À défaut, Aède consulte la date d’origine de l’APE, puis son tag de date. Cette règle s’applique aussi à la décennie de l’album dans `stats`.
 
 L’année doit former un nombre entier de quatre chiffres ou ouvrir une date compacte telle que `195908` ou `19590817`. Un nombre plus long, comme un horodatage Unix, ne peut pas fournir une année prise au milieu de ses chiffres.
 
@@ -50,6 +56,8 @@ Le rapport de scan et `--dry-run` signalent aussi les changements de métadonné
 
 Les noms de pochette exacts comme `cover.jpg`, `folder.png` et `front.jpg` sont prioritaires sur les variantes comme `cover-back.jpg`. Un scan ordinaire actualise la pochette en réutilisant les métadonnées audio en cache.
 
+La recherche directe de pochette et le scan par défaut sélectionnent les fichiers image ordinaires. Un scan configuré pour suivre les liens symboliques peut aussi sélectionner des pochettes liées.
+
 Pour une édition sur plusieurs disques, le scan peut actualiser ou retirer la pochette située dans un dossier accessible même si un autre disque est indisponible. Une pochette en cache située dans un dossier indisponible peut être conservée.
 
 L’indicateur de pochette intégrée compte les images stockées dans le fichier. Le scan ignore les simples liens, ainsi que les champs d’image vides ou illisibles. Utilisez `scan --full` pour actualiser les indicateurs conservés par les scans précédents.
@@ -60,11 +68,13 @@ Le codec d’un MP4 sans description audio exploitable reste inconnu. Le premier
 
 ## Images APE accompagnées d’un CUE
 
-Un fichier CUE en UTF-8 placé à côté d’un APE stéréo 16 bits à 44,1 kHz permet d’indexer les pistes d’un même disque. La ligne `FILE` désigne le nom exact de l’APE dans le même dossier. Chaque `INDEX 01` fixe le début d’une piste. La piste suivante ou la fin de l’image fixe sa limite. Le CUE fournit les titres, les interprètes, la date et le genre lorsqu’ils sont renseignés. Les feuilles multi-fichiers et les autres formats gardent leur comportement de scan habituel. Une feuille APE invalide ou ambiguë laisse le fichier physique dans le catalogue et peut donner lieu à un diagnostic de scan.
+Un fichier CUE en UTF-8 placé à côté d’un APE stéréo 16 bits à 44,1 kHz permet d’indexer les pistes d’un même disque. La ligne `FILE` désigne le nom exact de l’APE dans le même dossier. Chaque `INDEX 01` fixe le début d’une piste. La piste suivante ou la fin de l’image fixe sa limite. Le CUE fournit les titres, les interprètes, la date et le genre lorsqu’ils sont renseignés. Les feuilles qui visent un autre format ou qui comportent plusieurs entrées `FILE` sont ignorées avant la validation des métadonnées des pistes. Une feuille APE invalide ou ambiguë laisse le fichier physique dans le catalogue et peut donner lieu à un diagnostic de scan.
 
 Le scan incrémental prend en compte les ajouts, les modifications et les suppressions du CUE. Chaque piste conserve sa référence propre et se lit directement dans l’APE, avec des positions relatives à cette piste. La préparation automatique du niveau album conserve le niveau de l’enregistrement en attendant une mesure propre à ces intervalles. Un M3U contenant uniquement des chemins et un export individuel du fichier original ne représentent pas une piste délimitée par un CUE. Les catalogues qui contiennent ces pistes utilisent le format 4 et exigent un moteur Aède compatible.
 
-Si une feuille déjà indexée est temporairement illisible, le scan signale l’erreur et conserve ses pistes tant que la taille et l’horodatage précis du fichier APE correspondent et qu’aucune autre feuille ne le décrit.
+Les pistes sans titre s’affichent sous le nom `Track N`. Les labels hérités du fichier APE conservent leurs identifiants MusicBrainz respectifs, même si certains labels n’en ont pas.
+
+Si une feuille déjà indexée est temporairement illisible, le scan signale l’erreur et conserve ses pistes tant que la taille et l’horodatage précis du fichier APE correspondent et qu’aucune autre feuille ne le décrit. Cette règle vaut aussi quand le parcours ne peut pas atteindre la feuille. Un scan complet ultérieur peut confirmer sa suppression.
 
 L’indexation du CUE vérifie la taille de l’APE et la précision d’horodatage fournie par le système de fichiers. Un APE modifié pendant cette étape est signalé, afin de ne pas rattacher les limites des pistes à une autre version du fichier.
 

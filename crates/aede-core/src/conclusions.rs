@@ -312,27 +312,24 @@ pub fn from_json(value: &Json) -> Result<Conclusions, StoreError> {
     for row in value.get("file").and_then(Json::as_arr).unwrap_or(&[]) {
         let path = row
             .field_str("path")
-            .ok_or(StoreError::ConclusionsInvalid("conclusion without path"))?;
+            .filter(|path| store::valid_file_path(path))
+            .ok_or(StoreError::ConclusionsInvalid(
+                "missing or invalid conclusion path",
+            ))?;
         let size = row
             .field_u64("size")
             .ok_or(StoreError::ConclusionsInvalid("conclusion without size"))?;
         let mtime = row
             .field_u64("mtime")
             .ok_or(StoreError::ConclusionsInvalid("conclusion without mtime"))?;
-        let integrity = store::integrity_from_json(row.get("integrity"));
+        let integrity = store::integrity_from_json(row.get("integrity"))
+            .map_err(|_| StoreError::ConclusionsInvalid("unreadable integrity verdict"))?;
         let fingerprint = store::fingerprint_from_json(row.get("fingerprint"));
-        if row.get("integrity").is_some_and(|value| {
-            *value != Json::Null
-                && (integrity.is_none()
-                    || ["method", "detail"].iter().any(|field| {
-                        value
-                            .get(field)
-                            .is_some_and(|field| *field != Json::Null && field.as_str().is_none())
-                    })
-                    || value
-                        .get("checked_at")
-                        .is_some_and(|field| *field != Json::Null && field.as_u64().is_none()))
-        }) {
+        if integrity.is_none()
+            && row
+                .get("integrity")
+                .is_some_and(|value| *value != Json::Null)
+        {
             return Err(StoreError::ConclusionsInvalid(
                 "unreadable integrity verdict",
             ));
@@ -373,8 +370,9 @@ pub fn from_json(value: &Json) -> Result<Conclusions, StoreError> {
         {
             let path = row
                 .field_str("path")
+                .filter(|path| store::valid_file_path(path))
                 .ok_or(StoreError::ConclusionsInvalid(
-                    "loudness track without path",
+                    "missing or invalid loudness track path",
                 ))?
                 .to_owned();
             let cached = CachedTrack {
@@ -434,8 +432,9 @@ pub fn from_json(value: &Json) -> Result<Conclusions, StoreError> {
                                 })?,
                             path: file
                                 .field_str("path")
+                                .filter(|path| store::valid_file_path(path))
                                 .ok_or(StoreError::ConclusionsInvalid(
-                                    "programme file without path",
+                                    "missing or invalid programme file path",
                                 ))?
                                 .to_owned(),
                             size: file

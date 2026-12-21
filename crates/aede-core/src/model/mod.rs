@@ -271,6 +271,13 @@ pub struct Release {
     pub track_ids: Vec<Id>,
 }
 
+impl Release {
+    /// Year for catalogue views; a legacy zero denotes an undated edition.
+    pub fn known_year(&self) -> Option<u32> {
+        self.year.filter(|&year| year != 0)
+    }
+}
+
 /// A work's release identity shared by its editions.
 ///
 /// This is MusicBrainz's release group, not a title-based folder grouping:
@@ -346,6 +353,13 @@ pub struct Recording {
     pub track_ids: Vec<Id>,
     /// Compositions this performance realizes, when explicitly identified.
     pub work_ids: Vec<Id>,
+}
+
+impl Recording {
+    /// External identifier usable for navigation, including nonempty legacy keys.
+    pub(crate) fn nonblank_mbid(&self) -> Option<&str> {
+        self.mbid.as_deref().filter(|id| !id.trim().is_empty())
+    }
 }
 
 /// A musical composition, distinct from every recording that realizes it.

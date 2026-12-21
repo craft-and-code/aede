@@ -4,6 +4,8 @@ Scan reads supported audio files recursively, derives the graph from their tags 
 
 A folder explicitly named under a hidden directory stays watched even when an ancestor folder is already watched and skips hidden entries during ordinary scans.
 
+The hidden-entry policy also applies to cached entries retained from unavailable folders. An explicitly watched hidden folder still contributes its visible files.
+
 An explicitly selected child folder can still be scanned when an ancestor cannot be listed. A complete listing of that child determines whether its files have been removed. Entries in unreadable neighbouring folders remain preserved.
 
 The normal scan reuses unchanged files. --full rereads metadata but keeps the watched roots. --replace requires at least one named folder and keeps only those supplied in this invocation, so give all folders you intend to retain. Excluded roots remain excluded. An unplugged watched drive is reported and its previous entries are preserved while other roots are scanned. Newly supplied unavailable folders are refused; deliberately removing a root removes its entries.
@@ -32,7 +34,11 @@ Aède prepares the replacement catalogue before publishing the scan's independen
 
 When a title tag is absent, the filename supplies the title. A leading track number is recognised when one to three digits stand alone or are followed by whitespace, a hyphen, a dot or an underscore. `01 - Intro.flac` becomes `Intro`. `100gecs.flac` and `2024 - Retrospective.flac` keep their numeric prefixes. Explicit tags keep their priority.
 
+For track and album titles, the first nonblank value takes precedence, including when the raw tags come from the cache. `doctor` reports a missing title when the filename provides the display title. For track and disc positions, the first valid number takes precedence over filename or folder inference. A value that only declares a total cannot hide a valid position later in the same tag.
+
 For each track, the scan checks all values of the original date in order before falling back to the date tag. The first value in the preferred field with a usable year wins. Audio members inside disc images use their own tags. The normal catalogue rebuild applies both this date rule and filename inference even when file metadata is reused.
+
+For APE tracks indexed from CUE, a usable `REM DATE` takes precedence. When the sheet supplies no usable year, Aède checks the APE’s original date and then its date tag, including for the album’s decade in `stats`.
 
 A year must appear as a complete four-digit number or at the start of a compact year-first date such as `195908` or `19590817`. A longer number such as a Unix timestamp cannot supply an accidental year from its middle.
 
@@ -52,6 +58,8 @@ The scan report and `--dry-run` also list changes to indexed source metadata, in
 
 Exact cover names such as `cover.jpg`, `folder.png` and `front.jpg` take priority over longer names such as `cover-back.jpg`. A regular scan updates the selected cover using cached audio metadata.
 
+The live folder-cover check and the default scan select regular image files. A scan that explicitly follows symbolic links can also select linked covers.
+
 For multi-disc releases, a scan can update or remove a cover in a readable disc folder even while another disc is unavailable. A cached cover in an unavailable folder can still be retained.
 
 The embedded artwork indicator counts image data stored in the file. The scan skips link-only picture entries and unreadable or empty picture comments. Use `scan --full` to refresh artwork indicators stored by earlier scans.
@@ -64,11 +72,13 @@ MPEG audio imports the ID3v2.4 mood field as `mood`. An ordinary scan rereads ol
 
 ## APE programmes with CUE sheets
 
-A regular UTF-8 CUE sheet beside a single stereo 16-bit 44.1 kHz APE programme gives that source distinct catalogue tracks. `FILE` names the APE by its exact basename. `INDEX 01` determines each start and the next track or the end of the source determines its end. Disc and track titles and performers come from the sheet, along with album date and genre when supplied. Other file formats and multiple-file sheets retain their ordinary scan behaviour. Invalid or ambiguous APE sheets leave the physical file indexed and appear in the scan diagnostics when recognized.
+A regular UTF-8 CUE sheet beside a single stereo 16-bit 44.1 kHz APE programme gives that source distinct catalogue tracks. `FILE` names the APE by its exact basename. `INDEX 01` determines each start and the next track or the end of the source determines its end. Disc and track titles and performers come from the sheet, along with album date and genre when supplied. Sheets for other formats and sheets with multiple `FILE` entries are skipped before validating their track metadata. Invalid or ambiguous APE sheets leave the physical file indexed and appear in the scan diagnostics when recognized.
 
 An incremental scan picks up added, changed and removed sheets. Each track has a stable source reference and a relative PCM clock. Native playback seeks directly in the original APE. For these intervals, automatic album loudness preparation leaves the level unchanged until selection-scoped measurement is supported. Path-only M3U and individual original-file exports cannot represent an interval. Only catalogues with CUE selections use catalogue format 4. They require a compatible Aède engine.
 
-If a previously indexed sheet is temporarily unreadable, the scan reports the failure and keeps its existing track selections while the APE source stamp matches and no replacement sheet is available.
+Tracks without a title are displayed as `Track N`. Record labels inherited from the APE retain their corresponding MusicBrainz label identifiers, including when some labels have no identifier.
+
+If a previously indexed sheet is temporarily unreadable, the scan reports the failure and keeps its existing track selections while the APE source stamp matches and no replacement sheet is available. This also applies when traversal cannot reach the sheet. A complete later scan can confirm its removal.
 
 CUE indexing checks the current APE size and complete modification timestamp when available. It reports an APE changed during indexing instead of attaching track boundaries from a different file version.
 

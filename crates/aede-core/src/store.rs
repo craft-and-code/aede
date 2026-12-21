@@ -3,7 +3,7 @@
 //! SQLite stores versioned catalog rows. Legacy JSON and portable backups
 //! use the same row codecs. Conclusions remain independently restorable.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -350,6 +350,29 @@ pub fn load_catalog_only(path: &Path) -> Result<Option<Catalog>, StoreError> {
     from_json(&value).map(Some)
 }
 
+/// A snapshot can omit an absent store, but an unavailable store link is a read error.
+pub(crate) fn load_snapshot_part<T>(
+    path: &Path,
+    load: impl FnOnce(&Path) -> Result<Option<T>, StoreError>,
+) -> Result<Option<T>, StoreError> {
+    let value = load(path)?;
+    if value.is_none() {
+        match path.symlink_metadata() {
+            Ok(metadata) if metadata.is_symlink() => {
+                return Err(io::Error::other(format!(
+                    "store link target is unavailable: {}",
+                    path.display()
+                ))
+                .into());
+            }
+            Ok(_) => return Err(io::Error::other("store appeared while reading; retry").into()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Ok(value)
+}
+
 /// Reads a regular text document within its inspected length, checking its identity around the read.
 /// A symlink to a regular file is admitted if its target stays the same.
 pub fn read_text(path: &Path) -> io::Result<String> {
@@ -651,8 +674,8 @@ pub fn analysis_to_json(a: &FileAnalysis) -> Json {
 pub(crate) fn analysis_from_json(item: &Json) -> Result<FileAnalysis, StoreError> {
     let path = item
         .field_str("path")
-        .filter(|path| !path.is_empty())
-        .ok_or(StoreError::Invalid("analysis without path"))?;
+        .filter(|path| valid_file_path(path))
+        .ok_or(StoreError::Invalid("missing or invalid analysis path"))?;
     // Missing/null optional measurements are legacy-compatible. A present
     // value of the wrong type must not be lost on the next protected save.
     stored_fields(
@@ -767,6 +790,11 @@ pub(crate) fn analysis_from_json(item: &Json) -> Result<FileAnalysis, StoreError
         clipped: item.field_optional_bool("clipped"),
         error: item.field_str("error"),
     })
+}
+
+// Persisted paths keep their original spelling across operating systems.
+pub(crate) fn valid_file_path(path: &str) -> bool {
+    !path.is_empty() && !path.contains('\0')
 }
 
 pub(crate) fn stored_fields(
@@ -1173,6 +1201,7 @@ fn decode_catalog(value: &Json, projection: bool) -> Result<Catalog, StoreError>
             aliases: string_list(item.get("aliases"))?,
         });
     }
+    let mut repeated_release_tracks = false;
     for item in rows(value, "release") {
         stored_fields(
             item,
@@ -1203,6 +1232,13 @@ fn decode_catalog(value: &Json, projection: bool) -> Result<Catalog, StoreError>
             |value| value.as_bool().is_some(),
             "invalid stored release field",
         )?;
+        let mut track_ids = id_list(item.get("track_ids"))?;
+        let count = track_ids.len();
+        if count > 1 {
+            let mut seen = HashSet::with_capacity(count);
+            track_ids.retain(|id| seen.insert(*id));
+            repeated_release_tracks |= count != track_ids.len();
+        }
         catalog.releases.push(Release {
             id: item
                 .field_u32("id")
@@ -1222,7 +1258,7 @@ fn decode_catalog(value: &Json, projection: bool) -> Result<Catalog, StoreError>
             is_compilation: item.field_bool("is_compilation"),
             folder: item.field_str("folder").unwrap_or_default(),
             cover_path: item.field_str("cover_path"),
-            track_ids: id_list(item.get("track_ids"))?,
+            track_ids,
         });
     }
     for item in rows(value, "release_group") {
@@ -1569,6 +1605,13 @@ fn decode_catalog(value: &Json, projection: bool) -> Result<Catalog, StoreError>
             return Err(StoreError::Invalid("relation attached to a missing entity"));
         }
     }
+    if !stale_relations
+        && (repeated_release_tracks || (catalog.relations.is_empty() && !catalog.tracks.is_empty()))
+    {
+        // A repeated placement may have changed edition links. Every track also
+        // implies a recording link, so a completely empty graph needs rebuilding.
+        model::rebuild_relations(&mut catalog);
+    }
     Ok(catalog)
 }
 
@@ -1767,29 +1810,30 @@ fn entity_exists(catalog: &Catalog, kind: EntityKind, id: Id) -> bool {
 fn rebuild_legacy_release_groups(catalog: &mut Catalog) {
     let mut known: BTreeMap<String, Id> = BTreeMap::new();
     for index in 0..catalog.releases.len() {
-        let Some(mbid) = catalog.releases[index].release_group_mbid.clone() else {
+        let release = &catalog.releases[index];
+        let Some(mbid) = release.release_group_mbid.as_deref().map(str::trim) else {
             continue;
         };
-        if mbid.trim().is_empty() {
+        if mbid.is_empty() {
             continue;
         }
-        let group_id = match known.get(&mbid) {
+        let identity = crate::musicbrainz::id_key(mbid);
+        let group_id = match known.get(identity.as_ref()) {
             Some(&id) => id,
             None => {
                 let id = catalog.release_groups.len() as Id;
-                let release = &catalog.releases[index];
                 catalog.release_groups.push(ReleaseGroup {
                     id,
                     title: release.title.clone(),
                     key: release.key.clone(),
-                    mbid: mbid.clone(),
+                    mbid: mbid.to_owned(),
                     release_ids: Vec::new(),
                 });
-                known.insert(mbid, id);
+                known.insert(identity.into_owned(), id);
                 id
             }
         };
-        let release_id = catalog.releases[index].id;
+        let release_id = release.id;
         catalog.releases[index].release_group_id = Some(group_id);
         catalog.release_groups[group_id as usize]
             .release_ids
@@ -1808,9 +1852,10 @@ fn rebuild_legacy_recordings(catalog: &mut Catalog) {
         let track = &catalog.tracks[index];
         let key = track
             .mbid
-            .as_ref()
-            .map(|mbid| format!("mbid:{mbid}"))
-            .unwrap_or_else(|| format!("local:{}", track.file_id));
+            .as_deref()
+            .filter(|mbid| !mbid.trim().is_empty())
+            .map(|mbid| format!("mbid:{}", crate::musicbrainz::id_key(mbid)))
+            .unwrap_or_else(|| format!("local:{}", track.id));
         let recording_id = match known.get(&key) {
             Some(&id) => id,
             None => {
@@ -1989,7 +2034,8 @@ fn file_from_json(item: &Json) -> Result<AudioFile, StoreError> {
             .ok_or(StoreError::Invalid("file without identifier"))?,
         path: item
             .field_str("path")
-            .ok_or(StoreError::Invalid("file without path"))?,
+            .filter(|path| valid_file_path(path))
+            .ok_or(StoreError::Invalid("missing or invalid file path"))?,
         size: item.field_u64("size").unwrap_or(0),
         mtime: item.field_u64("mtime").unwrap_or(0),
         properties: AudioProperties {
@@ -2004,7 +2050,7 @@ fn file_from_json(item: &Json) -> Result<AudioFile, StoreError> {
         },
         has_embedded_art: item.field_bool("has_embedded_art"),
         tags,
-        integrity: integrity_from_json(item.get("integrity")),
+        integrity: integrity_from_json(item.get("integrity"))?,
         fingerprint: fingerprint_from_json(item.get("fingerprint")),
     })
 }
@@ -2023,23 +2069,38 @@ pub(crate) fn fingerprint_from_json(
     Some(crate::fingerprint::Fingerprint { data, seconds })
 }
 
-/// Reads back a stored verdict; an unknown state is treated as no verdict at
-/// all, so a catalog written by a later version degrades instead of failing.
-pub(crate) fn integrity_from_json(value: Option<&Json>) -> Option<IntegrityRecord> {
-    let value = value?;
-    let verdict = match value.field_str("state")?.as_str() {
-        "intact" => audit::integrity::Verdict::Intact,
-        "nothing_to_check" => audit::integrity::Verdict::NothingToCheck,
-        "damaged" => audit::integrity::Verdict::Damaged {
+/// Reads a known verdict and validates its provenance. Unknown states are left
+/// to the caller so legacy catalogs can still open without that evidence.
+pub(crate) fn integrity_from_json(
+    value: Option<&Json>,
+) -> Result<Option<IntegrityRecord>, StoreError> {
+    let Some(value) = value else { return Ok(None) };
+    let verdict = match value.get("state").and_then(Json::as_str) {
+        Some("intact") => audit::integrity::Verdict::Intact,
+        Some("nothing_to_check") => audit::integrity::Verdict::NothingToCheck,
+        Some("damaged") => audit::integrity::Verdict::Damaged {
             detail: value.field_str("detail").unwrap_or_default(),
         },
-        _ => return None,
+        _ => return Ok(None),
     };
-    Some(IntegrityRecord {
+    const INVALID: &str = "unreadable integrity verdict";
+    stored_fields(
+        value,
+        &["method", "detail"],
+        |field| field.as_str().is_some(),
+        INVALID,
+    )?;
+    stored_fields(
+        value,
+        &["checked_at"],
+        |field| field.as_u64().is_some(),
+        INVALID,
+    )?;
+    Ok(Some(IntegrityRecord {
         verdict,
         method: value.field_str("method").unwrap_or_default(),
         checked_at: value.field_u64("checked_at").unwrap_or(0),
-    })
+    }))
 }
 
 fn rows<'a>(value: &'a Json, key: &str) -> &'a [Json] {

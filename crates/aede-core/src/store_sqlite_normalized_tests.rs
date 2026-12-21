@@ -55,6 +55,128 @@ fn legacy_upgrade_preserves_graph_personal_json_unknown_metadata_and_backup() {
 }
 
 #[test]
+fn legacy_group_reconstruction_matches_uuid_casing_in_json_and_sqlite() {
+    let identifiers = [
+        " aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa ",
+        "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA",
+        "legacy-group",
+        "Legacy-group",
+    ];
+    let mut original = crate::model::build(
+        (0..identifiers.len())
+            .map(|index| {
+                crate::model::tests::track(
+                    &format!("/music/{index}/01.flac"),
+                    &[("album", &format!("Edition {index}"))],
+                    1000,
+                )
+            })
+            .collect(),
+        vec!["/music".into()],
+        1,
+        &[],
+    );
+    for (release, id) in original.releases.iter_mut().zip(identifiers) {
+        release.release_group_mbid = Some(id.into());
+    }
+    let check = |restored: &Catalog| {
+        let memberships: Vec<_> = restored
+            .release_groups
+            .iter()
+            .map(|group| group.release_ids.as_slice())
+            .collect();
+        assert_eq!(memberships, [&[0, 1][..], &[2][..], &[3][..]]);
+        assert_eq!(restored.release_groups[0].mbid, identifiers[0].trim());
+        let raw: Vec<_> = restored
+            .releases
+            .iter()
+            .map(|release| release.release_group_mbid.as_deref().unwrap())
+            .collect();
+        assert_eq!(raw, identifiers);
+    };
+
+    let mut document = super::super::to_json(&original);
+    document.set("relation_rules", 0_u32.into());
+    check(&super::super::from_json(&document).unwrap());
+
+    let directory = Directory::new("legacy-group-identity");
+    let path = directory.path().join(FILE);
+    legacy(&path, &original);
+    let sql = Connection::open(&path).unwrap();
+    sql.execute(
+        "UPDATE catalog_header SET payload=json_set(payload,'$.relation_rules',0)",
+        [],
+    )
+    .unwrap();
+    drop(sql);
+    assert!(migrate(directory.path()).unwrap());
+    check(&load(&path).unwrap().unwrap());
+}
+
+#[test]
+fn catalogue_reads_keep_each_release_track_once_in_its_first_position() {
+    use crate::{model, user::EntityRef};
+
+    let files = ["A", "B"]
+        .into_iter()
+        .flat_map(|folder| {
+            [("1", "First", 1000), ("2", "Second", 2000)].map(|(number, title, duration)| {
+                model::tests::track(
+                    &format!("/music/{folder}/{number}.flac"),
+                    &[
+                        ("album", "Edition"),
+                        ("artist", "Artist"),
+                        ("title", title),
+                        ("tracknumber", number),
+                    ],
+                    duration,
+                )
+            })
+        })
+        .collect();
+    let mut retained = model::build(files, vec!["/music".into()], 1, &[]);
+    let first = retained.releases[0].track_ids[0];
+    let second = retained.releases[0].track_ids[1];
+    retained.releases[0].track_ids = vec![second, first, second, first];
+    // Store the relation table that was derived from the longer track list.
+    model::rebuild_relations(&mut retained);
+    assert!(retained.related_releases(0, model::DUPLICATE).is_empty());
+
+    let check_album = |catalog: &Catalog| {
+        assert_eq!(catalog.release(0).unwrap().track_ids, [second, first]);
+        let (header, rows) = crate::catalog_export::album_rows(catalog, &[0]);
+        let json = crate::catalog_export::rows_json(&header, &rows);
+        let exported = crate::json::parse(&json).unwrap();
+        let row = &exported.as_arr().unwrap()[0];
+        assert_eq!(row.field_u64("tracks"), Some(2));
+        assert_eq!(row.field_u64("duration_ms"), Some(3000));
+    };
+
+    let document = super::super::to_json(&retained);
+    let from_json = super::super::from_json(&document).unwrap();
+    check_album(&from_json);
+    assert_eq!(from_json.related_releases(0, model::DUPLICATE), [1]);
+
+    let directory = Directory::new("repeated_edition_tracks");
+    let path = directory.path().join(FILE);
+    save(&path, Some(&retained), false).unwrap();
+    let original = std::fs::read(&path).unwrap();
+    let full = load(&path).unwrap().unwrap();
+    check_album(&full);
+    assert_eq!(full.related_releases(0, model::DUPLICATE), [1]);
+
+    let reference = EntityRef::of(&retained, model::EntityKind::Release, 0).unwrap();
+    let reader = browse::Reader::open(&path).unwrap().unwrap();
+    let (projected, id) = reader
+        .release_tracks(&reference.key, None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(id, 0);
+    check_album(&projected);
+    assert_eq!(std::fs::read(&path).unwrap(), original);
+}
+
+#[test]
 fn dedicated_tables_keep_tags_json_and_enforce_links() {
     let dir = Directory::new("normalized_catalogue");
     let path = dir.path().join(FILE);
@@ -176,6 +298,26 @@ fn all_graph_families_and_ordered_links_survive_upgrade() {
         super::super::to_json(&load(&path).unwrap().unwrap()),
         expected
     );
+}
+
+#[test]
+fn full_catalogue_reads_recover_a_missing_local_relation_table() {
+    let catalog = tests::sample();
+    assert!(!catalog.relations.is_empty());
+    let expected = super::super::to_json(&catalog);
+    let mut portable = expected.clone();
+    portable.set("relation", Json::Arr(Vec::new()));
+    let loaded = super::super::from_json(&portable).unwrap();
+    assert_eq!(super::super::to_json(&loaded), expected);
+
+    let dir = Directory::new("normalized_missing_relations");
+    let path = dir.path().join(FILE);
+    save(&path, Some(&catalog), false).unwrap();
+    let sql = Connection::open(&path).unwrap();
+    sql.execute("DELETE FROM relation", []).unwrap();
+    drop(sql);
+    let loaded = load(&path).unwrap().unwrap();
+    assert_eq!(super::super::to_json(&loaded), expected);
 }
 
 #[test]

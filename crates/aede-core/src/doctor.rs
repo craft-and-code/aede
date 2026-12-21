@@ -314,7 +314,7 @@ pub fn summary(issues: &[Issue]) -> BTreeMap<Severity, usize> {
 
 fn tagged_track_title<'a>(file: &'a model::AudioFile, track: &model::Track) -> Option<&'a str> {
     let Some(selection) = track.sacd else {
-        return file.first_tag("title");
+        return crate::tags::first_text_value(file.tags.get("title")?);
     };
     // The title tag on a SACD image describes the disc, not its selected track.
     file.sacd
@@ -324,7 +324,7 @@ fn tagged_track_title<'a>(file: &'a model::AudioFile, track: &model::Track) -> O
         .filter(|entry| entry.selection == selection)?
         .title
         .as_deref()
-        .filter(|title| !title.trim().is_empty())
+        .and_then(crate::tags::nonblank_text)
 }
 
 fn check_tracks(catalog: &Catalog, issues: &mut Vec<Issue>) {
@@ -340,6 +340,14 @@ fn check_tracks(catalog: &Catalog, issues: &mut Vec<Issue>) {
                     "no title in the SACD track table; shown as \"{}\"",
                     track.title
                 )
+            } else if catalog
+                .image_entry(track)
+                .is_some_and(crate::data_image::Entry::is_cue)
+            {
+                format!(
+                    "no track title in the CUE sheet; shown as \"{}\"",
+                    track.title
+                )
             } else {
                 format!("title inferred from the file name: \"{}\"", track.title)
             };
@@ -349,14 +357,10 @@ fn check_tracks(catalog: &Catalog, issues: &mut Vec<Issue>) {
                 files: vec![path.clone()],
             });
         }
-        if file
-            .first_tag("artists")
-            .or_else(|| file.first_tag("artist"))
-            .is_none()
-        {
+        if model::builder::credited(&file.tags, "artists", "artist").is_empty() {
             issues.push(Issue {
                 kind: IssueKind::MissingArtist,
-                detail: "no artist in the tags".into(),
+                detail: "no usable artist in the tags".into(),
                 files: vec![path.clone()],
             });
         }
@@ -374,7 +378,7 @@ fn check_tracks(catalog: &Catalog, issues: &mut Vec<Issue>) {
                 files: vec![path.clone()],
             });
         }
-        if track.track_no.is_none() {
+        if track.release_id.is_some() && track.track_no.is_none() {
             issues.push(Issue {
                 kind: IssueKind::MissingTrackNumber,
                 detail: "playback order not guaranteed within the album".into(),
@@ -937,10 +941,13 @@ fn release_size(catalog: &Catalog, release_id: Id) -> u64 {
 /// Fingerprint equality is perceptual evidence; it does not certify exact source PCM.
 pub fn acoustic_groups(catalog: &Catalog) -> BTreeMap<&str, Vec<&crate::model::AudioFile>> {
     let mut groups: BTreeMap<&str, Vec<&crate::model::AudioFile>> = BTreeMap::new();
-    for file in &catalog.files {
-        if let Some(print) = &file.fingerprint {
-            groups.entry(print.data.as_str()).or_default().push(file);
-        }
+    let usable = catalog.files.iter().filter_map(|file| {
+        let print = file.fingerprint.as_ref()?;
+        let data = print.data.trim();
+        (print.seconds > 0 && !data.is_empty()).then_some((data, file))
+    });
+    for (data, file) in usable {
+        groups.entry(data).or_default().push(file);
     }
     groups.retain(|_, files| files.len() > 1);
     groups
@@ -1117,15 +1124,6 @@ fn edition_key(release: &model::Release) -> Option<Cow<'_, str>> {
         .map(crate::musicbrainz::id_key)
 }
 
-fn release_group_key(release: &model::Release) -> Option<Cow<'_, str>> {
-    release
-        .release_group_mbid
-        .as_deref()
-        .map(str::trim)
-        .filter(|id| crate::musicbrainz::valid_id(id))
-        .map(crate::musicbrainz::id_key)
-}
-
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct DiscEvidence<'a> {
     group: Option<Cow<'a, str>>,
@@ -1152,7 +1150,9 @@ fn discs_by_album(catalog: &Catalog) -> DiscIndex<'_> {
             .map(|track| track.disc_no.unwrap_or(1).max(1))
             .collect();
         let evidence = DiscEvidence {
-            group: release_group_key(release),
+            group: catalog
+                .valid_release_group_mbid(release)
+                .map(crate::musicbrainz::id_key),
             identified_edition: edition.is_some(),
         };
         if let Some(edition) = edition {
@@ -1283,7 +1283,9 @@ fn check_releases(catalog: &Catalog, issues: &mut Vec<Issue>) {
         let same_edition = edition
             .as_deref()
             .and_then(|id| discs_elsewhere.editions.get(id));
-        let group = release_group_key(release);
+        let group = catalog
+            .valid_release_group_mbid(release)
+            .map(crate::musicbrainz::id_key);
         let same_album = album_key(release).and_then(|key| discs_elsewhere.albums.get(&key));
         let missing: Vec<u32> = (1..=ceiling)
             .filter(|n| !present.contains(n))
@@ -1326,19 +1328,18 @@ fn check_releases(catalog: &Catalog, issues: &mut Vec<Issue>) {
 
         // A mix of codecs or sample rates within a single album: the sign of an
         // album pieced together from different sources.
-        let files: Vec<_> = tracks
+        let properties: Vec<_> = tracks
             .iter()
-            .filter_map(|t| catalog.file_of_track(t))
+            .filter_map(|track| catalog.track_properties(track))
             .collect();
-        let codecs: BTreeSet<_> = files
+        let codecs: BTreeSet<_> = properties
             .iter()
-            .map(|file| file.properties.codec.trim())
-            .filter(|codec| !codec.is_empty())
-            .map(str::to_ascii_lowercase)
+            .filter(|properties| properties.known_losslessness().is_some())
+            .map(|properties| properties.codec.trim().to_ascii_lowercase())
             .collect();
-        let rates: BTreeSet<_> = files
+        let rates: BTreeSet<_> = properties
             .iter()
-            .filter_map(|file| file.properties.sample_rate)
+            .filter_map(|properties| properties.sample_rate)
             .filter(|&rate| rate > 0)
             .collect();
         if codecs.len() > 1 || rates.len() > 1 {

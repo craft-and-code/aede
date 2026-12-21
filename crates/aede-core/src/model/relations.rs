@@ -25,7 +25,7 @@ use super::{Catalog, EntityKind, Id, Relation, Release, Track, is_performing_rol
 /// `store::FORMAT_VERSION` — refusing to load would be out of proportion, and
 /// would throw away integrity verdicts that cost hours to obtain. Bump this
 /// instead, and every catalog rebuilds its relations on the next load.
-pub const RELATION_RULES: u32 = 11;
+pub const RELATION_RULES: u32 = 14;
 
 /// Recomputes every inferred relation from the entities already in place.
 ///
@@ -102,7 +102,8 @@ fn build_entity_graph(catalog: &mut Catalog) {
         }
     }
     for recording in &catalog.recordings {
-        for &work_id in &recording.work_ids {
+        let mut linked = BTreeSet::new();
+        for &work_id in recording.work_ids.iter().filter(|&&id| linked.insert(id)) {
             pair(
                 EntityKind::Recording,
                 recording.id,
@@ -124,7 +125,8 @@ fn build_entity_graph(catalog: &mut Catalog) {
                 HAS_EDITION,
             );
         }
-        for &label_id in &release.label_ids {
+        let mut linked = BTreeSet::new();
+        for &label_id in release.label_ids.iter().filter(|&&id| linked.insert(id)) {
             pair(
                 EntityKind::Release,
                 release.id,
@@ -270,7 +272,7 @@ fn build_release_relations(catalog: &mut Catalog) {
         for (i, &left) in releases.iter().enumerate() {
             for &right in &releases[i + 1..] {
                 // A shared name and track list cannot override explicit groups.
-                if conflicting_release_groups(left, right)
+                if conflicting_release_groups(catalog, left, right)
                     || !same_track_list(catalog, left.id, right.id)
                 {
                     continue;
@@ -304,16 +306,11 @@ fn build_release_relations(catalog: &mut Catalog) {
     }
 }
 
-fn conflicting_release_groups(left: &Release, right: &Release) -> bool {
-    let (Some(left), Some(right)) = (
-        left.release_group_mbid.as_deref().map(str::trim),
-        right.release_group_mbid.as_deref().map(str::trim),
-    ) else {
-        return false;
-    };
-    crate::musicbrainz::valid_id(left)
-        && crate::musicbrainz::valid_id(right)
-        && !left.eq_ignore_ascii_case(right)
+fn conflicting_release_groups(catalog: &Catalog, left: &Release, right: &Release) -> bool {
+    matches!(
+        (catalog.valid_release_group_mbid(left), catalog.valid_release_group_mbid(right)),
+        (Some(left), Some(right)) if !left.eq_ignore_ascii_case(right)
+    )
 }
 
 fn edition_title(release: &Release) -> &str {
@@ -344,17 +341,19 @@ fn same_track_list(catalog: &Catalog, left: Id, right: Id) -> bool {
     })
 }
 
-fn track_position_and_title(track: &Track) -> (u32, u32, String) {
+type TrackPositionAndTitle = (u32, Option<u32>, String);
+
+fn track_position_and_title(track: &Track) -> TrackPositionAndTitle {
     (
         track.disc_no.unwrap_or(1).max(1),
-        track.track_no.unwrap_or(0),
+        track.track_no,
         text::SearchText::new(&track.title)
             .map(text::SearchText::into_key)
             .unwrap_or_default(),
     )
 }
 
-type TrackListEntry<'a> = (u32, u32, String, Option<u64>, Option<&'a str>);
+type TrackListEntry<'a> = (u32, Option<u32>, String, Option<u64>, Option<&'a str>);
 
 /// Disc and track positions, titles, durations and recording identities in comparable order.
 fn track_list(catalog: &Catalog, release_id: Id) -> Vec<TrackListEntry<'_>> {
@@ -428,7 +427,7 @@ impl Catalog {
                 same_titles += usize::from(same_title);
                 let tolerance = if same_title && index + 1 == tracks.len()
                     && tracks.len() < cue_tracks.len() { 30_000 } else { 3_000 };
-                a.0 == b.0 && a.1 != 0 && a.1 == b.1
+                a.0 == b.0 && a.1.is_some_and(|number| number > 0) && a.1 == b.1
                     && matches!((a.3, b.3), (Some(a), Some(b)) if a > 0 && b > 0 && a.abs_diff(b) <= tolerance)
             });
             let enough_titles = same_titles == tracks.len()
@@ -460,7 +459,7 @@ struct TrackEncoding {
 fn quality_fingerprint(
     catalog: &Catalog,
     release_id: Id,
-) -> Vec<((u32, u32, String), TrackEncoding)> {
+) -> Vec<(TrackPositionAndTitle, TrackEncoding)> {
     let Some(release) = catalog.release(release_id) else {
         return Vec::new();
     };
@@ -468,23 +467,23 @@ fn quality_fingerprint(
         .track_ids
         .iter()
         .filter_map(|&id| catalog.track(id))
-        .filter_map(|track| catalog.file_of_track(track).map(|file| (track, file)))
-        .map(|(track, file)| {
-            let props = &file.properties;
+        .filter_map(|track| catalog.track_properties(track).map(|props| (track, props)))
+        .map(|(track, props)| {
+            let sample_rate = props.sample_rate.filter(|&rate| rate > 0);
+            let bit_depth = props.bit_depth.filter(|&bits| bits > 0);
             // Compression ratios do not distinguish known lossless encodings.
-            let bitrate_kbps =
-                if props.lossless && props.bit_depth.is_some() && props.sample_rate.is_some() {
-                    None
-                } else {
-                    props.bitrate_kbps
-                };
+            let bitrate_kbps = if props.lossless && bit_depth.is_some() && sample_rate.is_some() {
+                None
+            } else {
+                props.bitrate_kbps.filter(|&bitrate| bitrate > 0)
+            };
             (
                 track_position_and_title(track),
                 TrackEncoding {
-                    codec: props.codec.to_ascii_lowercase(),
-                    sample_rate: props.sample_rate,
-                    bit_depth: props.bit_depth,
-                    channels: props.channels,
+                    codec: props.codec.trim().to_ascii_lowercase(),
+                    sample_rate,
+                    bit_depth,
+                    channels: props.channels.filter(|&channels| channels > 0),
                     lossless: props.lossless,
                     bitrate_kbps,
                 },

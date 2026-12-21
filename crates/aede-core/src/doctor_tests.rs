@@ -499,6 +499,32 @@ fn detects_missing_tags() {
 }
 
 #[test]
+fn only_tracks_in_an_album_need_a_number_for_its_playback_order() {
+    let catalogue = model::build(
+        vec![
+            file("/m/Loose.flac", &[("artist", "A")], Some(1000), "flac"),
+            file(
+                "/m/Edition/Intro.flac",
+                &[("artist", "A"), ("album", "Edition")],
+                Some(1000),
+                "flac",
+            ),
+        ],
+        vec!["/m".into()],
+        0,
+        &[],
+    );
+    let issues = diagnose(&catalogue, &Default::default());
+    let unnumbered: Vec<_> = issues
+        .iter()
+        .filter(|issue| issue.kind == IssueKind::MissingTrackNumber)
+        .collect();
+    assert_eq!(unnumbered.len(), 1);
+    assert_eq!(unnumbered[0].files, ["/m/Edition/Intro.flac"]);
+    assert_eq!(count(&issues, IssueKind::MissingAlbum), 1);
+}
+
+#[test]
 fn plural_artist_tags_are_not_reported_as_a_missing_artist() {
     let catalog = model::build(
         vec![file(
@@ -518,6 +544,36 @@ fn plural_artist_tags_are_not_reported_as_a_missing_artist() {
     assert_eq!(catalog.tracks_of_artist(catalog.artists[0].id).len(), 1);
     let issues = diagnose(&catalog, &crate::sources::Sources::default());
     assert_eq!(count(&issues, IssueKind::MissingArtist), 0);
+}
+
+#[test]
+fn artist_tags_must_supply_a_usable_name_to_pass_diagnosis() {
+    let files = [
+        ("/m/a/01.flac", &[("artists", ";;"), ("artist", "-")][..]),
+        (
+            "/m/a/02.flac",
+            &[("artists", ";;"), ("artist", "AC/DC")][..],
+        ),
+        (
+            "/m/a/03.flac",
+            &[("artists", ";;"), ("artists", "The Band")][..],
+        ),
+    ];
+    let catalog = model::build(
+        files
+            .into_iter()
+            .map(|(path, tags)| file(path, tags, Some(1000), "flac"))
+            .collect(),
+        vec!["/m".into()],
+        0,
+        &[],
+    );
+    let missing: Vec<_> = diagnose(&catalog, &crate::sources::Sources::default())
+        .into_iter()
+        .filter(|issue| issue.kind == IssueKind::MissingArtist)
+        .flat_map(|issue| issue.files)
+        .collect();
+    assert_eq!(missing, ["/m/a/01.flac"]);
 }
 
 #[test]
@@ -1192,7 +1248,21 @@ fn an_unknown_codec_is_not_a_second_format_in_an_album() {
         Some(2000),
         "",
     );
-    for (rate, expected) in [(None, 0), (Some(48_000), 1)] {
+    for (container, codec, rate, expected) in [
+        ("flac", "", None, None),
+        ("flac", "", Some(48_000), Some("sample rates: 44100, 48000")),
+        ("wav", " WAV_0xFFFE ", Some(44_100), None),
+        (
+            "wav",
+            "wav_0xfffe",
+            Some(48_000),
+            Some("sample rates: 44100, 48000"),
+        ),
+        ("mp4", "zzzz", Some(44_100), None),
+        ("mp4", "aac", Some(44_100), Some("codecs: aac, flac")),
+    ] {
+        second.tags.properties.container = container.into();
+        second.tags.properties.codec = codec.into();
         second.tags.properties.sample_rate = rate;
         let catalog = model::build(
             vec![first.clone(), second.clone()],
@@ -1201,13 +1271,19 @@ fn an_unknown_codec_is_not_a_second_format_in_an_album() {
             &[],
         );
         assert_eq!(catalog.releases.len(), 1);
+        let issues = diagnose(&catalog, &Default::default());
+        let mixed: Vec<_> = issues
+            .iter()
+            .filter(|issue| issue.kind == IssueKind::MixedQuality)
+            .collect();
         assert_eq!(
-            count(
-                &diagnose(&catalog, &crate::sources::Sources::default()),
-                IssueKind::MixedQuality
-            ),
-            expected
+            mixed.len(),
+            usize::from(expected.is_some()),
+            "{codec:?}: {mixed:?}"
         );
+        if let Some(expected) = expected {
+            assert_eq!(mixed[0].detail, format!("\"Album\" — {expected}"));
+        }
     }
 }
 
@@ -1319,6 +1395,32 @@ fn catalog_of_one() -> Catalog {
     let mut f = file("/m/a/01.flac", &fields, Some(30_000), "flac");
     f.tags.has_embedded_art = true;
     model::build(vec![f], vec!["/m".into()], 0, &[])
+}
+
+#[test]
+fn empty_or_invalid_cached_paths_do_not_count_as_cover_art() {
+    let mut catalog = catalog_of_one();
+    for (path, embedded, expected) in [
+        ("", false, false),
+        (" \t", false, false),
+        ("/m/\0cover.jpg", false, false),
+        ("/m/cover.jpg", false, true),
+        ("", true, true),
+    ] {
+        catalog.releases[0].cover_path = Some(path.into());
+        catalog.files[0].has_embedded_art = embedded;
+        let retained = crate::store::from_json(&crate::store::to_json(&catalog)).unwrap();
+        let issues = diagnose(&retained, &Default::default());
+        assert_eq!(
+            count(&issues, IssueKind::MissingCover),
+            usize::from(!expected),
+            "{path:?}"
+        );
+        assert_eq!(
+            crate::stats::compute(&retained).cover_ratio,
+            if expected { 1.0 } else { 0.0 }
+        );
+    }
 }
 
 fn analysis_of(c: &Catalog) -> crate::analysis::FileAnalysis {
@@ -1543,6 +1645,51 @@ fn matching_fingerprints_are_reported_as_acoustic_evidence_only() {
         IssueKind::SameAudio.label(),
         "matching acoustic fingerprint"
     );
+}
+
+#[test]
+fn blank_retained_fingerprints_cannot_suggest_acoustic_duplicates() {
+    let mut catalog = model::build(
+        (0..4)
+            .map(|index| file(&format!("/m/{index}.flac"), &[], Some(30_000), "flac"))
+            .collect(),
+        vec!["/m".into()],
+        0,
+        &[],
+    );
+    for (file, data) in
+        catalog
+            .files
+            .iter_mut()
+            .zip([" \t", " \t", " AQAAcxUmUaEk ", "AQAAcxUmUaEk"])
+    {
+        file.mtime = 1;
+        file.fingerprint = Some(crate::fingerprint::Fingerprint {
+            data: data.into(),
+            seconds: 30,
+        });
+    }
+    let saved = crate::conclusions::Conclusions::from_catalog(&catalog);
+    let held = crate::conclusions::from_json(&crate::conclusions::to_json(&saved)).unwrap();
+    held.attach_files(&mut catalog);
+    assert!(catalog.files[0].fingerprint.is_some());
+
+    let groups = acoustic_groups(&catalog);
+    assert_eq!(groups.len(), 1);
+    assert_eq!(
+        groups["AQAAcxUmUaEk"]
+            .iter()
+            .map(|file| file.path.as_str())
+            .collect::<Vec<_>>(),
+        ["/m/2.flac", "/m/3.flac"]
+    );
+    let issues = diagnose(&catalog, &Default::default());
+    let matching: Vec<_> = issues
+        .iter()
+        .filter(|issue| issue.kind == IssueKind::SameAudio)
+        .collect();
+    assert_eq!(matching.len(), 1);
+    assert_eq!(matching[0].files, ["/m/2.flac", "/m/3.flac"]);
 }
 
 #[test]
@@ -2309,5 +2456,58 @@ fn same_named_disc_folders_cannot_fill_gaps_across_distinct_release_groups() {
             expected,
             "{issues:?}"
         );
+    }
+}
+
+#[test]
+fn canonical_group_uuids_keep_distinct_disc_sets_and_album_copies_apart() {
+    const FIRST: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const SECOND: &str = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    for (second_group, distinct) in [(FIRST, false), (SECOND, true)] {
+        for split_discs in [false, true] {
+            let (second_disc, total) = if split_discs { ("2", "2") } else { ("1", "1") };
+            let mut first = disc("/m/Box A/01.flac", "1", total);
+            first.tags.insert("musicbrainz_releasegroupid", FIRST);
+            let mut second = disc("/m/Box B/01.flac", second_disc, total);
+            second
+                .tags
+                .insert("musicbrainz_releasegroupid", second_group);
+            let mut catalog = model::build(vec![first, second], vec!["/m".into()], 0, &[]);
+            assert_eq!(catalog.releases.len(), 2);
+            for release in &mut catalog.releases {
+                assert!(release.release_group_id.is_some());
+                release.release_group_mbid = None;
+            }
+            let expected = (
+                if distinct && split_discs { 2 } else { 0 },
+                usize::from(!distinct && !split_discs),
+            );
+            let findings = |catalog: &Catalog| {
+                let issues = diagnose(catalog, &crate::sources::Sources::default());
+                (
+                    count(&issues, IssueKind::IncompleteAlbum),
+                    count(&issues, IssueKind::DuplicateAlbum),
+                )
+            };
+            model::rebuild_relations(&mut catalog);
+            assert_eq!(findings(&catalog), expected);
+
+            if distinct && !split_discs {
+                // Emulate the link retained by the old inference rule.
+                catalog.relations.push(model::Relation {
+                    source_kind: model::EntityKind::Release,
+                    source_id: catalog.releases[0].id,
+                    target_kind: model::EntityKind::Release,
+                    target_id: catalog.releases[1].id,
+                    kind: model::DUPLICATE.into(),
+                    weight: 1,
+                    source: "tags".into(),
+                });
+            }
+            let mut portable = crate::store::to_json(&catalog);
+            portable.set("relation_rules", 11_u32.into());
+            let retained = crate::store::from_json(&portable).unwrap();
+            assert_eq!(findings(&retained), expected);
+        }
     }
 }

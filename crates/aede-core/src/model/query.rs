@@ -88,14 +88,11 @@ impl Catalog {
     /// Order selected releases for playback: oldest first, unknown dates last.
     /// Equal years retain the CLI folder/title tie breakers; track order is untouched.
     pub fn playback_release_order(&self, mut ids: Vec<Id>) -> Vec<Id> {
-        ids.sort_by(|a, b| {
-            self.release(*a)
-                .map(|r| (r.year.unwrap_or(u32::MAX), &r.folder, &r.title))
-                .cmp(
-                    &self
-                        .release(*b)
-                        .map(|r| (r.year.unwrap_or(u32::MAX), &r.folder, &r.title)),
-                )
+        ids.sort_by_key(|&id| {
+            self.release(id).map(|release| {
+                let year = release.known_year();
+                (year.is_none(), year, &release.folder, &release.title)
+            })
         });
         ids
     }
@@ -115,19 +112,28 @@ impl Catalog {
         by_id(&self.release_groups, id, |row| row.id)
     }
 
-    /// Local release-group identity from the edition or its catalogue group.
+    /// Local release-group identity, preferring UUIDs to opaque legacy identifiers.
     pub(crate) fn local_release_group_mbid<'a>(&'a self, release: &'a Release) -> Option<&'a str> {
-        release
-            .release_group_mbid
-            .as_deref()
-            .filter(|id| !id.trim().is_empty())
-            .or_else(|| {
-                release
-                    .release_group_id
-                    .and_then(|id| self.release_group(id))
-                    .map(|group| group.mbid.as_str())
-                    .filter(|id| !id.trim().is_empty())
-            })
+        self.valid_release_group_mbid(release).or_else(|| {
+            self.release_group_ids(release)
+                .find(|id| !id.trim().is_empty())
+        })
+    }
+
+    fn release_group_ids<'a>(&'a self, release: &'a Release) -> impl Iterator<Item = &'a str> {
+        release.release_group_mbid.as_deref().into_iter().chain(
+            release
+                .release_group_id
+                .and_then(|id| self.release_group(id))
+                .map(|group| group.mbid.as_str()),
+        )
+    }
+
+    /// Valid edition-group evidence for comparisons, including canonical-only references.
+    pub(crate) fn valid_release_group_mbid<'a>(&'a self, release: &'a Release) -> Option<&'a str> {
+        self.release_group_ids(release)
+            .map(str::trim)
+            .find(|id| crate::musicbrainz::valid_id(id))
     }
 
     /// The track an id designates, or `None` when the id is out of range.
@@ -143,8 +149,7 @@ impl Catalog {
     /// Valid local MusicBrainz identity for the recorded performance.
     pub(crate) fn recording_uuid(&self, id: Id) -> Option<&str> {
         self.recording(id)?
-            .mbid
-            .as_deref()
+            .nonblank_mbid()
             .map(str::trim)
             .filter(|id| crate::musicbrainz::valid_id(id))
     }
@@ -176,8 +181,7 @@ impl Catalog {
         let path = query.strip_prefix("local:");
         self.recordings.iter().filter(move |recording| {
             recording
-                .mbid
-                .as_deref()
+                .nonblank_mbid()
                 .is_some_and(|id| crate::musicbrainz::same_id(id, query))
                 || path.is_some_and(|path| {
                     recording.track_ids.iter().any(|&track_id| {
@@ -202,7 +206,7 @@ impl Catalog {
         graph_named(
             &self.recordings,
             query,
-            |recording| recording.mbid.as_deref(),
+            Recording::nonblank_mbid,
             |recording| (recording.title.as_str(), recording.key.as_str()),
         )
     }
@@ -278,15 +282,20 @@ impl Catalog {
     pub(crate) fn track_date(&self, track: &Track) -> Option<(&str, Option<u32>)> {
         let file = self.file(track.file_id)?;
         let file_dates = |key| file.tags.get(key).map_or(&[][..], Vec::as_slice);
-        let candidates: [&[String]; 3] = match self.image_entry(track) {
-            Some(entry) if !entry.is_cue() => {
-                [entry.tags.all("originaldate"), entry.tags.all("date"), &[]]
-            }
-            cue => [
-                cue.map(|entry| entry.tags.all("date")).unwrap_or_default(),
+        let candidates: [&[String]; 4] = match self.image_entry(track) {
+            Some(entry) if entry.is_cue() => [
+                entry.tags.all("originaldate"),
+                entry.tags.all("date"),
                 file_dates("originaldate"),
                 file_dates("date"),
             ],
+            Some(entry) => [
+                entry.tags.all("originaldate"),
+                entry.tags.all("date"),
+                &[],
+                &[],
+            ],
+            None => [file_dates("originaldate"), file_dates("date"), &[], &[]],
         };
         let mut dates = candidates
             .into_iter()
@@ -303,7 +312,10 @@ impl Catalog {
 
     /// Retained cover presence, including the selected members' embedded artwork.
     pub(crate) fn release_has_cover(&self, release: &Release) -> bool {
-        release.cover_path.is_some()
+        release
+            .cover_path
+            .as_deref()
+            .is_some_and(|path| !path.trim().is_empty() && !path.contains('\0'))
             || release
                 .track_ids
                 .iter()
@@ -1042,12 +1054,14 @@ impl Catalog {
         releases.into_iter().collect()
     }
 
-    /// Tracks published under a label, through the releases carrying it.
+    /// Distinct tracks published under a label, in release and track order.
     pub fn tracks_of_label(&self, label_id: Id) -> Vec<Id> {
+        let mut seen = BTreeSet::new();
         self.releases
             .iter()
             .filter(|r| r.label_ids.contains(&label_id))
             .flat_map(|r| r.track_ids.iter().copied())
+            .filter(|&id| seen.insert(id))
             .collect()
     }
 
@@ -1095,24 +1109,42 @@ impl Catalog {
     /// `album` is credited on the **release**, not on its tracks, so asking
     /// for it yields every track of the releases they sign — otherwise the
     /// answer would be empty for the one role every album artist holds.
+    /// Recording and work credits follow their local placements.
     pub fn tracks_of_artist_in_role(&self, artist_id: Id, role: &str) -> Vec<Id> {
         self.credits
             .iter()
             .filter(|c| c.artist_id == artist_id && c.role == role)
-            .flat_map(|credit| self.tracks_for_credit(credit).iter().copied())
+            .flat_map(|credit| self.tracks_for_credit(credit))
             .collect::<BTreeSet<_>>()
             .into_iter()
             .collect()
     }
 
-    pub(crate) fn tracks_for_credit<'a>(&'a self, credit: &'a Credit) -> &'a [Id] {
-        match credit.entity_kind {
+    pub(crate) fn tracks_for_credit<'a>(
+        &'a self,
+        credit: &'a Credit,
+    ) -> impl Iterator<Item = Id> + 'a {
+        let direct = match credit.entity_kind {
             EntityKind::Track => std::slice::from_ref(&credit.entity_id),
             EntityKind::Release => self
                 .release(credit.entity_id)
-                .map_or(&[], |release| release.track_ids.as_slice()),
+                .map(|release| release.track_ids.as_slice())
+                .unwrap_or_default(),
+            EntityKind::Recording => self
+                .recording(credit.entity_id)
+                .map(|recording| recording.track_ids.as_slice())
+                .unwrap_or_default(),
             _ => &[],
-        }
+        };
+        let work = (credit.entity_kind == EntityKind::Work)
+            .then(|| self.work(credit.entity_id))
+            .flatten();
+        direct.iter().copied().chain(
+            work.into_iter()
+                .flat_map(|work| &work.recording_ids)
+                .filter_map(|&id| self.recording(id))
+                .flat_map(|recording| recording.track_ids.iter().copied()),
+        )
     }
 
     /// The roles one artist holds, with how many credits each.

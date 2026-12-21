@@ -280,7 +280,7 @@ fn a_legacy_discography_fills_the_current_claim_only_for_the_same_artist_identit
 }
 
 #[test]
-fn a_catalogue_group_link_recognizes_an_owned_album_without_a_raw_group_tag() {
+fn a_catalogue_group_link_recognizes_an_owned_album_without_a_valid_raw_group_tag() {
     let group = "11111111-1111-4111-8111-111111111111";
     let mut catalog = shelf_for(&[
         ("Another Artist", "Local pressing title", Some(group)),
@@ -292,14 +292,17 @@ fn a_catalogue_group_link_recognizes_an_owned_album_without_a_raw_group_tag() {
         .find(|release| release.title == "Local pressing title")
         .unwrap();
     assert!(owned.release_group_id.is_some());
-    owned.release_group_mbid = None;
+    let owned_id = owned.id;
     let mut held = Sources::default();
     held.set(artist_discography(
         "example artist",
         1,
         &[(group, "Official release title")],
     ));
-    assert!(absent(&catalog, &held, &[], false).is_empty());
+    for raw in [None, Some("legacy-group")] {
+        catalog.releases[owned_id as usize].release_group_mbid = raw.map(str::to_owned);
+        assert!(absent(&catalog, &held, &[], false).is_empty(), "{raw:?}");
+    }
 }
 
 #[test]

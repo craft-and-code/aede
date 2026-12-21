@@ -33,7 +33,8 @@ pub fn saved_report(
     text: &str,
     report_date: u64,
 ) -> Result<Vec<SavedFileAnalysis>, crate::analysis::ImportError> {
-    use crate::analysis::ImportError;
+    use crate::analysis::{ImportError, UTF8_BOM};
+    let text = text.strip_prefix(UTF8_BOM).unwrap_or(text);
     let report = fc::report::parse_json(text).map_err(ImportError::Json)?;
     let dates: Vec<_> = crate::analysis::parse_report_at(text, report_date)?
         .files

@@ -97,6 +97,8 @@ fn malformed_analysis_rows_are_refused_without_rewriting_either_store() {
         "null",
         "{}",
         r#"{"path":12}"#,
+        r#"{"path":""}"#,
+        r#"{"path":"/music/invalid\u0000.flac"}"#,
         r#"{"path":"/music/a.flac","real_bit_depth":65552}"#,
         r#"{"path":"/music/a.flac","size_bytes":"42"}"#,
         r#"{"path":"/music/a.flac","fake_stereo":"false"}"#,
@@ -127,6 +129,35 @@ fn malformed_analysis_rows_are_refused_without_rewriting_either_store() {
             store::from_json(&legacy).is_err(),
             "invalid legacy analysis: {row}"
         );
+    }
+}
+
+#[test]
+fn retained_file_conclusions_require_usable_paths() {
+    for (path, accepted) in [
+        (r"\\nas\music\track.flac", true),
+        ("", false),
+        ("/music/invalid\0.flac", false),
+    ] {
+        let mut file = Json::obj();
+        file.set("path", path.into());
+        file.set("size", 42u64.into());
+        file.set("mtime", 7u64.into());
+        let mut track = file.clone();
+        track.set("file_revision", "fixture-v1".into());
+        track.set("measurement", Json::Null);
+        let mut programme = Json::obj();
+        programme.set("file", Json::Arr(vec![track.clone()]));
+        programme.set("measurement", Json::Null);
+        for (table, row) in [
+            ("file", file),
+            ("loudness_track", track),
+            ("loudness_programme", programme),
+        ] {
+            let mut document = to_json(&Conclusions::default());
+            document.set(table, Json::Arr(vec![row]));
+            assert_eq!(from_json(&document).is_ok(), accepted, "{table}: {path:?}");
+        }
     }
 }
 

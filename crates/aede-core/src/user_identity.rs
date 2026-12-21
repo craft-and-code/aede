@@ -167,7 +167,10 @@ impl TrackIdentity {
             .collect::<Option<BTreeMap<_, _>>>()
             .ok_or_else(invalid)?;
         Ok(Self {
-            path: row.field_str("path").ok_or_else(invalid)?,
+            path: row
+                .field_str("path")
+                .filter(|path| crate::store::valid_file_path(path))
+                .ok_or_else(invalid)?,
             size: row.field_u64("size").ok_or_else(invalid)?,
             codec: row.field_str("codec").ok_or_else(invalid)?,
             duration_ms: row.field_u64("duration_ms"),
@@ -178,6 +181,27 @@ impl TrackIdentity {
             fingerprint: row.field_str("fingerprint"),
         })
     }
+}
+
+pub(super) fn read(value: &Json) -> Result<Vec<TrackIdentity>, StoreError> {
+    let mut identities = Vec::new();
+    let mut by_path = BTreeMap::new();
+    for row in value
+        .get("track_identities")
+        .and_then(Json::as_arr)
+        .unwrap_or(&[])
+    {
+        let identity = TrackIdentity::from_json(row)?;
+        if let Some(&index) = by_path.get(&identity.path) {
+            if identities[index] != identity {
+                return Err(StoreError::Invalid("conflicting track relocation evidence"));
+            }
+        } else {
+            by_path.insert(identity.path.clone(), identities.len());
+            identities.push(identity);
+        }
+    }
+    Ok(identities)
 }
 
 impl UserData {
@@ -461,7 +485,7 @@ impl ReferenceIndex {
                 EntityKind::Artist => catalog.artists.iter().map(|row| row.id).collect(),
                 EntityKind::Recording => {
                     for recording in &catalog.recordings {
-                        let identifier = recording.mbid.as_deref().map(crate::musicbrainz::id_key);
+                        let identifier = recording.nonblank_mbid().map(crate::musicbrainz::id_key);
                         let placements = recording.track_ids.iter().filter_map(|&id| {
                             let track = catalog.track(id)?;
                             let file = catalog.file(track.file_id)?;

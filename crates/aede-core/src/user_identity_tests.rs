@@ -235,6 +235,26 @@ fn a_local_recording_key_shared_by_an_opaque_identifier_stays_ambiguous() {
 }
 
 #[test]
+fn blank_recording_ids_fall_back_to_the_local_placement() {
+    let path = "/m/Legion/Disc 2/02.flac";
+    let mut catalog = super::super::test_support::library(&[path]);
+    for blank in ["", " \t"] {
+        catalog.recordings[0].mbid = Some(blank.into());
+        let index = ReferenceIndex::new(&catalog, [EntityKind::Recording].into_iter().collect());
+        let empty = EntityRef::new(EntityKind::Recording, blank);
+        assert_eq!(empty.resolve(&catalog), None);
+        assert_eq!(index.resolve(&empty), None);
+        assert!(catalog.find_recordings(blank).is_empty());
+
+        let reference = EntityRef::of(&catalog, EntityKind::Recording, 0).unwrap();
+        assert_eq!(reference.key, format!("local:{path}"));
+        assert_eq!(reference.resolve(&catalog), Some(0));
+        assert_eq!(index.resolve(&reference), Some(0));
+        assert_eq!(catalog.find_recordings(&reference.key)[0].id, 0);
+    }
+}
+
+#[test]
 fn indexed_resolution_keeps_canonical_and_legacy_reference_behaviour() {
     let mut catalog = super::super::test_support::library(&["/m/Legion/Disc 2/02.flac"]);
     catalog.recordings[0].mbid = Some("recording-id".into());
@@ -313,6 +333,8 @@ fn personal_reads_refuse_damaged_relocation_evidence_before_a_move_can_use_it() 
         document.set("format_version", version.into());
         for (field, invalid) in [
             ("path", "null"),
+            ("path", r#""""#),
+            ("path", r#""/old/invalid\u0000.flac""#),
             ("duration_ms", "\"1000\""),
             ("sample_rate", "4294967296"),
             ("bit_depth", "65536"),
@@ -342,6 +364,47 @@ fn personal_reads_refuse_damaged_relocation_evidence_before_a_move_can_use_it() 
             restored.find(LOCAL_USER, &target),
             personal.find(LOCAL_USER, &target)
         );
+    }
+}
+
+#[test]
+fn personal_reads_refuse_conflicting_relocation_rows_for_the_same_path() {
+    let fixture = super::super::test_support::TemporaryUser::new();
+    let identity = TrackIdentity::of(&AudioFile {
+        path: "/music/song.flac".into(),
+        size: 100,
+        ..Default::default()
+    });
+    let mut distinct = identity.clone();
+    distinct.path = "/music/another.flac".into();
+    let mut conflicting = identity.clone();
+    conflicting.size += 1;
+
+    let mut document = super::super::to_json(&UserData::default());
+    document.set(
+        "track_identities",
+        Json::Arr(vec![
+            identity.to_json(),
+            distinct.to_json(),
+            identity.to_json(),
+        ]),
+    );
+    let restored = super::super::from_json(&document).unwrap();
+    assert_eq!(restored.track_identities, vec![identity.clone(), distinct]);
+
+    for rows in [
+        vec![identity.to_json(), conflicting.to_json()],
+        vec![conflicting.to_json(), identity.to_json()],
+    ] {
+        document.set("track_identities", Json::Arr(rows));
+        let original = document.to_string_pretty();
+        std::fs::write(fixture.path(), &original).unwrap();
+        assert!(matches!(
+            super::super::from_json(&document),
+            Err(StoreError::Invalid("conflicting track relocation evidence"))
+        ));
+        assert!(load(&fixture.path()).is_err());
+        assert_eq!(std::fs::read_to_string(fixture.path()).unwrap(), original);
     }
 }
 

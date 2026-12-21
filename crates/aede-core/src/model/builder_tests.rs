@@ -1471,6 +1471,41 @@ fn title_inferred_from_filename() {
 }
 
 #[test]
+fn the_first_usable_declared_position_precedes_path_inference() {
+    let first = track(
+        "/music/Album/Disc 2/01 - Intro.flac",
+        &[
+            ("album", "Album"),
+            ("tracknumber", "/12"),
+            ("tracknumber", "04/12"),
+            ("tracknumber", "5"),
+            ("discnumber", "unknown"),
+            ("discnumber", "3/4"),
+        ],
+        1000,
+    );
+    let second = track(
+        "/music/Album/Disc 2/02 - Pregap.flac",
+        &[
+            ("album", "Album"),
+            ("tracknumber", "unknown"),
+            ("tracknumber", "0"),
+            ("tracknumber", "2"),
+        ],
+        1000,
+    );
+    let catalog = build(vec![first, second], Vec::new(), 0, &[]);
+    assert_eq!(
+        (catalog.tracks[0].track_no, catalog.tracks[0].disc_no),
+        (Some(4), Some(3))
+    );
+    assert_eq!(
+        (catalog.tracks[1].track_no, catalog.tracks[1].disc_no),
+        (Some(0), Some(2))
+    );
+}
+
+#[test]
 fn numeric_title_prefixes_are_only_track_numbers_when_separated() {
     let cases = [
         ("/m/100gecs.flac", "100gecs", None),

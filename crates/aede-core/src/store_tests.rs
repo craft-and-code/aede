@@ -539,7 +539,10 @@ fn stored_audio_precision_and_channels_refuse_truncation_and_keep_legacy_absence
 fn malformed_file_fields_are_refused_without_losing_legacy_defaults() {
     let original = to_json(&example_catalog());
     let file = original.get("file").unwrap().as_arr().unwrap()[0].clone();
-    let mut cases = Vec::new();
+    let mut cases = vec![
+        ("path", "".into()),
+        ("path", "/music/invalid\0.flac".into()),
+    ];
     for field in [
         "size",
         "mtime",
@@ -1290,6 +1293,47 @@ fn a_catalog_written_before_recordings_gains_them_without_title_matching() {
 }
 
 #[test]
+fn legacy_recordings_group_uuid_case_variants_and_keep_opaque_ids_literal() {
+    let identifiers = [
+        "abcdefab-1234-5678-9876-123456789abc",
+        "ABCDEFAB-1234-5678-9876-123456789ABC",
+        "legacy-recording",
+        "Legacy-recording",
+    ];
+    let catalog = model::build(
+        identifiers
+            .iter()
+            .copied()
+            .enumerate()
+            .map(|(index, id)| {
+                model::tests::track(
+                    &format!("/music/{index}.flac"),
+                    &[("title", "The title"), ("musicbrainz_recordingid", id)],
+                    1000,
+                )
+            })
+            .collect(),
+        vec!["/music".into()],
+        1,
+        &[],
+    );
+    let mut legacy = to_json(&catalog);
+    legacy.set("recording", Json::Arr(Vec::new()));
+
+    let restored = from_json(&legacy).unwrap();
+    assert_eq!(restored.recordings.len(), 3);
+    assert_eq!(restored.recordings[0].track_ids, [0, 1]);
+    assert_eq!(restored.recordings[1].track_ids, [2]);
+    assert_eq!(restored.recordings[2].track_ids, [3]);
+    let identifiers_after: Vec<_> = restored
+        .tracks
+        .iter()
+        .map(|track| track.mbid.as_deref().unwrap())
+        .collect();
+    assert_eq!(identifiers_after, identifiers);
+}
+
+#[test]
 fn an_integrity_verdict_survives_the_round_trip() {
     let mut original = example_catalog();
     original.files[0].integrity = Some(IntegrityRecord {
@@ -1318,6 +1362,54 @@ fn an_integrity_verdict_survives_the_round_trip() {
         }
         other => panic!("wrong verdict: {other:?}"),
     }
+}
+
+#[test]
+fn legacy_verdicts_validate_provenance_before_migration() {
+    let mut legacy = to_json(&example_catalog());
+    let file = legacy.get("file").unwrap().as_arr().unwrap()[0].clone();
+    let directory = crate::store_lock::test_support::Directory::new("inline_integrity");
+    let path = catalog_path(directory.path());
+    for verdict in [
+        r#"{"state":"intact","method":12}"#,
+        r#"{"state":"damaged","detail":[]}"#,
+        r#"{"state":"intact","checked_at":"12"}"#,
+    ] {
+        let mut row = file.clone();
+        row.set("integrity", json::parse(verdict).unwrap());
+        legacy.set("file", Json::Arr(vec![row]));
+        let original = legacy.to_string_compact();
+        std::fs::write(&path, &original).unwrap();
+        assert!(matches!(
+            sqlite::migrate(directory.path()),
+            Err(StoreError::Invalid("unreadable integrity verdict"))
+        ));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+        assert!(!directory.path().join(sqlite::FILE).exists());
+        assert!(!crate::conclusions::conclusions_path(directory.path()).exists());
+    }
+
+    for verdict in [
+        r#"{"state":"intact"}"#,
+        r#"{"state":"intact","method":null,"detail":null,"checked_at":null}"#,
+        r#"{"state":"intact","method":"","detail":"","checked_at":0}"#,
+    ] {
+        let mut row = file.clone();
+        row.set("integrity", json::parse(verdict).unwrap());
+        let restored = file_from_json(&row).unwrap().integrity.unwrap();
+        assert!(matches!(
+            restored.verdict,
+            audit::integrity::Verdict::Intact
+        ));
+        assert_eq!(restored.checked_at, 0);
+        assert!(restored.method.is_empty());
+    }
+    let mut row = file;
+    row.set(
+        "integrity",
+        json::parse(r#"{"state":"future verdict"}"#).unwrap(),
+    );
+    assert!(file_from_json(&row).unwrap().integrity.is_none());
 }
 
 #[test]

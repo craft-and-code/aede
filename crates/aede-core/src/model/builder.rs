@@ -168,13 +168,7 @@ impl Builder {
                     fingerprint: None,
                 };
                 let entities = self.add_entities_for(&child, Some(file_id));
-                let track_id = self.add_track(
-                    &child,
-                    &entities,
-                    None,
-                    entry.is_cue().then_some(entry.path.as_str()),
-                );
-                self.catalog.tracks[track_id as usize].image_member = Some(entry.path.clone());
+                let track_id = self.add_track(&child, &entities, None, Some(entry));
                 let recording_id = self.catalog.tracks[track_id as usize].recording_id;
                 self.add_works(&child, recording_id);
                 self.add_credits(&child, &entities, track_id);
@@ -319,9 +313,8 @@ impl Builder {
         is_compilation: bool,
     ) -> Option<Id> {
         let tags = &item.tags;
-        let title = tags
-            .first("album")
-            .map(|s| s.trim().to_string())
+        let title = crate::tags::first_text_value(tags.all("album"))
+            .map(str::to_owned)
             .or_else(|| {
                 item.tags
                     .sacd
@@ -449,27 +442,28 @@ impl Builder {
         item: &ScannedFile,
         entities: &FileEntities,
         entry: Option<&crate::sacd::Entry>,
-        member: Option<&str>,
+        image_member: Option<&crate::data_image::Entry>,
     ) -> Id {
         let tags = &item.tags;
         let title = entry
             .map(|entry| {
                 entry
                     .title
-                    .clone()
+                    .as_deref()
+                    .and_then(crate::tags::nonblank_text)
+                    .map(str::to_owned)
                     .unwrap_or_else(|| format!("Track {}", entry.number))
             })
-            .or_else(|| tags.first("title").map(|s| s.trim().to_string()))
+            .or_else(|| {
+                image_member
+                    .and_then(crate::data_image::Entry::display_title)
+                    .map(std::borrow::Cow::into_owned)
+            })
+            .or_else(|| crate::tags::first_text_value(tags.all("title")).map(str::to_owned))
             .unwrap_or_else(|| filename_track(&item.path).1.to_owned());
 
-        let (track_no, _) = tags
-            .first("tracknumber")
-            .map(text::parse_track_number)
-            .unwrap_or((None, None));
-        let (disc_no, _) = tags
-            .first("discnumber")
-            .map(text::parse_track_number)
-            .unwrap_or((None, None));
+        let track_no = text::first_track_number(tags.all("tracknumber"));
+        let disc_no = text::first_track_number(tags.all("discnumber"));
         // A rip that put each disc in its own folder and left the tag empty is
         // common, and without this the two discs would both be disc one — two
         // track 1s in one release, which is worse than the split it replaces.
@@ -481,13 +475,16 @@ impl Builder {
             item,
             &title,
             entry.map(|entry| entry.selection),
-            member.map(|name| {
-                crate::data_image::key(&self.catalog.files[entities.file_id as usize].path, name)
+            image_member.filter(|member| member.is_cue()).map(|member| {
+                crate::data_image::key(
+                    &self.catalog.files[entities.file_id as usize].path,
+                    &member.path,
+                )
             }),
         );
         let track_id = self.catalog.tracks.len() as Id;
         self.catalog.tracks.push(Track {
-            image_member: None,
+            image_member: image_member.map(|member| member.path.clone()),
             sacd: entry.map(|e| e.selection),
             id: track_id,
             file_id: entities.file_id,

@@ -240,9 +240,8 @@ impl EntityRef {
     ) -> Option<Self> {
         let recording = catalog.recording(id)?;
         let identified = recording
-            .mbid
-            .as_ref()
-            .map(|mbid| Self::new(EntityKind::Recording, mbid.clone()));
+            .nonblank_mbid()
+            .map(|mbid| Self::new(EntityKind::Recording, mbid));
         identified
             .into_iter()
             .chain(recording.track_ids.iter().filter_map(|&track| {
@@ -1575,13 +1574,7 @@ fn read_document(value: &crate::json::Json) -> Result<UserData, crate::store::St
         scrobbles: playlists::read_scrobbles(value)?,
         playback_states: playback::read_states(value)?,
         client_queues: queue::read(value)?,
-        track_identities: value
-            .get("track_identities")
-            .and_then(crate::json::Json::as_arr)
-            .unwrap_or(&[])
-            .iter()
-            .map(TrackIdentity::from_json)
-            .collect::<Result<_, _>>()?,
+        track_identities: identity::read(value)?,
         relinks: value
             .get("relinks")
             .and_then(crate::json::Json::as_arr)

@@ -692,6 +692,7 @@ impl From<std::io::Error> for ImportError {
 
 /// Highest report version this reader understands.
 const SUPPORTED_VERSION: u32 = 1;
+pub(crate) const UTF8_BOM: &str = "\u{feff}";
 
 /// Reads a FlacCompagnon report.
 ///
@@ -772,6 +773,7 @@ pub fn parse_report(text: &str) -> Result<Report, ImportError> {
 pub fn parse_report_at(text: &str, report_date: u64) -> Result<Report, ImportError> {
     use serde_json::Value;
 
+    let text = text.strip_prefix(UTF8_BOM).unwrap_or(text);
     let value: Value = serde_json::from_str(text).map_err(|e| ImportError::Json(e.to_string()))?;
 
     let format = value["format"].as_str().unwrap_or_default();
@@ -812,7 +814,7 @@ pub fn parse_report_at(text: &str, report_date: u64) -> Result<Report, ImportErr
         };
         let path = value
             .as_str()
-            .filter(|path| !path.is_empty() && !path.contains('\0'))
+            .filter(|path| crate::store::valid_file_path(path))
             .ok_or(ImportError::Malformed("path must be a nonempty filename"))?;
         files.push(from_json(item, path, version, report_date)?);
     }
@@ -862,6 +864,7 @@ fn report_format(head: &[u8]) -> Option<String> {
 
     // The rest of a genuine report may be truncated or outside the sniff
     // window. Read only enough top-level fields to determine its format.
+    let head = head.strip_prefix(UTF8_BOM.as_bytes()).unwrap_or(head);
     let mut input = head.trim_ascii_start().strip_prefix(b"{")?;
     loop {
         let key = take_value::<String>(&mut input)?;

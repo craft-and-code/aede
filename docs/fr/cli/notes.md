@@ -26,6 +26,8 @@ Chaque rattachement possède un identifiant local unique. Un document contenant 
 
 Le déplacement automatique d’une référence de piste exige des preuves d’identité concordantes, dont les tags d’artiste et d’artiste d’album au singulier comme au pluriel. Une ancienne preuve incomplète ne démontre pas un déplacement : la référence reste en attente jusqu’à concordance ou rattachement explicite. Une réconciliation au chemin d’origine actualise les preuves avant un déplacement ultérieur.
 
+Aède ne conserve qu’une copie des preuves de déplacement identiques pour un même chemin. Si les preuves se contredisent pour ce chemin, la lecture ou l’import s’arrête et le document d’origine est préservé.
+
 ## Syntaxe et arguments
 
 ```text

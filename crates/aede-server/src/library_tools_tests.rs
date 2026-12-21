@@ -656,6 +656,8 @@ fn m2_recovery_audit_catalogue_backup_preserves_unreadable_independent_conclusio
             incoming.scanned_at += 1;
             incoming.releases[0].title = "Restored catalogue edition".into();
             let document = independent_backup_document("catalog", store::to_json(&incoming));
+            // Full catalogue reads reconstruct local relations from the incoming graph.
+            aede_core::model::rebuild_relations(&mut incoming);
             let (address, server) = start_server(fixture.0.clone()).await;
             let conclusions = aede_core::conclusions::conclusions_path(data);
             let damaged = b"unreadable independent conclusions";

@@ -6,7 +6,7 @@
 //! several minutes and a few seconds.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
@@ -170,7 +170,7 @@ pub fn scan(
     // --- 1. Traversal ------------------------------------------------------
     let mut walker = Walker::new(options);
     walker.mark_unavailable(&traversal_roots);
-    for root in traversal_roots {
+    for &root in &traversal_roots {
         walker.walk(root, true)?;
     }
     let Walker {
@@ -202,8 +202,8 @@ pub fn scan(
     let mut to_read: Vec<PathBuf> = Vec::new();
     let mut reused: Vec<ScannedFile> = Vec::new();
     // Per-file markers retain old metadata for unavailable sources until read.
-    // Revision 8 refreshes Matroska metadata that could contain binary values.
-    const METADATA_REVISION: u32 = 8;
+    // Revision 9 refreshes Matroska's segment-title fallback.
+    const METADATA_REVISION: u32 = 9;
     let mut metadata_revisions = previous
         .map(|c| c.file_metadata_revisions.clone())
         .unwrap_or_default();
@@ -369,6 +369,14 @@ pub fn scan(
     report.failures = failures.into_inner().unwrap_or_else(|e| e.into_inner());
     report.failures.extend(traversal_failures.iter().cloned());
     scanned.extend(reused);
+    // A successful listing can establish absence below an unreadable ancestor.
+    let walk_incomplete = |path: &Path| {
+        path.ancestors()
+            .take_while(|ancestor| !enumerated.contains(*ancestor))
+            .any(|ancestor| inaccessible.contains(ancestor))
+            && (!options.skip_hidden
+                || traversal_roots.iter().any(|root| visible_below(path, root)))
+    };
     crate::cue::attach(
         &mut scanned,
         &cue_sheets,
@@ -386,16 +394,17 @@ pub fn scan(
                 None
             }
         },
+        |path| {
+            walk_incomplete(path)
+                && path
+                    .to_str()
+                    .is_some_and(|path| !exclusions.contains_file(path))
+        },
     );
     // An unsuccessful walk cannot establish absence. Preserve only entries
     // below the failed paths, never excluded folders or intentionally removed
     // roots. An I/O failure while opening an audio file has the same meaning.
     let unavailable = unavailable.into_inner().unwrap_or_else(|e| e.into_inner());
-    let walk_incomplete = |path: &Path| {
-        path.ancestors()
-            .take_while(|ancestor| !enumerated.contains(*ancestor))
-            .any(|ancestor| inaccessible.contains(ancestor))
-    };
     if let Some(previous) = previous {
         let present: HashSet<&str> = scanned.iter().map(|file| file.path.as_str()).collect();
         let retained: Vec<&model::AudioFile> = previous
@@ -518,6 +527,15 @@ pub fn scan(
     Ok((catalog, report))
 }
 
+// An explicitly watched root can itself be under a hidden folder.
+fn visible_below(path: &Path, root: &Path) -> bool {
+    path.strip_prefix(root).is_ok_and(|relative| {
+        !relative.components().any(|part| {
+            matches!(part, Component::Normal(name) if name.as_encoded_bytes().starts_with(b"."))
+        })
+    })
+}
+
 fn persistent_paths(paths: &[PathBuf]) -> std::io::Result<Vec<String>> {
     paths
         .iter()
@@ -549,7 +567,7 @@ fn required_metadata_revision(file: &model::AudioFile) -> u32 {
                 {
                     4
                 }
-                ("matroska", _) => 8,
+                ("matroska", _) => 9,
                 ("mp4", "aac") => 7,
                 ("mp4", _) => 5,
                 ("mp3", _) => 6,
@@ -859,8 +877,17 @@ impl<'a> Walker<'a> {
     }
 
     fn mark_unavailable(&mut self, roots: &[&PathBuf]) {
+        // A mountpoint can be absent while the aliases in its parent path
+        // still resolve. Use both spellings when intersecting the scan roots.
+        let mut offline = BTreeSet::new();
+        for path in &self.options.unavailable_roots {
+            offline.insert(path.clone());
+            if let Ok(identity) = resolve_path_identity(path) {
+                offline.insert(identity);
+            }
+        }
         let mut blocked = BTreeSet::new();
-        for unavailable in &self.options.unavailable_roots {
+        for unavailable in &offline {
             for root in roots {
                 if unavailable.starts_with(root.as_path()) {
                     blocked.insert(unavailable.clone());
@@ -870,8 +897,8 @@ impl<'a> Walker<'a> {
             }
         }
         for path in blocked {
-            let canonical = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
-            if self.is_excluded(&canonical) || self.is_offline(&path) {
+            let canonical = resolve_path_identity(&path).unwrap_or_else(|_| path.clone());
+            if self.is_excluded(&path) || self.is_excluded(&canonical) || self.is_offline(&path) {
                 continue;
             }
             // An absent nested mountpoint will never appear in read_dir.
@@ -883,12 +910,7 @@ impl<'a> Walker<'a> {
         }
         // A followed link can reach a volume outside every lexical root. Keep
         // its identity for traversal checks without retaining unvisited paths.
-        for path in &self.options.unavailable_roots {
-            self.offline.insert(path.clone());
-            if let Ok(identity) = path.canonicalize() {
-                self.offline.insert(identity);
-            }
-        }
+        self.offline.extend(offline);
     }
 
     fn mark_unavailable_below_alias(&mut self, alias: &Path, canonical: &Path) {
@@ -1134,7 +1156,7 @@ pub fn cover_in(folder: &std::path::Path) -> Option<std::path::PathBuf> {
         };
         if !name.starts_with('.')
             && let Some(rank) = cover_rank(name)
-            && path.is_file()
+            && entry.file_type().is_ok_and(|kind| kind.is_file())
             && best
                 .as_ref()
                 .is_none_or(|(seen_rank, seen_path)| (rank, &path) < (*seen_rank, seen_path))

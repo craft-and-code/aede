@@ -26,15 +26,21 @@ Tag-based duplicate suggestions require a known artist, title and positive reada
 
 Duplicate suggestions compare the complete set of credited artists. `ARTISTS` takes precedence over `ARTIST`, and a different order of the same credits does not split a group.
 
+The missing-artist check uses the same tag parsing as catalogue credits. Tags containing only separators supply no artist, and an unusable `ARTISTS` value can fall back to `ARTIST`.
+
 Within the same tagged title and artist set, different valid MusicBrainz recording UUIDs produce separate duplicate candidates. If those UUIDs conflict, tracks without a valid UUID are considered together separately. The space estimate for a track duplicate group keeps the largest whole-file copy and counts the other distinct whole files. Selections inside shared images contribute no bytes.
 
 Album duplicate and alternate-edition suggestions require the same compilation status. A conflict between valid MusicBrainz release-group UUIDs or between the recording UUIDs of corresponding tracks prevents an album link even when titles and durations match.
 
-Matching Chromaprint fingerprints are evidence of acoustic similarity. Confirm file or decoded PCM equality before removing a copy. The JSON `type` for this finding retains its historical value, `the same audio`.
+A track explicitly numbered 0 differs from an unnumbered track when comparing album track lists. Encoding comparison ignores case and surrounding whitespace in codec names. A zero sample rate, bit depth, channel count or bitrate is treated as unknown. Actual encoding differences can still distinguish alternate editions.
+
+Matching Chromaprint fingerprints are evidence of acoustic similarity. The comparison uses nonblank fingerprints with a positive recorded duration. Confirm file or decoded PCM equality before removing a copy. The JSON `type` for this finding retains its historical value, `the same audio`.
 
 For SACD images, missing-title and duplicate diagnostics use the selected track’s title from the cached track table. A track with no title is reported even when the disc has a title.
 
-The missing-album diagnostic applies to tracks outside a catalogue edition. An untitled SACD that was catalogued under its filename belongs to an edition.
+For APE tracks indexed from a CUE sheet, `doctor` reports missing track titles. Only titles supplied by the sheet contribute to title-based track duplicate suggestions.
+
+The missing-album diagnostic applies to tracks outside a catalogue edition. An untitled SACD that was catalogued under its filename belongs to an edition. The missing-track-number diagnostic applies to tracks in an edition, where their numbers help establish playback order.
 
 The unreadable-duration diagnostic requires an unknown duration. A known duration stored as 0 ms may represent audio shorter than one millisecond.
 
@@ -44,11 +50,13 @@ A track without a known number can fill a gap on its disc, and any track can sup
 
 When a file contains repeated track or disc totals, `doctor` uses the largest readable total, including the total in a number written as `1/12`. A declared disc total below a known disc position is omitted from the warning. Gaps between known discs are still reported.
 
-Missing-disc diagnosis can combine folders with the same valid MusicBrainz edition UUID even when their titles or artist credits differ. UUIDs are compared case-insensitively. Where an identifier is missing or malformed, the fallback requires the same title and a known matching album artist. Different valid release-group UUIDs disqualify that fallback. Symbol-only titles are compared literally. The diagnostic reads the catalogue without modifying the editions or source audio.
+Missing-disc diagnosis can combine folders with the same valid MusicBrainz edition UUID even when their titles or artist credits differ. UUIDs are compared case-insensitively. Where an identifier is missing or malformed, the fallback requires the same title and a known matching album artist. Different valid release-group UUIDs disqualify that fallback and prevent inferred duplicate or alternate edition links, including when those UUIDs are only retained in the catalogue's release groups. Symbol-only titles are compared literally. The diagnostic reads the catalogue without modifying the editions or source audio.
 
 For image members, album completeness uses each member's declared track/disc totals and embedded-art presence. A container's numbering or artwork cannot leak into another internal album. CUE selections retain their shared APE source's declared totals. These checks describe retained metadata; artwork extraction and delivery have their own supported profiles.
 
-Mixed-quality warnings compare codec names without regard to case or surrounding whitespace and use only positive sample rates. They use the selected programmes, including audio members inside an image. An ISO container can hold members with different formats. Reports of incomplete albums, mixed quality and duplicate tracks list each source file once per issue, even when several tracks refer to it. This is recomputed from retained catalogue metadata each time `doctor` runs.
+Cover presence requires embedded artwork or a nonblank stored cover path without NUL characters.
+
+Mixed-quality warnings compare identified codec names without regard to case or surrounding whitespace and compare positive sample rates independently. They use the selected programmes, including audio members inside an image. An ISO container can hold members with different formats. Reports of incomplete albums, mixed quality and duplicate tracks list each source file once per issue, even when several tracks refer to it. This is recomputed from retained catalogue metadata each time `doctor` runs.
 
 ## Syntax and arguments
 

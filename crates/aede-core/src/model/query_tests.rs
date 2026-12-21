@@ -937,19 +937,28 @@ fn genres_attached_to_track_and_album() {
 
 #[test]
 fn playback_release_order_keeps_unknown_years_last_and_track_order_intact() {
-    let mut c = Catalog {
-        releases: vec![Release {
-            id: 0,
+    let c = Catalog {
+        releases: [
+            ("C", None),
+            ("A", Some(1950)),
+            ("B", Some(0)),
+            ("D", Some(u32::MAX)),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(id, (folder, year))| Release {
+            id: id as Id,
+            folder: folder.into(),
+            year,
+            track_ids: vec![1, 0],
             ..Default::default()
-        }],
+        })
+        .collect(),
         ..Default::default()
     };
-    let mut early = c.releases[0].clone();
-    early.id = c.releases.len() as u32;
-    early.year = Some(1950);
-    c.releases[0].year = None;
-    c.releases.push(early);
-    assert_eq!(c.playback_release_order(vec![0, 1]), vec![1, 0]);
+    assert_eq!(c.playback_release_order(vec![0, 2, 3, 1]), [1, 3, 2, 0]);
+    assert_eq!(c.releases[2].year, Some(0));
+    assert_eq!(c.releases[2].track_ids, [1, 0]);
 }
 
 #[test]

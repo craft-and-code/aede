@@ -67,6 +67,10 @@ model migration it remains the public local placement object, has a
 number. This prevents a file from being silently conflated with a recording,
 while preserving every command that currently acts on a local track.
 
+When a legacy catalogue has no release-group rows, the JSON loader and SQLite upgrade rebuild them using the same UUID comparison as a fresh scan. Case variants of a valid UUID identify one group. Opaque identifiers are compared literally after trimming surrounding whitespace, and the original edition tags are retained.
+
+When a stored release lists the same track identifier several times, catalogue reads keep its first position. Distinct tracks that use the same recording or share a source file retain their own positions. Full catalogue reads rebuild inferred edition links when a repeated identifier was removed.
+
 ## Non-negotiable rules
 
 - Local files and tags remain authoritative for local placement and display.
@@ -168,6 +172,13 @@ caller. A label therefore reaches the same releases that each release identifies
 as its label; a work reaches the same recordings that name that work; an artist's
 discography, guest appearances and compilation appearances cannot silently
 collapse into one list.
+
+Repeated recording–work and release–label memberships produce one structural
+link in each direction. Credit and collaboration weights still count their
+observations. Full catalogue reads can also regenerate the local relation table
+when it is empty or absent despite stored tracks. Both repairs use retained
+entities and credits. The next scan republishes the repaired relations for indexed
+reads.
 
 Rich source relationships are not copied into this local relation table.
 MusicBrainz memberships remain dated source evidence, but now expose both the
@@ -321,6 +332,7 @@ but explainable, personally enrichable, exportable, and reproducible.
 1. Add `Recording` and connect each local placement to exactly one recording.
    A MusicBrainz recording ID joins placements; without one, a placement keeps
    its own local recording until evidence says otherwise.
+   A portable catalogue without recording rows rebuilds them from its track placements. UUID spelling variants share a recording, while untagged placements in the same disc image keep distinct recordings.
 2. Add `ReleaseGroup`, making the existing release-group MBID a navigable
    relationship rather than a field used only for comparisons.
 3. Add `Work`, but create it only from a sourced MusicBrainz work identifier.
