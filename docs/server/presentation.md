@@ -148,7 +148,9 @@ The library statistics route `GET /api/v1/stats` reuses one unrestricted aggrega
 
 Country facets, artist rows and saved country collections use the same origin key. Leading and trailing whitespace is ignored and two-letter codes use uppercase. A missing or unreadable code falls back to the area name when it fits the filter. Origins without a usable key are grouped under the null selection. The engine can read saved selections using lowercase codes or surrounding spaces.
 
-In the album composer view, text search matches every composer admitted by the selected composer filter. The first composer in name order still supplies the album's sort key.
+In the album composer view, text search matches the names and catalogue aliases of every composer admitted by the selected filter. The first composer in name order supplies the album's sort key. Saved composer collections include credits attached to the recordings and works performed on the edition in their text search.
+
+Saved artist alphabet filters use the same normalized filing key as the indexed artist pages. A filing name such as `.Zed Players` belongs to Z. A manual filing name made only of punctuation belongs to `#`.
 
 An unambiguous legacy MusicBrainz artist reference can supply a trusted origin, activity or biography. The catalogue-wide identity check also applies to paged SQLite results. A current Wikipedia observation takes precedence over an old reference, including an empty reply or a review that prevents showing its prose.
 

@@ -83,7 +83,7 @@ pub fn normalize_browse_key(value: &str) -> Option<String> {
     if value.is_empty() || !browse_key_is_readable(value) {
         return None;
     }
-    if value.len() == 2 && value.bytes().all(|byte| byte.is_ascii_alphabetic()) {
+    if is_country_code(value) {
         return Some(value.to_ascii_uppercase());
     }
     Some(value.to_owned())
@@ -94,14 +94,23 @@ pub fn browse_key_is_readable(value: &str) -> bool {
     value.len() <= 256 && !value.chars().any(char::is_control)
 }
 
+fn is_country_code(value: &str) -> bool {
+    value.len() == 2 && value.bytes().all(|byte| byte.is_ascii_alphabetic())
+}
+
 /// Read the area and code from an artist claim. The caller establishes trust.
 pub fn artist_origin(facts: &ArtistFacts) -> (Option<&str>, Option<String>) {
     let area = facts
         .area
         .as_deref()
         .map(str::trim)
-        .filter(|area| !area.is_empty());
-    let code = facts.country_code.as_deref().and_then(normalize_browse_key);
+        .filter(|area| !area.is_empty() && browse_key_is_readable(area));
+    let code = facts
+        .country_code
+        .as_deref()
+        .map(str::trim)
+        .filter(|code| is_country_code(code))
+        .map(str::to_ascii_uppercase);
     (area, code)
 }
 

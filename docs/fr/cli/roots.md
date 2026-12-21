@@ -2,6 +2,8 @@
 
 Sans argument, roots liste les dossiers suivis et exclus. Une racine est un dossier qu’Aède mémorise pour les prochains scans ; ce n’est pas le dossier de catalog.json. Retirer une racine laisse la musique sur disque.
 
+La taille d’un dossier compte une fois par ligne chaque fichier audio conservé, y compris les fichiers sans piste au catalogue. Le nombre de pistes et la durée décrivent les pistes du catalogue. Le total général compte une seule fois les fichiers présents sous plusieurs dossiers suivis.
+
 Utiliser roots --remove DOSSIER pour cesser son suivi, roots --exclude DOSSIER pour exclure un sous-dossier, et roots --exclude DOSSIER --remove pour annuler l’exclusion. La modification déclenche normalement un scan. --no-scan l’enregistre mais laisse le catalogue actuel visible jusqu’au prochain scan. Le retrait de la dernière racine vide le catalogue sans supprimer les annotations personnelles.
 
 Si le scan automatique s’arrête avant l’enregistrement du catalogue, par exemple parce que le document personnel est illisible, les règles de suivi précédentes restent en vigueur. La même modification peut être relancée après correction de la cause.

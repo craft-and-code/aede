@@ -6,11 +6,17 @@ Use this after the first scan to check that the expected folders were read. Pagi
 
 In JSON, `top.artists`, `top.writers` and `top.genres` report performers, writers and producers, and genres. Each row gives the `name` and number of `tracks`. The writing and production ranking counts tracks credited for writing, composition, lyrics, arrangement or production. Engineering and mixing appear in the role breakdown.
 
-An edition-level writing or production credit counts for the tracks of that edition. A person is counted only once for a track even if both the track and edition credit them.
+Writing and production credits on editions, recordings and works count for their applicable tracks. A performer credited on a recording counts for its local placements. Each ranking counts a person once per track, even when several credits describe the same contribution.
 
 Year completeness counts tracks whose own metadata supplies a usable year, including tracks outside an album.
 
+MusicBrainz completeness counts tracks with a recording identifier in UUID format. The report uses local tags and makes no lookup.
+
 Decades appear in chronological order, with undated albums at the end. A blank codec appears under `unknown`, and a missing or zero bitrate leaves the quality of a lossy file `Unknown`. The sample-rate breakdown includes only positive frequencies.
+
+A lossless file belongs to the CD-quality bucket only when both sample rate and bit depth are known. Either value can establish high resolution on its own. Otherwise the quality tier remains `Unknown`.
+
+Country codes use two ASCII letters. If a retained claim supplies an invalid code, Aède can still use a valid area name for the country breakdown and filters.
 
 An extensible WAV with an unrecognised format identifier (`wav_0xfffe`) has unknown quality even when its bitrate is available. The track and album tables leave losslessness unspecified when this is the only encoding evidence.
 

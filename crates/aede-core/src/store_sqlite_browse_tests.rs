@@ -2,6 +2,97 @@ use super::*;
 use rusqlite::StatementStatus;
 
 #[test]
+fn year_bounds_exclude_legacy_zero_years() {
+    use crate::{model, query::browse::TrackFilter, store, store_lock::test_support::Directory};
+
+    let directory = Directory::new("sqlite-known-year-bounds");
+    for (name, years, expected) in [
+        (
+            "mixed",
+            vec![Some(0), None, Some(1990), Some(2001)],
+            Some((1990, 2001)),
+        ),
+        ("undated", vec![Some(0), None], None),
+    ] {
+        let mut catalog = model::build(
+            (0..years.len())
+                .map(|id| {
+                    model::tests::track(
+                        &format!("/music/{id}/01.flac"),
+                        &[("album", &format!("Album {id}"))],
+                        1000,
+                    )
+                })
+                .collect(),
+            vec!["/music".into()],
+            1,
+            &[],
+        );
+        for (release, year) in catalog.releases.iter_mut().zip(years) {
+            release.year = year;
+        }
+        let folder = directory.path().join(name);
+        std::fs::create_dir(&folder).unwrap();
+        let path = folder.join(super::super::FILE);
+        store::save_catalog_only(&catalog, &path).unwrap();
+        let reader = Reader::open(&path).unwrap().unwrap();
+        assert_eq!(reader.years().unwrap(), expected);
+
+        let albums = reader
+            .select_albums(
+                0,
+                10,
+                &Selection {
+                    chronological: true,
+                    histogram: true,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let expected_ids = if expected.is_some() {
+            vec![2, 3, 0, 1]
+        } else {
+            vec![0, 1]
+        };
+        assert_eq!(albums.ids, expected_ids);
+        let histogram = serde_json::to_value(albums.histogram).unwrap();
+        let expected_years = if expected.is_some() {
+            serde_json::json!([{"value":1990,"count":1},{"value":2001,"count":1}])
+        } else {
+            serde_json::json!([])
+        };
+        assert_eq!(histogram["years"], expected_years);
+
+        for unknown in [false, true] {
+            let albums = reader
+                .select_albums(
+                    0,
+                    10,
+                    &Selection {
+                        years: Some((1980, 1980, unknown)),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            let expected_ids = if unknown { vec![0, 1] } else { Vec::new() };
+            assert_eq!(albums.ids, expected_ids);
+            let filter = TrackFilter::from_browse(&format!(
+                r#"{{"view":"tracks","mode":"years","years":[1980,1980],"alphabet":[0,26],"includeUnknownYear":{unknown},"query":""}}"#
+            )).unwrap();
+            let (page, histogram) = reader
+                .tracks_filtered(&folder, 0, 10, &filter, true)
+                .unwrap();
+            assert_eq!(page.total, expected_ids.len());
+            assert_eq!(page.ids, expected_ids);
+            assert_eq!(
+                serde_json::to_value(histogram).unwrap()["years"],
+                expected_years
+            );
+        }
+    }
+}
+
+#[test]
 fn album_added_order_and_ranges_use_exact_dates_and_keep_unknowns_last() {
     use crate::{model, store, store_lock::test_support::Directory};
 
@@ -1009,6 +1100,11 @@ fn sqlite_composer_search_matches_each_selected_credit_without_changing_the_sort
                 id: id as Id,
                 name: name.into(),
                 key: text::normalize(name),
+                aliases: if id == 1 {
+                    vec!["Une Autre Signature".into(), "#".into()]
+                } else {
+                    Vec::new()
+                },
                 ..Default::default()
             })
             .collect(),
@@ -1060,6 +1156,13 @@ fn sqlite_composer_search_matches_each_selected_credit_without_changing_the_sort
         .unwrap();
     assert_eq!(literal.ids, vec![0]);
     assert_eq!(literal.order.unwrap().keys[0].name, "ada writer");
+    for query in ["autre signature", "#"] {
+        let matching = reader
+            .select_albums(0, 1, &Selection { query, ..selection })
+            .unwrap();
+        assert_eq!(matching.ids, vec![0], "{query}");
+        assert_eq!(matching.order.unwrap().keys[0].name, "ada writer");
+    }
     let names = [catalog.artists[0].key.clone()];
     let ignored = reader
         .select_albums(

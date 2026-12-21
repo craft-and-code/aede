@@ -2,6 +2,8 @@
 
 years groups releases by local release year and counts albums/tracks/duration/size. It describes release metadata, not dates when you bought/imported music. Sort by year, albums, tracks, duration/length or size. This finite year summary has no --limit/--offset/--all options; albums --year YYYY opens one year.
 
+Unknown years, including a stored year of `0` in an older catalogue, are omitted. Each track counts once toward its year's track total and duration, even if an edition repeats its reference.
+
 This plural command takes no positional entity name. Use the singular/detail command to open one item rather than appending a name to the list. The displayed order is deterministic. Where pagination is offered, --offset counts skipped rows from zero, --limit must be positive and --all cannot be combined with --limit. CSV/JSON exports contain the filtered, paged result shown, not automatically the whole library. Add --all when supported for a complete export. The listing is read-only.
 
 ## Syntax and arguments

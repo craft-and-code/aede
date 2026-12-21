@@ -131,6 +131,36 @@ fn browse_origin_keys_respect_the_country_filter_input_bounds() {
 }
 
 #[test]
+fn malformed_origin_codes_do_not_mask_areas_or_create_country_rows() {
+    let catalogue = library(&["Named", "No area", "Invalid area", "Code only"]);
+    let mut held = Sources::default();
+    says_with_code(&mut held, &catalogue, "Named", Some("France"), Some("FRA"));
+    says_with_code(&mut held, &catalogue, "No area", None, Some("1A"));
+    says_with_code(
+        &mut held,
+        &catalogue,
+        "Invalid area",
+        Some("Bad\narea"),
+        Some(" fr "),
+    );
+    says_with_code(&mut held, &catalogue, "Code only", None, Some(" gb "));
+
+    let named = ArtistFacts {
+        area: Some("France".into()),
+        country_code: Some("FRA".into()),
+        ..Default::default()
+    };
+    assert_eq!(browse_key(&named).as_deref(), Some("France"));
+
+    let rows = crate::stats::country_buckets(&catalogue, &held);
+    let rows: Vec<_> = rows
+        .iter()
+        .map(|row| (row.label.as_str(), row.count))
+        .collect();
+    assert_eq!(rows, [("FR", 1), ("France", 1), ("GB", 1)]);
+}
+
+#[test]
 fn a_legacy_origin_requires_a_proven_local_identity_and_yields_to_the_current_key() {
     let mbid = "abcdefab-cdef-4abc-8def-abcdefabcdef";
     let canonical = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";

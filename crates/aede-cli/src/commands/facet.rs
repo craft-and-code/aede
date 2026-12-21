@@ -143,11 +143,12 @@ pub fn show_label(args: &Args) -> Res {
     // The current page may cover several partial matches; one exact command
     // per matched label keeps each resulting catalogue independently reachable.
     for label in &found {
+        let query = format!("label:={}", super::quoted_query_value(&label.name));
         navigation.add(
             "Filtered albums",
             format!(
-                "aede albums --label={}",
-                super::navigation::shell_arg(&label.name)
+                "aede albums --query={}",
+                super::navigation::shell_arg(&query)
             ),
         );
     }

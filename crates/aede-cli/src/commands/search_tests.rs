@@ -234,6 +234,35 @@ fn punctuation_search_finds_only_parent_works_with_literal_title_matches() {
 }
 
 #[test]
+fn parent_work_title_search_counts_all_trusted_parts_of_the_matched_identity() {
+    use aede_core::sources::Facts;
+    use fixtures::{CHILD, PARENT, PERSON, TITLE};
+
+    let other_child = "bbbbbbbb-1111-4111-8111-111111111111";
+    let upper_parent = PARENT.to_ascii_uppercase();
+    let (catalog, mut held) =
+        fixtures::library([CHILD, other_child], [PARENT, &upper_parent], [PERSON; 2]);
+    let alternate_title = "Cycle intégral";
+    let Facts::Track(facts) = &mut held.records[1].facts else {
+        unreachable!()
+    };
+    facts.works[0].parents[0].title = alternate_title.into();
+
+    for query in [TITLE, alternate_title, PARENT] {
+        let hits = sourced_parent_works(&catalog, &held, query);
+        assert_eq!(hits.len(), 1, "query {query:?}");
+        assert_eq!(
+            hits[0].part_ids,
+            BTreeSet::from([CHILD.to_owned(), other_child.to_owned()]),
+            "query {query:?}"
+        );
+        if query != PARENT {
+            assert_eq!(hits[0].title, query);
+        }
+    }
+}
+
+#[test]
 fn m1_audit_sourced_parent_search_compares_lookup_group_and_part_uuid_keys() {
     use fixtures::{CHILD, PARENT, PERSON, TITLE};
     let child_upper = CHILD.to_ascii_uppercase();

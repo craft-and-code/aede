@@ -20,6 +20,8 @@ Le bilan d’intégrité compte chaque fichier source une seule fois, même si p
 
 Les titres d’albums destinés au terminal affichent `📄` lorsqu’un PDF Digital Booklet adjacent est disponible, avec la même détection partagée que le serveur. La casse du nom est ignorée ; espaces, tirets et tirets bas sont admis. Les discographies, listes par facette et groupes d’éditions utilisent aussi cet indicateur. Un ajout ou retrait est visible sans rescanner ; cet indice n’ouvre pas le contenu du PDF. `[PDF?]` indique que la détection a dépassé un budget pris en charge. Les sorties JSON/CSV/M3U conservent les titres source sans décoration.
 
+La détection ignore les entrées masquées, dont les fichiers compagnons de macOS. Elle applique les exclusions de fichiers même si la règle vise un alias du dossier.
+
 ## Syntaxe et arguments
 
 ```text

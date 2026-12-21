@@ -781,6 +781,49 @@ fn a_track_with_nothing_to_compare_is_absent_rather_than_zero() {
 }
 
 #[test]
+fn a_legacy_zero_year_is_unknown_in_track_filters_and_ordering() {
+    let mut catalog = model::build(
+        ["Legacy", "Undated", "Dated"]
+            .into_iter()
+            .enumerate()
+            .map(|(index, title)| {
+                model::tests::track(
+                    &format!("/music/{index}/01.flac"),
+                    &[("album", title), ("title", title)],
+                    1000,
+                )
+            })
+            .collect(),
+        vec!["/music".into()],
+        0,
+        &[],
+    );
+    for release in &mut catalog.releases {
+        release.year = match release.title.as_str() {
+            "Legacy" => Some(0),
+            "Dated" => Some(1999),
+            _ => None,
+        };
+    }
+    let json = crate::store::from_json(&crate::store::to_json(&catalog)).unwrap();
+    let directory = crate::store_lock::test_support::Directory::new("query-zero-year");
+    let path = directory.path().join(crate::store::sqlite::FILE);
+    crate::store::save_catalog_only(&catalog, &path).unwrap();
+    let sqlite = crate::store::load_catalog_only(&path).unwrap().unwrap();
+    let data = UserData::default();
+    for catalog in [&catalog, &json, &sqlite] {
+        assert!(titles("year:0", catalog, &data).is_empty());
+        assert_eq!(titles("year:0..2000", catalog, &data), ["Dated"]);
+        let context = Context::new(catalog, &data, LOCAL_USER);
+        for order in ["year", "year-"] {
+            let mut ids = run(&Query::All, &context);
+            sort(&mut ids, Sort::parse(order).unwrap(), &context);
+            assert_eq!(catalog.track(ids[0]).unwrap().title, "Dated", "{order}");
+        }
+    }
+}
+
+#[test]
 fn what_the_user_wrote_is_queryable_and_says_where_it_was_written() {
     // "Rated five stars" is a different claim depending on whether the
     // stars were put on the track, the album or the artist, so the field

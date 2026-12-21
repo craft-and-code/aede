@@ -405,7 +405,7 @@ impl Reader {
     pub fn years(&self) -> Result<Option<(u32, u32)>, StoreError> {
         let (low, high): (Option<u32>, Option<u32>) = self.sql.query_row(
             "SELECT min(year),max(year)
-             FROM catalog_release WHERE kind='release'",
+             FROM catalog_release WHERE kind='release' AND year > 0",
             [],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )?;
@@ -687,8 +687,8 @@ impl Reader {
                 CROSS JOIN browse_artist_genre edge ON edge.genre=g.ordinal
                 CROSS JOIN browse_artist_release ar ON ar.artist=edge.artist
                 WHERE g.kind='genre' AND g.name IN (SELECT value FROM json_each(:genres))))
-             AND (:year_low IS NULL OR r.year BETWEEN :year_low AND :year_high
-               OR (:unknown AND r.year IS NULL))
+             AND (:year_low IS NULL OR (r.year > 0 AND r.year BETWEEN :year_low AND :year_high)
+               OR (:unknown AND (r.year IS NULL OR r.year=0)))
              AND (:added_low IS NULL OR {RELEASE_ADDED_KEY}
                  BETWEEN printf('%020d',:added_low) AND printf('%020d',:added_high))
              AND (NOT :compilation OR r.is_compilation=1)
@@ -706,20 +706,23 @@ impl Reader {
              AND (:year_low IS NULL OR EXISTS (
                 SELECT 1 FROM browse_artist_release ar JOIN catalog_release release
                 ON release.kind='release' AND release.ordinal=ar.release
-                WHERE ar.artist=r.ordinal AND (release.year BETWEEN :year_low AND :year_high
-                    OR (:unknown AND release.year IS NULL)))
+                WHERE ar.artist=r.ordinal AND ((release.year > 0 AND release.year BETWEEN :year_low AND :year_high)
+                    OR (:unknown AND (release.year IS NULL OR release.year=0))))
                 OR (:unknown AND NOT EXISTS (SELECT 1 FROM browse_artist_release ar WHERE ar.artist=r.ordinal)))".to_owned()
         };
         let composer_join = if selection.composers.is_some() {
-            let search_name = if literal {
-                "credit.name"
+            let (search_name, search_alias) = if literal {
+                ("credit.name", "alias.value")
             } else {
-                "aede_normalize(credit.name)"
+                ("aede_normalize(credit.name)", "aede_normalize(alias.value)")
             };
             format!(
                 "JOIN (
                 SELECT edge.release, min(aede_normalize(credit.name)) AS name,
-                    max(instr({search_name},:q)>0) AS name_matches
+                    max(instr({search_name},:q)>0 OR EXISTS(
+                        SELECT 1 FROM json_each(credit.payload,'$.aliases') alias
+                        WHERE instr({search_alias},:q)>0
+                    )) AS name_matches
                 FROM browse_composer_release edge JOIN catalog_artist credit
                     ON credit.kind='artist' AND credit.ordinal=edge.artist
                 WHERE json_array_length(:composers)=0 OR edge.artist IN
@@ -758,7 +761,7 @@ impl Reader {
             ""
         };
         let extra_search = if album {
-            "OR instr(CAST(r.year AS TEXT),:q)>0
+            "OR instr(CAST(NULLIF(r.year,0) AS TEXT),:q)>0
              OR EXISTS(SELECT 1 FROM json_each(a.payload,'$.aliases') alias
                        WHERE instr(aede_normalize(alias.value),:q)>0)"
         } else {
@@ -931,8 +934,8 @@ impl Reader {
             format!("aede_album_title(r.title,NULL) {direction}, r.ordinal {direction}")
         } else if selection.chronological {
             format!(
-                "r.year IS NULL, \
-             r.year {direction}, \
+                "NULLIF(r.year,0) IS NULL, \
+             NULLIF(r.year,0) {direction}, \
              aede_album_title(r.title,aede_normalize(r.title)) {direction}, r.ordinal"
             )
         } else if selection.by_name {
@@ -1015,7 +1018,7 @@ impl Reader {
         };
         let years = if album {
             let year = "r.year";
-            format!("SELECT {year},count(*) {from} AND {year} IS NOT NULL GROUP BY 1")
+            format!("SELECT {year},count(*) {from} AND {year} > 0 GROUP BY 1")
         } else {
             let year = "release.year";
             format!(
@@ -1023,7 +1026,7 @@ impl Reader {
                  SELECT {year},count(DISTINCT selected.id) FROM selected
                  JOIN browse_artist_release ar ON ar.artist=selected.id
                  JOIN catalog_release release ON release.kind='release' AND release.ordinal=ar.release
-                 WHERE {year} IS NOT NULL GROUP BY 1"
+                 WHERE {year} > 0 GROUP BY 1"
             )
         };
         Ok(crate::query::browse::TrackHistogram::from_counts(

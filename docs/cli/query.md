@@ -14,6 +14,8 @@ Save recurring questions with collection. --m3u exports local track paths; --csv
 
 `--sort album` groups tracks by release even when several releases share a title. Within a release it orders by disc and track position, treating a missing or zero disc number as disc one.
 
+A legacy release year of `0` is unknown. Its tracks do not match numeric year comparisons and sort with the undated tracks at the end in both directions.
+
 Alias: `aede find`. Options and behavior are identical.
 
 ## Syntax and arguments

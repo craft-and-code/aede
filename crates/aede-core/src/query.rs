@@ -951,7 +951,7 @@ fn number_of(field: &Field, context: &Context, track: Id) -> Option<u64> {
         Field::Year => track_row
             .release_id
             .and_then(|r| catalog.release(r))
-            .and_then(|r| r.year)
+            .and_then(crate::model::Release::known_year)
             .map(u64::from),
         Field::Duration => track_row.duration_ms,
         Field::Size => catalog

@@ -109,7 +109,9 @@ Dans la vue indexée des artistes, le nom de tri saisi par un administrateur ser
 
 Les filtres par pays, les lignes d’artistes et les collections enregistrées utilisent la même valeur d’origine. Les espaces en début et fin sont ignorés et les codes à deux lettres sont en majuscules. Si le code est absent ou illisible, Aède utilise le nom de la zone lorsqu’il peut servir de filtre. Les origines sans valeur utilisable sont regroupées sous la sélection nulle. Aède garde la compatibilité avec les sélections enregistrées en minuscules ou entourées d’espaces.
 
-Dans la vue des albums par compositeur, la recherche porte sur chaque compositeur retenu par le filtre. Le premier nom par ordre alphabétique reste la clé de tri de l’album.
+Dans la vue des albums par compositeur, la recherche porte sur le nom et les alias au catalogue de chaque compositeur retenu par le filtre. Le premier nom par ordre alphabétique sert de clé de tri de l’album. Dans les collections enregistrées par compositeur, la recherche inclut aussi les crédits portés par les enregistrements et les œuvres de l’édition.
+
+Les filtres alphabétiques des collections d’artistes utilisent la même clé de classement normalisée que les pages indexées. Un nom de tri tel que `.Zed Players` relève de Z. Un nom de tri saisi manuellement et composé seulement de signes relève de `#`.
 
 Un ancien identifiant MusicBrainz sans ambiguïté peut fournir une origine, une période d’activité ou une biographie fiable. L’identité est vérifiée dans tout le catalogue, y compris pour les pages SQLite. Une réponse Wikipedia enregistrée sous la référence actuelle passe en priorité, même si elle est vide ou si sa revue empêche d’afficher le texte.
 

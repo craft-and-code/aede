@@ -46,11 +46,8 @@ fn sourced_parent_works(
         }
     };
     let mut grouped: BTreeMap<String, ParentWorkHit> = BTreeMap::new();
-    for link in held
-        .work_parent_links(catalog)
-        .into_iter()
-        .filter(|link| link.trusted)
-    {
+    let links = held.work_parent_links(catalog);
+    for link in links.iter().filter(|link| link.trusted) {
         if !same_id(&link.parent.mbid, query) && !title_matches(&link.parent.title) {
             continue;
         }
@@ -69,9 +66,14 @@ fn sourced_parent_works(
                 part_ids: BTreeSet::new(),
             });
         if hit.title.is_empty() && !link.parent.title.is_empty() {
-            hit.title = link.parent.title;
+            hit.title.clone_from(&link.parent.title);
         }
-        hit.part_ids.insert(id_key(&link.child_mbid).into_owned());
+    }
+    // A title variant can find the parent without appearing on every part.
+    for link in links.iter().filter(|link| link.trusted) {
+        if let Some(hit) = grouped.get_mut(id_key(&link.parent.mbid).as_ref()) {
+            hit.part_ids.insert(id_key(&link.child_mbid).into_owned());
+        }
     }
     let mut hits: Vec<_> = grouped.into_values().collect();
     hits.sort_by(|left, right| {

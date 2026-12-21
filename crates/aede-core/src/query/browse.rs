@@ -420,17 +420,24 @@ fn navigation_tracks(f: &Filter, context: &Context) -> Vec<Id> {
             .get(&artist.id)
             .cloned()
             .flatten();
-        let (sort_name, aliases) = context.artist_display.get(&artist.id).map_or(
+        let display = context.artist_display.get(&artist.id);
+        let (sort_name, aliases) = display.map_or(
             (artist.sort_name.as_str(), artist.aliases.as_slice()),
             |(sort_name, aliases)| (sort_name.as_str(), aliases.as_slice()),
         );
-        let alphabet_name = if sort_name.is_empty() {
-            artist.name.as_str()
-        } else {
-            sort_name
+        let matches_alphabet = || {
+            if !["alphabet", "both"].contains(&f.mode.as_str()) {
+                return true;
+            }
+            // The SQLite artist index uses the normalized filing key. A
+            // catalogue placeholder falls back to the original name.
+            let mut key = crate::text::normalize(sort_name);
+            if key.is_empty() && display.is_none() {
+                key = crate::text::normalize(&artist.name);
+            }
+            alphabet(&key, f)
         };
-        let valid = (!artist_view
-            || (principal.contains(&artist.id) && alphabet(alphabet_name, f)))
+        let valid = (!artist_view || (principal.contains(&artist.id) && matches_alphabet()))
             && (f.countries.is_empty() || f.countries.contains(&country))
             && (f.genres.is_empty() || f.genres.iter().any(|g| genres.contains(g.as_str())));
         if valid {
@@ -461,13 +468,15 @@ fn navigation_tracks(f: &Filter, context: &Context) -> Vec<Id> {
     let term = folded(&f.query);
     let mut tracks = Vec::new();
     for release in &c.releases {
-        if let Some(index) = &composer_index {
-            let Some(credited) = index.get(&release.id) else {
-                continue;
-            };
-            if !f.composers.is_empty() && credited.is_disjoint(&selected_composers) {
-                continue;
-            }
+        let composers = composer_index
+            .as_ref()
+            .and_then(|index| index.get(&release.id));
+        if composer_index.is_some()
+            && composers.is_none_or(|credited| {
+                !f.composers.is_empty() && credited.is_disjoint(&selected_composers)
+            })
+        {
+            continue;
         }
         if label.is_some_and(|id| !release.label_ids.contains(&id)) {
             continue;
@@ -490,7 +499,7 @@ fn navigation_tracks(f: &Filter, context: &Context) -> Vec<Id> {
             continue;
         }
         if ["years", "both"].contains(&f.mode.as_str())
-            && !release.year.map_or(f.unknown, |y| {
+            && !release.known_year().map_or(f.unknown, |y| {
                 (f.years[0]..=f.years[1]).contains(&u64::from(y))
             })
         {
@@ -500,6 +509,16 @@ fn navigation_tracks(f: &Filter, context: &Context) -> Vec<Id> {
             continue;
         }
         let mut related: BTreeSet<_> = release.album_artist_id.into_iter().collect();
+        if let Some(composers) = composers {
+            // A composer credited on a work or recording may never be named
+            // in the credits attached directly to the release and its tracks.
+            related.extend(
+                composers
+                    .iter()
+                    .copied()
+                    .filter(|id| f.composers.is_empty() || selected_composers.contains(id)),
+            );
+        }
         related.extend(
             c.credits_on(EntityKind::Release, release.id)
                 .into_iter()
@@ -508,7 +527,10 @@ fn navigation_tracks(f: &Filter, context: &Context) -> Vec<Id> {
         let mut text = format!(
             "{} {} {} {}",
             release.title,
-            release.year.map(|y| y.to_string()).unwrap_or_default(),
+            release
+                .known_year()
+                .map(|y| y.to_string())
+                .unwrap_or_default(),
             c.genres_of(EntityKind::Release, release.id)
                 .into_iter()
                 .map(|g| g.name.as_str())
@@ -662,6 +684,8 @@ impl TrackBins {
         initial: u32,
         count: usize,
     ) -> bool {
+        // Existing SQLite navigation bins still carry the stored year, including zero.
+        let year = year.filter(|&year| year != 0);
         let valid_year = filter.year(year);
         let valid_initial = filter.initial(initial);
         if valid_initial && let Some(year) = year {
@@ -731,7 +755,7 @@ fn select_tracks(
     let mut bins = TrackBins::default();
     for track in &c.tracks {
         let release = track.release_id.and_then(|id| c.release(id));
-        let year = release.and_then(|r| r.year);
+        let year = release.and_then(crate::model::Release::known_year);
         let initial = initial(&track.title) as u32;
         if !(histogram || filter.year(year) && filter.initial(initial)) {
             continue;

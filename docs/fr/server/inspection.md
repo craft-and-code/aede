@@ -70,7 +70,7 @@ Les champs principaux sont `scanned_at,files,tracks,albums,compilations,artists,
 
 Les lignes ordinaires contiennent `label,count,bytes` ; les groupes pays comptent les artistes, et `bytes:0` signifie non mesuré, pas absence de fichiers. Les rôles contiennent `role,artists,credits` ; les artistes/auteurs les plus représentés contiennent `reference,name,tracks`. Durées/octets proviennent du catalogue local. Sources illisibles : `sources_unavailable` ; travailleurs occupés : `429 inspection_busy`.
 
-`album_artists` inclut les artistes crédités ensemble sur une édition ainsi que l’artiste d’album principal. `top.writers` compte les crédits de piste pour l’écriture, la composition, les paroles, l’arrangement et la production, y compris les coproducteurs et les producteurs exécutifs. L’ingénierie du son et le mixage figurent dans le détail des rôles.
+`album_artists` inclut les artistes crédités ensemble sur une édition ainsi que l’artiste d’album principal. `top.writers` inclut les auteurs, compositeurs, paroliers, arrangeurs et producteurs, y compris les coproducteurs et producteurs exécutifs. Les crédits d’édition, d’enregistrement et d’œuvre comptent pour les pistes correspondantes. `top.artists` inclut aussi les interprètes crédités sur les enregistrements. Chaque classement compte une personne une fois par piste. L’ingénierie du son et le mixage figurent dans le détail des rôles.
 
 ### HEAD /api/v1/stats
 
@@ -84,7 +84,7 @@ Seuls `offset`, `limit` sont acceptés.
 curl http://127.0.0.1:8787/api/v1/roots
 ```
 
-Renvoie une page et les `totals:{tracks,duration_ms,bytes}` de toute la bibliothèque. Les lignes contiennent `status,path,tracks,duration_ms,bytes`. `watched` est une racine suivie, `excluded` une racine exclue enregistrée ; la ligne synthétique `unwatched` rassemble les pistes hors racines suivies, avec `path:null`. Des racines imbriquées peuvent compter une piste dans plusieurs lignes ; les totaux globaux la comptent une fois. Cette route ne change pas les racines et ne rescane rien. Paramètres non pris en charge : 400.
+Renvoie une page et les `totals:{tracks,duration_ms,bytes}` de toute la bibliothèque. Les lignes contiennent `status,path,tracks,duration_ms,bytes`. `watched` est une racine suivie, `excluded` une racine exclue enregistrée. La ligne `unwatched` rassemble les fichiers conservés hors des racines suivies, avec `path:null`. Les durées et nombres de pistes viennent du catalogue. Les tailles incluent les fichiers physiques sans piste et comptent chaque fichier une fois par ligne et une fois dans le total général. Des racines imbriquées peuvent compter la même piste dans plusieurs lignes. Paramètres non pris en charge : 400.
 
 ### HEAD /api/v1/roots
 

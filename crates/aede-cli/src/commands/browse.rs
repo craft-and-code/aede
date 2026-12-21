@@ -112,23 +112,37 @@ fn put_in_order<T>(
     ordering: (Order, bool),
     measures: impl Fn(&T) -> (String, String, usize, usize, u64, u64, u32),
 ) {
+    #[derive(PartialEq, Eq, PartialOrd, Ord)]
+    enum Metric {
+        Text(String),
+        Count(usize),
+        Total(u64),
+        Year(u32),
+    }
+
     let (key, descending) = ordering;
-    rows.sort_by(|a, b| {
-        let (a, b) = (measures(a), measures(b));
-        let ordered = match key {
-            Order::Name => a.0.cmp(&b.0),
-            Order::Artist => a.1.cmp(&b.1),
-            Order::Tracks => a.2.cmp(&b.2),
-            Order::Albums => a.3.cmp(&b.3),
-            Order::Duration => a.4.cmp(&b.4),
-            Order::Size => a.5.cmp(&b.5),
-            Order::Year => a.6.cmp(&b.6),
+    // Computing a row can traverse its catalogue files and track memberships.
+    let sort_key = |row: &T| {
+        let (name, artist, tracks, albums, duration, size, year) = measures(row);
+        let metric = match key {
+            Order::Name => return (Metric::Text(name), String::new()),
+            Order::Artist => Metric::Text(artist),
+            Order::Tracks => Metric::Count(tracks),
+            Order::Albums => Metric::Count(albums),
+            Order::Duration => Metric::Total(duration),
+            Order::Size => Metric::Total(size),
+            Order::Year => Metric::Year(year),
         };
-        match descending {
-            true => ordered.reverse().then_with(|| a.0.cmp(&b.0)),
-            false => ordered.then_with(|| a.0.cmp(&b.0)),
-        }
-    });
+        (metric, name)
+    };
+    if descending {
+        rows.sort_by_cached_key(|row| {
+            let (metric, name) = sort_key(row);
+            (std::cmp::Reverse(metric), name)
+        });
+    } else {
+        rows.sort_by_cached_key(sort_key);
+    }
 }
 
 pub fn list_artists(args: &Args) -> Res {
@@ -447,7 +461,7 @@ pub fn list_albums(args: &Args) -> Res {
     let mut rows: Vec<&aede_core::model::Release> = catalog
         .releases
         .iter()
-        .filter(|r| year.is_none_or(|year| r.year == Some(year)))
+        .filter(|r| year.is_none_or(|year| r.known_year() == Some(year)))
         .filter(|r| compilation.is_none_or(|value| r.is_compilation == value))
         .filter(|r| matched.as_ref().is_none_or(|ids| ids.contains(&r.id)))
         .collect();
@@ -464,7 +478,7 @@ pub fn list_albums(args: &Args) -> Res {
     let latest_first = ordering == Some((Order::Year, true));
     rows.sort_by_key(|&release| {
         let year = release
-            .year
+            .known_year()
             .map(|year| if latest_first { u32::MAX - year } else { year });
         (year.is_none(), year, release.title.as_str())
     });
@@ -541,7 +555,7 @@ pub fn list_albums(args: &Args) -> Res {
         let artist = super::album_artist_name(&catalog, release);
         let (duration, size) = totals(&catalog, &release.track_ids);
         t.push(vec![
-            super::year_label(release.year),
+            super::year_label(release.known_year()),
             format!(
                 "{}{}",
                 super::album_booklet_title(
@@ -656,14 +670,9 @@ pub fn list_labels(args: &Args) -> Res {
         Order::Size,
     ];
     if let Some(ordering) = order(args, LABEL_ORDERS)? {
-        put_in_order(&mut top, ordering, |&(id, _)| {
-            let tracks = tracks_of_label(&catalog, id);
+        put_in_order(&mut top, ordering, |&(id, albums)| {
+            let tracks = catalog.tracks_of_label(id);
             let (duration, size) = totals(&catalog, &tracks);
-            let albums = catalog
-                .releases
-                .iter()
-                .filter(|r| r.label_ids.contains(&id))
-                .count();
             let name = catalog
                 .label(id)
                 .map(|l| l.name.clone())
@@ -677,7 +686,7 @@ pub fn list_labels(args: &Args) -> Res {
             .skip(window.offset)
             .take(window.limit)
             .map(|&(id, count)| {
-                let tracks = tracks_of_label(&catalog, id);
+                let tracks = catalog.tracks_of_label(id);
                 let (duration, size) = totals(&catalog, &tracks);
                 vec![
                     catalog
@@ -715,7 +724,7 @@ pub fn list_labels(args: &Args) -> Res {
             .label(id)
             .map(|l| l.name.clone())
             .unwrap_or_default();
-        let tracks = tracks_of_label(&catalog, id);
+        let tracks = catalog.tracks_of_label(id);
         let (duration, size) = totals(&catalog, &tracks);
         t.push(vec![
             ui::literal(&name),
@@ -735,7 +744,9 @@ pub fn list_years(args: &Args) -> Res {
     let catalog = load(args)?;
     let mut by_year: std::collections::BTreeMap<u32, (usize, Vec<Id>)> = Default::default();
     for release in &catalog.releases {
-        let Some(year) = release.year else { continue };
+        let Some(year) = release.known_year() else {
+            continue;
+        };
         let entry = by_year.entry(year).or_default();
         entry.0 += 1;
         entry.1.extend(release.track_ids.iter().copied());
@@ -752,6 +763,10 @@ pub fn list_years(args: &Args) -> Res {
     let ordering = order(args, YEAR_ORDERS)?;
     let max = by_year.values().map(|(a, _)| *a).max().unwrap_or(0);
     let mut by_year: Vec<(u32, (usize, Vec<Id>))> = by_year.into_iter().collect();
+    for (_, (_, tracks)) in &mut by_year {
+        tracks.sort_unstable();
+        tracks.dedup();
+    }
     if let Some(ordering) = ordering {
         put_in_order(&mut by_year, ordering, |(year, (albums, tracks))| {
             let (duration, size) = totals(&catalog, tracks);
@@ -808,16 +823,6 @@ pub fn list_years(args: &Args) -> Res {
     }
     print!("{}", t.render());
     Ok(())
-}
-
-/// Tracks issued on a label, through the releases carrying it.
-fn tracks_of_label(catalog: &aede_core::model::Catalog, label_id: Id) -> Vec<Id> {
-    catalog
-        .releases
-        .iter()
-        .filter(|r| r.label_ids.contains(&label_id))
-        .flat_map(|r| r.track_ids.iter().copied())
-        .collect()
 }
 
 /// `aede countries`: where the artists on the shelf are from.

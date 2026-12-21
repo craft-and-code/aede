@@ -7,6 +7,20 @@ fn expression(words: &[&str]) -> String {
 }
 
 #[test]
+fn sorted_inventories_measure_each_row_once_before_tie_breaking() {
+    for (descending, expected) in [(false, ["A", "C", "B", "D"]), (true, ["B", "D", "A", "C"])] {
+        let mut rows = [("C", 10), ("B", 20), ("D", 20), ("A", 10)];
+        let calls = std::cell::Cell::new(0);
+        put_in_order(&mut rows, (Order::Size, descending), |&(name, size)| {
+            calls.set(calls.get() + 1);
+            (name.into(), String::new(), 0, 0, 0, size, 0)
+        });
+        assert_eq!(rows.map(|(name, _)| name), expected);
+        assert_eq!(calls.get(), rows.len());
+    }
+}
+
+#[test]
 fn an_album_listing_asks_for_the_album_artist_and_not_any_credit() {
     // The one mapping that is a decision rather than a transcription, and
     // the one no end-to-end test on this library could catch: the fixtures
@@ -105,6 +119,163 @@ fn album_filter_values_keep_quotes_apostrophes_and_brackets_literal() {
             );
         }
     }
+}
+
+#[test]
+fn label_inventory_counts_distinct_tracks_before_sorting_and_paging() {
+    use aede_core::{json, model, store, tags::RawTags};
+    let output = aede_core::copy::TemporaryOutput::new(
+        &std::env::temp_dir().join("aede-label-inventory.json"),
+    )
+    .unwrap();
+    let directory = output.path().parent().unwrap();
+    let mut catalog = model::build(
+        [
+            ("First", "First Label", 1000),
+            ("Second", "Second Label", 2000),
+        ]
+        .into_iter()
+        .map(|(album, label, duration)| {
+            let mut tags = RawTags::default();
+            tags.insert("album", album);
+            tags.insert("label", label);
+            tags.insert("date", "2000");
+            tags.properties.duration_ms = Some(duration);
+            model::ScannedFile {
+                path: format!("/music/{album}/01.flac"),
+                size: 100,
+                tags,
+                mtime: 1,
+                folder_cover: None,
+                sidecar: None,
+                integrity: None,
+                fingerprint: None,
+            }
+        })
+        .collect(),
+        vec!["/music".into()],
+        1,
+        &[],
+    );
+    let first = &mut catalog
+        .releases
+        .iter_mut()
+        .find(|release| release.title == "First")
+        .unwrap()
+        .track_ids;
+    let track = first[0];
+    first.extend([track, track]);
+    let path = store::catalog_path(directory);
+    store::save_catalog_only(&catalog, &path).unwrap();
+    let before = std::fs::read(&path).unwrap();
+    for (offset, name, duration) in [(0, "Second Label", 2000), (1, "First Label", 1000)] {
+        list_labels(&Args::parse([
+            "labels".into(),
+            "--json".into(),
+            "--sort=duration-".into(),
+            "--limit=1".into(),
+            format!("--offset={offset}"),
+            format!("--data={}", directory.display()),
+            format!("--output={}", output.path().display()),
+        ]))
+        .unwrap();
+        let report = json::parse(&std::fs::read_to_string(output.path()).unwrap()).unwrap();
+        let rows = report.as_arr().unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].field_str("label").as_deref(), Some(name));
+        assert_eq!(rows[0].field_u64("albums"), Some(1));
+        assert_eq!(rows[0].field_u64("tracks"), Some(1));
+        assert_eq!(rows[0].field_u64("duration_ms"), Some(duration));
+        assert_eq!(rows[0].field_u64("size_bytes"), Some(100));
+    }
+    list_years(&Args::parse([
+        "years".into(),
+        "--json".into(),
+        format!("--data={}", directory.display()),
+        format!("--output={}", output.path().display()),
+    ]))
+    .unwrap();
+    let report = json::parse(&std::fs::read_to_string(output.path()).unwrap()).unwrap();
+    let rows = report.as_arr().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].field_u64("year"), Some(2000));
+    assert_eq!(rows[0].field_u64("tracks"), Some(2));
+    assert_eq!(rows[0].field_u64("duration_ms"), Some(3000));
+    assert_eq!(std::fs::read(path).unwrap(), before);
+}
+
+#[test]
+fn a_legacy_zero_year_stays_undated_in_album_and_year_exports() {
+    use aede_core::{json, model, store};
+    let output = aede_core::copy::TemporaryOutput::new(
+        &std::env::temp_dir().join("aede-undated-inventory.json"),
+    )
+    .unwrap();
+    let directory = output.path().parent().unwrap();
+    let catalog = model::Catalog {
+        releases: [
+            ("Legacy", Some(0)),
+            ("Newer", Some(2001)),
+            ("Older", Some(1990)),
+            ("Undated", None),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(id, (title, year))| model::Release {
+            id: id as Id,
+            title: title.into(),
+            year,
+            ..Default::default()
+        })
+        .collect(),
+        ..Default::default()
+    };
+    let path = store::catalog_path(directory);
+    store::save_catalog_only(&catalog, &path).unwrap();
+    let before = std::fs::read(&path).unwrap();
+    let args = |command: &str, sort: &str| {
+        Args::parse([
+            command.to_owned(),
+            "--json".into(),
+            format!("--sort={sort}"),
+            format!("--data={}", directory.display()),
+            format!("--output={}", output.path().display()),
+        ])
+    };
+    for (sort, years, albums) in [
+        (
+            "year",
+            [1990_u64, 2001],
+            ["Older", "Newer", "Legacy", "Undated"],
+        ),
+        (
+            "year-",
+            [2001, 1990],
+            ["Newer", "Older", "Legacy", "Undated"],
+        ),
+    ] {
+        list_years(&args("years", sort)).unwrap();
+        let report = json::parse(&std::fs::read_to_string(output.path()).unwrap()).unwrap();
+        let actual: Vec<_> = report
+            .as_arr()
+            .unwrap()
+            .iter()
+            .map(|row| row.field_u64("year").unwrap())
+            .collect();
+        assert_eq!(actual, years);
+
+        list_albums(&args("albums", sort)).unwrap();
+        let report = json::parse(&std::fs::read_to_string(output.path()).unwrap()).unwrap();
+        let rows = report.as_arr().unwrap();
+        let actual: Vec<_> = rows
+            .iter()
+            .map(|row| row.field_str("album").unwrap())
+            .collect();
+        assert_eq!(actual, albums);
+        assert_eq!(rows[2].get("year"), Some(&json::Json::Null));
+        assert_eq!(rows[3].get("year"), Some(&json::Json::Null));
+    }
+    assert_eq!(std::fs::read(path).unwrap(), before);
 }
 
 #[test]

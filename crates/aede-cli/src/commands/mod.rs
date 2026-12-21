@@ -567,7 +567,12 @@ fn properties_table(properties: &AudioProperties, has_embedded_art: bool, size: 
     ]);
     t.push(vec![
         "Lossless".into(),
-        if properties.lossless { "yes" } else { "no" }.into(),
+        match properties.known_losslessness() {
+            Some(true) => "yes",
+            Some(false) => "no",
+            None => "unknown",
+        }
+        .into(),
     ]);
     t.push(vec![
         "Embedded cover art".into(),

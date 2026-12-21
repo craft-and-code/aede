@@ -2,6 +2,8 @@
 
 years regroupe les parutions par année locale et totalise albums/pistes/durée/taille. Il décrit les métadonnées de parution, pas date d’achat/import. Tris : year, albums, tracks, duration/length, size. Ce résumé n’a pas --limit/--offset/--all ; albums --year AAAA ouvre une année.
 
+Les années inconnues sont omises, y compris une année `0` conservée dans un ancien catalogue. Chaque piste contribue une seule fois au nombre de pistes et à la durée de son année, même si une édition répète sa référence.
+
 Cette commande de liste n’accepte pas de nom d’entité en argument. Ouvrir une entité via sa commande de détail, pas en ajoutant son nom à la liste. L’ordre est déterministe. Si disponible, --offset compte les lignes sautées depuis zéro, --limit est positif, --all est incompatible avec --limit. CSV/JSON exportent le résultat filtré/paginé, pas automatiquement toute la bibliothèque. Ajouter --all si disponible pour tout exporter. La liste reste en lecture seule.
 
 ## Syntaxe et arguments

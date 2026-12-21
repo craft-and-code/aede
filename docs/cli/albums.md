@@ -4,7 +4,7 @@ albums lists local releases/editions. Combine --artist, --year, --genre, --label
 
 The inventory includes valid editions with no tracks. `--year`, `--compilations` and `--no-compilations` filter editions directly. `--query` also accepts structured browse and manual collection definitions. Track selections and other named filters require at least one matching track in the edition.
 
-Editions without a year come last in both chronological orders, `--sort year` and `--sort year-`.
+Editions without a year come last in both chronological orders, `--sort year` and `--sort year-`. A legacy year of `0` is treated as unknown and appears as an empty CSV cell or JSON `null`.
 
 An edition with no audio properties has an empty `lossless` cell in CSV and `null` in JSON.
 

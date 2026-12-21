@@ -70,7 +70,7 @@ Top-level fields are `scanned_at,files,tracks,albums,compilations,artists,album_
 
 Ordinary bucket rows contain `label,count,bytes`; country buckets count artists and their `bytes:0` means not measured, not that artists' files take no space. Role rows contain `role,artists,credits`; top-artist/writer rows contain `reference,name,tracks`. Durations/bytes are local catalog totals. Source failure returns `sources_unavailable`; worker saturation returns `429 inspection_busy`.
 
-`album_artists` includes co-credits as well as the primary album artist. `top.writers` counts track credits for writers, composers, lyricists, arrangers and producers, including co-producers and executive producers. Engineering and mixing are listed by role.
+`album_artists` includes co-credits as well as the primary album artist. `top.writers` includes writers, composers, lyricists, arrangers and producers, including co-producers and executive producers, with edition, recording and work credits projected onto the applicable tracks. `top.artists` includes recording performer credits. Each ranking counts a person once per track. Engineering and mixing are listed by role.
 
 ### HEAD /api/v1/stats
 
@@ -84,7 +84,7 @@ Only `offset`, `limit` are accepted.
 curl http://127.0.0.1:8787/api/v1/roots
 ```
 
-Returns a page and whole-library `totals:{tracks,duration_ms,bytes}`. Rows contain `status,path,tracks,duration_ms,bytes`. `watched` is a scanned root, `excluded` a stored excluded root, and a synthetic `unwatched` row represents tracks outside the watched roots, with `path:null`. Overlapping roots can count the same track in different rows; whole-library totals count each track once. This route does not change roots or rescan folders. Unsupported parameters give 400.
+Returns a page and whole-library `totals:{tracks,duration_ms,bytes}`. Rows contain `status,path,tracks,duration_ms,bytes`. `watched` is a scanned root, `excluded` a stored excluded root, and a synthetic `unwatched` row represents retained files outside the watched roots, with `path:null`. Track counts and durations use catalogue placements. Sizes include physical files without placements, and count each source once per row and once in the whole-library total. Overlapping roots can count the same track in different rows. Unsupported parameters give 400.
 
 ### HEAD /api/v1/roots
 

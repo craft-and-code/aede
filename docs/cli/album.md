@@ -22,6 +22,8 @@ The integrity summary counts each source file once, including images shared by s
 
 Human album titles show `📄` when an adjacent Digital Booklet PDF is available, using the same core discovery as the server. Matching ignores filename case and accepts spaces/underscores/hyphens. It also covers artist discographies, album facets and release-group lists. New/removed booklets are reflected without rescanning; no PDF content is opened by this hint. `[PDF?]` means discovery exceeded a supported budget. JSON/CSV/M3U keep undecorated source titles.
 
+Hidden entries such as macOS companion files are omitted. Booklet discovery applies file exclusions even when a rule was stored using a directory alias.
+
 ## Syntax and arguments
 
 ```text

@@ -2,6 +2,8 @@
 
 Without an argument, roots lists watched roots and excluded folders. A root is a folder Aède remembers for future scans; it is not the folder holding catalog.json. Existing music remains on disk when a root is removed.
 
+Folder sizes count every retained physical audio file once per row, including files with no track in the catalogue. Track counts and durations describe the recorded placements. Overall sizes count shared files in overlapping folders once.
+
 Use roots --remove FOLDER to stop watching it, roots --exclude FOLDER to keep a subfolder out, and roots --exclude FOLDER --remove to undo that exclusion. Changes normally trigger a scan immediately. Add --no-scan to one of these changes to keep the current catalog results visible until a later scan. Removing the final root handles the now-empty catalog without deleting personal annotations.
 
 If the automatic scan stops before publishing the catalogue, for example because the personal store cannot be read, the previous folder rules remain in effect. The same change can be retried after correcting the cause.

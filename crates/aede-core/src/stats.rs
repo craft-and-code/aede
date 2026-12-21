@@ -19,6 +19,48 @@ pub struct Bucket {
     pub bytes: u64,
 }
 
+/// Physical sources and playable placements attributed to a catalogue folder.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct SourceTotals {
+    /// Physical files, including entries without a track.
+    pub files: usize,
+    /// Playable placements in those files.
+    pub tracks: usize,
+    /// Sum of their known programme durations, in milliseconds.
+    pub duration_ms: u64,
+    /// Size of the selected physical files in bytes, counted once each.
+    pub bytes: u64,
+}
+
+/// When no root is supplied, count retained files outside all watched roots.
+pub fn root_totals(catalog: &Catalog, root: Option<&str>) -> SourceTotals {
+    let mut totals = SourceTotals::default();
+    let mut ids = HashSet::new();
+    for file in &catalog.files {
+        let under = |root: &str| crate::text::is_under(&file.path, root);
+        let selected = match root {
+            Some(root) => under(root),
+            None => !catalog.roots.iter().any(|root| under(root.as_str())),
+        };
+        if selected {
+            ids.insert(file.id);
+            totals.files += 1;
+            totals.bytes = totals.bytes.saturating_add(file.size);
+        }
+    }
+    for track in catalog
+        .tracks
+        .iter()
+        .filter(|track| ids.contains(&track.file_id))
+    {
+        totals.tracks += 1;
+        totals.duration_ms = totals
+            .duration_ms
+            .saturating_add(track.duration_ms.unwrap_or(0));
+    }
+    totals
+}
+
 /// Artist origins by area, qualifying homonyms with their source country code.
 pub fn country_buckets(catalog: &Catalog, held: &crate::sources::Sources) -> Vec<Bucket> {
     let places = crate::places::countries(catalog, held);
@@ -91,7 +133,7 @@ pub struct Stats {
     pub year_ratio: f64,
     /// Share of tracks carrying at least one genre.
     pub genre_ratio: f64,
-    /// Share of tracks already identified by a MusicBrainz MBID.
+    /// Share of tracks carrying a syntactically valid MusicBrainz recording UUID.
     pub mbid_ratio: f64,
 }
 
@@ -106,7 +148,7 @@ pub enum QualityTier {
     LossyHigh,
     /// Lossy, below 256 kbps.
     LossyLow,
-    /// Nothing reliable to go on: unreadable file, or a bitrate the decoder never reported.
+    /// There is too little information to establish an encoding or quality tier.
     Unknown,
 }
 
@@ -125,13 +167,18 @@ impl QualityTier {
 
 /// Ranks a file from what its audio properties actually establish.
 ///
-/// A file that names no codec, or a lossy one that declares no bitrate, stays `Unknown`: better
-/// an admitted gap than a tier guessed from the extension alone.
+/// A lossy tier needs a bitrate. The CD-quality bucket needs a known rate and bit depth,
+/// while either property can establish high resolution on its own.
 pub fn quality_tier(props: &crate::tags::AudioProperties) -> QualityTier {
     match props.known_losslessness() {
-        None => QualityTier::Unknown,
         Some(true) if props.is_hi_res() => QualityTier::HiRes,
-        Some(true) => QualityTier::Lossless,
+        Some(true)
+            if props.sample_rate.is_some_and(|rate| rate > 0)
+                && props.bit_depth.is_some_and(|bits| bits > 0) =>
+        {
+            QualityTier::Lossless
+        }
+        None | Some(true) => QualityTier::Unknown,
         Some(false) => match props.bitrate_kbps {
             Some(kbps) if kbps >= 256 => QualityTier::LossyHigh,
             Some(kbps) if kbps > 0 => QualityTier::LossyLow,
@@ -276,7 +323,16 @@ pub fn compute(catalog: &Catalog) -> Stats {
         .len();
     stats.genre_ratio = ratio(with_genre, catalog.tracks.len());
 
-    let with_mbid = catalog.tracks.iter().filter(|t| t.mbid.is_some()).count();
+    let with_mbid = catalog
+        .tracks
+        .iter()
+        .filter(|track| {
+            track
+                .mbid
+                .as_deref()
+                .is_some_and(|id| crate::musicbrainz::valid_id(id.trim()))
+        })
+        .count();
     stats.mbid_ratio = ratio(with_mbid, catalog.tracks.len());
 
     stats
@@ -292,12 +348,15 @@ pub fn compute(catalog: &Catalog) -> Stats {
 /// of a piece must not count it twice.
 pub fn top_artists(catalog: &Catalog, limit: usize) -> Vec<(Id, usize)> {
     top_by_credit(catalog, limit, |credit| {
-        credit.entity_kind == EntityKind::Track && model::is_performing_role(&credit.role)
+        matches!(
+            credit.entity_kind,
+            EntityKind::Track | EntityKind::Recording
+        ) && model::is_performing_role(&credit.role)
     })
 }
 
 /// The most credited writers and producers, by number of distinct tracks.
-/// Release-level credits cover that edition's tracks.
+/// Release, recording and work credits cover the applicable local tracks.
 pub fn top_writers(catalog: &Catalog, limit: usize) -> Vec<(Id, usize)> {
     top_by_credit(catalog, limit, |credit| {
         matches!(
@@ -320,11 +379,11 @@ fn top_by_credit(
 ) -> Vec<(Id, usize)> {
     let mut sets: BTreeMap<Id, std::collections::BTreeSet<Id>> = BTreeMap::new();
     for credit in catalog.credits.iter().filter(|credit| includes(credit)) {
-        let tracks = catalog.tracks_for_credit(credit);
-        if !tracks.is_empty() {
+        let mut tracks = catalog.tracks_for_credit(credit);
+        if let Some(first) = tracks.next() {
             sets.entry(credit.artist_id)
                 .or_default()
-                .extend(tracks.iter().copied());
+                .extend(std::iter::once(first).chain(tracks));
         }
     }
     let counts = sets.into_iter().map(|(id, set)| (id, set.len())).collect();

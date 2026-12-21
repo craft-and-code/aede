@@ -6,11 +6,17 @@ Après le premier scan, vérifier que les volumes correspondent aux dossiers att
 
 En JSON, `top.artists` classe les interprètes, `top.writers` les auteurs et producteurs, et `top.genres` les genres. Chaque ligne donne le nom (`name`) et le nombre de pistes (`tracks`). Le classement des auteurs et producteurs compte les pistes créditées pour l’écriture, la composition, les paroles, l’arrangement ou la production. L’ingénierie du son et le mixage figurent dans le détail des rôles.
 
-Un crédit d’écriture ou de production porté par une édition compte pour les pistes de cette édition. Une personne ne compte qu’une fois par piste, même si elle figure dans les crédits de la piste et de l’édition.
+Les crédits d’écriture et de production portés par une édition, un enregistrement ou une œuvre comptent pour les pistes correspondantes. Un interprète crédité sur un enregistrement compte pour ses pistes locales. Chaque classement compte une personne une fois par piste, même si plusieurs crédits décrivent sa contribution.
 
 La complétude des années mesure la part des pistes dont les propres métadonnées fournissent une année exploitable, y compris les pistes hors album.
 
+La complétude MusicBrainz compte les pistes qui portent un identifiant d’enregistrement au format UUID. Le rapport s’appuie sur les tags locaux, sans requête vers MusicBrainz.
+
 Les décennies suivent l’ordre chronologique. Les albums sans année figurent à la fin. Un codec vide figure sous `unknown` et un fichier avec pertes dont le débit est absent ou nul reste dans la catégorie `Unknown`. La répartition par fréquence d’échantillonnage comprend uniquement les valeurs positives.
+
+Un fichier sans perte entre dans la catégorie « qualité CD » lorsque sa fréquence d’échantillonnage et sa profondeur en bits sont connues. Une seule de ces valeurs peut suffire à établir la haute résolution. Si les informations ne suffisent à aucune des deux catégories, la qualité reste `Unknown`.
+
+Les codes pays utilisent deux lettres ASCII. Si une donnée conservée fournit un code invalide, Aède peut utiliser le nom de la zone lorsqu’il est valide, dans les statistiques et les filtres.
 
 Un WAV extensible dont l’identifiant de format est inconnu (`wav_0xfffe`) reste dans la catégorie `Unknown` même si son débit est disponible. Les tableaux de pistes et d’albums laissent le champ `lossless` indéterminé lorsque c’est la seule information disponible sur l’encodage.
 

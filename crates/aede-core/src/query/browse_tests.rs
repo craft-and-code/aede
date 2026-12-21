@@ -188,7 +188,13 @@ fn m2_sqlite_audit_artist_collections_keep_the_sort_name_initial_selected_in_bro
     let reader = store::sqlite::browse::Reader::open(&path).unwrap().unwrap();
     let data = UserData::default();
 
-    for (manual_sort, selected_initial) in [(None, 2), (Some("Zed Players"), 26)] {
+    for (manual_sort, selected_initial) in [
+        (None, 2),
+        (Some("Zed Players"), 26),
+        (Some(".Zed Players"), 26),
+        (Some("The Zed Players"), 26),
+        (Some("?"), 0),
+    ] {
         let mut sources = Sources::default();
         if let Some(sort_name) = manual_sort {
             sources.set(SourceRecord {
@@ -250,6 +256,89 @@ fn m2_sqlite_audit_artist_collections_keep_the_sort_name_initial_selected_in_bro
     }
     assert_eq!(artist.name, "The Blue Players");
     assert_eq!(artist.sort_name, "Blue Players, The");
+}
+
+#[test]
+fn saved_composer_search_follows_recording_and_work_credits() {
+    use crate::model::{Credit, Recording, Work};
+
+    let data = UserData::default();
+    let mut rule = filters();
+    rule["view"] = json!("composers");
+    rule["composers"] = json!(["artist:writer"]);
+    let catalog = Catalog {
+        artists: vec![Artist {
+            id: 0,
+            name: "Writer".into(),
+            key: "writer".into(),
+            aliases: vec!["L’Inconnu".into()],
+            ..Default::default()
+        }],
+        releases: vec![Release {
+            id: 0,
+            title: "First edition".into(),
+            year: Some(1995),
+            track_ids: vec![0, 1],
+            ..Default::default()
+        }],
+        tracks: (0..2)
+            .map(|id| Track {
+                id,
+                recording_id: id,
+                release_id: Some(0),
+                ..Default::default()
+            })
+            .collect(),
+        recordings: vec![
+            Recording {
+                id: 0,
+                track_ids: vec![0],
+                work_ids: vec![0],
+                ..Default::default()
+            },
+            Recording {
+                id: 1,
+                track_ids: vec![1],
+                ..Default::default()
+            },
+        ],
+        works: vec![Work {
+            id: 0,
+            mbid: "work-reference".into(),
+            recording_ids: vec![0],
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    for kind in [EntityKind::Recording, EntityKind::Work] {
+        let mut catalog = catalog.clone();
+        catalog.credits = vec![Credit {
+            artist_id: 0,
+            entity_kind: kind,
+            entity_id: 0,
+            role: "composer".into(),
+            credited_as: None,
+            attributes: vec![],
+            began: None,
+            ended: None,
+            order: None,
+            source: "tags".into(),
+            source_id: None,
+        }];
+        let context = Context::new(&catalog, &data, "owner");
+        for (term, expected) in [
+            ("Writer", &[0, 1][..]),
+            ("Inconnu", &[0, 1]),
+            ("Other", &[]),
+        ] {
+            rule["query"] = json!(term);
+            assert_eq!(
+                tracks(&parse(&rule.to_string()).unwrap(), &context),
+                expected,
+                "{kind:?}: {term}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -972,6 +1061,10 @@ fn track_filters_keep_individual_membership_unknown_years_and_numeric_order() {
         ..Default::default()
     });
     assert_eq!(selected(&c, &value), vec![3, 2, 0]);
+    c.releases[0].year = Some(0);
+    assert_eq!(selected(&c, &value), vec![3, 2, 0]);
+    value["includeUnknownYear"] = json!(false);
+    assert!(selected(&c, &value).is_empty());
     value["reverse"] = json!("yes");
     assert!(parse(&value.to_string()).is_err());
 }

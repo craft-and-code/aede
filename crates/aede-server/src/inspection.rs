@@ -635,77 +635,54 @@ struct RootItem {
     bytes: u64,
 }
 
-fn root_item(
-    catalog: &Catalog,
-    status: &'static str,
-    path: Option<String>,
-    tracks: impl Iterator<Item = Id>,
-) -> RootItem {
-    let mut item = RootItem {
+fn root_item(status: &'static str, path: Option<String>, totals: stats::SourceTotals) -> RootItem {
+    RootItem {
         status,
         path,
-        tracks: 0,
-        duration_ms: 0,
-        bytes: 0,
-    };
+        tracks: totals.tracks,
+        duration_ms: totals.duration_ms,
+        bytes: totals.bytes,
+    }
+}
+
+fn track_totals(catalog: &Catalog, tracks: impl IntoIterator<Item = Id>) -> stats::SourceTotals {
+    let mut totals = stats::SourceTotals::default();
     let mut files = std::collections::BTreeSet::new();
-    for track in tracks.filter_map(|id| catalog.track(id)) {
-        item.tracks += 1;
-        item.duration_ms = item
+    for track in tracks.into_iter().filter_map(|id| catalog.track(id)) {
+        totals.tracks += 1;
+        totals.duration_ms = totals
             .duration_ms
             .saturating_add(track.duration_ms.unwrap_or(0));
-        item.bytes = item.bytes.saturating_add(
-            catalog
-                .file(track.file_id)
-                .filter(|file| files.insert(file.id))
-                .map(|file| file.size)
-                .unwrap_or(0),
-        );
+        if let Some(file) = catalog
+            .file(track.file_id)
+            .filter(|file| files.insert(file.id))
+        {
+            totals.files += 1;
+            totals.bytes = totals.bytes.saturating_add(file.size);
+        }
     }
-    item
+    totals
 }
 
 fn root_items(catalog: &Catalog) -> Vec<RootItem> {
-    let tracks_under = |root: &str| {
-        catalog
-            .tracks
-            .iter()
-            .filter_map(|track| {
-                catalog
-                    .file(track.file_id)
-                    .filter(|file| text::is_under(&file.path, root))
-                    .map(|_| track.id)
-            })
-            .collect::<Vec<_>>()
-    };
-    let mut watched = std::collections::BTreeSet::new();
     let mut items = Vec::new();
     for root in &catalog.roots {
-        let tracks = tracks_under(root);
-        watched.extend(tracks.iter().copied());
         items.push(root_item(
-            catalog,
             "watched",
             Some(root.clone()),
-            tracks.into_iter(),
+            stats::root_totals(catalog, Some(root)),
         ));
     }
     for root in &catalog.excluded {
         items.push(root_item(
-            catalog,
             "excluded",
             Some(root.clone()),
-            tracks_under(root).into_iter(),
+            stats::root_totals(catalog, Some(root)),
         ));
     }
-    let orphaned: Vec<_> = catalog
-        .tracks
-        .iter()
-        .map(|track| track.id)
-        .filter(|id| !watched.contains(id))
-        .collect();
-    if !orphaned.is_empty() {
-        items.push(root_item(catalog, "unwatched", None, orphaned.into_iter()));
+    let orphaned = stats::root_totals(catalog, None);
+    if orphaned.files > 0 {
+        items.push(root_item("unwatched", None, orphaned));
     }
     items
 }
@@ -733,18 +710,12 @@ async fn roots(
     inspect(state, move |state| {
         let guard = state.catalog.blocking_read();
         let catalog = guard.as_ref().ok_or_else(unavailable)?;
-        let all = root_item(
-            catalog,
-            "all",
-            None,
-            catalog.tracks.iter().map(|track| track.id),
-        );
         Ok(Roots {
             page: window.page(root_items(catalog), catalog.scanned_at),
             totals: RootTotals {
-                tracks: all.tracks,
-                duration_ms: all.duration_ms,
-                bytes: all.bytes,
+                tracks: catalog.tracks.len(),
+                duration_ms: catalog.total_duration_ms(),
+                bytes: catalog.total_size(),
             },
         })
     })
@@ -1011,7 +982,7 @@ fn country_rows(
                 .iter()
                 .flat_map(|&id| catalog.tracks_of_artist(id))
                 .collect();
-            let totals = root_item(catalog, "country", None, tracks.into_iter());
+            let totals = track_totals(catalog, tracks);
             CountryItem {
                 name: place.name,
                 iso_code: place.code,
@@ -1085,7 +1056,7 @@ fn year_rows(catalog: &Catalog, window: Window) -> Years {
     let items = groups
         .into_iter()
         .map(|(year, (albums, tracks))| {
-            let totals = root_item(catalog, "year", None, tracks.into_iter());
+            let totals = track_totals(catalog, tracks);
             YearItem {
                 year,
                 albums,

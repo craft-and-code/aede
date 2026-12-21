@@ -4,7 +4,7 @@ albums liste les parutions/éditions locales. Combiner --artist, --year, --genre
 
 L’inventaire inclut les éditions valides sans piste. `--year`, `--compilations` et `--no-compilations` filtrent directement les éditions. `--query` accepte aussi les définitions structurées de navigation et de collections manuelles. Les sélections de pistes et les autres filtres nommés exigent au moins une piste correspondante dans l’édition.
 
-Les éditions sans année apparaissent à la fin, en ordre chronologique `--sort year` comme en ordre inverse `--sort year-`.
+Les éditions sans année apparaissent à la fin, en ordre chronologique `--sort year` comme en ordre inverse `--sort year-`. Une année `0` conservée dans un ancien catalogue est traitée comme inconnue. Elle apparaît dans une cellule CSV vide ou comme `null` en JSON.
 
 Pour une édition sans propriétés audio, le champ `lossless` reste vide en CSV et vaut `null` en JSON.
 

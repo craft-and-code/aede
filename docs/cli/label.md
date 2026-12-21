@@ -8,6 +8,8 @@ The label page displays trusted Wikipedia and Discogs biographies. An untrusted 
 
 CSV/JSON/M3U export the related local track selection, not the whole remote profile. Use the displayed precise identity when names collide. fetch --labels retrieves MusicBrainz identities, while label’s profile check is a contextual fallback when Wikipedia prose is unavailable.
 
+Each **Filtered albums** shortcut uses an exact label-name query, even when the page shows several partial matches.
+
 ## Syntax and arguments
 
 ```text

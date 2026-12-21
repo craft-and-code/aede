@@ -87,8 +87,8 @@ impl Reader {
                 track_search_predicate("aede_fold", ":term")
             )
         };
-        let extra =
-            "AND (:yl IS NULL OR n.year BETWEEN :yl AND :yh OR (:unknown AND n.year IS NULL))
+        let extra = "AND (:yl IS NULL OR (n.year > 0 AND n.year BETWEEN :yl AND :yh)
+                 OR (:unknown AND (n.year IS NULL OR n.year=0)))
                      AND n.initial BETWEEN :al AND :ah";
         let (yl, yh, unknown) = filter
             .years

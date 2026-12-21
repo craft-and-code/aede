@@ -227,6 +227,55 @@ fn basic_counts() {
 }
 
 #[test]
+fn root_totals_include_catalogued_files_without_track_placements() {
+    let root = "/library/Music";
+    let mut placed = track(
+        "/library/Music/album/01.flac",
+        "Ensemble",
+        "Album",
+        "2000",
+        "flac",
+        true,
+        16,
+        44_100,
+    );
+    placed.size = 50;
+    placed.tags.properties.duration_ms = Some(1000);
+    let mut catalog = model::build(vec![placed], vec![root.into()], 0, &[]);
+    for (id, path, size) in [
+        (1, "/library/Music/retained.iso", 100),
+        (2, "/library/Music-Old/unwatched.iso", 200),
+    ] {
+        catalog.files.push(model::AudioFile {
+            id,
+            path: path.into(),
+            size,
+            ..Default::default()
+        });
+    }
+    let catalog = crate::store::from_json(&crate::store::to_json(&catalog)).unwrap();
+    assert_eq!(catalog.total_size(), 350);
+    assert_eq!(
+        root_totals(&catalog, Some(root)),
+        SourceTotals {
+            files: 2,
+            tracks: 1,
+            duration_ms: 1000,
+            bytes: 150
+        }
+    );
+    assert_eq!(
+        root_totals(&catalog, None),
+        SourceTotals {
+            files: 1,
+            tracks: 0,
+            duration_ms: 0,
+            bytes: 200
+        }
+    );
+}
+
+#[test]
 fn album_artist_count_includes_co_credits_and_catalogue_fallbacks() {
     let mut shared = track(
         "/m/shared/01.flac",
@@ -306,6 +355,86 @@ fn writers_ranking_counts_writing_and_production_roles_once_per_track() {
 }
 
 #[test]
+fn rankings_and_role_navigation_include_local_recording_and_work_credits() {
+    let recording = "11111111-1111-4111-8111-111111111111";
+    let files = ["Original", "Reissue", "Other"]
+        .into_iter()
+        .enumerate()
+        .map(|(index, album)| {
+            let mut item = track(
+                &format!("/m/{album}/01.flac"),
+                "Ensemble",
+                album,
+                "2000",
+                "flac",
+                true,
+                16,
+                44_100,
+            );
+            if index < 2 {
+                item.tags.insert("musicbrainz_recordingid", recording);
+            }
+            item
+        })
+        .collect();
+    let mut catalog = model::build(files, vec!["/m".into()], 0, &[]);
+    let shared = catalog.find_recordings(recording)[0].id;
+    let shared_tracks = catalog.tracks_of_recording(shared);
+    assert_eq!(shared_tracks.len(), 2);
+    let recordings = catalog
+        .recordings
+        .iter_mut()
+        .map(|row| {
+            row.work_ids.push(0);
+            row.id
+        })
+        .collect();
+    catalog.works.push(model::Work {
+        mbid: "work-reference".into(),
+        recording_ids: recordings,
+        ..Default::default()
+    });
+    let guest = catalog.artists.len() as Id;
+    catalog.artists.push(model::Artist {
+        id: guest,
+        name: "Guest".into(),
+        key: "guest".into(),
+        ..Default::default()
+    });
+    for (kind, id, role) in [
+        (EntityKind::Recording, shared, "performer"),
+        (EntityKind::Recording, shared, "co_producer"),
+        (EntityKind::Work, 0, "composer"),
+        (EntityKind::Track, shared_tracks[0], "composer"),
+    ] {
+        catalog.credits.push(model::Credit {
+            artist_id: guest,
+            entity_kind: kind,
+            entity_id: id,
+            role: role.into(),
+            credited_as: None,
+            attributes: vec![],
+            began: None,
+            ended: None,
+            order: None,
+            source: "tags".into(),
+            source_id: None,
+        });
+    }
+    let catalog = crate::store::from_json(&crate::store::to_json(&catalog)).unwrap();
+    assert!(top_artists(&catalog, 10).contains(&(guest, 2)));
+    assert_eq!(top_writers(&catalog, 10), [(guest, 3)]);
+    assert_eq!(
+        catalog.tracks_of_artist_in_role(guest, "performer"),
+        shared_tracks
+    );
+    assert_eq!(
+        catalog.tracks_of_artist_in_role(guest, "composer"),
+        [0, 1, 2]
+    );
+}
+
+#[test]
 fn breakdown_by_codec() {
     let s = compute(&catalog());
     assert_eq!(s.by_codec[0].label, "FLAC");
@@ -329,6 +458,31 @@ fn quality_classes() {
         .find(|b| b.label.contains("CD"))
         .unwrap();
     assert_eq!(lossless.count, 2);
+}
+
+#[test]
+fn cd_quality_requires_both_a_known_rate_and_a_known_bit_depth() {
+    use crate::tags::AudioProperties;
+
+    for (sample_rate, bit_depth, expected) in [
+        (Some(44_100), None, QualityTier::Unknown),
+        (Some(44_100), Some(0), QualityTier::Unknown),
+        (None, Some(16), QualityTier::Unknown),
+        (Some(0), Some(16), QualityTier::Unknown),
+        (Some(44_100), Some(16), QualityTier::Lossless),
+        (Some(96_000), None, QualityTier::HiRes),
+        (None, Some(24), QualityTier::HiRes),
+    ] {
+        let properties = AudioProperties {
+            codec: "flac".into(),
+            lossless: true,
+            sample_rate,
+            bit_depth,
+            ..Default::default()
+        };
+        assert_eq!(quality_tier(&properties), expected, "{properties:?}");
+        assert_eq!(properties.known_losslessness(), Some(true));
+    }
 }
 
 #[test]
@@ -451,6 +605,16 @@ fn completeness_rates() {
     assert_eq!(s.genre_ratio, 1.0);
     assert_eq!(s.mbid_ratio, 0.0);
     assert_eq!(s.cover_ratio, 0.0);
+}
+
+#[test]
+fn recording_id_completeness_counts_only_valid_musicbrainz_uuids() {
+    let mut catalog = catalog();
+    catalog.tracks[0].mbid = Some("not-a-musicbrainz-id".into());
+    catalog.tracks[1].mbid = Some("  ABCDEFAB-1234-5678-9876-123456789ABC  ".into());
+    catalog.tracks[2].mbid = Some(String::new());
+
+    assert_eq!(compute(&catalog).mbid_ratio, 0.25);
 }
 
 #[test]

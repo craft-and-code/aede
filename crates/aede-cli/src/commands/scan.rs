@@ -4,12 +4,13 @@ use std::collections::HashMap;
 use std::error::Error;
 use std::path::{Path, PathBuf};
 
-use aede_core::model::{Catalog, Id};
+use aede_core::model::Catalog;
 use aede_core::scan::{self, Progress, ScanOptions};
+use aede_core::stats;
 use aede_core::store;
 use aede_core::text;
 
-use super::{Res, data_dir, load, totals};
+use super::{Res, data_dir, load};
 use crate::args::Args;
 use crate::ui::{self, Align, Table};
 
@@ -446,53 +447,42 @@ pub fn roots(args: &Args) -> Res {
         .align(2, Align::Right)
         .align(3, Align::Right)
         .path_limit(0, 60);
-    let mut counted: std::collections::BTreeSet<Id> = Default::default();
     for root in &catalog.roots {
-        let tracks = tracks_under(&catalog, root);
-        counted.extend(tracks.iter().copied());
-        let (duration, size) = totals(&catalog, &tracks);
+        let total = stats::root_totals(&catalog, Some(root));
         t.push(vec![
             ui::literal(root),
-            tracks.len().to_string(),
-            text::format_duration(duration),
-            text::format_size(size),
+            total.tracks.to_string(),
+            text::format_duration(total.duration_ms),
+            text::format_size(total.bytes),
         ]);
     }
 
     // Files left over from a folder that was dropped and not yet rescanned.
     // The removal message promises they are still there; a table that does not
     // show them makes that promise unverifiable.
-    let orphans: Vec<Id> = catalog
-        .tracks
-        .iter()
-        .map(|t| t.id)
-        .filter(|id| !counted.contains(id))
-        .collect();
-    if !orphans.is_empty() {
-        let (duration, size) = totals(&catalog, &orphans);
+    let orphans = stats::root_totals(&catalog, None);
+    if orphans.files > 0 {
         t.push(vec![
             "(no longer watched)".into(),
-            orphans.len().to_string(),
-            text::format_duration(duration),
-            text::format_size(size),
+            orphans.tracks.to_string(),
+            text::format_duration(orphans.duration_ms),
+            text::format_size(orphans.bytes),
         ]);
     }
     print!("{}", t.render());
 
-    if catalog.roots.len() + usize::from(!orphans.is_empty()) > 1 {
-        let all: Vec<Id> = catalog.tracks.iter().map(|t| t.id).collect();
-        let (duration, size) = totals(&catalog, &all);
+    if catalog.roots.len() + usize::from(orphans.files > 0) > 1 {
         println!(
             "  {}",
             ui::dim(&format!(
                 "{} · {} · {} in all",
-                ui::plural(all.len(), "track"),
-                ui::long_duration(duration),
-                text::format_size(size)
+                ui::plural(catalog.tracks.len(), "track"),
+                ui::long_duration(catalog.total_duration_ms()),
+                text::format_size(catalog.total_size())
             ))
         );
     }
-    if !orphans.is_empty() {
+    if orphans.files > 0 {
         println!(
             "  {}",
             ui::dim("run `aede scan` to drop what is no longer watched")
@@ -525,24 +515,6 @@ pub fn roots(args: &Args) -> Res {
         ))
     );
     Ok(())
-}
-
-/// Tracks whose file sits in a folder, or in something under it.
-///
-/// On the path boundary, never on the bare string: `/music/Rock` would
-/// otherwise claim every file of `/music/Rockabilly`, and the count of a
-/// watched folder would quietly include a neighbour's.
-fn tracks_under(catalog: &Catalog, root: &str) -> Vec<Id> {
-    catalog
-        .tracks
-        .iter()
-        .filter(|t| {
-            catalog
-                .file(t.file_id)
-                .is_some_and(|f| aede_core::text::is_under(&f.path, root))
-        })
-        .map(|t| t.id)
-        .collect()
 }
 
 fn unavailable_roots() -> Result<Vec<PathBuf>, String> {
