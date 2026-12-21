@@ -1,4 +1,79 @@
 use super::*;
+
+fn shared_folder_catalog(editions: &[(&str, &str)]) -> (Catalog, PathBuf) {
+    let directory = crate::store_lock::test_support::Directory::new("discography-scope");
+    let root = directory.path().to_str().unwrap().to_owned();
+    let folder = directory.path().join("Shared");
+    let files = editions
+        .iter()
+        .map(|&(artist, album)| {
+            let path = folder.join(album).join("01.flac");
+            crate::model::tests::track(
+                path.to_str().unwrap(),
+                &[("album", album), ("albumartist", artist)],
+                1000,
+            )
+        })
+        .collect();
+    (crate::model::build(files, vec![root], 0, &[]), folder)
+}
+
+#[test]
+fn scoped_album_selection_cannot_publish_an_incomplete_artist_playlist() {
+    let (catalog, folder) =
+        shared_folder_catalog(&[("One", "First"), ("One", "Second"), ("Two", "Third")]);
+    let first_artist: Vec<_> = catalog
+        .releases
+        .iter()
+        .filter(|r| r.title != "Third")
+        .map(|r| r.folder.clone())
+        .collect();
+    for scope in [&first_artist[..1], first_artist.as_slice()] {
+        assert_eq!(albums(&catalog, scope).len(), scope.len());
+        assert!(discographies(&catalog, scope).is_empty());
+    }
+
+    let all: Vec<_> = catalog.releases.iter().map(|r| r.folder.clone()).collect();
+    let complete = discographies(&catalog, &[]);
+    assert_eq!(complete[&folder].len(), 3);
+    assert_eq!(discographies(&catalog, &all), complete);
+    assert_eq!(
+        publication(&catalog, catalog.releases[0].id, PublicationScope::Artist).unwrap(),
+        complete
+    );
+}
+
+#[test]
+fn artist_playlists_put_both_missing_and_legacy_zero_years_after_dated_editions() {
+    let (mut catalog, folder) = shared_folder_catalog(&[
+        ("One", "A Undated"),
+        ("One", "B Legacy"),
+        ("One", "C Recent"),
+        ("One", "D Early"),
+    ]);
+    for release in &mut catalog.releases {
+        release.year = match release.title.as_str() {
+            "B Legacy" => Some(0),
+            "C Recent" => Some(2020),
+            "D Early" => Some(1995),
+            _ => None,
+        };
+    }
+    let selected = discographies(&catalog, &[]);
+    let titles: Vec<_> = selected[&folder]
+        .iter()
+        .map(|&id| {
+            let track = catalog.track(id).unwrap();
+            catalog
+                .release(track.release_id.unwrap())
+                .unwrap()
+                .title
+                .as_str()
+        })
+        .collect();
+    assert_eq!(titles, ["D Early", "C Recent", "A Undated", "B Legacy"]);
+}
+
 #[test]
 fn artists_sharing_a_parent_folder_do_not_overwrite_each_others_playlists() {
     let files = [("One", "A1"), ("One", "A2"), ("Two", "B1"), ("Two", "B2")]

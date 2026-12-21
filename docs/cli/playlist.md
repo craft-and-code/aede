@@ -14,6 +14,8 @@ Windows catalogue lookups can also match an ordinary absolute entry to a verbati
 
 By default #EXTINF lines carry titles and duration. --simple leaves paths only. --artists also writes a chronological discography playlist when albums share a real artist folder. A watched root or any catalogued album folder is reserved from discography publication, including albums by a different artist. --dry-run lists the available targets without writing and reports any missing folders or non-regular destinations as failures.
 
+A folder selection refreshes a discography playlist only when it covers every edition that contributes to that playlist, including editions by other artists sharing the destination. Undated editions, including older entries with year `0`, appear after the dated editions.
+
 This command creates/updates playlist sidecars, not audio copies. Folder permissions matter. To export a temporary selection somewhere else, use query --m3u --output or collection --m3u instead. To play the result, pass its M3U/M3U8 path to play.
 
 ## Syntax and arguments
@@ -22,7 +24,7 @@ This command creates/updates playlist sidecars, not audio copies. Folder permiss
 aede playlist [folder…]
 ```
 
-Optional catalogued music folders.
+Optional catalogued music folders. A file argument is refused, including with `--dry-run`.
 
 ## Options for this command
 
@@ -45,6 +47,8 @@ aede playlist "$HOME/Music/Jazz" --artists
 ## Result and errors
 
 A selected path containing a control character other than a literal tab is refused before any playlist is written. Selection exports with `--m3u` apply the same rule. In extended playlists, unsupported control characters in titles and artist names are replaced by spaces.
+
+When resolving an existing M3U against the catalogue, each entry must identify a unique whole-file track. A path to an APE programme with a CUE, a data image or a SACD image cannot select a track inside it, even if the catalogue lists only one track for that file.
 
 The summary distinguishes playlists to write, written, already up to date and failed. --dry-run lists at most the first 20 planned paths and counts the rest without writing; unchanged playlists retain their timestamps. Releases sharing a physical folder contribute to one combined playlist. A changed playlist is staged and synced before it replaces the previous file. A writeback error leaves the previous playlist intact. No selected catalog album returns an explanatory message and succeeds. Per-playlist filesystem errors are listed and counted, and any failure gives a nonzero exit status. Playlist output is UTF-8 text with a .m3u filename; the command copies no audio.
 

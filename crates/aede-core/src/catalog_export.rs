@@ -8,6 +8,7 @@ use crate::{
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 const NUMERIC_COLUMNS: &[&str] = &[
     "tracks",
     "albums",
@@ -190,7 +191,7 @@ pub fn album_rows(catalog: &Catalog, releases: &[Id]) -> (Vec<&'static str>, Vec
                 .unwrap_or_default()
                 .into(),
             release.title.clone(),
-            release.year.map(|y| y.to_string()).unwrap_or_default(),
+            number(release.known_year()),
             release.date.clone().unwrap_or_default(),
             tracks.len().to_string(),
             discs.to_string(),
@@ -268,10 +269,7 @@ pub fn track_rows(catalog: &Catalog, tracks: &[Id]) -> (Vec<&'static str>, Vec<V
                 .unwrap_or_default()
                 .into(),
             release.map(|r| r.title.clone()).unwrap_or_default(),
-            release
-                .and_then(|r| r.year)
-                .map(|y| y.to_string())
-                .unwrap_or_default(),
+            number(release.and_then(crate::model::Release::known_year)),
             track.disc_no.map(|d| d.to_string()).unwrap_or_default(),
             track.track_no.map(|n| n.to_string()).unwrap_or_default(),
             track.title.clone(),
@@ -549,6 +547,34 @@ pub fn graph_document(
     );
     root
 }
+
+/// Read each independent graph layer once. `owner` limits personal data for
+/// account-scoped exports. Local CLI exports use `None` for the whole layer.
+pub fn graph_document_from_store(
+    data: &Path,
+    catalog: &Catalog,
+    owner: Option<&str>,
+) -> Result<Json, crate::store::StoreError> {
+    use crate::{conclusions, sources, store::load_snapshot_part};
+
+    let sources =
+        load_snapshot_part(&sources::sources_path(data), sources::load)?.unwrap_or_default();
+    let personal = load_snapshot_part(&user::user_path(data), user::load)?.unwrap_or_default();
+    let personal = match owner {
+        Some(owner) => personal_for_owner(&personal, owner),
+        None => personal,
+    };
+    let conclusions = load_snapshot_part(&conclusions::conclusions_path(data), conclusions::load)?
+        .unwrap_or_else(|| conclusions::Conclusions::from_catalog(catalog));
+    Ok(graph_document(
+        catalog,
+        &sources,
+        &personal,
+        &conclusions,
+        owner.unwrap_or(user::LOCAL_USER),
+    ))
+}
+
 /// Restrict a graph's personal tables to its authenticated owner, retaining installation-wide filing rules and file identities.
 pub fn personal_for_owner(data: &user::UserData, owner: &str) -> user::UserData {
     let mut scoped = crate::account_backup::for_owner(data, owner);

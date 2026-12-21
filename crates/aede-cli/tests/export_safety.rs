@@ -125,6 +125,78 @@ fn structural_export_reserves_a_missing_store_target_without_blocking_other_repo
 }
 
 #[test]
+fn exports_and_backups_preserve_retained_eac_observations() {
+    let fixture = OutputDirectory(
+        std::env::temp_dir().join(format!("aede-eac-export-output-{}", std::process::id())),
+    );
+    let data = fixture.0.join("data");
+    store::save_catalog_only(&model::Catalog::default(), &store::catalog_path(&data)).unwrap();
+    let evidence = data.join("eac");
+    std::fs::create_dir(&evidence).unwrap();
+    let observation = evidence.join("11111111111111111111111111111111.json");
+    let original = br#"{"version":1,"stamps":[],"report":{"reference":"release:example","checked_at":null,"current":false,"logs":[]}}"#;
+    std::fs::write(&observation, original).unwrap();
+
+    for words in [&["export", "--output"][..], &["backup", "--yes"][..]] {
+        let output = Command::new(env!("CARGO_BIN_EXE_aede"))
+            .arg("--data")
+            .arg(&data)
+            .args(words)
+            .arg(&observation)
+            .env("NO_COLOR", "1")
+            .output()
+            .unwrap();
+        assert!(!output.status.success(), "{output:?}");
+        assert!(String::from_utf8_lossy(&output.stderr).contains("EAC observation"));
+        assert_eq!(std::fs::read(&observation).unwrap(), original);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn graph_export_distinguishes_unavailable_layers_from_absent_ones() {
+    let fixture = OutputDirectory(std::env::temp_dir().join(format!(
+        "aede-unavailable-graph-layer-{}",
+        std::process::id()
+    )));
+    let data = fixture.0.join("data");
+    store::save_catalog_only(&model::Catalog::default(), &store::catalog_path(&data)).unwrap();
+    let report = fixture.0.join("graph.json");
+    let run = |option: &str| {
+        Command::new(env!("CARGO_BIN_EXE_aede"))
+            .args(["export", option, "--data"])
+            .arg(&data)
+            .arg("--output")
+            .arg(&report)
+            .env("NO_COLOR", "1")
+            .output()
+            .unwrap()
+    };
+    let baseline = run("--graph");
+    assert!(baseline.status.success(), "{baseline:?}");
+    let previous = std::fs::read(&report).unwrap();
+
+    for store in [
+        aede_core::conclusions::conclusions_path(&data),
+        aede_core::sources::sources_path(&data),
+        user::user_path(&data),
+    ] {
+        let missing = fixture.0.join("offline").join(store.file_name().unwrap());
+        std::os::unix::fs::symlink(&missing, &store).unwrap();
+        let failure = run("--graph");
+        assert!(!failure.status.success(), "{store:?}: {failure:?}");
+        assert!(
+            String::from_utf8_lossy(&failure.stderr).contains("store link target is unavailable")
+        );
+        assert_eq!(std::fs::read(&report).unwrap(), previous);
+        let structural = run("--json");
+        assert!(structural.status.success(), "{structural:?}");
+        std::fs::write(&report, &previous).unwrap();
+        std::fs::remove_file(store).unwrap();
+    }
+}
+
+#[test]
 fn m0_audit_csv_separator_refusals_preserve_existing_reports_and_literal_text() {
     let directory = OutputDirectory(std::env::temp_dir().join(format!(
         "aede-csv-separator-admission-{}",
@@ -252,6 +324,54 @@ fn track_json_is_written_to_the_requested_file_with_its_rich_fields() {
     );
     assert_eq!(tracks[0].field_u64("size"), Some(123));
     assert!(tracks[0].get("credits").unwrap().as_arr().is_some());
+}
+
+#[test]
+fn playlist_refuses_a_catalogued_file_where_a_folder_is_required() {
+    let fixture = OutputDirectory(
+        std::env::temp_dir().join(format!("aede-playlist-file-operand-{}", std::process::id())),
+    );
+    let album = fixture.0.join("Album");
+    let data = fixture.0.join("data");
+    let source = album.join("01.flac");
+    let audio = include_bytes!("../../aede-core/tests/fixtures/track.flac");
+    std::fs::create_dir_all(&album).unwrap();
+    std::fs::write(&source, audio).unwrap();
+    let (catalog, _) = aede_core::scan::scan(
+        std::slice::from_ref(&album),
+        None,
+        &Default::default(),
+        |_| {},
+    )
+    .unwrap();
+    store::save_catalog_only(&catalog, &store::catalog_path(&data)).unwrap();
+    let run = |selection: &std::path::Path, preview: bool| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_aede"));
+        command.arg("playlist").arg("--data").arg(&data);
+        if preview {
+            command.arg("--dry-run");
+        }
+        command
+            .arg(selection)
+            .env("NO_COLOR", "1")
+            .output()
+            .unwrap()
+    };
+
+    for preview in [false, true] {
+        let output = run(&source, preview);
+        assert!(!output.status.success(), "{output:?}");
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            error.contains("01.flac") && error.contains("not a folder"),
+            "{error}"
+        );
+    }
+    let preview = run(&album, true);
+    assert!(preview.status.success(), "{preview:?}");
+    assert!(String::from_utf8_lossy(&preview.stdout).contains("Album.m3u"));
+    assert!(!album.join("Album.m3u").exists());
+    assert_eq!(std::fs::read(source).unwrap(), audio);
 }
 
 #[test]

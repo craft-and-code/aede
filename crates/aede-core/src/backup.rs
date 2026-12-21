@@ -38,7 +38,7 @@ use crate::conclusions::Conclusions;
 use crate::json::Json;
 use crate::model::Catalog;
 use crate::sources::Sources;
-use crate::store::StoreError;
+use crate::store::{StoreError, load_snapshot_part};
 use crate::user::UserData;
 
 /// The version of the wrapper, which is not the version of what it wraps.
@@ -445,10 +445,13 @@ fn backup_catalog_path(data: &Path) -> Result<PathBuf, StoreError> {
 
 /// Capture all stores and referenced originals independently. Unreadable parts remain explicit and their original bytes are untouched.
 pub fn capture(data: &Path) -> Backup {
-    let catalog =
-        part(backup_catalog_path(data).and_then(|path| crate::store::load_catalog_only(&path)));
-    let conclusions = match part(crate::conclusions::load(
+    let catalog = part(
+        backup_catalog_path(data)
+            .and_then(|path| load_snapshot_part(&path, crate::store::load_catalog_only)),
+    );
+    let conclusions = match part(load_snapshot_part(
         &crate::conclusions::conclusions_path(data),
+        crate::conclusions::load,
     )) {
         Part::Empty => catalog
             .held()
@@ -458,7 +461,10 @@ pub fn capture(data: &Path) -> Backup {
             .unwrap_or(Part::Empty),
         other => other,
     };
-    let user = part(crate::user::load(&crate::user::user_path(data)));
+    let user = part(load_snapshot_part(
+        &crate::user::user_path(data),
+        crate::user::load,
+    ));
     let physical_photos = match user.held() {
         Some(user) => part(crate::physical::assets::capture(data, &user.physical_items)),
         None => Part::Empty,
@@ -478,9 +484,10 @@ pub fn capture(data: &Path) -> Backup {
         catalog,
         conclusions,
         user,
-        sources: part(crate::sources::load_all(&crate::sources::sources_path(
-            data,
-        ))),
+        sources: part(load_snapshot_part(
+            &crate::sources::sources_path(data),
+            crate::sources::load_all,
+        )),
         accounts,
         parental,
     }

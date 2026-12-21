@@ -14,6 +14,8 @@ Dans le catalogue Windows, un chemin absolu ordinaire peut correspondre à un ch
 
 Par défaut, les lignes #EXTINF portent titre et durée. --simple garde seulement les chemins. --artists écrit aussi une discographie chronologique si les albums partagent un véritable dossier d’artiste. Les racines suivies et les dossiers d’albums catalogués sont écartés, y compris les dossiers d’albums d’autres artistes. --dry-run liste les destinations disponibles sans écrire et signale les dossiers absents et les destinations non ordinaires comme des échecs.
 
+Une sélection de dossiers actualise une playlist de discographie uniquement si elle couvre toutes ses éditions, y compris celles d’autres artistes qui partagent la destination. Les éditions sans date, y compris les anciennes entrées dont l’année vaut `0`, suivent les éditions datées.
+
 La commande crée/actualise des playlists annexes, pas des copies audio. Les droits des dossiers comptent. Pour exporter une sélection ailleurs, utiliser query --m3u --output ou collection --m3u. Pour lire le résultat, fournir son chemin M3U/M3U8 à play.
 
 ## Syntaxe et arguments
@@ -22,7 +24,7 @@ La commande crée/actualise des playlists annexes, pas des copies audio. Les dro
 aede playlist [folder…]
 ```
 
-Dossiers musicaux catalogués facultatifs.
+Dossiers musicaux catalogués facultatifs. Un fichier est refusé comme argument, y compris avec `--dry-run`.
 
 ## Options de cette commande
 
@@ -45,6 +47,8 @@ aede playlist "$HOME/Music/Jazz" --artists
 ## Résultat et erreurs
 
 Un chemin contenant un caractère de contrôle autre qu’une tabulation littérale est refusé avant toute écriture. Les exports de sélection avec `--m3u` appliquent la même règle. Dans les playlists étendues, les caractères de contrôle non pris en charge dans les titres et les noms d’artistes sont remplacés par des espaces.
+
+Lors de la résolution d’un M3U existant dans le catalogue, chaque entrée doit désigner une seule piste qui occupe son fichier entier. Un chemin vers un APE accompagné d’un CUE, une image de données ou une image SACD ne permet pas de désigner une piste à l’intérieur, même si le catalogue n’en liste qu’une seule pour ce fichier.
 
 Le bilan distingue playlists prévues, écrites, à jour et échouées. --dry-run liste au plus les 20 premiers chemins prévus et compte la suite sans écrire ; les playlists identiques gardent leur date. Les éditions partageant un dossier contribuent à une playlist commune. La nouvelle playlist est écrite et synchronisée dans un fichier temporaire avant son remplacement. Si la synchronisation échoue, l’ancienne playlist reste en place. Aucun album catalogué sélectionné : message explicatif et réussite. Les erreurs de fichiers sont listées et comptées, et tout échec produit un code de sortie non nul. La playlist est du texte UTF-8 avec un nom .m3u ; aucun audio copié.
 

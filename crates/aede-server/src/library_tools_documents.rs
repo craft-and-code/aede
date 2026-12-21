@@ -120,27 +120,16 @@ fn export_document(
             )
         }
         Kind::Graph => {
-            let catalog = store::load(&store::catalog_path(&state.data_dir))
+            let catalog = store::load_catalog_only(&store::catalog_path(&state.data_dir))
                 .map_err(|_| storage())?
                 .ok_or_else(unavailable)?;
-            let personal = user::load(&user::user_path(&state.data_dir))
-                .map_err(|_| storage())?
-                .unwrap_or_default();
-            let evidence = sources::load(&sources::sources_path(&state.data_dir))
-                .map_err(|_| storage())?
-                .unwrap_or_default();
-            let gathered = conclusions::load(&conclusions::conclusions_path(&state.data_dir))
-                .map_err(|_| storage())?
-                .unwrap_or_else(|| conclusions::Conclusions::from_catalog(&catalog));
-            let personal = aede_core::catalog_export::personal_for_owner(&personal, &access.owner);
             (
-                aede_core::catalog_export::graph_document(
+                aede_core::catalog_export::graph_document_from_store(
+                    &state.data_dir,
                     &catalog,
-                    &evidence,
-                    &personal,
-                    &gathered,
-                    &access.owner,
+                    Some(&access.owner),
                 )
+                .map_err(|_| storage())?
                 .to_string_pretty(),
                 "aede-graph.json",
             )

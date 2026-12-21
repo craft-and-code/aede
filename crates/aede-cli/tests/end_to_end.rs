@@ -3011,6 +3011,37 @@ fn inspecting_a_single_file() {
 }
 
 #[test]
+fn file_and_track_inspection_distinguish_unknown_from_lossy_encodings() {
+    let sandbox = Sandbox::new("file_unknown_losslessness");
+    let music = sandbox.dir.join("music");
+    std::fs::create_dir(&music).unwrap();
+    let path = music.join("unidentified.wav");
+    let mut wav =
+        include_bytes!("../../aede-audio/tests/fixtures/format-parity/pcm16.wav").to_vec();
+    assert_eq!(&wav[12..20], b"fmt (\0\0\0");
+    wav[59] ^= 1; // Vendor GUID ending, rather than a standard WAV subtype.
+    std::fs::write(&path, &wav).unwrap();
+
+    let (out, err, ok) = sandbox.run(&["scan", music.to_str().unwrap()]);
+    assert!(ok, "scan: {err}\n{out}");
+    let flac = library().join("track.flac");
+    let mp3 = library().join("track.mp3");
+    for (command, selection, expected) in [
+        ("file", path.to_str().unwrap(), "unknown"),
+        ("track", "Format reference", "unknown"),
+        ("file", flac.to_str().unwrap(), "yes"),
+        ("file", mp3.to_str().unwrap(), "no"),
+    ] {
+        let (out, err, ok) = sandbox.run(&[command, selection]);
+        assert!(ok, "{command} {selection:?}: {err}\n{out}");
+        let matches = out
+            .lines()
+            .any(|line| line.split_whitespace().eq(["Lossless", expected]));
+        assert!(matches, "{command} {selection:?}: {out}");
+    }
+}
+
+#[test]
 fn an_option_without_a_command_has_nothing_to_act_on() {
     // `aede --data ~/music` named a catalog, did nothing with it, printed the
     // help and reported success. The option went into the void exactly as a
@@ -3303,6 +3334,59 @@ fn a_genre_and_a_label_are_pages_of_their_own() {
             "no artist can carry more tracks than the page holds \
              ({count} > {page_holds}):\n{out}"
         );
+    }
+}
+
+#[test]
+fn a_label_page_links_to_its_exact_albums_without_widening_the_label() {
+    use aede_core::{json, model, store, tags::RawTags};
+
+    let sandbox = Sandbox::new("label_exact_albums");
+    let files = [
+        ("Indigo", "Indigo edition"),
+        ("Indigo Records", "Indigo Records edition"),
+    ]
+    .map(|(label, title)| {
+        let mut tags = RawTags::default();
+        tags.insert("title", "Track");
+        tags.insert("artist", "Artist");
+        tags.insert("album", title);
+        tags.insert("label", label);
+        model::ScannedFile {
+            path: sandbox
+                .dir
+                .join(title)
+                .join("01.flac")
+                .to_str()
+                .unwrap()
+                .into(),
+            size: 1,
+            mtime: 1,
+            tags,
+            folder_cover: None,
+            sidecar: None,
+            integrity: None,
+            fingerprint: None,
+        }
+    });
+    let catalog = model::build(files.into(), vec![], 1, &[]);
+    store::save_catalog_only(&catalog, &store::catalog_path(&sandbox.dir)).unwrap();
+
+    let (page, err, ok) = sandbox.run(&["label", "Indigo", "--offline"]);
+    assert!(ok, "{err}\n{page}");
+    assert!(
+        page.contains("aede albums --query='label:=Indigo'"),
+        "{page}"
+    );
+    for (filter, expected) in [("--query=label:=Indigo", 1), ("--label=Indigo", 2)] {
+        let (output, err, ok) = sandbox.run(&["albums", filter, "--json"]);
+        assert!(ok, "{filter}: {err}");
+        let document = json::parse(&output).unwrap();
+        let rows = document.as_arr().unwrap();
+        assert_eq!(rows.len(), expected, "{filter}: {output}");
+        assert!(rows.iter().any(|row| {
+            row.get("album").and_then(json::Json::as_str) == Some("Indigo edition")
+        }));
     }
 }
 
@@ -5487,6 +5571,43 @@ fn another_tools_analysis_can_be_taken_in_and_given_back() {
 }
 
 #[test]
+fn overlapping_import_paths_read_each_report_once_and_keep_explicit_validation() {
+    let sandbox = Sandbox::new("import_overlapping_paths");
+    let folder = sandbox.dir.join("reports");
+    std::fs::create_dir(&folder).unwrap();
+    let report = folder.join("analysis.json");
+    let unrelated = folder.join("ordinary.json");
+    std::fs::write(
+        &report,
+        r#"{"format":"flaccompagnon-report","version":1,"report":{"files":[{"path":"/unscanned/Album/01.flac"}]}}"#,
+    )
+    .unwrap();
+    std::fs::write(&unrelated, "{}").unwrap();
+
+    let folder = folder.to_str().unwrap();
+    let report = report.to_str().unwrap();
+    let (out, err, ok) = sandbox.run(&["import", folder, report, folder]);
+    assert!(ok, "stdout: {out}\nstderr: {err}");
+    for label in [
+        "Reports read",
+        "Other JSON files skipped",
+        "Analyses stored",
+    ] {
+        assert!(
+            out.lines().any(|line| {
+                line.contains(label) && line.split_whitespace().next_back() == Some("1")
+            }),
+            "{label}: {out}"
+        );
+    }
+    let conclusions = aede_core::conclusions::conclusions_path(&sandbox.dir);
+    let before = std::fs::read(&conclusions).unwrap();
+    let (_, err, ok) = sandbox.run(&["import", folder, unrelated.to_str().unwrap()]);
+    assert!(!ok && err.contains("ordinary.json"), "{err}");
+    assert_eq!(std::fs::read(conclusions).unwrap(), before);
+}
+
+#[test]
 fn an_analysis_can_arrive_before_the_library_does() {
     // Analysing a folder and then building the library from it is the natural
     // order for someone who already owns the other tool. The import must
@@ -5786,6 +5907,19 @@ fn reports_are_looked_for_in_every_folder_underneath() {
     let unscanned = root.join("Unscanned.flac");
     std::fs::copy(&flac, &unscanned).unwrap();
     write_report(&reports.join("unscanned.json"), &unscanned, "Match", "none");
+    let invalid_input = unrelated.join("nested-report.json");
+    let expected_error = std::fs::metadata(&invalid_input).unwrap_err().to_string();
+    let (_, err, ok) = sandbox.run(&[
+        "import",
+        root.join("reports").to_str().unwrap(),
+        invalid_input.to_str().unwrap(),
+    ]);
+    assert!(!ok);
+    assert!(err.contains("cannot inspect report input"), "stderr: {err}");
+    assert!(err.contains("nested-report.json"), "stderr: {err}");
+    assert!(err.contains(&expected_error), "stderr: {err}");
+    assert_eq!(std::fs::read(&conclusions).unwrap(), before);
+
     let (_, err, ok) = sandbox.run(&[
         "import",
         root.join("reports").to_str().unwrap(),

@@ -8,15 +8,17 @@ import reads [FlacCompagnon](https://craft-and-code.github.io/FlacCompagnon/) JS
 
 The newer available report date wins for overlapping file results, including waiting reports attached after a scan. Changing source audio makes old measurements stale. Deleting a report later does not remove imported data. A malformed JSON file, invalid report envelope, unsupported version or unreadable path is reported rather than treated as audio. A report requires a report object and a files array; an empty array remains valid. Legacy reports without a version retain version 0 compatibility, while a present version must be an unsigned 32-bit integer. Use analyze when you want fresh in-process measurements.
 
-A supplied file path, byte size, modification time or whole-file MD5 must have a valid value. Uppercase and lowercase hexadecimal MD5 strings identify the same bytes. Automatic recognition during scan uses the top-level `format` field near the start of the report.
+A supplied file path, byte size, modification time or whole-file MD5 must have a valid value. Uppercase and lowercase hexadecimal MD5 strings identify the same bytes. Automatic recognition during scan uses the top-level `format` field near the start of the report. Both scanning and explicit import accept an initial UTF-8 byte order mark (BOM).
 
 A report is limited to 64 MiB per file, matching FlacCompagnon's reader. A moved-file match by MD5 attaches only after the current file size and modification time agree with the catalog, including timestamp precision when available. Run a scan to update the file's catalogue record if it has changed.
 
 Import and removal publish analysis records in `conclusions.json`. An empty report or a batch containing only older or stale results leaves the stored files intact.
 
-Recursive discovery refuses an unreadable folder, directory entry or file type with its path and error. Discovery completes before publication, so a traversal failure preserves the existing stores even when another readable report has already been found. Restore access and retry the import.
+If Aède cannot inspect an explicitly named path, it reports that path and the system error. Recursive discovery also reports the path and error of an unreadable folder, directory entry or file type. Discovery completes before publication, so a failure preserves the existing stores even when another readable report has already been found.
 
 A directory import skips and counts valid JSON files whose format is unrelated to FlacCompagnon. An explicitly named file must be a FlacCompagnon report. A malformed report still stops the batch before publication.
+
+A report supplied directly and found during directory discovery is read once. An explicit argument still requires that file to be a valid report, even when discovery found it first.
 
 Folder and source/tool names in the import summary, --list and --pending are displayed literally: embedded colour codes appear as visible escapes. Filters compare the original stored names. Display escaping does not rewrite report files or retained analyses.
 

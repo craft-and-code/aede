@@ -4,6 +4,10 @@ export décrit tout le catalogue sans nom/filtre d’entité. Le format par déf
 
 --graph crée un fichier JSON versionné aede-graph réunissant catalogue, conclusions, sources, informations personnelles, décisions et liens attribués matérialisés. Incompatible avec CSV, il garde la provenance. Utile pour inspecter le graphe ailleurs ; backup reste le format prévu pour restaurer.
 
+L’export du graphe échoue si le magasin des conclusions, des sources ou des données personnelles est inaccessible, y compris si un lien symbolique pointe vers une cible indisponible. Un magasin absent donne une couche vide. Si le magasin de conclusions est absent, Aède reprend les conclusions intégrées au catalogue par les anciennes versions. L’export du catalogue seul reste disponible avec `aede export --json`.
+
+Le sous-dossier `eac` des données Aède est réservé aux observations d’extraction conservées, y compris lorsqu’on y accède par un alias de dossier.
+
 --output écrit dans le fichier choisi ; --separator concerne seulement CSV. Les exports peuvent inclure chemins absolus, textes et notes personnelles : examiner avant partage. Pour une sélection filtrée, utiliser albums/query/collection et leurs formats.
 
 Les champs techniques d’une piste décrivent le programme sélectionné, y compris un morceau dans une image disque. Les résumés de format, fréquence et profondeur des albums combinent ces programmes. Chemins, tailles et intégrité décrivent les fichiers physiques sources ; chaque image partagée compte une seule fois dans la taille d’un album. Les tableaux bruts JSON/CSV des requêtes suivent les mêmes règles.

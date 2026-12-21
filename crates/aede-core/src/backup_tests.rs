@@ -85,6 +85,45 @@ fn m2_storage_audit_explicit_restore_repairs_a_corrupt_catalogue_without_changin
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn capture_records_dangling_store_links_as_unreadable_parts() {
+    use std::os::unix::fs::symlink;
+
+    let directory = crate::store_lock::test_support::Directory::new("backup-offline-links");
+    let data = directory.path();
+    let missing = data.join("offline");
+    let catalog_path = data.join(crate::store::CATALOG_FILE);
+    let conclusions_path = crate::conclusions::conclusions_path(data);
+    let sources_path = crate::sources::sources_path(data);
+    let user_path = crate::user::user_path(data);
+    for path in [&catalog_path, &conclusions_path, &sources_path] {
+        symlink(&missing, path).unwrap();
+    }
+    crate::user::save(&user(), &user_path).unwrap();
+
+    let captured = capture(data);
+    assert!(matches!(captured.catalog, Part::Unreadable(_)));
+    assert!(matches!(captured.conclusions, Part::Unreadable(_)));
+    assert!(matches!(captured.sources, Part::Unreadable(_)));
+    assert!(matches!(captured.accounts, Part::Empty));
+    let saved = data.join("backup.json");
+    write(&captured, &saved).unwrap();
+    let reopened = read(&saved).unwrap();
+    assert!(matches!(reopened.catalog, Part::Unreadable(_)));
+    assert!(matches!(reopened.conclusions, Part::Unreadable(_)));
+    assert!(matches!(reopened.sources, Part::Unreadable(_)));
+    assert!(reopened.user.held().is_some());
+
+    std::fs::remove_file(&user_path).unwrap();
+    symlink(&missing, &user_path).unwrap();
+    assert!(matches!(capture(data).user, Part::Unreadable(_)));
+    for path in [&catalog_path, &conclusions_path, &sources_path, &user_path] {
+        assert_eq!(std::fs::read_link(path).unwrap(), missing);
+    }
+    assert!(!missing.exists());
+}
+
 #[test]
 fn backup_keeps_legacy_eac_baselines_even_without_a_catalogue() {
     let directory = temporary_directory("rip_references");

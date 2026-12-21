@@ -81,6 +81,37 @@ fn playlist_invalid_updates_and_limits_do_not_change_existing_data() {
 }
 
 #[test]
+fn a_backwards_clock_cannot_reject_an_edit_or_make_an_older_playlist_win() {
+    let mut held = UserData::default();
+    let ordered = vec![track("/m/b.flac"), track("/m/a.flac"), track("/m/b.flac")];
+    let id = held
+        .create_playlist("alice", "Original", ordered.clone(), 100)
+        .unwrap();
+    let mut older = held.clone();
+    older
+        .update_playlist("alice", &id, Some("Older copy"), None, Some(vec![]), 150)
+        .unwrap();
+    held.update_playlist("alice", &id, Some("Latest"), None, None, 200)
+        .unwrap();
+
+    for (now, comment) in [(160, "Clock went backwards"), (75, "Before creation time")] {
+        held.update_playlist("alice", &id, None, Some(comment), None, now)
+            .unwrap();
+        let playlist = held.playlist("alice", &id).unwrap();
+        assert_eq!(playlist.updated_at, 200);
+        assert_eq!(playlist.comment.as_deref(), Some(comment));
+    }
+
+    let mut restored = from_json(&to_json(&held)).unwrap();
+    let outcome = super::super::merge(&mut restored, older);
+    assert_eq!(outcome.kept, 1);
+    let playlist = restored.playlist("alice", &id).unwrap();
+    assert_eq!(playlist.name, "Latest");
+    assert_eq!(playlist.comment.as_deref(), Some("Before creation time"));
+    assert_eq!(playlist.tracks, ordered);
+}
+
+#[test]
 fn native_history_removal_preserves_declared_listen_counts_and_last_time() {
     let song = track("/m/a.flac");
     let mut data = UserData::default();

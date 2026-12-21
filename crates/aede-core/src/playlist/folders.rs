@@ -124,12 +124,11 @@ pub fn render_folders(
 /// one, or share only a watched root, nothing is written: a library laid out
 /// flat would otherwise get one playlist per artist dumped in its root, which
 /// is not tidying but littering.
+/// A folder scope must include every edition that contributes to the same output.
 pub fn discographies(catalog: &Catalog, scope: &[String]) -> BTreeMap<PathBuf, Vec<Id>> {
     let mut by_artist: BTreeMap<Id, Vec<&crate::model::Release>> = BTreeMap::new();
     for release in &catalog.releases {
-        if let Some(artist) = release.album_artist_id
-            && in_scope(&release.folder, scope)
-        {
+        if let Some(artist) = release.album_artist_id {
             by_artist.entry(artist).or_default().push(release);
         }
     }
@@ -159,17 +158,15 @@ pub fn discographies(catalog: &Catalog, scope: &[String]) -> BTreeMap<PathBuf, V
     }
     by_folder
         .into_iter()
+        // Check the complete destination, including artists who share it. A
+        // partial scope cannot safely replace the whole discography at that path.
+        .filter(|(_, releases)| releases.iter().all(|release| in_scope(&release.folder, scope)))
         .map(|(folder, mut releases)| {
-            // Chronological, which is the order a discography is read in; the
-            // title breaks a tie so that two records of the same year come out the
-            // same way on every machine.
-            releases.sort_by(|a, b| {
-                a.year
-                    .unwrap_or(0)
-                    .cmp(&b.year.unwrap_or(0))
-                    .then_with(|| a.title.cmp(&b.title))
+            releases.sort_by_key(|&release| {
+                let year = release.known_year();
+                (year.is_none(), year, release.title.as_str())
             });
-            let tracks: Vec<Id> = releases.iter().flat_map(|r| r.track_ids.clone()).collect();
+            let tracks = releases.iter().flat_map(|r| r.track_ids.iter().copied()).collect();
             (folder, tracks)
         })
         .collect()

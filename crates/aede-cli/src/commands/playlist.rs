@@ -15,6 +15,16 @@ use crate::args::Args;
 use crate::ui::{self, Align, Table};
 
 pub fn playlist(args: &Args) -> Res {
+    for folder in &args.positionals {
+        match std::fs::metadata(folder) {
+            Ok(metadata) if metadata.is_dir() => {}
+            Ok(_) => return Err(format!("\"{}\" is not a folder", ui::literal(folder)).into()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Err(format!("\"{}\" does not exist", ui::literal(folder)).into());
+            }
+            Err(error) => return Err(format!("{}: {error}", ui::literal(folder)).into()),
+        }
+    }
     let catalog = load(args)?;
     let scope = super::scope_of(args, &catalog)?;
     let style = match args.has("simple") {

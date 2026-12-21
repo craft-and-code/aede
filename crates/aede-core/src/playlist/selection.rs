@@ -90,17 +90,21 @@ impl Index {
                     .and_modify(|id| *id = None)
                     .or_insert(Some(track.id));
                 if let Some(path) = normalized(Path::new(&file.path)) {
+                    // A plain path cannot select an interval or a member, even
+                    // if the backing file contains only one catalogued track.
+                    let whole_file =
+                        (track.image_member.is_none() && track.sacd.is_none()).then_some(track.id);
                     #[cfg(windows)]
                     if let Some(key) = windows_namespace_key(&path) {
                         namespace_paths
                             .entry(key)
                             .and_modify(|id| *id = None)
-                            .or_insert(Some(track.id));
+                            .or_insert(whole_file);
                     }
                     paths
                         .entry(path)
                         .and_modify(|id| *id = None)
-                        .or_insert(Some(track.id));
+                        .or_insert(whole_file);
                 }
             }
         }
@@ -134,7 +138,7 @@ impl Index {
             .then(|| self.references.get(&reference.key).copied().flatten())
             .flatten()
     }
-    /// Preserve order and repetitions; refuse unknown, ambiguous, empty or URI entries wholly.
+    /// Preserve order and repetitions and require a unique whole-file track for each path.
     pub fn resolve(&self, content: &str, parent: &Path) -> Result<Vec<Id>, String> {
         if content.len() > 8 * 1024 * 1024 || content.contains('\0') || !parent.is_absolute() {
             return Err("invalid or oversized M3U selection".into());
@@ -156,7 +160,7 @@ impl Index {
                 .ok_or_else(|| format!("invalid M3U path on line {}", index + 1))?;
             let track = self.at_path(&path).ok_or_else(|| {
                 format!(
-                    "M3U line {} has no unique catalogued track; synchronize the library",
+                    "M3U line {} has no unique catalogued whole-file track",
                     index + 1
                 )
             })?;

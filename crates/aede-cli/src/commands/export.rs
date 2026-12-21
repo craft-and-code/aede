@@ -45,13 +45,14 @@ pub fn export(args: &Args) -> Res {
         let catalog = super::load_catalog(args, store::load_catalog_only)?;
         return emit(args, &store::to_json(&catalog).to_string_pretty());
     }
-    let catalog = load(args)?;
     if args.has("graph") {
         if args.has("csv") || args.has("tracks") {
             return Err("--graph is a linked JSON document; drop --csv and --tracks".into());
         }
+        let catalog = super::load_catalog(args, store::load_catalog_only)?;
         return export_graph(args, &catalog);
     }
+    let catalog = load(args)?;
     if args.has("tracks") {
         let all: Vec<Id> = catalog.tracks.iter().map(|t| t.id).collect();
         tracks_table(&catalog, &all, args)
@@ -65,20 +66,8 @@ pub fn export(args: &Args) -> Res {
 /// evidence, personal statements, and one materialized edge list joining the
 /// three without flattening their provenance.
 fn export_graph(args: &Args, catalog: &Catalog) -> Res {
-    let directory = data_dir(args);
-    let sources = aede_core::sources::load(&aede_core::sources::sources_path(&directory))?
-        .unwrap_or_default();
-    let user = aede_core::user::load(&aede_core::user::user_path(&directory))?.unwrap_or_default();
-    let conclusions =
-        aede_core::conclusions::load(&aede_core::conclusions::conclusions_path(&directory))?
-            .unwrap_or_else(|| aede_core::conclusions::Conclusions::from_catalog(catalog));
-    let root = aede_core::catalog_export::graph_document(
-        catalog,
-        &sources,
-        &user,
-        &conclusions,
-        aede_core::user::LOCAL_USER,
-    );
+    let root =
+        aede_core::catalog_export::graph_document_from_store(&data_dir(args), catalog, None)?;
     emit(args, &root.to_string_pretty())
 }
 
@@ -173,6 +162,7 @@ pub(super) struct ReservedOutputPaths {
     directory: PathBuf,
     files: Vec<PathBuf>,
     photographs: PathBuf,
+    eac: PathBuf,
 }
 
 impl ReservedOutputPaths {
@@ -218,10 +208,17 @@ impl ReservedOutputPaths {
         } else {
             photographs
         };
+        let eac = directory.join(aede_core::rip_eac::DIRECTORY);
+        let eac = if eac.is_dir() {
+            eac.canonicalize()?
+        } else {
+            eac
+        };
         Ok(Self {
             directory,
             files,
             photographs,
+            eac,
         })
     }
 
@@ -229,7 +226,7 @@ impl ReservedOutputPaths {
     pub(super) fn overlaps(&self, base: &Path) -> bool {
         base.ancestors()
             .any(|ancestor| reserved_alias(ancestor, &self.directory))
-            || [&self.directory, &self.photographs]
+            || [&self.directory, &self.photographs, &self.eac]
                 .into_iter()
                 .chain(&self.files)
                 .any(|path| {
@@ -257,6 +254,13 @@ impl ReservedOutputPaths {
             if reserved_alias(component, &self.photographs) {
                 return Err(format!(
                     "{}: {subject} cannot write into Aède's managed photographs",
+                    ui::literal(&path.to_string_lossy())
+                )
+                .into());
+            }
+            if reserved_alias(component, &self.eac) {
+                return Err(format!(
+                    "{}: {subject} cannot write into Aède's EAC observation directory",
                     ui::literal(&path.to_string_lossy())
                 )
                 .into());

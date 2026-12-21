@@ -14,6 +14,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// Local directory for retained rip observations.
+pub const DIRECTORY: &str = "eac";
+
 /// Captured catalogue scope, including excluded-from-playback tracks.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Source {
@@ -131,7 +134,7 @@ struct Saved {
 pub(crate) fn references(
     data: &Path,
 ) -> Result<BTreeMap<String, BTreeMap<String, eac_digest::FileDigest>>, String> {
-    let directory = data.join("eac");
+    let directory = data.join(DIRECTORY);
     let metadata = match fs::symlink_metadata(&directory) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
         Err(e) => return Err(e.to_string()),
@@ -319,7 +322,7 @@ impl Source {
         Ok(found.into_values().collect())
     }
     fn cache(&self, data: &Path) -> PathBuf {
-        data.join("eac").join(format!(
+        data.join(DIRECTORY).join(format!(
             "{:x}.json",
             md5::Md5::digest(self.reference.as_bytes())
         ))
@@ -551,7 +554,7 @@ impl Source {
             }
         }
         crate::integrity_store::save(&references, data).map_err(|e| e.to_string())?;
-        let directory = data.join("eac");
+        let directory = data.join(DIRECTORY);
         fs::create_dir_all(&directory).map_err(|e| e.to_string())?;
         let bytes = serde_json::to_vec(&Saved {
             version: 1,

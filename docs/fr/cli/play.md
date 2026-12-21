@@ -4,6 +4,8 @@ play accepte un fichier, un dossier parcouru récursivement dans l’ordre, un M
 
 Une sélection comme `AC/DC` peut désigner une entrée du catalogue. Pour un chemin relatif à plusieurs composantes, Aède cherche d’abord le fichier ou le dossier, puis exige une correspondance exacte du nom. Le préfixe `./` désigne explicitement un fichier ou un dossier relatif.
 
+Lors de l’écoute d’une discographie cataloguée, Aède classe les albums du plus ancien au plus récent. Les albums sans année et les anciennes entrées dont l’année vaut zéro passent en dernier.
+
 Dans les terminaux macOS/Linux et la console native Windows, les touches ci-dessous fonctionnent sans Entrée. Avec l’entrée standard redirigée, les commandes interactives sont désactivées et la sélection avance automatiquement avec les modes de répétition et de mélange demandés. Les écoutes sont enregistrées dans les données personnelles. La saisie console Windows est implémentée ; sa validation sur une console et un périphérique audio Windows réels reste à effectuer.
 
 La lecture sans effets est le défaut : normalisation désactivée, graves et aigus neutres. Aède privilégie la fréquence source, mais peut effectuer les adaptations indispensables à la sortie ; ce mode pratique ne garantit pas le bit-perfect. Choisir `--playback=dsp` active la normalisation album automatique pour un album catalogué, ou track pour les autres sélections, vers -18 LUFS. Un réglage explicite de normalisation ou de tonalité non neutre choisit également DSP lorsqu’aucun mode n’est précisé. Les mesures actuelles FlacCompagnon, tags ou valeurs en cache peuvent fournir le gain ; une mesure manquante se calcule sans changer le niveau en cours de piste. Les hausses graves/aigus réservent une marge.

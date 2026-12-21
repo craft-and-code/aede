@@ -133,6 +133,39 @@ fn ordinary_windows_entries_resolve_verbatim_drive_and_share_paths_unambiguously
 }
 
 #[test]
+fn a_single_virtual_track_cannot_be_selected_by_its_container_path() {
+    use crate::{model::EntityKind, user::EntityRef};
+    for (name, member, sacd) in [
+        ("programme.ape", Some("cue-track-01"), None),
+        ("album.iso", Some("one.flac"), None),
+        (
+            "disc.iso",
+            None,
+            Some(crate::sacd::Selection {
+                area: 0,
+                track: 0,
+                first_frame: 0,
+                frames: 75,
+            }),
+        ),
+    ] {
+        let mut c = catalog();
+        let parent = Path::new(&c.files[0].path).parent().unwrap().to_owned();
+        c.files[0].path = parent.join(name).into_os_string().into_string().unwrap();
+        c.tracks[0].image_member = member.map(str::to_owned);
+        c.tracks[0].sacd = sacd;
+        let id = c.tracks[0].id;
+        let reference = EntityRef::of(&c, EntityKind::Track, id).unwrap();
+        let index = Index::new(&c);
+        for entry in [name, c.files[0].path.as_str()] {
+            let error = index.resolve(entry, &parent).unwrap_err();
+            assert!(error.contains("whole-file track"), "{error}");
+        }
+        assert_eq!(index.reference(&reference), Some(id));
+    }
+}
+
+#[test]
 fn raw_relative_entries_preserve_initial_whitespace_instead_of_selecting_another_track() {
     let base = catalog();
     let parent = Path::new(&base.files[0].path).parent().unwrap();

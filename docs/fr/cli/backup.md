@@ -6,6 +6,8 @@ Chaque magasin est lu indépendamment. Un fichier séparé de conclusions illisi
 
 Une archive partielle indique quels magasins étaient illisibles lors de la sauvegarde. `restore` les distingue des magasins qui étaient absents.
 
+Si le fichier JSON du catalogue, des conclusions, des données personnelles ou des sources est un lien symbolique dont la cible est indisponible, la sauvegarde indique que ce magasin est illisible. Les autres magasins lisibles peuvent toujours être sauvegardés.
+
 Si des fichiers de récupération subsistent alors que le catalogue SQLite est absent ou que son en-tête est illisible, la sauvegarde signale le catalogue comme illisible. Le catalogue JSON hérité est écarté et les autres magasins lisibles peuvent être sauvegardés.
 
 La version 3 inclut les vérificateurs salés des mots de passe, jamais les sessions. Une sauvegarde avec identifiants exige des permissions Unix privées, y compris pour remplacer une destination existante (`chmod 600`). Les anciennes versions restent lisibles. Voir [accounts](accounts.md).
@@ -13,6 +15,8 @@ La version 3 inclut les vérificateurs salés des mots de passe, jamais les sess
 Choisir un nom explicite et conserver une copie hors de l’ordinateur/NAS. Si ce fichier existe, Aède demande avant de l’écraser ; --yes évite cette question. Un dossier entièrement vide produit une erreur plutôt qu’une sauvegarde trompeuse.
 
 Le dossier parent de la destination doit déjà exister. Aède refuse ses magasins actifs, ses verrous, le dossier des photos de la collection physique, les fichiers audio existants, les liens symboliques finaux et les fichiers spéciaux, même avec `--yes`. L’archive complète passe par un fichier temporaire isolé avant remplacement atomique. Un autre nom lié au même fichier conserve ses octets d’origine. Sous Unix, une nouvelle sauvegarde est réservée à son propriétaire et un remplacement conserve les permissions existantes. Cela ne garantit pas la durabilité après une coupure de courant.
+
+Le sous-dossier `eac` des données Aède est réservé aux observations d’extraction conservées. Il ne peut pas servir de destination à une sauvegarde.
 
 Aède demande au système de synchroniser l’archive temporaire avant de remplacer la destination. Si cette opération signale une erreur d’écriture, la sauvegarde précédente reste en place.
 

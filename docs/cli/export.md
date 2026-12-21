@@ -4,6 +4,8 @@ export describes the whole catalog and takes no entity name/filter. The default 
 
 --graph produces a versioned aede-graph JSON bundle joining catalog, conclusions, sources, personal information, decisions and materialized attributed edges. It is mutually exclusive with CSV and retains provenance. This is useful to inspect relationships outside Aède, but backup remains the intended restore format.
 
+A graph export refuses an unavailable conclusions, sources or personal-data store, including a symbolic link whose target is unavailable. An absent store contributes an empty layer, with legacy inline conclusions used when the separate conclusions store is absent. Structural catalogue JSON is still available through `aede export --json`.
+
 --output writes directly to a chosen file, and --separator affects CSV only. Exported data can contain absolute paths, prose or personal notes, so review it before sharing. To export a filtered selection instead, use albums/query/collection and their supported output formats.
 
 Track technical fields describe the selected programme, including an audio member inside an image. Album format/rate/depth summaries combine those programmes. Paths, byte counts and integrity describe their physical source files; each shared image counts once in an album's byte total. The same rules apply to raw JSON/CSV query tables.
@@ -50,6 +52,8 @@ aede export --graph --output graph.json
 ## Result and errors
 
 Choose a report path outside the active stores. Exports refuse active data/lock paths, existing audio, symbolic links and non-regular targets before mutation, and replace ordinary report files atomically; see the shared [output rules](options.md).
+
+The Aède data directory's `eac` subtree is reserved for retained rip observations, including when a directory alias reaches it.
 
 An unavailable target of a symbolic link used by the conclusions store still counts as a reserved path. A structural JSON export can write to a separate destination while that target is unavailable.
 

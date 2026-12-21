@@ -6,6 +6,8 @@ Each store is read independently. An unreadable separate conclusions file is rep
 
 A partial archive records which stores were unreadable during capture. `restore` reports those omissions separately from stores that were absent.
 
+A catalogue, conclusions, personal-data or sources JSON file whose symbolic link points to an unavailable target is recorded as unreadable. The other readable stores can still be saved.
+
 If the SQLite catalogue is missing or its header is unreadable while recovery files remain, the backup marks the catalogue as unreadable. The retained legacy JSON is excluded, and unaffected stores can still be backed up.
 
 Version 3 includes salted account password verifiers, never sessions. A backup containing credentials requires private Unix permissions, including when replacing an existing destination (`chmod 600`). Older versions remain readable. See [accounts](accounts.md).
@@ -13,6 +15,8 @@ Version 3 includes salted account password verifiers, never sessions. A backup c
 Choose an explicit filename and keep a copy off the machine/NAS. If that file already exists, Aède asks before overwriting it; --yes bypasses that prompt. A completely empty data directory returns an error rather than writing a misleading empty backup.
 
 The destination's parent folder must already exist. Aède refuses active stores, writer locks, its managed physical-collection photo directory, existing audio, final symbolic links and special files even with `--yes`. The complete archive is written through an isolated temporary file before atomic replacement. Another hard-link name keeps its original bytes. On Unix, new backups have no permissions for other users and an existing destination's permissions are preserved. This does not guarantee durability after power loss.
+
+The `eac` subdirectory of the Aède data directory is reserved for retained rip observations and cannot hold a backup destination.
 
 Aède flushes the temporary archive before replacing the destination. If flushing reports a write failure, the previous backup stays in place.
 

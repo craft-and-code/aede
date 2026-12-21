@@ -178,7 +178,8 @@ impl UserData {
         if let Some(tracks) = tracks {
             replacement.tracks = tracks;
         }
-        replacement.updated_at = now;
+        // Portable merges use this timestamp to distinguish older playlist copies.
+        replacement.updated_at = replacement.updated_at.max(now);
         if !playlist_valid(&replacement) {
             return Err("invalid playlist replacement".into());
         }

@@ -82,10 +82,7 @@ pub fn import(args: &Args) -> Res {
         return Err("give a report, or a folder holding some: aede import report.json".into());
     }
 
-    let mut reports = Vec::new();
-    for raw in &args.positionals {
-        collect_reports(Path::new(raw), &mut reports)?;
-    }
+    let reports = distinct_reports(&args.positionals)?;
 
     // The matching itself lives in the core, because the scan does exactly the
     // same thing with the reports it walks over. Two copies of "which file is
@@ -514,6 +511,32 @@ fn forget(catalog: &mut Catalog, catalog_file: &Path, args: &Args) -> Res {
     Ok(())
 }
 
+/// Keep the first occurrence of each report. An explicit argument makes its
+/// validation mandatory even if directory discovery found the report first.
+fn distinct_reports(paths: &[String]) -> Result<Vec<(PathBuf, bool)>, Box<dyn std::error::Error>> {
+    let mut found = Vec::new();
+    for path in paths {
+        collect_reports(Path::new(path), &mut found)?;
+    }
+    let mut seen: BTreeMap<PathBuf, usize> = BTreeMap::new();
+    let mut reports: Vec<(PathBuf, bool)> = Vec::new();
+    for (path, explicit) in found {
+        let identity = path.canonicalize().map_err(|error| {
+            format!(
+                "cannot resolve report input \"{}\": {error}",
+                path.display()
+            )
+        })?;
+        if let Some(&first) = seen.get(&identity) {
+            reports[first].1 |= explicit;
+        } else {
+            seen.insert(identity, reports.len());
+            reports.push((path, explicit));
+        }
+    }
+    Ok(reports)
+}
+
 /// Gathers the reports named, walking a folder and everything under it.
 ///
 /// Recursive, because reports are kept the way the albums they describe are:
@@ -523,12 +546,29 @@ fn collect_reports(
     path: &Path,
     out: &mut Vec<(PathBuf, bool)>,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    if path.is_file() {
+    let metadata = std::fs::metadata(path).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::NotFound {
+            format!(
+                "report input \"{}\" does not exist: {error}",
+                path.display()
+            )
+        } else {
+            format!(
+                "cannot inspect report input \"{}\": {error}",
+                path.display()
+            )
+        }
+    })?;
+    if metadata.is_file() {
         out.push((path.to_path_buf(), true));
         return Ok(());
     }
-    if !path.is_dir() {
-        return Err(format!("\"{}\" does not exist", path.display()).into());
+    if !metadata.is_dir() {
+        return Err(format!(
+            "report input \"{}\" must be a regular file or a directory",
+            path.display()
+        )
+        .into());
     }
     let found = walk_for_reports(path)?;
     if found.is_empty() {
