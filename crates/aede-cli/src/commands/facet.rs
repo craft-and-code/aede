@@ -303,9 +303,9 @@ fn print_albums(catalog: &Catalog, releases: &[Id], args: &Args) -> Res {
         })
         .collect();
     rows.sort_by(|a, b| {
-        a.0.year
+        a.0.known_year()
             .unwrap_or(u32::MAX)
-            .cmp(&b.0.year.unwrap_or(u32::MAX))
+            .cmp(&b.0.known_year().unwrap_or(u32::MAX))
             .then_with(|| a.0.title.cmp(&b.0.title))
     });
 
@@ -320,7 +320,7 @@ fn print_albums(catalog: &Catalog, releases: &[Id], args: &Args) -> Res {
     for (release, duration, size) in rows.into_iter().skip(window.offset).take(window.limit) {
         let artist = super::album_artist_name(catalog, release);
         t.push(vec![
-            super::year_label(release.year),
+            super::year_label(release.known_year()),
             super::album_booklet_title(catalog, release, &ui::literal(&release.title)),
             artist,
             release.track_ids.len().to_string(),

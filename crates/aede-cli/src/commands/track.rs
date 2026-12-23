@@ -364,7 +364,7 @@ fn print_track(catalog: &Catalog, track: &Track) {
     let release = track.release_id.and_then(|id| catalog.release(id));
     let mut context = Table::plain(2);
     if let Some(release) = release {
-        let album = match release.year {
+        let album = match release.known_year() {
             Some(year) => format!("{} ({year})", release.title),
             None => release.title.clone(),
         };
@@ -646,7 +646,7 @@ fn as_json(
         "release",
         release.map(|r| r.title.clone()).unwrap_or_default().into(),
     );
-    o.set("year", release.and_then(|r| r.year).into());
+    o.set("year", release.and_then(|r| r.known_year()).into());
     o.set(
         "album_artist",
         release

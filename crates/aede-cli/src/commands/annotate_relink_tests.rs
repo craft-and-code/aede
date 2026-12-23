@@ -283,6 +283,28 @@ fn waiting_includes_private_playlist_and_client_listen_references() {
     assert_eq!(rows[0].playlists, 1);
     assert_eq!(rows[0].scrobbles, 1);
     assert!(waiting_references(&catalog, &data, LOCAL_USER, Some("tag")).is_empty());
+
+    data.entry(LOCAL_USER, &store.from, 1)
+        .tags
+        .insert("tag".into());
+    data.entry("other", &store.from, 1)
+        .tags
+        .insert("tag".into());
+    let relation = aede_core::graph::RelationRef {
+        source: store.from.clone(),
+        target: store.from.clone(),
+        kind: "related".into(),
+        provenance: "manual".into(),
+        source_id: None,
+    };
+    data.relation_entry(LOCAL_USER, &relation, 1).note = Some("Both endpoints".into());
+    let filtered = waiting_references(&catalog, &data, LOCAL_USER, Some("tag"));
+    assert_eq!(filtered.len(), 1);
+    assert_eq!(filtered[0].reference, store.from);
+    assert_eq!(filtered[0].annotations, 1);
+    assert_eq!(filtered[0].relations, 1);
+    assert_eq!(filtered[0].playlists, 1);
+    assert_eq!(filtered[0].scrobbles, 1);
 }
 
 #[test]

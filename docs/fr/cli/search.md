@@ -12,7 +12,7 @@ Les notes personnelles restent accessibles dans la recherche lorsque leur cible 
 
 Une recherche composée uniquement de signes ou de ponctuation trouve les commentaires, notes, paroles et titres d’œuvres parentes issues des sources contenant exactement ces caractères. La recherche de texte ignore la casse et les accents.
 
-CSV/M3U exportent seulement les pistes trouvées, pas les résultats d’artistes/albums. Ils réunissent les correspondances de nom, de commentaire et de paroles demandées, retirent les pistes en double, puis appliquent --offset et --limit. Les artistes et albums ne consomment pas cette fenêtre de pistes. JSON et l’affichage humain paginent chaque catégorie de résultat séparément ; JSON garde les origines et respecte --output, y compris avec un tableau vide lorsqu’aucun résultat ne correspond. query convient aux intervalles, OU, exclusions et rôles relationnels.
+Les exports CSV et M3U réunissent les pistes trouvées par leur nom, leurs commentaires, leurs paroles ou leurs notes personnelles, selon les options de recherche. Une note ajoute une ligne uniquement si elle désigne une piste présente dans le catalogue. Les exports retirent les doublons avant d’appliquer `--offset` et `--limit`. JSON et l’affichage humain paginent chaque catégorie de résultat séparément ; JSON garde les origines et respecte --output, y compris avec un tableau vide lorsqu’aucun résultat ne correspond. query convient aux intervalles, OU, exclusions et rôles relationnels.
 
 ## Syntaxe et arguments
 

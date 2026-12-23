@@ -124,7 +124,7 @@ pub fn show_album(args: &Args) -> Res {
 /// nobody has fetched has no dates: none of those is a fault, and a page does
 /// not fail because a line could not be filled.
 fn say_who_was_in_the_band(args: &Args, catalog: &Catalog, release: &Release) {
-    let (Some(year), Some(artist_id)) = (release.year, release.album_artist_id) else {
+    let (Some(year), Some(artist_id)) = (release.known_year(), release.album_artist_id) else {
         return;
     };
     let Some(facts) = super::artist_facts_for(args, catalog, artist_id) else {
@@ -188,7 +188,7 @@ fn print_album(
         ))
     );
     println!("  {}", ui::bold(&artist));
-    if let Some(year) = release.year {
+    if let Some(year) = release.known_year() {
         println!("  {year}");
     }
     let labels: Vec<String> = release
@@ -239,7 +239,7 @@ fn print_album(
             }
             if let Some(edition) = catalog.release(edition_id) {
                 let year = edition
-                    .year
+                    .known_year()
                     .map(|year| format!(" ({year})"))
                     .unwrap_or_default();
                 println!(

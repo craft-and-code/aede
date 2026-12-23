@@ -7011,6 +7011,45 @@ fn a_search_can_look_in_what_you_wrote() {
 }
 
 #[test]
+fn search_track_exports_include_notes_before_pagination() {
+    let sandbox = Sandbox::new("search_note_exports");
+    let (_, err, ok) = sandbox.run(&["scan", library().to_str().unwrap()]);
+    assert!(ok, "stderr: {err}");
+    let track = format!("track:{}", library().join("compilation.flac").display());
+    for mut args in [
+        vec!["note", track.as_str()],
+        vec!["note", "artist", "Miles Davis"],
+    ] {
+        args.extend(["--text", "exportneedle vinyl"]);
+        let (_, err, ok) = sandbox.run(&args);
+        assert!(ok, "stderr: {err}");
+    }
+
+    for format in ["--csv", "--m3u"] {
+        let (out, err, ok) = sandbox.run(&["search", "exportneedle", "--notes", format]);
+        assert!(ok, "stdout: {out}\nstderr: {err}");
+        assert!(
+            out.contains("Take Five") && !out.contains("Miles Davis"),
+            "{out}"
+        );
+    }
+
+    // Take Five matches the same word in its comment and in the note. A
+    // duplicate must not fill a second slot, and the artist note is not a track.
+    let comments_only = sandbox.run(&["search", "vinyl", "--comments", "--m3u", "--offset", "1"]);
+    let with_notes = sandbox.run(&[
+        "search",
+        "vinyl",
+        "--comments",
+        "--notes",
+        "--m3u",
+        "--offset",
+        "1",
+    ]);
+    assert_eq!(with_notes, comments_only);
+}
+
+#[test]
 fn an_album_listing_answers_the_grammar_too() {
     // The grammar evaluates over tracks, so "the albums I rated four stars or
     // more" had no answer: `query` gave back their tracks. An album listing
@@ -8361,11 +8400,10 @@ fn a_restored_catalog_is_a_photograph_and_a_scan_reconciles_both_ways() {
 /// A backup is restored on the machine whose disk did not fail, and that
 /// machine may not have the drive mounted.
 ///
-/// Not an error — the drive may simply not be plugged in yet — but a scan run
-/// before mounting it drops every file under it, which is the one way a restore
-/// can lose more than it gave back.
+/// A scan retains those entries but cannot refresh them until the folder is
+/// available again.
 #[test]
-fn a_watched_folder_that_is_not_on_this_machine_is_named_before_a_scan_drops_it() {
+fn restore_names_a_watched_root_that_is_unavailable_as_a_folder() {
     let source = Sandbox::new("restore_missing_root");
     let library = source.dir.join("music/Miles Davis/Kind of Blue");
     std::fs::create_dir_all(&library).unwrap();
@@ -8386,12 +8424,20 @@ fn a_watched_folder_that_is_not_on_this_machine_is_named_before_a_scan_drops_it(
     let (out, err, ok) = elsewhere.run(&["restore", &name, "--yes"]);
     assert!(ok, "stdout: {out}\nstderr: {err}");
     assert!(
-        out.contains("not on this machine") && out.contains("music"),
+        out.contains("not available on this machine") && out.contains("music"),
         "the folder is named, not merely counted: {out}"
     );
     assert!(
         out.contains("retains unavailable roots without refreshing them"),
         "and the current scan retention rule is clear: {out}"
+    );
+
+    std::fs::write(&root, b"a file at the old mount point").unwrap();
+    let (out, err, ok) = elsewhere.run(&["restore", &name, "--yes"]);
+    assert!(ok, "stdout: {out}\nstderr: {err}");
+    assert!(
+        out.contains("not available on this machine") && out.contains("music"),
+        "a regular file cannot act as the watched folder: {out}"
     );
 }
 
@@ -8784,6 +8830,90 @@ fn a_release_group_is_an_openable_page_between_search_and_its_editions() {
         out.contains("aede release-group 'release-group-id'"),
         "search gives the next command: {out}"
     );
+}
+
+#[test]
+fn legacy_year_zero_stays_unknown_on_detail_pages_and_sorts_after_dated_music() {
+    use aede_core::{json, model, store, tags::RawTags};
+
+    let group = "e1fa896c-a116-46f2-b950-ab511bc706bd";
+    for (backend, filename) in [
+        ("json", store::CATALOG_FILE),
+        ("sqlite", store::sqlite::FILE),
+    ] {
+        let sandbox = Sandbox::new(&format!("legacy-zero-year-{backend}"));
+        let root = sandbox.dir.join("music");
+        let sources = [
+            ("01", "Undated Edition", "Unplaced Song"),
+            ("02", "Known Edition", "Dated Song"),
+        ]
+        .into_iter()
+        .map(|(folder, album, title)| {
+            let mut tags = RawTags::default();
+            tags.insert("artist", "Example Player");
+            tags.insert("albumartist", "Example Player");
+            tags.insert("album", album);
+            tags.insert("title", title);
+            tags.insert("MUSICBRAINZ_RELEASEGROUPID", group);
+            model::ScannedFile {
+                path: root.join(folder).join("01.flac").to_str().unwrap().into(),
+                size: 12,
+                mtime: 1,
+                tags,
+                folder_cover: None,
+                sidecar: None,
+                integrity: None,
+                fingerprint: None,
+            }
+        })
+        .collect();
+        let mut catalog = model::build(sources, vec![root.to_str().unwrap().into()], 42, &[]);
+        for release in &mut catalog.releases {
+            release.year = Some(if release.title == "Undated Edition" {
+                0
+            } else {
+                2001
+            });
+        }
+        let path = sandbox.dir.join(filename);
+        store::save_catalog_only(&catalog, &path).unwrap();
+        let before = std::fs::read(&path).unwrap();
+
+        let (out, err, ok) = sandbox.run(&["track", "Unplaced Song", "--json"]);
+        assert!(ok, "{err}");
+        let detail = json::parse(&out).unwrap();
+        assert!(matches!(
+            detail.as_arr().unwrap()[0].get("year"),
+            Some(json::Json::Null)
+        ));
+
+        let (out, err, ok) = sandbox.run(&[
+            "artist",
+            "Example Player",
+            "--role=main",
+            "--limit=1",
+            "--json",
+        ]);
+        assert!(ok, "{err}");
+        let page = json::parse(&out).unwrap();
+        let rows = page.as_arr().unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].field_str("title").as_deref(), Some("Dated Song"));
+
+        let (out, err, ok) = sandbox.run(&["release-group", group, "--no-color"]);
+        assert!(ok, "{err}");
+        assert!(
+            out.lines().any(|line| {
+                line.trim_start().starts_with('—') && line.contains("Undated Edition")
+            }),
+            "{out}"
+        );
+        let (out, err, ok) = sandbox.run(&["album", "Undated Edition", "--no-color"]);
+        assert!(ok, "{err}");
+        assert!(!out.lines().any(|line| line.trim() == "0"), "{out}");
+
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+    }
 }
 
 #[test]

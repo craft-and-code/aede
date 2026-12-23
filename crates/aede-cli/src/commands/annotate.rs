@@ -949,7 +949,7 @@ fn run_query(args: &Args, expression: &str, shown: &str) -> Res {
             ui::literal(&artist),
             ui::literal(&release.map(|r| r.title.clone()).unwrap_or_default()),
             release
-                .and_then(|r| r.year)
+                .and_then(|r| r.known_year())
                 .map(|y| y.to_string())
                 .unwrap_or_else(|| "—".into()),
             track
@@ -1409,7 +1409,7 @@ fn describe(catalog: &Catalog, kind: EntityKind, id: Id) -> String {
                     .and_then(|a| catalog.artist(a))
                     .map(|a| a.name.clone())
                     .unwrap_or_else(|| "Various Artists".into());
-                match r.year {
+                match r.known_year() {
                     Some(year) => format!("{} — {artist} ({year})", r.title),
                     None => format!("{} — {artist}", r.title),
                 }

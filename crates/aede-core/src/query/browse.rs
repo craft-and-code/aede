@@ -165,7 +165,8 @@ pub fn parse(input: &str) -> Result<Filter, QueryError> {
                 } else {
                     v.as_str()
                         .filter(|s| crate::places::browse_key_is_readable(s))
-                        .map(crate::places::normalize_browse_key)
+                        .and_then(crate::places::normalize_browse_key)
+                        .map(Some)
                         .ok_or_else(|| error("invalid browse country"))
                 }
             })

@@ -151,23 +151,6 @@ pub fn search(args: &Args) -> Res {
         Vec::new()
     };
 
-    // Only the tracks: an artist or an album is not something to play, nor a
-    // row in a table of tracks. Comment hits are tracks, so they join in.
-    let mut ids: Vec<Id> = hits
-        .iter()
-        .filter(|h| h.kind == EntityKind::Track)
-        .map(|h| h.id)
-        .collect();
-    let mut included: BTreeSet<Id> = ids.iter().copied().collect();
-    for &id in in_comments
-        .iter()
-        .map(|(id, _)| id)
-        .chain(in_lyrics.iter().map(|(id, _)| id))
-    {
-        if included.insert(id) {
-            ids.push(id);
-        }
-    }
     // Same reason as `track`: the JSON branch below returns on its own,
     // before it would ever reach the shared gate inside `selection_output`,
     // so the conflict has to be caught here too or `--json --csv` would
@@ -190,13 +173,28 @@ pub fn search(args: &Args) -> Res {
             args,
         );
     }
-    let ids: Vec<Id> = ids
-        .into_iter()
-        .skip(window.offset)
-        .take(window.limit)
-        .collect();
-    if let Some(result) = selection_output(&catalog, &ids, args) {
-        return result;
+    if args.has("csv") || args.has("m3u") {
+        // A track note can contribute a playable result as long as its
+        // reference still resolves. Notes on other entities have their own view.
+        let note_tracks = in_notes
+            .iter()
+            .filter(|(reference, _)| reference.kind == EntityKind::Track)
+            .filter_map(|(reference, _)| reference.resolve(&catalog));
+        let mut included = BTreeSet::new();
+        let ids: Vec<_> = hits
+            .iter()
+            .filter(|hit| hit.kind == EntityKind::Track)
+            .map(|hit| hit.id)
+            .chain(in_comments.iter().map(|(id, _)| *id))
+            .chain(in_lyrics.iter().map(|(id, _)| *id))
+            .chain(note_tracks)
+            .filter(|&id| included.insert(id))
+            .skip(window.offset)
+            .take(window.limit)
+            .collect();
+        if let Some(result) = selection_output(&catalog, &ids, args) {
+            return result;
+        }
     }
     super::refuse_output_without_a_format(args)?;
 

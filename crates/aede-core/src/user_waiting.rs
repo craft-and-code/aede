@@ -1,5 +1,5 @@
 //! Shared unresolved personal-reference inventory for CLI and authenticated clients.
-use super::*;
+use super::{BTreeMap, BTreeSet, Catalog, EntityRef, UserData, text};
 
 /// One unresolved reference, with one owner's records counted together.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -27,15 +27,16 @@ pub(super) fn unresolved_references(
     data: &UserData,
     owner: &str,
     label: Option<&str>,
-) -> std::collections::BTreeSet<EntityRef> {
+) -> BTreeSet<EntityRef> {
     let search = label.and_then(text::SearchText::new);
-    let tagged = |tags: &std::collections::BTreeSet<String>| {
+    let tagged = |tags: &BTreeSet<String>| {
         label.is_none()
             || search
                 .as_ref()
                 .is_some_and(|search| tags.iter().any(|tag| search.matches_exactly(tag)))
     };
-    data.annotations
+    let references: BTreeSet<&EntityRef> = data
+        .annotations
         .iter()
         .filter(|annotation| annotation.owner == owner && tagged(&annotation.tags))
         .map(|annotation| &annotation.target)
@@ -75,6 +76,9 @@ pub(super) fn unresolved_references(
                 .filter(|queue| queue.owner == owner && label.is_none())
                 .flat_map(|queue| &queue.tracks),
         )
+        .collect();
+    references
+        .into_iter()
         .filter(|reference| reference.resolve(catalog).is_none())
         .cloned()
         .collect()
@@ -87,53 +91,68 @@ pub fn waiting_references(
     owner: &str,
     label: Option<&str>,
 ) -> Vec<WaitingReference> {
-    let mut rows: std::collections::BTreeMap<EntityRef, WaitingReference> =
-        std::collections::BTreeMap::new();
     let selected = unresolved_references(catalog, data, owner, label);
-    for reference in selected {
-        let row = WaitingReference {
-            annotations: data
-                .annotations
-                .iter()
-                .filter(|annotation| annotation.owner == owner && annotation.target == reference)
-                .count(),
-            plays: data
-                .plays
-                .iter()
-                .filter(|play| play.owner == owner && play.track == reference)
-                .count(),
-            counts: data
-                .counts
-                .iter()
-                .filter(|count| count.owner == owner && count.track == reference)
-                .count(),
-            relations: data
-                .relation_annotations
-                .iter()
-                .filter(|annotation| {
-                    annotation.owner == owner
-                        && (annotation.relation.source == reference
-                            || annotation.relation.target == reference)
-                })
-                .count(),
-            playlists: data
-                .playlists
-                .iter()
-                .filter(|playlist| playlist.owner == owner && playlist.tracks.contains(&reference))
-                .count(),
-            scrobbles: data
-                .scrobbles
-                .iter()
-                .filter(|report| report.owner == owner && report.track == reference)
-                .count(),
-            client_queues: data
-                .client_queues
-                .iter()
-                .filter(|queue| queue.owner == owner && queue.tracks.contains(&reference))
-                .count(),
-            reference: reference.clone(),
-        };
-        rows.insert(reference, row);
+    if selected.is_empty() {
+        return Vec::new();
+    }
+    let mut rows: BTreeMap<_, _> = selected
+        .iter()
+        .map(|reference| {
+            (
+                reference,
+                WaitingReference {
+                    reference: reference.clone(),
+                    annotations: 0,
+                    plays: 0,
+                    counts: 0,
+                    relations: 0,
+                    playlists: 0,
+                    scrobbles: 0,
+                    client_queues: 0,
+                },
+            )
+        })
+        .collect();
+
+    // Tags select the references to display. The counts still describe all
+    // of this owner's records that would be affected by a reattachment.
+    let mut count = |reference: &EntityRef, increment: fn(&mut WaitingReference)| {
+        if let Some(row) = rows.get_mut(reference) {
+            increment(row);
+        }
+    };
+    for note in data.annotations.iter().filter(|row| row.owner == owner) {
+        count(&note.target, |row| row.annotations += 1);
+    }
+    for play in data.plays.iter().filter(|row| row.owner == owner) {
+        count(&play.track, |row| row.plays += 1);
+    }
+    for total in data.counts.iter().filter(|row| row.owner == owner) {
+        count(&total.track, |row| row.counts += 1);
+    }
+    for report in data.scrobbles.iter().filter(|row| row.owner == owner) {
+        count(&report.track, |row| row.scrobbles += 1);
+    }
+    for note in data
+        .relation_annotations
+        .iter()
+        .filter(|row| row.owner == owner)
+    {
+        let relation = &note.relation;
+        count(&relation.source, |row| row.relations += 1);
+        if relation.source != relation.target {
+            count(&relation.target, |row| row.relations += 1);
+        }
+    }
+    for playlist in data.playlists.iter().filter(|row| row.owner == owner) {
+        for track in playlist.tracks.iter().collect::<BTreeSet<_>>() {
+            count(track, |row| row.playlists += 1);
+        }
+    }
+    for queue in data.client_queues.iter().filter(|row| row.owner == owner) {
+        for track in queue.tracks.iter().collect::<BTreeSet<_>>() {
+            count(track, |row| row.client_queues += 1);
+        }
     }
     rows.into_values().collect()
 }

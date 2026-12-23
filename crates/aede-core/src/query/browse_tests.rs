@@ -108,8 +108,10 @@ fn country_collections_reuse_the_normalized_sqlite_facet_keys() {
             .collect();
         assert_eq!(actual, expected, "{retained:?}");
     }
-    rule["countries"] = json!(["Invalid\nArea"]);
-    assert!(parse(&rule.to_string()).is_err());
+    for invalid in ["Invalid\nArea", "", " \u{00a0} "] {
+        rule["countries"] = json!([invalid]);
+        assert!(parse(&rule.to_string()).is_err(), "{invalid:?}");
+    }
 
     // The competing identity is outside the principal-artist facet graph.
     // Indexed resolution still has to see it and refuse the legacy key.

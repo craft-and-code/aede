@@ -87,10 +87,7 @@ pub fn show_release_group(args: &Args) -> Res {
         }
         navigation.entity(&catalog, "Edition", EntityKind::Release, release.id);
         table.push(vec![
-            release
-                .year
-                .map(|year| year.to_string())
-                .unwrap_or_else(|| "—".into()),
+            super::year_label(release.known_year()),
             super::album_booklet_title(&catalog, release, &ui::literal(&release.title)),
             ui::literal(&release.mbid.clone().unwrap_or_else(|| "local".into())),
             super::album_artist_name(&catalog, release),

@@ -260,29 +260,29 @@ fn catch_up(catalog: &aede_core::model::Catalog) {
     // folder that is not here is not an error — the drive may simply not be
     // mounted yet. Scans retain temporarily unavailable roots, but cannot bring
     // their entries up to date until the original folder is reachable again.
-    let absent: Vec<&String> = catalog
+    let unavailable: Vec<&String> = catalog
         .roots
         .iter()
-        .filter(|root| !std::path::Path::new(root).exists())
+        .filter(|root| !std::path::Path::new(root).is_dir())
         .collect();
-    if absent.is_empty() {
+    if unavailable.is_empty() {
         return;
     }
     println!(
-        "  {} {} on this machine:",
+        "  {} {} available on this machine:",
         ui::yellow("!"),
-        match absent.len() {
+        match unavailable.len() {
             1 => "one watched folder is not".to_string(),
             n => format!("{n} watched folders are not"),
         }
     );
-    for root in &absent {
+    for root in &unavailable {
         println!("      {}", ui::literal(root));
     }
     println!(
         "  {}",
         ui::dim(
-            "a scan now retains unavailable roots without refreshing them — mount it first, or \
+            "a scan now retains unavailable roots without refreshing them — make them available as folders first, or \
              aede roots --remove says you meant to let it go"
         )
     );

@@ -12,7 +12,7 @@ Personal notes remain searchable while their targets are absent from the catalog
 
 If the search text consists only of punctuation or symbols, comments, notes, lyrics and sourced parent-work titles must contain those exact characters. Ordinary text searches ignore case and accents.
 
-CSV/M3U export only track hits, not every artist/album result. They combine name, optional comment and optional lyric hits, remove duplicate tracks, then apply the requested offset and limit. Artist or album matches do not consume that track window. JSON and human output page each result category separately; JSON retains match origins and honours --output, including an empty array when nothing matches. Use query when you need numeric ranges, OR, exclusions or graph-role criteria rather than a plain text match.
+CSV and M3U exports combine track matches by name, comment, lyrics and personal notes, using the requested search options. A note contributes a row only when it points to a track in the current catalogue. The exports remove duplicate tracks before applying the offset and limit. JSON and human output page each result category separately; JSON retains match origins and honours --output, including an empty array when nothing matches. Use query when you need numeric ranges, OR, exclusions or graph-role criteria rather than a plain text match.
 
 ## Syntax and arguments
 

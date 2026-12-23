@@ -701,7 +701,7 @@ fn print_release_table(
 
     let mut list: Vec<&aede_core::model::Release> =
         ids.iter().filter_map(|&id| catalog.release(id)).collect();
-    list.sort_by_key(|r| (r.year.unwrap_or(u32::MAX), r.title.clone()));
+    list.sort_by_key(|r| (r.known_year().unwrap_or(u32::MAX), r.title.clone()));
 
     let total = list.len();
     for release in list.into_iter().skip(window.offset).take(window.limit) {
@@ -727,7 +727,7 @@ fn print_release_table(
         let (duration, size) = totals(catalog, &counted);
         let album_artist = super::album_artist_name(catalog, release);
         t.push(vec![
-            super::year_label(release.year),
+            super::year_label(release.known_year()),
             format!(
                 "{}{}",
                 super::album_booklet_title(catalog, release, &ui::literal(&release.title)),
@@ -957,11 +957,11 @@ fn tracks_in_page_order(catalog: &Catalog, tracks: &[Id]) -> Vec<Id> {
         let left_release = left.release_id.and_then(|id| catalog.release(id));
         let right_release = right.release_id.and_then(|id| catalog.release(id));
         left_release
-            .and_then(|release| release.year)
+            .and_then(|release| release.known_year())
             .unwrap_or(u32::MAX)
             .cmp(
                 &right_release
-                    .and_then(|release| release.year)
+                    .and_then(|release| release.known_year())
                     .unwrap_or(u32::MAX),
             )
             .then_with(|| {
@@ -996,7 +996,7 @@ fn print_track_table(catalog: &Catalog, heading: &str, tracks: &[Id], args: &Arg
             let release = track.release_id.and_then(|id| catalog.release(id));
             let file = catalog.file(track.file_id);
             (
-                release.and_then(|r| r.year),
+                release.and_then(|r| r.known_year()),
                 release.map(|r| r.title.clone()).unwrap_or_default(),
                 track.title.clone(),
                 track.duration_ms.unwrap_or(0),
