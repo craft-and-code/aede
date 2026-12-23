@@ -16,6 +16,7 @@
 <p>L’import respecte aussi ce périmètre : un fichier contenant des écoutes, des annotations ordinaires d’entités, des préférences clientes, des listes ou un état de lecture, des preuves de déplacement de fichiers ou des données récupérées d’une source autre que <code>manual</code> est refusé. Utiliser notes, sources ou backup pour ces documents. Les deux magasins sont écrits et synchronisés dans des fichiers temporaires avant le premier remplacement. Un refus de destination ou une erreur pendant cette préparation préserve les deux magasins existants. Les deux remplacements finaux restent indépendants.</p>
 <p>L’entrée doit désigner un fichier JSON local ordinaire. Dossiers, périphériques et tubes nommés sont refusés avant ouverture, pour éviter d’attendre indéfiniment l’écrivain d’un tube. Les liens symboliques vers des fichiers ordinaires restent acceptés ; un fichier absent reste une erreur et aucun mode de lecture depuis stdin n’est ajouté.</p>
 <p>Si le fichier change ou devient indisponible pendant la lecture, l’import s’arrête avant la fusion.</p>
+<p>Les clés JSON répétées sont refusées à tous les niveaux avant la fusion.</p>
 <p>Le résumé ne prend aucun verrou d’écriture. L’export le conserve pour obtenir un état cohérent des deux fichiers de décisions ; l’import le conserve pendant la fusion.</p>
 <h2 id="syntaxe-et-arguments">Syntaxe et arguments<a class="heading-link" href="#syntaxe-et-arguments" aria-label="Syntaxe et arguments">#</a></h2>
 <pre><code class="language-text">aede rules

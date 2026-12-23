@@ -262,36 +262,43 @@
 <a href=#262 id=262 data-nosnippet>262</a>        .iter()
 <a href=#263 id=263 data-nosnippet>263</a>        .any(|line| line.at_ms.is_some() &amp;&amp; !line.text.trim().is_empty())
 <a href=#264 id=264 data-nosnippet>264</a>}
-<a href=#265 id=265 data-nosnippet>265</a><span class="doccomment">/// Select real timed cues only from matching title/performer and a duration within two seconds.
-<a href=#266 id=266 data-nosnippet>266</a>/// Prefer the matching release and the closest measured duration.
-<a href=#267 id=267 data-nosnippet>267</a></span><span class="kw">pub fn </span>read_search(value: <span class="kw-2">&amp;</span>Json, query: <span class="kw-2">&amp;</span>Query&lt;<span class="lifetime">'_</span>&gt;) -&gt; <span class="prelude-ty">Option</span>&lt;Words&gt; {
-<a href=#268 id=268 data-nosnippet>268</a>    <span class="kw">if </span>query.duration_ms == <span class="number">0 </span>{
-<a href=#269 id=269 data-nosnippet>269</a>        <span class="kw">return </span><span class="prelude-val">None</span>;
-<a href=#270 id=270 data-nosnippet>270</a>    }
-<a href=#271 id=271 data-nosnippet>271</a>    <span class="kw">let </span>album_key = key(query.album);
-<a href=#272 id=272 data-nosnippet>272</a>    value
-<a href=#273 id=273 data-nosnippet>273</a>        .as_arr()<span class="question-mark">?
-<a href=#274 id=274 data-nosnippet>274</a>        </span>.iter()
-<a href=#275 id=275 data-nosnippet>275</a>        .take(SEARCH_LIMIT)
-<a href=#276 id=276 data-nosnippet>276</a>        .filter_map(|candidate| {
-<a href=#277 id=277 data-nosnippet>277</a>            <span class="kw">let </span>(duration_ms, words) = compatible(candidate, query)<span class="question-mark">?</span>;
-<a href=#278 id=278 data-nosnippet>278</a>            <span class="kw">let </span>album = candidate
-<a href=#279 id=279 data-nosnippet>279</a>                .get(<span class="string">"albumName"</span>)
-<a href=#280 id=280 data-nosnippet>280</a>                .and_then(Json::as_str)
-<a href=#281 id=281 data-nosnippet>281</a>                .unwrap_or_default();
-<a href=#282 id=282 data-nosnippet>282</a>            <span class="kw">let </span>rank = preference(album, duration_ms, <span class="kw-2">&amp;</span>album_key, query.duration_ms);
-<a href=#283 id=283 data-nosnippet>283</a>            <span class="prelude-val">Some</span>(((rank, candidate_id(candidate).unwrap_or(u64::MAX)), words))
-<a href=#284 id=284 data-nosnippet>284</a>        })
-<a href=#285 id=285 data-nosnippet>285</a>        .min_by_key(|(rank, <span class="kw">_</span>)| <span class="kw-2">*</span>rank)
-<a href=#286 id=286 data-nosnippet>286</a>        .map(|(<span class="kw">_</span>, words)| words)
-<a href=#287 id=287 data-nosnippet>287</a>}
-<a href=#288 id=288 data-nosnippet>288</a><span class="doccomment">/// Read the documented Kugou LRC projection, requiring actual cues within the track duration.
-<a href=#289 id=289 data-nosnippet>289</a></span><span class="kw">pub fn </span>read_better(value: <span class="kw-2">&amp;</span>Json, query: <span class="kw-2">&amp;</span>Query&lt;<span class="lifetime">'_</span>&gt;) -&gt; <span class="prelude-ty">Option</span>&lt;Words&gt; {
-<a href=#290 id=290 data-nosnippet>290</a>    <span class="kw">if </span>value.field_str(<span class="string">"provider"</span>)<span class="question-mark">?</span>.to_lowercase() != <span class="string">"kugou" </span>{
-<a href=#291 id=291 data-nosnippet>291</a>        <span class="kw">return </span><span class="prelude-val">None</span>;
-<a href=#292 id=292 data-nosnippet>292</a>    }
-<a href=#293 id=293 data-nosnippet>293</a>    timed(Words::parse(value.field_str(<span class="string">"lyrics"</span>)<span class="question-mark">?</span>)<span class="question-mark">?</span>, query.duration_ms)
+<a href=#265 id=265 data-nosnippet>265</a>
+<a href=#266 id=266 data-nosnippet>266</a><span class="doccomment">/// Whether retrieved lyrics have visible timed text as well as a timeline.
+<a href=#267 id=267 data-nosnippet>267</a>/// Clearing cues alone remain usable when no better result is available.
+<a href=#268 id=268 data-nosnippet>268</a></span><span class="kw">pub fn </span>has_timed_text(words: <span class="kw-2">&amp;</span>Words) -&gt; bool {
+<a href=#269 id=269 data-nosnippet>269</a>    words.synced &amp;&amp; has_timed_words(<span class="kw-2">&amp;</span><span class="kw">crate</span>::lyrics::parse(<span class="kw-2">&amp;</span>words.text))
+<a href=#270 id=270 data-nosnippet>270</a>}
+<a href=#271 id=271 data-nosnippet>271</a>
+<a href=#272 id=272 data-nosnippet>272</a><span class="doccomment">/// Select real timed cues only from matching title/performer and a duration within two seconds.
+<a href=#273 id=273 data-nosnippet>273</a>/// Prefer the matching release and the closest measured duration.
+<a href=#274 id=274 data-nosnippet>274</a></span><span class="kw">pub fn </span>read_search(value: <span class="kw-2">&amp;</span>Json, query: <span class="kw-2">&amp;</span>Query&lt;<span class="lifetime">'_</span>&gt;) -&gt; <span class="prelude-ty">Option</span>&lt;Words&gt; {
+<a href=#275 id=275 data-nosnippet>275</a>    <span class="kw">if </span>query.duration_ms == <span class="number">0 </span>{
+<a href=#276 id=276 data-nosnippet>276</a>        <span class="kw">return </span><span class="prelude-val">None</span>;
+<a href=#277 id=277 data-nosnippet>277</a>    }
+<a href=#278 id=278 data-nosnippet>278</a>    <span class="kw">let </span>album_key = key(query.album);
+<a href=#279 id=279 data-nosnippet>279</a>    value
+<a href=#280 id=280 data-nosnippet>280</a>        .as_arr()<span class="question-mark">?
+<a href=#281 id=281 data-nosnippet>281</a>        </span>.iter()
+<a href=#282 id=282 data-nosnippet>282</a>        .take(SEARCH_LIMIT)
+<a href=#283 id=283 data-nosnippet>283</a>        .filter_map(|candidate| {
+<a href=#284 id=284 data-nosnippet>284</a>            <span class="kw">let </span>(duration_ms, words) = compatible(candidate, query)<span class="question-mark">?</span>;
+<a href=#285 id=285 data-nosnippet>285</a>            <span class="kw">let </span>album = candidate
+<a href=#286 id=286 data-nosnippet>286</a>                .get(<span class="string">"albumName"</span>)
+<a href=#287 id=287 data-nosnippet>287</a>                .and_then(Json::as_str)
+<a href=#288 id=288 data-nosnippet>288</a>                .unwrap_or_default();
+<a href=#289 id=289 data-nosnippet>289</a>            <span class="kw">let </span>rank = preference(album, duration_ms, <span class="kw-2">&amp;</span>album_key, query.duration_ms);
+<a href=#290 id=290 data-nosnippet>290</a>            <span class="prelude-val">Some</span>(((rank, candidate_id(candidate).unwrap_or(u64::MAX)), words))
+<a href=#291 id=291 data-nosnippet>291</a>        })
+<a href=#292 id=292 data-nosnippet>292</a>        .min_by_key(|(rank, <span class="kw">_</span>)| <span class="kw-2">*</span>rank)
+<a href=#293 id=293 data-nosnippet>293</a>        .map(|(<span class="kw">_</span>, words)| words)
 <a href=#294 id=294 data-nosnippet>294</a>}
-<a href=#295 id=295 data-nosnippet>295</a><span class="attr">#[cfg(test)]
-<a href=#296 id=296 data-nosnippet>296</a>#[path = <span class="string">"lyrics_lookup_tests.rs"</span>]
-<a href=#297 id=297 data-nosnippet>297</a></span><span class="kw">mod </span>tests;</code></pre></div></section></main></body></html>
+<a href=#295 id=295 data-nosnippet>295</a><span class="doccomment">/// Read the documented Kugou LRC projection, requiring actual cues within the track duration.
+<a href=#296 id=296 data-nosnippet>296</a></span><span class="kw">pub fn </span>read_better(value: <span class="kw-2">&amp;</span>Json, query: <span class="kw-2">&amp;</span>Query&lt;<span class="lifetime">'_</span>&gt;) -&gt; <span class="prelude-ty">Option</span>&lt;Words&gt; {
+<a href=#297 id=297 data-nosnippet>297</a>    <span class="kw">if </span>value.field_str(<span class="string">"provider"</span>)<span class="question-mark">?</span>.to_lowercase() != <span class="string">"kugou" </span>{
+<a href=#298 id=298 data-nosnippet>298</a>        <span class="kw">return </span><span class="prelude-val">None</span>;
+<a href=#299 id=299 data-nosnippet>299</a>    }
+<a href=#300 id=300 data-nosnippet>300</a>    timed(Words::parse(value.field_str(<span class="string">"lyrics"</span>)<span class="question-mark">?</span>)<span class="question-mark">?</span>, query.duration_ms)
+<a href=#301 id=301 data-nosnippet>301</a>}
+<a href=#302 id=302 data-nosnippet>302</a><span class="attr">#[cfg(test)]
+<a href=#303 id=303 data-nosnippet>303</a>#[path = <span class="string">"lyrics_lookup_tests.rs"</span>]
+<a href=#304 id=304 data-nosnippet>304</a></span><span class="kw">mod </span>tests;</code></pre></div></section></main></body></html>

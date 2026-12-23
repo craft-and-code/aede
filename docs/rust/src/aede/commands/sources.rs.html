@@ -431,8 +431,8 @@
 <a href=#431 id=431 data-nosnippet>431</a>    };
 <a href=#432 id=432 data-nosnippet>432</a>    <span class="kw">let </span>text = aede_core::store::read_text(std::path::Path::new(file))
 <a href=#433 id=433 data-nosnippet>433</a>        .map_err(|e| <span class="macro">format!</span>(<span class="string">"cannot read \"{file}\": {e}"</span>))<span class="question-mark">?</span>;
-<a href=#434 id=434 data-nosnippet>434</a>    <span class="kw">let </span>value =
-<a href=#435 id=435 data-nosnippet>435</a>        aede_core::json::parse(<span class="kw-2">&amp;</span>text).map_err(|e| <span class="macro">format!</span>(<span class="string">"\"{file}\" is not JSON: {e}"</span>))<span class="question-mark">?</span>;
+<a href=#434 id=434 data-nosnippet>434</a>    <span class="kw">let </span>value = aede_core::json::parse_unique_keys(<span class="kw-2">&amp;</span>text)
+<a href=#435 id=435 data-nosnippet>435</a>        .map_err(|e| <span class="macro">format!</span>(<span class="string">"\"{file}\" is not an unambiguous JSON document: {e}"</span>))<span class="question-mark">?</span>;
 <a href=#436 id=436 data-nosnippet>436</a>    <span class="kw">let </span>incoming = sources::from_json(<span class="kw-2">&amp;</span>value)<span class="question-mark">?</span>;
 <a href=#437 id=437 data-nosnippet>437</a>
 <a href=#438 id=438 data-nosnippet>438</a>    <span class="kw">let </span><span class="kw-2">mut </span>held = sources::load_all(path)<span class="question-mark">?</span>.unwrap_or_default();
@@ -466,7 +466,7 @@
 <a href=#466 id=466 data-nosnippet>466</a>/// else about. `aede notes --export` already draws the same round trip for
 <a href=#467 id=467 data-nosnippet>467</a>/// what the user writes.
 <a href=#468 id=468 data-nosnippet>468</a></span><span class="kw">fn </span>export(args: <span class="kw-2">&amp;</span>Args, path: <span class="kw-2">&amp;</span>std::path::Path) -&gt; Res {
-<a href=#469 id=469 data-nosnippet>469</a>    <span class="kw">let </span>held = sources::load(path)<span class="question-mark">?</span>.unwrap_or_default();
+<a href=#469 id=469 data-nosnippet>469</a>    <span class="kw">let </span>held = sources::load_all(path)<span class="question-mark">?</span>.unwrap_or_default();
 <a href=#470 id=470 data-nosnippet>470</a>    <span class="kw">if </span>held.records.is_empty() &amp;&amp; held.reviews.is_empty() &amp;&amp; held.credit_exclusions.is_empty() {
 <a href=#471 id=471 data-nosnippet>471</a>        <span class="comment">// Writing an empty document and reporting success would look like the
 <a href=#472 id=472 data-nosnippet>472</a>        // export worked and the layer was empty — two different things, and

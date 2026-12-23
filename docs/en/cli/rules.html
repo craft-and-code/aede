@@ -16,6 +16,7 @@
 <p>Import also enforces that scope: bundles containing listening data, ordinary entity annotations, client preferences, playlists, playback state, file relocation evidence, or fetched records from a source other than <code>manual</code> are refused. Use notes, sources, or backup for those documents. Both stores are staged and flushed before either replacement begins. A rejected destination or an interrupted staging write leaves both existing stores in place. The two final replacements remain independent.</p>
 <p>The input must resolve to an ordinary local JSON file. Directories, devices and named pipes are refused before opening, so an import cannot wait indefinitely for a pipe writer. Symbolic links to ordinary files remain accepted; missing inputs remain errors and no stdin-streaming mode is implied.</p>
 <p>If the input changes or becomes unavailable during reading, the import fails before the merge.</p>
+<p>Repeated JSON keys are refused at every level before the merge.</p>
 <p>The summary takes no writer lock. Export holds it for a consistent snapshot of both decision stores; import holds it while merging.</p>
 <h2 id="syntax-and-arguments">Syntax and arguments<a class="heading-link" href="#syntax-and-arguments" aria-label="Syntax and arguments">#</a></h2>
 <pre><code class="language-text">aede rules
