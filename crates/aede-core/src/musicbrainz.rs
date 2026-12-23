@@ -68,7 +68,8 @@ pub fn recording_length(response: &Json, recording: &str) -> Option<u64> {
 }
 
 /// Exact edition track length, using its placement MBID or the recording at
-/// a known disc and track position. A recording can appear more than once.
+/// a known disc and track position. Zero denotes the unnumbered first disc.
+/// A recording can appear more than once.
 pub fn edition_track_length(
     response: &Json,
     edition: &str,
@@ -102,7 +103,7 @@ pub fn edition_track_length(
                         track.get("recording").is_some_and(|row| has_id(row, id))
                     });
             }
-            medium.field_u32("position") == Some(disc)
+            medium.field_u32("position") == Some(disc.max(1))
                 && position.is_some()
                 && track.field_u32("position") == position
                 && recording

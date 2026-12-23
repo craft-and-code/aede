@@ -1792,6 +1792,30 @@ fn m1_audit_parent_relation_type_uuid_casing_does_not_remove_the_parent() {
 }
 
 #[test]
+fn m1_followup_edition_timing_treats_zero_as_the_first_disc() {
+    let edition = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    let recording = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    let reply = parse(&format!(
+        r#"{{"id":"{edition}","media":[
+            {{"position":1,"tracks":[{{"position":2,"recording":{{"id":"{recording}"}},"length":121000}}]}},
+            {{"position":2,"tracks":[{{"position":2,"recording":{{"id":"{recording}"}},"length":124000}}]}}
+        ]}}"#
+    ));
+    assert_eq!(
+        edition_track_length(&reply, edition, None, Some(recording), 0, Some(2)),
+        Some(121_000)
+    );
+    assert_eq!(
+        edition_track_length(&reply, edition, None, Some(recording), 2, Some(2)),
+        Some(124_000)
+    );
+    assert_eq!(
+        edition_track_length(&reply, edition, None, Some(recording), 0, Some(0)),
+        None
+    );
+}
+
+#[test]
 fn m1_audit_edition_timing_keeps_opaque_legacy_selectors_literal() {
     let edition_id = "11111111-1111-4111-8111-111111111111";
     let response = parse(&format!(

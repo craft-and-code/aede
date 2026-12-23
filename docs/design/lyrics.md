@@ -86,6 +86,10 @@ duration, it asks MusicBrainz for the exact edition placement, then the exact
 recording when an identifier is available. MusicBrainz provides matching
 metadata, never lyrics or line timestamps.
 
+When matching a recording by its edition position, a missing or zero local
+disc number means disc one, as in the catalog's disc counts. Positive disc
+positions keep their exact meaning.
+
 LRCLIB’s [direct endpoint](https://lrclib.net/docs) accepts a duration from 1 to 3600 seconds. Aède sends whole seconds, so the final fractional second below 3601 seconds remains eligible for a direct lookup. Longer recordings still use the compatible search and public-cache paths.
 
 For ordinary batch retrieval with a duration already measured by the scanner:
