@@ -11,7 +11,7 @@ A document that disappears during discovery does not hide the other documents in
 The `album_booklets` status capability advertises:
 
 - `GET /api/v1/booklets?ref=release:…`: `{ "release": "release:…", "items": [{ "id": "opaque-identity", "name": "Digital Booklet.pdf", "bytes": 123 }] }`.
-- The same route with `&id=…`: original PDF bytes, `application/pdf`. The opaque identity binds path, size, precise modification time and Unix device/inode when available. It is not a client-supplied path or a durable catalog identifier. Modification times before 1970 are supported.
+- The same route with `&id=…`: original PDF bytes, `application/pdf`. The opaque identity binds path, size and precise modification time. On Unix it also binds the device, inode and status-change time, so restoring the modification time after an in-place edit still requires a fresh listing. It is not a client-supplied path or a durable catalog identifier. Modification times before 1970 are supported.
 
 The listing and document GETs take their selectors from the URL and refuse request bodies. Ordinary read authentication, read-only accounts, supervised graph projection and no-store responses apply. Blocking file reads use the bounded inspection worker pool and a 20-second response timeout. Before publication, the handler reconfirms authorization, catalog publication/folders/roots/exclusions and the selected file's path/descriptor evidence. As with existing sidecar reads, pathname-based standard-library IO cannot eliminate every concurrent ancestor-directory race.
 
@@ -29,4 +29,4 @@ An authenticated client can list clips from the exact selected release through `
 
 Each row provides its media type, original size, opaque identity and the duration when available from the MPEG-4 movie header. Clients may read the exact original with `id=…&encoding=binary` and a single byte range. Video GETs also refuse request bodies. Opening any range verifies the container even if the range starts after the header. Responses preserve the original media type and the server rechecks the selected release, access and file identity. Adding an adjacent video does not modify the source or require a library scan.
 
-Each listing applies its 32-candidate limit to the requested formats. Exact video reads and tag selections can still locate a known clip when the expanded listing exceeds that limit.
+Video download IDs share the booklet's file identity rules. The separate selection key used by saved preferences and tag selection stays stable across an edit at the same path. Each listing applies its 32-candidate limit to the requested formats. Exact video reads and tag selections can still locate a known clip when the expanded listing exceeds that limit.

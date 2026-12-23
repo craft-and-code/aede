@@ -25,7 +25,7 @@ use super::{Catalog, EntityKind, Id, Relation, Release, Track, is_performing_rol
 /// `store::FORMAT_VERSION` — refusing to load would be out of proportion, and
 /// would throw away integrity verdicts that cost hours to obtain. Bump this
 /// instead, and every catalog rebuilds its relations on the next load.
-pub const RELATION_RULES: u32 = 14;
+pub const RELATION_RULES: u32 = 15;
 
 /// Recomputes every inferred relation from the entities already in place.
 ///
@@ -253,7 +253,7 @@ fn build_entity_graph(catalog: &mut Catalog) {
 /// - a different quality — the second copy is there on purpose.
 ///
 /// Disc positions, track positions, titles and compilation status must agree.
-/// Distinct explicit MusicBrainz groups also rule out a link.
+/// Distinct explicit MusicBrainz groups or conflicting track evidence rule out a link.
 fn build_release_relations(catalog: &mut Catalog) {
     let mut groups: BTreeMap<(Option<Id>, &str, bool), Vec<&Release>> = BTreeMap::new();
     for release in &catalog.releases {
@@ -267,13 +267,25 @@ fn build_release_relations(catalog: &mut Catalog) {
             .push(release);
     }
 
+    if groups.values().all(|releases| releases.len() < 2) {
+        return;
+    }
+    let mut performers: HashMap<Id, Vec<Id>> = HashMap::new();
+    for credit in &catalog.credits {
+        if credit.entity_kind == EntityKind::Track && credit.role == "main" {
+            performers
+                .entry(credit.entity_id)
+                .or_default()
+                .push(credit.artist_id);
+        }
+    }
     let mut links: Vec<(Id, Id, &'static str)> = Vec::new();
     for releases in groups.values().filter(|releases| releases.len() > 1) {
         for (i, &left) in releases.iter().enumerate() {
             for &right in &releases[i + 1..] {
                 // A shared name and track list cannot override explicit groups.
                 if conflicting_release_groups(catalog, left, right)
-                    || !same_track_list(catalog, left.id, right.id)
+                    || !same_track_list(catalog, left.id, right.id, &performers)
                 {
                     continue;
                 }
@@ -329,7 +341,12 @@ fn edition_title(release: &Release) -> &str {
 /// track further still — but a
 /// live rendition of the same song differs by minutes. Three seconds is the
 /// tolerance the duplicate-track check uses, for the same reason.
-fn same_track_list(catalog: &Catalog, left: Id, right: Id) -> bool {
+fn same_track_list(
+    catalog: &Catalog,
+    left: Id,
+    right: Id,
+    performers: &HashMap<Id, Vec<Id>>,
+) -> bool {
     let (left, right) = (track_list(catalog, left), track_list(catalog, right));
     !left.is_empty() && left.len() == right.len() && left.iter().zip(&right).all(|(a, b)| {
         a.0 == b.0
@@ -337,7 +354,13 @@ fn same_track_list(catalog: &Catalog, left: Id, right: Id) -> bool {
             && !a.2.is_empty()
             && a.2 == b.2
             && matches!((a.3, b.3), (Some(a), Some(b)) if a > 0 && b > 0 && a.abs_diff(b) <= 3_000)
-            && !matches!((a.4, b.4), (Some(a), Some(b)) if !a.eq_ignore_ascii_case(b))
+            && match (a.4, b.4) {
+                (Some(left), Some(right)) => left.eq_ignore_ascii_case(right),
+                _ => !matches!(
+                    (performers.get(&a.5), performers.get(&b.5)),
+                    (Some(left), Some(right)) if left.iter().all(|artist| !right.contains(artist))
+                ),
+            }
     })
 }
 
@@ -353,7 +376,7 @@ fn track_position_and_title(track: &Track) -> TrackPositionAndTitle {
     )
 }
 
-type TrackListEntry<'a> = (u32, Option<u32>, String, Option<u64>, Option<&'a str>);
+type TrackListEntry<'a> = (u32, Option<u32>, String, Option<u64>, Option<&'a str>, Id);
 
 /// Disc and track positions, titles, durations and recording identities in comparable order.
 fn track_list(catalog: &Catalog, release_id: Id) -> Vec<TrackListEntry<'_>> {
@@ -372,6 +395,7 @@ fn track_list(catalog: &Catalog, release_id: Id) -> Vec<TrackListEntry<'_>> {
                 title,
                 track.duration_ms,
                 catalog.recording_uuid(track.recording_id),
+                track.id,
             )
         })
         .collect();

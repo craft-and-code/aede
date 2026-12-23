@@ -78,6 +78,8 @@ An incremental scan picks up added, changed and removed sheets. Each track has a
 
 Tracks without a title are displayed as `Track N`. Record labels inherited from the APE retain their corresponding MusicBrainz label identifiers, including when some labels have no identifier.
 
+When the CUE omits the album performer, Aède inherits the APE's album artists, falling back to the APE's track artists. Multiple artists keep their separate credits. A track-level `PERFORMER` takes precedence for that track.
+
 If a previously indexed sheet is temporarily unreadable, the scan reports the failure and keeps its existing track selections while the APE source stamp matches and no replacement sheet is available. This also applies when traversal cannot reach the sheet. A complete later scan can confirm its removal.
 
 CUE indexing checks the current APE size and complete modification timestamp when available. It reports an APE changed during indexing instead of attaching track boundaries from a different file version.

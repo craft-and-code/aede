@@ -95,7 +95,9 @@ impl AudioProperties {
                 .map_or_else(|| "DSD".into(), |rate| format!("DSD{}", rate / 44_100));
         }
         let codec = self.codec.to_uppercase();
-        match (self.lossless, self.bit_depth, self.sample_rate) {
+        let depth = self.bit_depth.filter(|&bits| bits > 0);
+        let rate = self.sample_rate.filter(|&rate| rate > 0);
+        match (self.lossless, depth, rate) {
             (true, Some(bits), Some(rate)) => {
                 let khz = rate as f64 / 1000.0;
                 if khz.fract() == 0.0 {
@@ -104,7 +106,7 @@ impl AudioProperties {
                     format!("{codec} {bits}/{khz:.1}")
                 }
             }
-            _ => match self.bitrate_kbps {
+            _ => match self.bitrate_kbps.filter(|&bitrate| bitrate > 0) {
                 Some(kbps) => format!("{codec} {kbps}"),
                 None => codec,
             },

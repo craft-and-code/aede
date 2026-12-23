@@ -45,6 +45,8 @@ The static lyrics reader reads at most 256 KiB from a sidecar. Repeated timestam
 
 The shared parser recognizes LF, CRLF and bare CR as line endings, including when a source mixes them. Verse breaks, timestamped clearing lines and offsets after the words retain their meaning in tags and sidecars.
 
+Only recognized metadata headers are removed. A line such as `[Narrator: A spoken line]` remains part of the lyrics, including the brackets.
+
 The static reader checks for an ordinary file before opening it and checks the opened descriptor again. A catalogued sidecar replaced by a FIFO is refused instead of waiting for a writer; symbolic links to ordinary files remain readable. These checks do not guarantee protection against a concurrent replacement between the metadata check and opening the path.
 
 **Where they live follows the rule the rest of the catalog follows.** Tag lyrics

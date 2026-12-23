@@ -304,8 +304,12 @@ fn is_header(line: &str) -> bool {
     let Some((key, _)) = inner.split_once(':') else {
         return false;
     };
-    // A timestamp is `[mm:ss…]`, so a key of digits is not a header.
-    !key.is_empty() && key.chars().all(|c| c.is_ascii_alphabetic())
+    // Other bracketed text can be part of the song, including speaker labels.
+    const KEYS: &[&str] = &[
+        "al", "ar", "au", "by", "id", "la", "language", "length", "re", "ti", "tool", "ve",
+    ];
+    let key = key.trim();
+    KEYS.iter().any(|name| key.eq_ignore_ascii_case(name))
 }
 
 /// Every timestamp at the head of a line, and what follows them.

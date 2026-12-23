@@ -236,7 +236,7 @@ pub fn read_aiff(file: &mut File, file_size: u64) -> Result<RawTags, TagError> {
                 // encodings share the duration and precision rules below.
                 if let Some(codec) = c.take(4) {
                     let name = String::from_utf8_lossy(codec).trim().to_lowercase();
-                    if !name.is_empty() && name != "none" && name != "sowt" {
+                    if !matches!(name.as_str(), "" | "none" | "sowt" | "twos") {
                         tags.properties.lossless = matches!(name.as_str(), "fl32" | "fl64");
                         tags.properties.codec = name;
                     }

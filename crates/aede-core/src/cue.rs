@@ -319,11 +319,18 @@ fn metadata(
         .ok_or("invalid CUE name")?;
     let ranges = sheet.ranges(name, total)?;
     let album = sheet.title.as_deref().or_else(|| file.tags.first("album"));
+    let mut inherited_artists = Vec::new();
+    if sheet.performer.is_none() {
+        use crate::model::builder::credited;
+        inherited_artists = credited(&file.tags.fields, "albumartists", "albumartist");
+        if inherited_artists.is_empty() {
+            inherited_artists = credited(&file.tags.fields, "artists", "artist");
+        }
+    }
     let album_artist = sheet
         .performer
         .as_deref()
-        .or_else(|| file.tags.first("albumartist"))
-        .or_else(|| file.tags.first("artist"));
+        .or_else(|| inherited_artists.first().map(String::as_str));
     let mut entries = Vec::with_capacity(ranges.len());
     for (range, track) in ranges.into_iter().zip(sheet.tracks) {
         let mut tags = RawTags {
@@ -362,6 +369,14 @@ fn metadata(
         ] {
             if let Some(value) = value {
                 tags.fields.insert(key.to_owned(), vec![value.to_owned()]);
+            }
+        }
+        if inherited_artists.len() > 1 {
+            tags.fields
+                .insert("albumartists".into(), inherited_artists.clone());
+            if track.performer.is_none() {
+                tags.fields
+                    .insert("artists".into(), inherited_artists.clone());
             }
         }
         if let Some(title) = track.title {

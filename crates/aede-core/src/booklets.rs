@@ -117,6 +117,9 @@ fn stamp(path: PathBuf, meta: &fs::Metadata) -> Result<Booklet, Error> {
         use std::os::unix::fs::MetadataExt;
         meta.dev().hash(&mut hash);
         meta.ino().hash(&mut hash);
+        // In-place edits can retain the size, inode and last modification time.
+        meta.ctime().hash(&mut hash);
+        meta.ctime_nsec().hash(&mut hash);
     }
     Ok(Booklet {
         id: format!("{:016x}", hash.finish()),

@@ -201,6 +201,82 @@ fn booklet_listing_and_read_accept_a_precise_pre_epoch_file_date() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn in_place_booklet_and_video_edits_invalidate_old_ids_even_with_matching_mtime() {
+    use crate::model::{Catalog, Release};
+    use std::os::unix::fs::MetadataExt;
+    use std::time::{Duration, Instant};
+
+    let fixture = Fixture::new();
+    let roots = fixture.roots();
+    let album = AlbumSource::new(
+        &Catalog {
+            roots: roots.clone(),
+            ..Default::default()
+        },
+        &Release {
+            folder: roots[0].clone(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let booklet = fixture.0.join("Digital Booklet.pdf");
+    let video = fixture.0.join("Video.webm");
+    fs::write(&booklet, b"%PDF-1.7\nold booklet").unwrap();
+    fs::write(&video, b"\x1a\x45\xdf\xa3old video").unwrap();
+    let old_booklet = album.discover().unwrap().remove(0);
+    let old_video = album.videos().unwrap().remove(0);
+    let mut opened_video = album.open_video(&old_video.id).unwrap();
+
+    let rewrite = |path: &Path, replacement: &[u8]| {
+        let before = fs::metadata(path).unwrap();
+        let modified = before.modified().unwrap();
+        fs::write(path, replacement).unwrap();
+        let file = fs::File::options().write(true).open(path).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            file.set_times(fs::FileTimes::new().set_modified(modified))
+                .unwrap();
+            let after = file.metadata().unwrap();
+            assert_eq!(after.modified().unwrap(), modified);
+            assert_eq!(after.len(), before.len());
+            assert_eq!(after.ino(), before.ino());
+            if (after.ctime(), after.ctime_nsec()) != (before.ctime(), before.ctime_nsec()) {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "file change time did not advance"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    let new_booklet = b"%PDF-1.7\nnew booklet";
+    let new_video = b"\x1a\x45\xdf\xa3new video";
+    rewrite(&booklet, new_booklet);
+    rewrite(&video, new_video);
+
+    assert_eq!(album.read(&old_booklet.id), Err(Error::Changed));
+    assert!(matches!(
+        album.open_video(&old_video.id),
+        Err(Error::Changed)
+    ));
+    assert_eq!(opened_video.read(4, 3), Err(Error::Changed));
+    let current_booklet = album.discover().unwrap().remove(0);
+    let current_video = album.videos().unwrap().remove(0);
+    assert_eq!(album.read(&current_booklet.id).unwrap(), new_booklet);
+    assert_eq!(current_video.selection_key, old_video.selection_key);
+    assert_eq!(
+        album
+            .open_video(&current_video.id)
+            .unwrap()
+            .read(4, 3)
+            .unwrap(),
+        b"new"
+    );
+}
+
 #[test]
 fn changed_excessive_and_non_pdf_documents_are_refused() {
     let fixture = Fixture::new();

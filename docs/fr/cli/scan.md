@@ -70,6 +70,8 @@ Le codec d’un MP4 sans description audio exploitable reste inconnu. Le premier
 
 Un fichier CUE en UTF-8 placé à côté d’un APE stéréo 16 bits à 44,1 kHz permet d’indexer les pistes d’un même disque. La ligne `FILE` désigne le nom exact de l’APE dans le même dossier. Chaque `INDEX 01` fixe le début d’une piste. La piste suivante ou la fin de l’image fixe sa limite. Le CUE fournit les titres, les interprètes, la date et le genre lorsqu’ils sont renseignés. Les feuilles qui visent un autre format ou qui comportent plusieurs entrées `FILE` sont ignorées avant la validation des métadonnées des pistes. Une feuille APE invalide ou ambiguë laisse le fichier physique dans le catalogue et peut donner lieu à un diagnostic de scan.
 
+Si le CUE ne désigne aucun interprète pour l’album, Aède reprend les artistes d’album de l’APE ou, à défaut, ses artistes de piste. Chaque artiste garde son propre crédit. Une directive `PERFORMER` propre à une piste reste prioritaire pour cette piste.
+
 Le scan incrémental prend en compte les ajouts, les modifications et les suppressions du CUE. Chaque piste conserve sa référence propre et se lit directement dans l’APE, avec des positions relatives à cette piste. La préparation automatique du niveau album conserve le niveau de l’enregistrement en attendant une mesure propre à ces intervalles. Un M3U contenant uniquement des chemins et un export individuel du fichier original ne représentent pas une piste délimitée par un CUE. Les catalogues qui contiennent ces pistes utilisent le format 4 et exigent un moteur Aède compatible.
 
 Les pistes sans titre s’affichent sous le nom `Track N`. Les labels hérités du fichier APE conservent leurs identifiants MusicBrainz respectifs, même si certains labels n’en ont pas.

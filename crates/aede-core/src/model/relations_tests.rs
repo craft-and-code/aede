@@ -98,6 +98,70 @@ fn the_same_album_twice_is_linked_and_qualified() {
 }
 
 #[test]
+fn compilation_links_require_compatible_performers_or_a_shared_recording() {
+    let recording = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    for (right_artist, shared_recording, linked) in [
+        ("Cover Artist", false, false),
+        ("Original Artist", false, true),
+        ("Cover Artist", true, true),
+        ("", false, true),
+    ] {
+        let files = [("original", "Original Artist"), ("other", right_artist)]
+            .into_iter()
+            .map(|(folder, artist)| {
+                let mut file = track(
+                    &format!("/music/{folder}/01.flac"),
+                    &[
+                        ("album", "Tribute"),
+                        ("title", "Song"),
+                        ("tracknumber", "1"),
+                        ("compilation", "1"),
+                        ("artist", artist),
+                    ],
+                    60_000,
+                );
+                if shared_recording {
+                    file.tags.insert("musicbrainz_recordingid", recording);
+                }
+                file
+            })
+            .collect();
+        let catalog = build(files, vec!["/music".into()], 0, &[]);
+        assert_eq!(catalog.releases.len(), 2);
+        assert!(
+            catalog
+                .releases
+                .iter()
+                .all(|release| release.is_compilation)
+        );
+        assert_eq!(
+            catalog.related_releases(0, DUPLICATE),
+            if linked { vec![1] } else { vec![] }
+        );
+        assert!(catalog.related_releases(0, OTHER_EDITION).is_empty());
+
+        if !linked {
+            let mut stale = catalog.clone();
+            for (source_id, target_id) in [(0, 1), (1, 0)] {
+                stale.relations.push(Relation {
+                    source_kind: EntityKind::Release,
+                    source_id,
+                    target_kind: EntityKind::Release,
+                    target_id,
+                    kind: DUPLICATE.into(),
+                    weight: 1,
+                    source: "tags".into(),
+                });
+            }
+            let mut document = crate::store::to_json(&stale);
+            document.set("relation_rules", 14u32.into());
+            let reloaded = crate::store::from_json(&document).unwrap();
+            assert!(reloaded.related_releases(0, DUPLICATE).is_empty());
+        }
+    }
+}
+
+#[test]
 fn edition_quality_normalizes_cached_encoding_placeholders() {
     let make = |folder: &str, placeholders: bool, bitrate_kbps| {
         let mut file = track(

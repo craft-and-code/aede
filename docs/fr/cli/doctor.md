@@ -30,6 +30,8 @@ Le diagnostic d’artiste manquant utilise les mêmes règles que les crédits d
 
 Les suggestions de doublons et d’éditions alternatives exigent le même statut de compilation. Deux UUID valides et distincts de groupe de parutions, ou d’enregistrement pour deux pistes correspondantes, empêchent le rapprochement des albums même si leurs titres et leurs durées concordent.
 
+Sans UUID d’enregistrement commun, deux pistes correspondantes dont les crédits principaux connus ne citent aucun interprète en commun bloquent aussi le rapprochement des albums. Si l’une des listes de crédits est absente, les autres critères s’appliquent.
+
 La comparaison des listes de pistes distingue une piste explicitement numérotée 0 d’une piste sans numéro. La comparaison des encodages ignore la casse et les espaces autour du nom du codec. Une fréquence d’échantillonnage, une profondeur en bits, un nombre de canaux ou un débit à zéro est traité comme une valeur inconnue. Les différences d’encodage réelles peuvent toujours distinguer des éditions alternatives.
 
 Des empreintes Chromaprint identiques indiquent une similitude acoustique. La comparaison utilise les empreintes non vides qui ont une durée enregistrée positive. Vérifiez l’égalité des fichiers ou du PCM décodé avant de supprimer une copie. Le champ JSON `type` de ce diagnostic garde sa valeur historique, `the same audio`.

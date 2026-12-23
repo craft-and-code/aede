@@ -68,6 +68,32 @@ fn quality_label() {
 }
 
 #[test]
+fn quality_label_omits_legacy_zero_rate_depth_and_bitrate() {
+    let flac = AudioProperties {
+        codec: "flac".into(),
+        lossless: true,
+        bit_depth: Some(0),
+        sample_rate: Some(44_100),
+        bitrate_kbps: Some(0),
+        ..Default::default()
+    };
+    assert_eq!(flac.quality_label(), "FLAC");
+    let unknown_rate = AudioProperties {
+        bit_depth: Some(24),
+        sample_rate: Some(0),
+        bitrate_kbps: Some(850),
+        ..flac
+    };
+    assert_eq!(unknown_rate.quality_label(), "FLAC 850");
+    let mp3 = AudioProperties {
+        codec: "mp3".into(),
+        bitrate_kbps: Some(0),
+        ..Default::default()
+    };
+    assert_eq!(mp3.quality_label(), "MP3");
+}
+
+#[test]
 fn extension_recognition() {
     assert!(is_audio_path(Path::new("/music/a.FLAC")));
     assert!(is_audio_path(Path::new("/music/a.mp3")));

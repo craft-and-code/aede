@@ -222,6 +222,29 @@ fn the_metadata_headers_are_dropped_and_the_offset_applied() {
 }
 
 #[test]
+fn bracketed_lyrics_are_kept_unless_they_are_recognized_headers() {
+    let input = "[AL:Album]\n[re:Editor]\n[ve:2]\n[Narrator: A spoken line]\n\
+        [mm:ss]\n[00:02]Song line\n[offset:+250]";
+    let expected = vec![
+        Line {
+            at_ms: None,
+            text: "[Narrator: A spoken line]".into(),
+        },
+        Line {
+            at_ms: None,
+            text: "[mm:ss]".into(),
+        },
+        Line {
+            at_ms: Some(2250),
+            text: "Song line".into(),
+        },
+    ];
+    assert_eq!(parse(input), expected);
+    assert_eq!(parse_complete(input, MAX_TEXT_BYTES).unwrap(), expected);
+    assert_eq!(from_tag("track.flac", input).unwrap().lines, expected);
+}
+
+#[test]
 fn malformed_offset_headers_do_not_replace_the_last_valid_offset() {
     let contents = "[00:01]first\n[offset:+250]\n[offset:no value]\n[00:03]second";
     for (input, expected) in [

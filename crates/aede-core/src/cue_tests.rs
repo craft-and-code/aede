@@ -95,6 +95,76 @@ fn cue_releases_keep_the_position_of_inherited_label_ids() {
 }
 
 #[test]
+fn cue_inherits_plural_ape_credits_unless_the_sheet_names_the_performer() {
+    let directory = crate::store_lock::test_support::Directory::new("cue_performer_credits");
+    let path = directory.path().join("programme.ape");
+    let audio = include_bytes!("../../aede-audio/tests/fixtures/native-extra/ramp.ape");
+    fs::write(&path, audio).unwrap();
+    let physical = fs::metadata(&path).unwrap();
+
+    for plural in ["albumartists", "artists"] {
+        let mut tags = crate::tags::read(&path).unwrap();
+        for key in ["albumartists", "albumartist", "artists", "artist"] {
+            tags.fields.remove(key);
+        }
+        tags.insert(plural, "First Artist");
+        tags.insert(plural, "Second Artist");
+        let source = ScannedFile {
+            path: path.to_str().unwrap().into(),
+            size: audio.len() as u64,
+            mtime: crate::clock::mtime_seconds(&physical),
+            tags,
+            folder_cover: None,
+            sidecar: None,
+            integrity: None,
+            fingerprint: None,
+        };
+        for (album, track, expected_album, expected_track) in [
+            (
+                "",
+                "",
+                vec!["First Artist", "Second Artist"],
+                vec!["First Artist", "Second Artist"],
+            ),
+            (
+                "",
+                "PERFORMER Soloist\n",
+                vec!["First Artist", "Second Artist"],
+                vec!["Soloist"],
+            ),
+            ("PERFORMER Quartet\n", "", vec!["Quartet"], vec!["Quartet"]),
+        ] {
+            let sheet = parse(&format!(
+                "{album}TITLE Edition\nFILE programme.ape WAVE\nTRACK 01 AUDIO\n{track}INDEX 01 00:00:00\n"
+            ))
+            .unwrap()
+            .unwrap();
+            let mut scanned = source.clone();
+            scanned.tags.data_image =
+                Some(metadata(&directory.path().join("disc.cue"), sheet, &source, None).unwrap());
+            let catalog = crate::model::build(vec![scanned], Vec::new(), 0, &[]);
+            let names = |kind, id, role: &str| {
+                catalog
+                    .credits_on(kind, id)
+                    .into_iter()
+                    .filter(|(_, actual)| *actual == role)
+                    .map(|(artist, _)| artist.name.as_str())
+                    .collect::<Vec<_>>()
+            };
+            use crate::model::EntityKind;
+            assert_eq!(
+                names(EntityKind::Release, catalog.releases[0].id, "album"),
+                expected_album
+            );
+            assert_eq!(
+                names(EntityKind::Track, catalog.tracks[0].id, "main"),
+                expected_track
+            );
+        }
+    }
+}
+
+#[test]
 fn cue_decade_uses_the_original_ape_date_when_the_sheet_has_no_usable_date() {
     let directory = crate::store_lock::test_support::Directory::new("cue_decade");
     let path = directory.path().join("programme.ape");

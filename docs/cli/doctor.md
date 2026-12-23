@@ -32,6 +32,8 @@ Within the same tagged title and artist set, different valid MusicBrainz recordi
 
 Album duplicate and alternate-edition suggestions require the same compilation status. A conflict between valid MusicBrainz release-group UUIDs or between the recording UUIDs of corresponding tracks prevents an album link even when titles and durations match.
 
+When two corresponding tracks have no shared recording UUID, their main performer credits must be compatible. Two known lists with no artist in common prevent the album link. A missing credit list leaves the other matching criteria in use.
+
 A track explicitly numbered 0 differs from an unnumbered track when comparing album track lists. Encoding comparison ignores case and surrounding whitespace in codec names. A zero sample rate, bit depth, channel count or bitrate is treated as unknown. Actual encoding differences can still distinguish alternate editions.
 
 Matching Chromaprint fingerprints are evidence of acoustic similarity. The comparison uses nonblank fingerprints with a positive recorded duration. Confirm file or decoded PCM equality before removing a copy. The JSON `type` for this finding retains its historical value, `the same audio`.

@@ -1615,6 +1615,53 @@ fn incremental_scan_refreshes_an_old_aac_guess_without_rewriting_the_file() {
 }
 
 #[test]
+fn incremental_scan_recovers_integer_pcm_properties_from_aifc_twos() {
+    let sandbox = Sandbox::new();
+    let path = sandbox.0.join("integer.aifc");
+    let mut body = b"AIFCFVER\0\0\0\x04\xa2\x80\x51\x40COMM\0\0\0\x17".to_vec();
+    body.extend(1u16.to_be_bytes());
+    body.extend(441u32.to_be_bytes());
+    body.extend(16u16.to_be_bytes());
+    body.extend([0x40, 0x0e, 0xac, 0x44, 0, 0, 0, 0, 0, 0]); // 44.1 kHz
+    body.extend(b"twos\0\0"); // codec, empty Pascal description and odd chunk padding
+    body.extend(b"SSND");
+    body.extend((8 + 441 * 2u32).to_be_bytes());
+    body.extend([0; 8 + 441 * 2]);
+    let mut bytes = b"FORM".to_vec();
+    bytes.extend((body.len() as u32).to_be_bytes());
+    bytes.extend(body);
+    std::fs::write(&path, &bytes).unwrap();
+
+    let roots = std::slice::from_ref(&sandbox.0);
+    let options = ScanOptions::default();
+    let (mut previous, _) = scan(roots, None, &options, |_| {}).unwrap();
+    let file = &mut previous.files[0];
+    file.properties.codec = "twos".into();
+    file.properties.lossless = false;
+    file.properties.bit_depth = None;
+    file.properties.duration_ms = None;
+    file.properties.bitrate_kbps = None;
+    previous
+        .file_metadata_revisions
+        .insert(file.path.clone(), 9);
+
+    let (current, report) = scan(roots, Some(&previous), &options, |_| {}).unwrap();
+    assert!(report.failures.is_empty());
+    assert_eq!((report.read, report.reused), (1, 0));
+    assert_eq!(report.changed_paths, [current.files[0].path.clone()]);
+    let properties = &current.files[0].properties;
+    assert_eq!(properties.codec, "pcm");
+    assert_eq!(properties.known_losslessness(), Some(true));
+    assert_eq!(properties.sample_rate, Some(44_100));
+    assert_eq!(properties.bit_depth, Some(16));
+    assert_eq!(properties.duration_ms, Some(10));
+    assert_eq!(properties.bitrate_kbps, Some(705));
+    let (_, cached) = scan(roots, Some(&current), &options, |_| {}).unwrap();
+    assert_eq!((cached.read, cached.reused), (0, 1));
+    assert_eq!(std::fs::read(path).unwrap(), bytes);
+}
+
+#[test]
 fn incremental_scan_removes_binary_matroska_values_from_text_tags() {
     let sandbox = Sandbox::new();
     let path = sandbox.0.join("track.mka");
