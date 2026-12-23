@@ -70,6 +70,25 @@ fn library(fingerprinted: bool) -> Catalog {
     catalog
 }
 
+fn attach_audio(catalog: &mut Catalog, file_id: usize, path: &std::path::Path) {
+    std::fs::write(path, b"catalogued audio fixture").unwrap();
+    let metadata = std::fs::metadata(path).unwrap();
+    let source = aede_core::user::PlaybackSource::from_metadata(&metadata).unwrap();
+    let file = &mut catalog.files[file_id];
+    file.path = path.to_string_lossy().into_owned();
+    file.size = source.size;
+    file.mtime = source.mtime;
+    catalog
+        .file_mtime_subseconds
+        .insert(file.path.clone(), source.mtime_ns.unwrap());
+}
+
+fn live_library(dir: &std::path::Path) -> Catalog {
+    let mut catalog = library(true);
+    attach_audio(&mut catalog, 0, &dir.join("01.flac"));
+    catalog
+}
+
 /// The options a pass reads, with the AcoustID key given rather than exported.
 ///
 /// **The key is a value here because it is a value there.** These tests used to
@@ -126,6 +145,67 @@ fn sandbox(name: &str) -> std::path::PathBuf {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("a folder");
     dir
+}
+
+#[test]
+fn replaced_audio_cannot_send_or_receive_an_identification_for_the_old_fingerprint() {
+    struct ReplacesAudio {
+        path: std::path::PathBuf,
+        requests: usize,
+    }
+    impl Ask for ReplacesAudio {
+        fn get_json(&mut self, _: &str) -> Result<Json, Refusal> {
+            self.requests += 1;
+            std::fs::write(&self.path, b"replacement audio").unwrap();
+            Ok(aede_core::json::parse(HEARD).unwrap())
+        }
+
+        fn get_bytes(&mut self, _: &str) -> Result<Vec<u8>, Refusal> {
+            panic!("the acoustic lookup only requests JSON")
+        }
+    }
+    for changed_before_request in [false, true] {
+        let dir = sandbox(if changed_before_request {
+            "before_lookup"
+        } else {
+            "during_lookup"
+        });
+        let catalog = live_library(&dir);
+        let path = sources::sources_path(&dir);
+        let mut held = sources::Sources::default();
+        let previous = survey(
+            &catalog,
+            &held,
+            &[],
+            &super::super::fetch::EVERYTHING,
+            false,
+        )
+        .targets
+        .remove(0);
+        store(&mut held, &previous, None);
+        sources::save(&held, &path).unwrap();
+        let before = std::fs::read(&path).unwrap();
+        let audio = dir.join("01.flac");
+        if changed_before_request {
+            std::fs::write(&audio, b"replacement audio").unwrap();
+        }
+        let mut transport = ReplacesAudio {
+            path: audio,
+            requests: 0,
+        };
+        run(
+            &catalog,
+            &mut transport,
+            &[],
+            &mut held,
+            &path,
+            &asked_for(true, false),
+        )
+        .unwrap();
+        assert_eq!(transport.requests, usize::from(!changed_before_request));
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }
 
 #[test]
@@ -220,7 +300,7 @@ fn m1_audit_acoustic_receipts_follow_both_fingerprint_data_and_duration() {
     for initially_known in [false, true] {
         for changed in ["fingerprint", "duration"] {
             let dir = sandbox("query_receipt");
-            let mut catalog = library(true);
+            let mut catalog = live_library(&dir);
             let path = sources::sources_path(&dir);
             let mut layer = sources::Sources::default();
             let mut first = Canned {
@@ -353,7 +433,7 @@ fn m1_audit_acoustic_receipts_follow_both_fingerprint_data_and_duration() {
 #[test]
 fn m1_audit_legacy_acoustic_answers_are_confirmed_once_without_losing_reviews_on_failure() {
     let dir = sandbox("legacy_query_receipt");
-    let catalog = library(true);
+    let catalog = live_library(&dir);
     let entity = EntityRef::of(&catalog, EntityKind::Track, catalog.tracks[0].id).unwrap();
     let recording = "a3e4f5c6-1111-4111-8111-111111111111";
     let original = sources::Sources {
@@ -462,7 +542,7 @@ fn what_it_heard_is_stored_as_a_guess_and_never_as_a_certainty() {
     // The distinction the whole layer is built on: this file was recognised
     // by how it sounds, not named by an identifier its tags carried.
     let dir = sandbox("stored");
-    let catalog = library(true);
+    let catalog = live_library(&dir);
     let mut layer = sources::Sources::default();
     let mut transport = Canned {
         answers: vec![Ok(HEARD.to_string())],
@@ -538,7 +618,7 @@ fn a_file_the_service_does_not_know_is_recorded_as_asked() {
     // distinction "asked, and it does not know" from "never asked", which
     // this layer exists to keep.
     let dir = sandbox("unknown");
-    let catalog = library(true);
+    let catalog = live_library(&dir);
     let mut layer = sources::Sources::default();
     let mut transport = Canned {
         answers: vec![Ok(r#"{"status":"ok","results":[]}"#.to_string())],
@@ -573,11 +653,11 @@ fn a_file_the_service_does_not_know_is_recorded_as_asked() {
 fn malformed_metadata_leaves_that_file_retryable_and_the_batch_continues() {
     let dir = sandbox("malformed_outside_the_rest_of_the_batch");
     let path = sources::sources_path(&dir);
-    let mut catalog = library(true);
+    let mut catalog = live_library(&dir);
     let mut file = catalog.files[0].clone();
     file.id = 1;
-    file.path = "/music/Miles/02.flac".into();
     catalog.files.push(file);
+    attach_audio(&mut catalog, 1, &dir.join("02.flac"));
     let mut track = catalog.tracks[0].clone();
     track.id = 1;
     track.file_id = 1;
@@ -614,7 +694,6 @@ fn malformed_metadata_leaves_that_file_retryable_and_the_batch_continues() {
 
 #[test]
 fn malformed_recording_metadata_cannot_erase_a_reviewed_identification_or_cache_a_miss() {
-    let catalog = library(true);
     for (index, recordings) in [
         "{}",
         "\"invalid\"",
@@ -629,6 +708,7 @@ fn malformed_recording_metadata_cannot_erase_a_reviewed_identification_or_cache_
     {
         for previous in [false, true] {
             let dir = sandbox(&format!("recording_metadata_{index}_{previous}"));
+            let catalog = live_library(&dir);
             let path = sources::sources_path(&dir);
             let mut layer = sources::Sources::default();
             if previous {
@@ -713,7 +793,7 @@ fn a_bad_key_stops_the_run_instead_of_condemning_the_whole_library() {
     // it does not know" — and the reader would conclude their music is
     // unidentifiable. One wrong key is wrong for every file.
     let dir = sandbox("bad_key");
-    let catalog = library(true);
+    let catalog = live_library(&dir);
     let mut layer = sources::Sources::default();
     let mut transport = Canned {
         answers: vec![Ok(
@@ -750,7 +830,7 @@ fn provider_reflected_credentials_are_masked_without_losing_the_failure_reason()
     .enumerate()
     {
         let dir = sandbox(&format!("reflected-{index}"));
-        let catalog = library(true);
+        let catalog = live_library(&dir);
         let mut layer = sources::Sources::default();
         let mut transport = Canned {
             answers: vec![Ok(format!(

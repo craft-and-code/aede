@@ -99,6 +99,30 @@ fn field_text<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
         .filter(|text| !text.trim().is_empty())
 }
 
+fn proposal_text<'a>(value: &'a Value, key: &str) -> Result<Option<&'a str>, ApiError> {
+    match value.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(text)) => Ok((!text.trim().is_empty()).then_some(text.as_str())),
+        Some(_) => Err(invalid_response("MusicBrainz returned unreadable tag text")),
+    }
+}
+
+fn proposal_genres(release: &Value) -> Result<Vec<String>, ApiError> {
+    let invalid = || invalid_response("MusicBrainz returned unreadable genres");
+    let genres = match release.get("genres") {
+        None | Some(Value::Null) => return Ok(Vec::new()),
+        Some(genres) => genres.as_array().ok_or_else(invalid)?,
+    };
+    genres
+        .iter()
+        .map(|genre| {
+            field_text(genre, "name")
+                .map(str::to_owned)
+                .ok_or_else(invalid)
+        })
+        .collect()
+}
+
 fn invalid_response(reason: &'static str) -> ApiError {
     error(
         StatusCode::BAD_GATEWAY,
@@ -150,12 +174,9 @@ fn proposals(release: &Value) -> Result<Vec<Value>, ApiError> {
         .ok_or_else(|| invalid_response("MusicBrainz returned no readable media list"))?;
     let (discs, disc_total) = positions(media)?;
     let album_artist = artist(release)?;
-    let genres: Vec<String> = release["genres"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|genre| field_text(genre, "name").map(str::to_owned))
-        .collect();
+    let album_title = proposal_text(release, "title")?;
+    let date = proposal_text(release, "date")?;
+    let genres = proposal_genres(release)?;
     let mut release_track_ids = BTreeSet::new();
     for (medium, disc) in media.iter().zip(discs) {
         let tracks = match medium.get("tracks") {
@@ -200,16 +221,17 @@ fn proposals(release: &Value) -> Result<Vec<Value>, ApiError> {
             if performer.is_empty() {
                 performer = artist(recording)?;
             }
+            let title = match proposal_text(track, "title")? {
+                Some(title) => Some(title),
+                None => proposal_text(recording, "title")?,
+            };
             let mut fields = Fields::new();
             for (key, value) in [
-                (
-                    "title",
-                    field_text(track, "title").or_else(|| field_text(recording, "title")),
-                ),
-                ("album", field_text(release, "title")),
+                ("title", title),
+                ("album", album_title),
                 ("album_artist", Some(album_artist.as_str())),
                 ("artist", Some(performer.as_str())),
-                ("year", field_text(release, "date")),
+                ("year", date),
             ] {
                 if let Some(value) = value.filter(|text| !text.is_empty()) {
                     fields.insert(key.into(), vec![value.to_owned()]);

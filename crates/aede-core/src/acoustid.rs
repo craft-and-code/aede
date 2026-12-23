@@ -241,6 +241,10 @@ pub fn checked_candidates(response: &Json) -> Result<Vec<Heard>, LookupFailure> 
                     .score
                     .total_cmp(&previous.score)
                     .then_with(|| metadata_fields(&candidate).cmp(&metadata_fields(previous)))
+                    .then_with(|| candidate.title.cmp(&previous.title))
+                    .then_with(|| candidate.artists.cmp(&previous.artists))
+                    .then_with(|| candidate.album.cmp(&previous.album))
+                    .then_with(|| candidate.recording.cmp(&previous.recording))
                     .is_gt()
             }) {
                 found.insert(key, candidate);

@@ -163,6 +163,19 @@ fn equally_scored_duplicates_keep_the_more_complete_metadata() {
 }
 
 #[test]
+fn duplicate_recording_metadata_is_stable_when_scores_and_completeness_tie() {
+    let first = r#"{"id":"first","score":0.9,"recordings":[{"id":"abcdefab-cdef-4abc-8def-abcdefabcdef","title":"Track title"}]}"#;
+    let second = r#"{"id":"second","score":0.9,"recordings":[{"id":"ABCDEFAB-CDEF-4ABC-8DEF-ABCDEFABCDEF","title":"Other title"}]}"#;
+    let answer = |a, b| json(&format!(r#"{{"status":"ok","results":[{a},{b}]}}"#));
+    let expected = checked_candidates(&answer(first, second)).unwrap();
+    assert_eq!(expected.len(), 1);
+    assert_eq!(
+        checked_candidates(&answer(second, first)).unwrap(),
+        expected
+    );
+}
+
+#[test]
 fn a_score_outside_the_services_range_is_not_an_identification() {
     for score in ["-0.1", "1.1", "null", "\"0.9\""] {
         let response = json(&format!(

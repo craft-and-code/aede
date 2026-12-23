@@ -32,7 +32,7 @@
 
 use aede_core::model::{Catalog, EntityKind};
 use aede_core::sources::{self, Confidence, Facts, SourceRecord, TrackFacts};
-use aede_core::user::EntityRef;
+use aede_core::user::{EntityRef, PlaybackSource};
 use aede_core::{acoustid, clock};
 
 use crate::ui;
@@ -54,6 +54,7 @@ fn private_refusal(why: Refusal, secrets: &[String]) -> Refusal {
 struct Target {
     entity: EntityRef,
     path: String,
+    source: PlaybackSource,
     fingerprint: aede_core::fingerprint::Fingerprint,
     query: String,
 }
@@ -126,6 +127,19 @@ pub fn run(
         print!("\r  asking: {}/{}", done + 1, total);
         let _ = std::io::Write::flush(&mut std::io::stdout());
 
+        let Some(before) = std::fs::metadata(&target.path)
+            .ok()
+            .filter(|metadata| target.source.matches_metadata(metadata))
+        else {
+            failed += 1;
+            done += 1;
+            super::fetch::report_failed(
+                &target.path,
+                &"file changed or is unavailable; run aede scan before identifying it",
+            );
+            continue;
+        };
+
         let url = acoustid::lookup_url(key, &target.fingerprint.data, target.fingerprint.seconds);
         let answer = match ask_with_backoff(transport, &url, backoff)
             .map_err(|why| private_refusal(why, &secrets))
@@ -159,6 +173,18 @@ pub fn run(
                 continue;
             }
         };
+
+        if !std::fs::metadata(&target.path).is_ok_and(|after| {
+            after.is_file() && aede_core::scan::same_file_snapshot(&before, &after)
+        }) {
+            failed += 1;
+            done += 1;
+            super::fetch::report_failed(
+                &target.path,
+                &"file changed during identification; run aede scan before retrying",
+            );
+            continue;
+        }
 
         match candidates.into_iter().next() {
             Some(heard) => {
@@ -282,6 +308,7 @@ fn survey(
         out.targets.push(Target {
             entity,
             path: file.path.clone(),
+            source: PlaybackSource::from_catalog(catalog, file),
             fingerprint,
             query,
         });

@@ -23,6 +23,40 @@ fn provider_proposals_must_fit_the_actual_tag_writer() {
 }
 
 #[test]
+fn unreadable_edition_text_or_genres_cannot_become_tag_proposals() {
+    let edition = json!({"title":"Edition", "date":"2001", "genres":[{"name":"Rock"}],
+        "media":[{"position":1,"tracks":[{"position":1,"title":"Track",
+            "recording":{"title":"Recording"}}]}]});
+    for (pointer, malformed) in [
+        ("/title", json!({"name":"Edition"})),
+        ("/date", json!(2001)),
+        ("/genres", json!({"name":"Rock"})),
+        ("/genres/0/name", json!(false)),
+        ("/media/0/tracks/0/title", json!(["Track"])),
+    ] {
+        let mut reply = edition.clone();
+        *reply.pointer_mut(pointer).unwrap() = malformed;
+        assert_eq!(
+            proposals(&reply).unwrap_err().code,
+            "file_tags_musicbrainz_response",
+            "{pointer}"
+        );
+    }
+
+    let mut reply = edition;
+    reply["media"][0]["tracks"][0]["title"] = Value::Null;
+    reply["genres"] = Value::Null;
+    let rows = proposals(&reply).unwrap();
+    assert_eq!(rows[0]["fields"]["title"], json!(["Recording"]));
+    assert!(rows[0]["fields"].get("genre").is_none());
+    reply["media"][0]["tracks"][0]["recording"]["title"] = json!(17);
+    assert_eq!(
+        proposals(&reply).unwrap_err().code,
+        "file_tags_musicbrainz_response"
+    );
+}
+
+#[test]
 fn proposals_retain_disc_positions_and_do_not_invent_absent_fields() {
     let release = json!({"title":"Fixture edition","date":"2001","artist-credit":[{"name":"Fixture band"}],"media":[{"position":2,"tracks":[{"position":1,"title":"Song"}]}]});
     let rows = proposals(&release).unwrap();
