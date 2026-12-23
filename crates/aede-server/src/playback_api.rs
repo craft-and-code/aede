@@ -1438,6 +1438,8 @@ struct DriveMode<'a> {
     album_preparation: bool,
     queue: bool,
     interactive: Option<&'a interactive::Epoch>,
+    #[cfg(test)]
+    check_authorization_on_tick: bool,
 }
 
 async fn drive(
@@ -1494,7 +1496,11 @@ async fn drive_inner(
         queue,
         interactive,
         album_preparation,
+        #[cfg(test)]
+        check_authorization_on_tick,
     } = mode;
+    #[cfg(not(test))]
+    let check_authorization_on_tick = true;
     let mut authorization = tokio::time::interval(AUTH_RECHECK_INTERVAL);
     authorization.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut last_authentication = Instant::now();
@@ -1522,7 +1528,7 @@ async fn drive_inner(
                     control: None,
                 },
             },
-            _ = authorization.tick() => {
+            _ = authorization.tick(), if check_authorization_on_tick => {
                 if let Err(failure) = keep_authorized(state, captured, &mut last_authentication, true, shutdown).await {
                     return DriveEnd {
                         acknowledged_frames: 0,
@@ -2025,7 +2031,7 @@ async fn drive_inner(
                     true,
                 );
             }
-            _ = authorization.tick() => {
+            _ = authorization.tick(), if check_authorization_on_tick => {
                 if let Err(failure) = keep_authorized(state, captured, &mut last_authentication, true, shutdown).await {
                     return DriveEnd::stopped(
                         &acknowledgements,
@@ -2515,6 +2521,8 @@ async fn playback_stream(
             album_preparation: start.prepare_album_normalization,
             queue: start.queue,
             interactive: None,
+            #[cfg(test)]
+            check_authorization_on_tick: true,
         },
         &mut timeline,
     )

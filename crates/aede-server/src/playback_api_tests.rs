@@ -1930,20 +1930,12 @@ fn pcm_quota_activation_and_settlement_do_not_hold_shutdown_behind_the_blocking_
                     album_preparation: false,
                     queue: false,
                     interactive: None,
+                    // Isolate quota publication from the periodic authorization
+                    // tick. Checks at the format and audio boundaries still run.
+                    check_authorization_on_tick: false,
                 },
                 &mut timeline,
             ));
-            // With no producer events, the first authorization tick is the only
-            // ready branch. Drain its account/policy/account workers before
-            // introducing pressure at the distinct quota publication boundary.
-            for _ in 0..4 {
-                std::future::poll_fn(|context| {
-                    assert!(playback.as_mut().poll(context).is_pending());
-                    std::task::Poll::Ready(())
-                })
-                .await;
-                tokio::task::spawn_blocking(|| ()).await.unwrap();
-            }
             let cancelled = Arc::new(AtomicBool::new(false));
             let for_producer = cancelled.clone();
             let producer_sources = sources.clone();
@@ -2010,8 +2002,7 @@ fn pcm_quota_activation_and_settlement_do_not_hold_shutdown_behind_the_blocking_
                     false
                 }
             } else {
-                // The ready format is selected after the already-drained first
-                // auth tick; activation now queues behind the real producer.
+                // The queued format starts quota activation behind the real producer.
                 std::future::poll_fn(|context| {
                     assert!(playback.as_mut().poll(context).is_pending());
                     std::task::Poll::Ready(())
@@ -2030,7 +2021,7 @@ fn pcm_quota_activation_and_settlement_do_not_hold_shutdown_behind_the_blocking_
                 ).await,
             };
             let expected = if stop_server { "server_shutdown" } else { "parental_policy_unavailable" };
-            let stopped = matches!(outcome, Ok(DriveEnd { completed: false, failure: Some(failure), .. }) if failure.code == expected);
+            let stopped = matches!(outcome, Ok(DriveEnd { completed: false, sample_rate: Some(8_000), failure: Some(failure), .. }) if failure.code == expected);
             // Release every real worker before inspecting/asserting: even the
             // old driver's unbounded wait must not strand this test runtime.
             drop(playback);
@@ -2075,7 +2066,7 @@ fn pcm_quota_activation_and_settlement_do_not_hold_shutdown_behind_the_blocking_
             }
             if !stopped {
                 let observed = match outcome {
-                    Ok(end) => format!("completed={}, failure={:?}", end.completed, end.failure),
+                    Ok(end) => format!("sample_rate={:?}, completed={}, failure={:?}", end.sample_rate, end.completed, end.failure),
                     Err(_) => "playback did not return before the test deadline".to_owned(),
                 };
                 failures.push(format!(

@@ -52,6 +52,7 @@ fn interactive_stop_is_accepted_while_waiting_for_format() {
                     album_preparation: false,
                     queue: true,
                     interactive: Some(&epoch),
+                    check_authorization_on_tick: true,
                 },
                 &mut timeline,
             ),

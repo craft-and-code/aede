@@ -5915,8 +5915,12 @@ fn reports_are_looked_for_in_every_folder_underneath() {
         invalid_input.to_str().unwrap(),
     ]);
     assert!(!ok);
-    assert!(err.contains("cannot inspect report input"), "stderr: {err}");
-    assert!(err.contains("nested-report.json"), "stderr: {err}");
+    // Windows and Unix can classify an invalid ancestor differently. The
+    // diagnostic must still identify the exact input and preserve its OS error.
+    assert!(
+        err.contains(&format!("\"{}\"", invalid_input.display())),
+        "stderr: {err}"
+    );
     assert!(err.contains(&expected_error), "stderr: {err}");
     assert_eq!(std::fs::read(&conclusions).unwrap(), before);
 

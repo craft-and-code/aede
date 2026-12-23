@@ -711,6 +711,8 @@ pub(super) async fn run(
                 album_preparation: start.prepare_album_normalization,
                 queue: true,
                 interactive: Some(&epoch),
+                #[cfg(test)]
+                check_authorization_on_tick: true,
             },
             &mut timeline,
         )
