@@ -6,7 +6,7 @@ For retained exact duplicate annotations, the first Track annotation belonging t
 
 playlist writes one portable .m3u in each selected album folder. Paths resolve relative to the playlist’s directory, so moving the album with its playlist preserves those links. A multi-disc release gets one playlist at the common album folder, with discs in order.
 
-On macOS and Linux, a Windows absolute entry is refused. The generated playlist uses `./` for a literal relative name that begins like a Windows root or `file:`, so both CLI and catalogue selection resolve it as a local name.
+On macOS and Linux, a Windows absolute entry is refused. The generated playlist uses `./` for a literal relative name that begins with `file:`, a backslash or a drive prefix such as `C:`. The prefix preserves names such as `C:track.flac` as relative entries.
 
 On Windows, an entry such as `C:track.flac` is refused because it depends on that drive's working directory. Use a path relative to the playlist or a full path such as `C:\Music\track.flac`.
 

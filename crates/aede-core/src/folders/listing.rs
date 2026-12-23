@@ -59,9 +59,9 @@ fn kind(path: &Path, meta: &fs::Metadata) -> &'static str {
         .unwrap_or("")
         .to_ascii_lowercase();
     match extension.as_str() {
-        "flac" | "wav" | "wave" | "mp3" | "ogg" | "opus" | "m4a" | "aac" | "alac" | "aiff"
-        | "aif" | "ape" | "wv" | "dsf" | "dff" | "sacd" | "iso" | "mka" | "mkv" | "mp4" | "mpc"
-        | "tta" | "wma" => "audio",
+        // Keep the existing display types for audio outside the scanner's extension list.
+        "sacd" | "tta" | "wma" => "audio",
+        extension if crate::tags::AUDIO_EXTENSIONS.contains(&extension) => "audio",
         "pdf" => "pdf",
         "png" | "jpg" | "jpeg" | "webp" | "gif" => "image",
         _ => "file",

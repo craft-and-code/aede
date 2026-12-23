@@ -1110,6 +1110,45 @@ fn copy_extras_respect_catalogue_exclusions_and_keep_neighboring_folders() {
 }
 
 #[test]
+fn individually_excluded_companions_are_omitted_from_local_and_streamed_plans() {
+    let temp = crate::store_lock::test_support::Directory::new("excluded-companion-files");
+    let root = temp.path().canonicalize().unwrap();
+    let album = root.join("Album");
+    let extras_dir = album.join("Booklet");
+    std::fs::create_dir_all(&extras_dir).unwrap();
+    let audio = album.join("01.flac");
+    let cover = album.join("cover.png");
+    let private = extras_dir.join("private.pdf");
+    let kept = extras_dir.join("companion.png");
+    for path in [&audio, &cover, &private, &kept] {
+        std::fs::write(path, b"fixture").unwrap();
+    }
+    let mut catalog = catalog_of(
+        &[(audio.to_str().unwrap(), "Album")],
+        &[root.to_str().unwrap()],
+    );
+    catalog.excluded = [&cover, &private]
+        .into_iter()
+        .map(|path| path.to_str().unwrap().into())
+        .collect();
+    let tracks = all_tracks(&catalog);
+    for extras in [Extras::Images, Extras::All] {
+        let recipe = Recipe {
+            extras,
+            ..Default::default()
+        };
+        for result in [
+            plan(&catalog, &tracks, &recipe),
+            plan_streamed_originals(&catalog, &tracks, &recipe, &catalog.excluded),
+        ] {
+            assert!(result.rejected.is_empty());
+            let sources: BTreeSet<_> = result.items.into_iter().map(|item| item.source).collect();
+            assert_eq!(sources, BTreeSet::from([audio.clone(), kept.clone()]));
+        }
+    }
+}
+
+#[test]
 #[cfg(unix)]
 fn copy_extras_respect_a_physical_exclusion_under_a_followed_album_alias() {
     let temp = crate::store_lock::test_support::Directory::new("excluded-alias-companions");

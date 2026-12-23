@@ -139,8 +139,9 @@ fn read_after_discovery(
         }
         let result = match files.get(id.as_str()) {
             Some(Some(file)) => match safe_path(Path::new(&file.path)) {
+                Ok(before) if before.len() > MAX_BYTES => Err(Error::TooLarge),
                 Ok(before) => {
-                    // Charge the snapshot that will be opened, including invalid text.
+                    // Charge admitted snapshots even when their content later fails validation.
                     remaining = remaining.checked_sub(before.len()).ok_or(Error::TooLarge)?;
                     read_inspected_file((*file).clone(), &before, |path| fs::File::open(path))
                 }

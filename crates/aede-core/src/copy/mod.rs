@@ -803,6 +803,9 @@ fn add_files_of(
         if extras == Extras::Images && !is_image(&name) {
             continue;
         }
+        if companion_is_excluded(&path, excluded)? {
+            continue;
+        }
         let source = path.to_str().ok_or_else(|| Failed {
             source: path.clone(),
             reason: "companion path is not valid UTF-8".into(),

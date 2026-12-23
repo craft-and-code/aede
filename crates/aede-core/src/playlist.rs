@@ -267,10 +267,12 @@ pub(crate) fn is_absolute(path: &str) -> bool {
     path.starts_with('/') || windows_absolute(path)
 }
 
-/// Protect a known-relative native name from being read as a Windows root.
+/// Protect a known-relative native name from being read as a Windows path prefix.
 /// Absolute exports never enter this boundary and keep their original spelling.
 pub(crate) fn relative_entry(path: String) -> String {
-    if windows_absolute(&path) {
+    if path.starts_with('\\')
+        || matches!(path.as_bytes(), [drive, b':', ..] if drive.is_ascii_alphabetic())
+    {
         format!("./{path}")
     } else {
         path

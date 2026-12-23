@@ -20,7 +20,7 @@ The scanner uses the same bounded resolver when applying saved exclusions. A pat
 
 `text::file_name`, `text::folder` and `text::is_under` recognize native separators, including Windows drive, UNC and verbatim paths when tested on Unix. Verbatim paths accept only backslash separators. Ordinary Windows paths accept both separators. On Unix, backslashes inside a POSIX file name remain literal characters.
 
-Folder membership checks require a component boundary: `C:\Music-backup` is not inside `C:\Music`. Drive roots retain their separator (`C:\`, not the drive-relative `C:`). These are lexical helpers, not filesystem identity checks: they do not resolve symlinks, fold case, remove `..`, or equate ordinary and verbatim prefixes. CLI scopes and watched roots are canonicalized before comparison, as is the copy destination guard.
+Folder membership checks require a component boundary: `C:\Music-backup` is not inside `C:\Music`. Drive roots retain their separator. A bare drive name such as `C:` cannot select `C:\` or its children, and the rooted spelling cannot select the bare drive name. The same distinction applies to verbatim paths. These are lexical helpers, not filesystem identity checks: they do not resolve symlinks, fold case, remove `..`, or equate ordinary and verbatim prefixes. CLI scopes and watched roots are canonicalized before comparison, as is the copy destination guard.
 
 Catalogue-only M3U resolution on Windows first uses the exact indexed path. When it cannot find that spelling, it can match ordinary drive or UNC paths to their verbatim equivalents with the same case and unchanged components. The fallback requires a unique track, rejects aliases for names that would change outside the verbatim namespace, and never opens an entry.
 

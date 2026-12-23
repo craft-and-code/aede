@@ -28,7 +28,7 @@ La pochette choisie évite d’embarquer automatiquement tous les gros spectrogr
 
 Les pistes sélectionnées hors des dossiers surveillés sont signalées et ignorées. Aède n’explore pas leurs dossiers pour chercher des annexes, de sorte qu’un ancien dossier indisponible ne bloque pas le reste de la copie.
 
-Tous les modes de copie des annexes respectent les dossiers exclus, y compris si une pochette du catalogue y mène par un lien. La recherche d’annexes avec `images` et `all` ignore aussi les fichiers et dossiers dont le nom commence par un point, notamment les caches de vignettes. Si le chemin d’un fichier annexe demandé ne peut pas être représenté en UTF-8, la copie s’arrête pendant la préparation.
+Tous les modes de copie des annexes respectent les exclusions de fichiers et de dossiers, y compris si une pochette du catalogue mène à un dossier exclu par un lien. La recherche d’annexes avec `images` et `all` ignore aussi les fichiers et dossiers dont le nom commence par un point, notamment les caches de vignettes. Si le chemin d’un fichier annexe demandé ne peut pas être représenté en UTF-8, la copie s’arrête pendant la préparation.
 
 <div id="navigating-fragile-filesystems" data-legacy-anchor></div>
 

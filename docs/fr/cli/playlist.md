@@ -6,7 +6,7 @@ Pour des annotations exactes dupliquées et conservées, la première annotation
 
 playlist écrit un .m3u portable dans chaque dossier d’album sélectionné. Les chemins sont relatifs à son dossier ; déplacer l’album et sa playlist conserve les liens. Une édition multi-disques reçoit une playlist au dossier d’album commun, disques dans l’ordre.
 
-Sous macOS et Linux, une entrée contenant un chemin absolu Windows est refusée. La génération ajoute `./` aux noms relatifs qui commencent comme un chemin Windows ou par `file:`. La CLI et le catalogue peuvent ainsi les retrouver comme noms locaux.
+Sous macOS et Linux, une entrée contenant un chemin absolu Windows est refusée. La génération ajoute `./` aux noms relatifs qui commencent par `file:`, une barre oblique inverse ou un préfixe de lecteur comme `C:`. Un nom comme `C:track.flac` reste ainsi une entrée relative.
 
 Sous Windows, une entrée comme `C:track.flac` est refusée car elle dépend du dossier courant de ce lecteur. Utilisez un chemin relatif à la playlist ou un chemin complet comme `C:\Music\track.flac`.
 

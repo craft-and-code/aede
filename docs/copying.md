@@ -23,7 +23,7 @@ The default cover selection avoids automatically copying every large spectrogram
 
 Selected tracks outside the watched roots are listed as skipped. Their folders are excluded from companion discovery, so an unavailable old folder does not block the rest of the copy.
 
-All companion modes respect excluded folders, including when a catalogued cover resolves through a link into an excluded folder. Companion discovery for `images` and `all` also skips files and folders whose names start with a dot, including thumbnail caches. A selected companion path that cannot be represented in UTF-8 is reported before copying starts.
+All companion modes respect exclusions on individual files and entire folders, including when a catalogued cover resolves through a link into an excluded folder. Companion discovery for `images` and `all` also skips files and folders whose names start with a dot, including thumbnail caches. A selected companion path that cannot be represented in UTF-8 is reported before copying starts.
 
 ## Navigating Fragile Filesystems
 

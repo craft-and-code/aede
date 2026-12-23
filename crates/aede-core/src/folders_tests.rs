@@ -85,6 +85,37 @@ fn directory_metadata_breadcrumbs_and_paging_are_scoped_and_read_only() {
         Err(Error::Changed)
     ));
 }
+
+#[test]
+fn folder_listing_marks_alternate_catalogue_audio_extensions_as_audio() {
+    let fixture = Fixture::new();
+    let audio = [
+        "chapter.M4B",
+        "clip.weba",
+        "record.aifc",
+        "song.oga",
+        "track.mp+",
+        "track.mpp",
+    ];
+    for name in audio.into_iter().chain(["booklet.pdf", "notes.txt"]) {
+        fs::write(fixture.0.join(name), []).unwrap();
+    }
+    let scope = fixture.scope();
+    let page = scope.list(&scope.roots()[0].id, None).unwrap();
+    let kind = |name| {
+        page.entries
+            .iter()
+            .find(|entry| entry.location.name == name)
+            .unwrap()
+            .kind
+            .as_str()
+    };
+    for name in audio {
+        assert_eq!(kind(name), "audio", "{name}");
+    }
+    assert_eq!(kind("booklet.pdf"), "pdf");
+    assert_eq!(kind("notes.txt"), "file");
+}
 #[test]
 fn selectors_cannot_escape_roots_or_read_excluded_directories() {
     let f = Fixture::new();

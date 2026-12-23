@@ -259,6 +259,27 @@ fn relative_file_scheme_names_resolve_as_catalogued_files() {
 }
 
 #[test]
+#[cfg(unix)]
+fn portable_playlists_disambiguate_native_names_with_windows_prefixes() {
+    let parent = std::env::temp_dir().join("aede-playlist-windows-prefix");
+    for relative in ["C:track.flac", "d:Disc/01.flac", r"\track.flac"] {
+        let path = parent.join(relative);
+        let catalog = one_track(path.to_str().unwrap());
+        let tracks = [catalog.tracks[0].id];
+        let rendered = try_render(&catalog, &tracks, Some(&parent), Style::Simple).unwrap();
+        assert_eq!(rendered, format!("./{relative}\n"));
+        assert_eq!(
+            selection::resolve(&catalog, &rendered, &parent).unwrap(),
+            tracks
+        );
+        assert_eq!(
+            try_render(&catalog, &tracks, None, Style::Simple).unwrap(),
+            format!("{}\n", path.display())
+        );
+    }
+}
+
+#[test]
 fn rounding_an_extreme_duration_does_not_overflow() {
     let mut catalog = one_track("/music/track.flac");
     catalog.tracks[0].duration_ms = Some(u64::MAX);

@@ -251,6 +251,23 @@ fn invalid_content_still_consumes_the_aggregate_batch_budget() {
 }
 
 #[test]
+fn an_oversized_playlist_keeps_its_error_without_spending_other_files_read_budget() {
+    let fixture = Fixture::new();
+    let oversized = fixture.0.join("oversized.m3u");
+    std::fs::File::create(&oversized)
+        .unwrap()
+        .set_len(MAX_BATCH_BYTES + 1)
+        .unwrap();
+    let neighbor = fixture.0.join("valid.m3u");
+    fs::write(&neighbor, "one.flac\n").unwrap();
+    let ids = [oversized, neighbor].map(|path| metadata(&path).unwrap().id);
+    let rows = read_batch(&fixture.roots(), &[], &ids).unwrap();
+    assert_eq!(rows.len(), 2);
+    assert!(matches!(rows[0], Err(Error::TooLarge)));
+    assert_eq!(rows[1].as_ref().unwrap().content, "one.flac\n");
+}
+
+#[test]
 fn inventory_content_projection_does_not_rediscover_later_files_or_accept_new_scope() {
     let fixture = Fixture::new();
     let roots = fixture.roots();

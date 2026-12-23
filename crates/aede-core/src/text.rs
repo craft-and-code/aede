@@ -501,6 +501,14 @@ fn strip_folder<'a>(path: &'a str, folder: &str) -> Option<&'a str> {
     if !matches || (!rest.is_empty() && !rest.starts_with(separator)) {
         return None;
     }
+    let drive = prefix.strip_prefix(r"\\?\").unwrap_or(prefix);
+    let folder_is_rooted = prefix.len() != folder.len();
+    if matches!(drive.as_bytes(), [letter, b':'] if letter.is_ascii_alphabetic())
+        && folder_is_rooted != rest.starts_with(separator)
+    {
+        // A bare drive name selects the drive's current directory, not its root.
+        return None;
+    }
     Some(rest.trim_start_matches(separator))
 }
 

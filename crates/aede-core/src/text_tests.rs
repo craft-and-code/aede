@@ -70,6 +70,27 @@ fn unix_backslashes_remain_file_name_characters() {
 }
 
 #[test]
+fn drive_relative_locations_are_distinct_from_drive_roots() {
+    for (drive, root, child) in [
+        ("C:", "C:\\", r"C:\Music\01.flac"),
+        ("C:", "C:/", "C:/Music/01.flac"),
+        (r"\\?\C:", "\\\\?\\C:\\", r"\\?\C:\Music\01.flac"),
+    ] {
+        assert!(is_under(drive, drive));
+        assert!(!is_under(root, drive));
+        assert!(!is_under(drive, root));
+        assert_eq!(relative_under(child, drive), None);
+        assert_eq!(relative_under(root, root).as_deref(), Some(""));
+        assert_eq!(
+            relative_under(child, root).as_deref(),
+            Some("Music/01.flac")
+        );
+    }
+    assert!(is_under(r"C:Music\01.flac", "C:Music"));
+    assert!(!is_under(r"C:Music\01.flac", "C:/"));
+}
+
+#[test]
 fn a_collaboration_written_with_a_slash_after_w_is_two_names() {
     // `Ozzy Osbourne w/Therapy?` arrived on a real shelf as one artist with one
     // track. The marker carries no trailing space on purpose — it is written
