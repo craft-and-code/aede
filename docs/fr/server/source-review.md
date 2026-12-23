@@ -21,6 +21,8 @@ Aucun paramètre d’URL. Le petit objet JSON contient exactement `id`, `revisio
 
 Une proposition modifiée renvoie `409 review_changed` : actualisez la fiche, sans rejouer automatiquement le consentement. Un autre écrivain donne `409 store_busy`. Un stockage illisible refuse l’action sans remplacer les données. Une décision enregistrée déclenche un événement `catalog_changed` sur les flux du catalogue et de l’activité. La réponse contient l’élément actualisé. `undo` retire la décision, pas la proposition. Une annulation côté client ne revient pas sur une écriture déjà validée.
 
+La consultation et l’enregistrement des revues utilisent le catalogue et les sources indépendamment du magasin d’analyses audio.
+
 ## Récupérer ensuite la biographie
 
 L’enregistrement d’une décision et la récupération en ligne sont indépendants. La capacité `fetch_artist_summary_links` autorise `POST /api/admin/v1/fetch` avec, par exemple, `{"summaries":true,"artist":"artist:example ensemble","full":true,"yes":true,"lang":"fr"}`. `artist` est une référence locale exacte, au plus 4096 octets sans NUL, exclusive de `targets` et de toute autre passe. Équivalent CLI : `fetch --summaries --artist-ref=<référence>`. Une référence absente ou ambiguë échoue sans élargir la sélection par nom.

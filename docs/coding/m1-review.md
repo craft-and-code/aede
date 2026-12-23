@@ -24,6 +24,8 @@ Label lookups retain the canonical source ID and a verified optional `lookup_mbi
 
 A passive label identifier from release facts establishes an exact lookup only when all trusted matching label credits agree. Conflicting IDs for the same normalized name can describe homonyms, so the label pass falls back to a reviewable name search instead of selecting the first release as certain. Repeated IDs, including UUID letter-case variants, are one identity; pending/rejected release evidence cannot create a conflict. An explicit local label ID retains its existing priority.
 
+Passive label identification uses the catalogue's literal keys for symbolic names. When both the observed and current edition UUIDs are known, an older credit cannot follow a retag to a different edition in the same group. Without a usable tag or passive credit, a full refresh uses the retained trusted label UUID and keeps its confidence and review across a confirmed redirect.
+
 Secondary artist-biography and label-Discogs completion follow the same rule instead of discarding a returned canonical ID. Requests prefer a current local identifier only when the claim has already confirmed it; otherwise they reuse a verified alias or the source selector. This retains existing tag evidence through successive merges without following a contradicting local tag. Completing these links preserves the original confidence, current decision and artist discography. Legacy snapshots without optional proof remain readable and conservative until successfully refreshed.
 
 Discogs resolved label/artist names can be reused only for the same numeric source ID, unchanged markup and a fresh retained answer. Reuse preserves their original observation date: repeatedly checking the main profile cannot renew unchecked linked names indefinitely. Expired names are resolved again even when the profile text is unchanged. The retained bundle's timestamp is conservative until every consumed part is refreshed; failed refreshes preserve the old profile and reviews.
@@ -74,6 +76,8 @@ Administrative edition credit listing and manual addition share the same edition
 
 When otherwise identical unnumbered membership spells explicitly disagree on whether a spell ended, the graph keeps both states and keeps unknown-state evidence separate. Its common selector remains usable for an unambiguous period. Manual credits preserve literal symbolic artist names and resolve them to a unique matching local artist when available. Legacy IDs cannot add a second copy of the same symbolic assertion.
 
+The CLI membership listing and the source graph use the same local member lookup, including unique trusted redirects and literal legacy identifiers. Contextual credit links remove each local artist's rejected MusicBrainz candidates before checking the remaining ambiguity. External credit rows retain relationship direction and explicit ended states when collapsing repeated observations.
+
 ## Provider admission and retry semantics
 
 The shared HTTP client applies the provider interval to physical requests, including merged-identifier redirects and reused connections. Redirect targets remain resolved by the HTTP library; authenticated requests retain their no-redirect boundary. A failed or timed-out transfer never establishes a completed provider answer.
@@ -94,6 +98,8 @@ Unreviewed Wikipedia proposals cannot establish completion for a trusted Wikidat
 
 A preferred Wikipedia page without usable prose allows the next linked language to supply an attributed biography. A failure at either attempt preserves retained prose, and an absence is recorded only after the linked alternatives are exhausted. Regional language tags such as `fr-CA` use the same language preference as their POSIX equivalent. Wikidata biography, portrait and logo readers share the same entity admission: an exact key or unambiguous redirect must name a valid item, and any supplied inner ID must agree with that key.
 
+Biography acquisition uses a single MusicBrainz claim for a resolved artist, including while completing a Wikidata link. The current record takes priority over an old reference. A Wikipedia rejection on the current reference also applies to the same Wikidata ID stored under an old key, both for ordinary fetches and for the presented biography.
+
 An unusable artist Wikidata link remains eligible for ordinary detailed link completion. An unusable link returned by the detailed MusicBrainz lookup preserves the retained artist claim and decision. A genuine absence of a relationship remains complete.
 
 Cover Art Archive admission also validates present `front`/`approved` booleans and string-valued `types` arrays from its [documented index](https://musicbrainz.org/doc/Cover_Art_Archive/API). Malformed classification cannot erase a retained front, become a cached absence or start an image transfer. Optional absent classification, empty arrays and unknown future type names remain admissible. CLI and server artwork use the same validator and retain ordinary retries.
@@ -101,6 +107,8 @@ Cover Art Archive admission also validates present `front`/`approved` booleans a
 Image size selection agrees with that admission: requested size, original, then largest supported usable thumbnail, retaining the actual served size and ignoring blank URLs. A thumbnail-only front/booklet cannot become a completed absence or a day-long server cache miss merely because another size was requested. Fanart album selectors similarly require valid group UUIDs at both local-selection and live-response boundaries; trusted group fallback remains distinct from an edition identity and from an unrelated or rejected candidate.
 
 An archive front type uses the same whitespace and case handling in cover selection and in the image inventory. A cached front image address that returns HTTP 404 reopens the current index when its edition/group identity is known. A malformed index preserves the old evidence. A valid replacement address remains retryable after a failed transfer, with the original edition/group scope. Publication rechecks both supported extensions for the exact artwork position after validating the received bytes.
+
+After a missing front URL, the CLI tries the other sizes of the same selected image and avoids repeating the failed cached URL in the refreshed index. A transient failure to reach a newly selected front gets one deferred retry. A local cover that appears during transfer is counted as already present.
 
 Cover lookup also uses the catalog's group link and a sole trusted MusicBrainz answer attached to a former disc folder. Unknown archive categories do not hide a recognized booklet or back cover. Failed extra downloads leave the later positions eligible, and a valid index that reveals missing files reopens the completion before repairing them. The missing-album artwork cache tries the original after a thumbnail fails validation, and shares the same UUID identity for images and absence receipts.
 
@@ -124,13 +132,19 @@ Discography acquisition applies the folder to principal releases and resolves re
 
 Putting an album back with `missing --forget --remove` requires one saved group. Ambiguous titles list the matching group identifiers without changing any decisions. An exact MusicBrainz release-group UUID selects that group's local decision.
 
+Setting an album aside also keeps already hidden studio albums in the ambiguity check. Repeating the exact selection leaves its retained decision intact. A current artist rejection applies to the same MusicBrainz identity and its verified redirects on former catalogue references, both in the cached comparison and during discography acquisition. Newly fetched pages with missing or blank album titles leave the previously complete list available.
+
 AcoustID recording metadata must name usable MusicBrainz UUIDs before ranking or publication. Invalid selectors cannot become a retained acoustic identity or a completed miss; the explicit pass keeps prior evidence/reviews and reports failure, with a later retry still possible. Genuine empty results and optional absent recording metadata keep their existing negative-answer semantics. The shared parser also protects administrative acoustic candidates.
 
 AcoustID candidate deduplication compares valid UUIDs, rather than inventing ambiguity from case-only variants. Its optional `acoustid_query` receipt binds completion to the exact fingerprint and requested integer duration. Legacy receipts without this key, and changed query inputs, become eligible on the next explicit pass. The versioned digest is only a cache key; it provides no authentication or audio-integrity claim. Failed refreshes preserve the prior receipt and decisions.
 
 The CLI and interactive analysis validate the same AcoustID recordings and consumed title, artist and release-group metadata. An unreadable reply leaves that file retryable while the CLI saves completed answers for the rest of the batch. Explicit service refusals stop the batch. Equivalent candidates with the same score retain the more complete metadata. Track detail uses the captured lookup inputs to mark old results stale, with a modification-time fallback for legacy records.
 
+The CLI checks the physical file before submitting a retained fingerprint and again before retaining a match or miss. A changed or unavailable file leaves earlier evidence and reviews intact. Equally complete candidates for one recording UUID and score are selected deterministically when the provider changes their order.
+
 Interactive acoustic matches and exact-edition proposals expose the same recording UUID comparison key. Tag proposals reject duplicate or unreadable positions and malformed supplied track/recording IDs. A compound numbering tag is proposed only with a supported total. Edition track credits and titles take priority, with the recording as the fallback; an album artist no longer fills a missing track performer.
+
+Exact-edition proposals also refuse unreadable supplied titles, dates and genres. Missing fields remain optional, including a track title whose recording provides a fallback.
 
 Artist, label and release-group candidates must carry a valid MusicBrainz UUID before ranking, issuing an identifier lookup or replacing a stored claim, including during ordinary identification and refreshes. Local tags also need a usable UUID to select an identifier lookup: a valid alternative group or trusted release-derived label ID remains usable, otherwise ordinary identification produces a reviewable name-search proposal. Malformed local or retained selectors cannot become URL syntax or a completed discography browse, and local facts remain unchanged. Supplied release groups inside edition answers require the same readable identity; an absent/null group still permits the established edition fallback. Malformed candidates cannot hide a lower-ranked valid match; an unusable response retains the prior facts and reviews and remains retryable. A different valid UUID from a lookup can be a merged identity and is not refused solely for differing from the requested one.
 
@@ -188,9 +202,17 @@ Discogs acquisition checks the retained MusicBrainz label's authority again afte
 
 Discogs link completion can repair an unusable retained link for a verified label. An unusable new URL leaves the stored claim and review intact. The exact label name check preserves punctuation-only names. A fresh unreviewed Discogs profile cannot suppress explicit retrieval or supply the persisted linked names for a newly identified profile. A markup-only answer preserves existing readable prose.
 
+Discogs profile, linked-name and label-image lookups compare the full unsigned identifier. A label preview prefers the first primary image with an admissible URL and falls back to another listed image when needed. A malformed image list is reported as unavailable.
+
+MusicBrainz discography pages require a valid UUID for every returned release group. A failed refresh preserves the earlier discography. An empty `missing` report describes the fetched discographies, including for a filtered search. Lyrics retrieval with a usable duration can find timed words after a direct answer containing only in-range clearing cues and retains those cues when no alternative is found.
+
 Fresh MusicBrainz membership rows require an explicit direction. Album line-ups count unreadable dates and reversed intervals as uncertain while retaining partial dates. They show each placed artist once and count an uncertain artist only when no period already places them that year. The graph gives unnumbered spells separate selectors without exposing a synthetic provider ID, and combines matching reciprocal observations. Local and source-only artist pages retain reverse navigation from trusted membership evidence. Local destinations use the shared exact artist resolver, including verified redirects. The relationship browser distinguishes ongoing and finished periods even when both dates are absent.
 
+An earlier known membership end excludes the period from a later album year, even without a start date. Native artist membership views follow uniquely resolved local legacy identifiers in both directions. Relationship navigation labels isolated start and end dates so otherwise identical details do not merge two periods.
+
 Work cards and contributor links retain compositions known only through a manual work credit. The observation host supplies evidence without becoming a performance. A blank title cannot replace a readable trusted title, and the card uses its identity as a label when no title is available. Movement order prefers the newest trusted observation for each child. A parent title used as a CLI selector opens the same full composition page as its exact ID.
+
+Global work search retains trusted composition and parent identities without playable tracks, while collection expansion continues to use actual performances. The CLI work page reports composition-only observations in its source evidence. Its legacy duplicate handling follows the HTTP card: complete independent source evidence can supply the view, and incomplete evidence calls for a rescan even when the query matches only one local spelling.
 
 Recording, work and contributor cards share readable work titles for recording links, parents and movements. A unique local title takes priority over direct trusted source titles, which take priority over titles carried only by a parent link. Excluded recording, work and edition credits stay inspectable as evidence but cannot supply contributor results, participation pages, CLI role selections or continuation links.
 
@@ -212,9 +234,13 @@ Source imports refuse an unreadable entity reference before applying any row. Un
 
 Unfilled template rows also create no new observations. Confirmed empty answers with a provider identifier or retained completion facts remain importable. The source summary and filtered list include retained reviews and exclusions without a corresponding observation, and imports report their decision count. Before a scan, source records remain readable as waiting; the separate analysis store does not affect source attachment inspection.
 
+Stored source documents and CLI imports of sources and rules refuse repeated JSON keys. Importable CLI source exports retain profiles awaiting refresh, matching the API's source export. The source review API reads the structural catalogue independently of stored audio conclusions, including when it reloads from disk to validate a decision.
+
 Incomplete-credit diagnostics direct readers to `aede credits` before requesting another lookup: trusting an external recording claim does not create a usable local acquisition selector. Country listings and empty country filters keep untrusted MusicBrainz artist attachments separate from trusted answers without an area, including alongside usable origins. Pending proposals and retained rejections point to `aede review --all`; they cannot establish a provider absence. Machine exports and origin selection retain their existing trust boundary.
 
 Country and area lookups keep code-only observations, separate homonymous areas with conflicting country codes, and omit initials that would select a different row. Artist details, live country facets and saved browse rules normalize retained origin keys consistently, including blank codes, whitespace and two-letter code case. The normalization is read-only and accepts previously saved key spellings.
+
+The CLI country selector preserves the full literal spelling of an area made only of punctuation, keeping displayed names selectable without a shared empty key.
 
 Country facet keys also follow the input bounds of both live and saved filters. An unreadable code can fall back to a usable area. An artist without a usable key appears under the selectable unknown origin.
 

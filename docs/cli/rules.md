@@ -16,6 +16,8 @@ The input must resolve to an ordinary local JSON file. Directories, devices and 
 
 If the input changes or becomes unavailable during reading, the import fails before the merge.
 
+Repeated JSON keys are refused at every level before the merge.
+
 The summary takes no writer lock. Export holds it for a consistent snapshot of both decision stores; import holds it while merging.
 
 ## Syntax and arguments

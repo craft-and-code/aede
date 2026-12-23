@@ -113,7 +113,7 @@ Dans la vue des albums par compositeur, la recherche porte sur le nom et les ali
 
 Les filtres alphabétiques des collections d’artistes utilisent la même clé de classement normalisée que les pages indexées. Un nom de tri tel que `.Zed Players` relève de Z. Un nom de tri saisi manuellement et composé seulement de signes relève de `#`.
 
-Un ancien identifiant MusicBrainz sans ambiguïté peut fournir une origine, une période d’activité ou une biographie fiable. L’identité est vérifiée dans tout le catalogue, y compris pour les pages SQLite. Une réponse Wikipedia enregistrée sous la référence actuelle passe en priorité, même si elle est vide ou si sa revue empêche d’afficher le texte.
+Un ancien identifiant MusicBrainz sans ambiguïté peut fournir une origine, une période d’activité ou une biographie fiable. L’identité est vérifiée dans tout le catalogue, y compris pour les pages SQLite. Une réponse Wikipedia enregistrée sous la référence actuelle passe en priorité, même si elle est vide. En l’absence de réponse actuelle, un refus enregistré sous cette référence pour le même identifiant Wikidata masque aussi le texte conservé sous l’ancienne référence.
 
 Si la normalisation efface une recherche non vide d’artiste, d’album ou de compositeur, Aède recherche les signes littéralement dans les noms, titres et alias concernés. La recherche rapide des pistes applique la même règle aux titres, artistes, crédits et tags retenus, y compris les tags propres à une piste d’image disque. Les sélecteurs de référence individuels, par lot ou de compositeurs refusent les clés vides et les octets NUL.
 
@@ -133,6 +133,8 @@ Les résumés donnent les formats source, le nombre de pistes avec une analyse �
 Le détail d’une piste ajoute `track_versions` : `same_recording` liste les autres positions du même enregistrement et `same_work` les autres enregistrements associés à une identité d’œuvre explicite, y compris par des liens MusicBrainz identifiés ou approuvés. Les UUID d’œuvre sont comparés sans tenir compte de la casse, dans les deux sens entre identités locales et sources, comme dans la fiche d’œuvre et la navigation des relations. Les anciens identifiants opaques restent littéraux et les écritures des sources sont conservées. Un titre identique ne suffit pas à créer un lien. Chaque liste contient au maximum 100 lignes `items`, accompagnées de son `total`, sans requête à un fournisseur.
 
 Une relation MusicBrainz fiable permet d’ouvrir la fiche d’un groupe ou d’un membre absent du catalogue local. La navigation ramène du groupe externe à ses membres locaux et du membre externe à ses groupes locaux. Une période explicitement en cours reste distincte d’une période terminée dont la date de fin est inconnue.
+
+Un ancien identifiant d’appartenance peut relier deux fiches artiste locales lorsque sa graphie exacte désigne un seul artiste. Quand une seule date est connue, la navigation précise s’il s’agit du début ou de la fin de la période. Deux périodes qui portent la même date restent ainsi distinctes.
 
 Une composition qui conserve un crédit manuel reste accessible depuis la fiche de la personne créditée et par sa référence d’œuvre, même si le catalogue ne contient plus aucun de ses enregistrements. Pour l’ordre des mouvements, Aède retient l’information fiable la plus récente pour chaque œuvre enfant.
 
@@ -224,6 +226,8 @@ Les analyses, spectrogrammes, paroles et descripteurs acoustiques du programme c
 La capacité `sacd_pcm_export_plans` autorise les recettes FLAC/WAV des pistes SACD. Les plans conservent le DFF original contrôlé comme fichier intermédiaire et annoncent les noms PCM de destination ; le moteur de conversion Aède actualisé réalise la conversion native filtrée en PCM24/88,2 kHz côté transfert client. Le téléchargement original reste en DFF.
 
 Pour tenir compte des pistes masquées par le compte courant, utilisez `GET /api/me/v1/presentation/playback?ref=...` lorsque la capacité `album_track_visibility` est annoncée. Le paramètre facultatif `track=...` conserve la lecture explicite d’une ligne dans le contexte de son album. La présentation publique reste indépendante des préférences privées. Voir le [masquage des pistes](personal.md#track-visibility-during-album-playback).
+
+Les crédits externes des pistes et des éditions conservent le sens de la relation (`direction`) et son état de fin (`over`, éventuellement `null`). Des observations qui diffèrent sur l’un de ces champs restent visibles séparément. Le rapprochement d’affichage tient compte des identités MusicBrainz encore admissibles après les rejets explicites pour cet artiste local.
 
 Le même objet édition peut inclure `credit_coverage` : le nombre d’enregistrements distincts dans chaque état, l’état de recherche de cette édition précise et le nombre de crédits d’édition ajoutés manuellement. Le calcul réutilise celui de `aede credits` et ne déclenche aucun enrichissement.
 

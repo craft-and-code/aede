@@ -353,6 +353,8 @@ Les recherches individuelles d’œuvres, d’enregistrements et de groupes d’
 
 La recherche d’œuvres regroupe les variantes de casse d’un même UUID MusicBrainz. Les titres provenant de sources fiables permettent de retrouver l’œuvre et l’ensemble de ses interprétations connues. Aède écarte les groupes d’éditions ambigus et les œuvres dont les éléments disponibles ne permettent pas d’ouvrir la fiche.
 
+Les œuvres et œuvres parentes connues grâce à des sources fiables peuvent figurer dans les résultats sans interprétation locale. Elles ne fournissent ni pistes ni pochette d’édition lorsque le catalogue contient seulement l’observation, sans interprétation ni mouvement associé.
+
 ## Notes et étiquettes des relations
 
 `GET /api/me/v1/relation-annotations?ref=ENTITÉ&offset=0` renvoie par pages de 50 les liens exacts de cette fiche et les annotations du compte connecté. Pour une piste, la page inclut aussi les liens de l’enregistrement correspondant. Chaque lien reprend l’identifiant stable de la CLI Aède. La capacité `relation_annotations_v1` signale cette API.

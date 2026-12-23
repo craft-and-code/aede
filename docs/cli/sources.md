@@ -6,6 +6,8 @@ The list indicates retained credits, artwork and biography presence rather than 
 
 --export writes the stored source document, including retained reviews and credit exclusions even when no fetched record remains; --import merges a document in the same format. --template creates blank keyed records, optionally narrowed by a positional name, for carefully authored manual data. Choose one operation: list, export, import, template, or forget. --output is meaningful with export/template. --source filters list/forget or names the source for template; it is refused with the summary, export, or import, which retain all sources.
 
+The importable export also retains stored Discogs profiles awaiting refresh, like the source export from the server. Ordinary display and graph exports apply their existing freshness checks.
+
 Template name filters preserve punctuation-only names. Import skips unfilled template rows entirely, leaving existing observations and reviews intact. A completed empty provider answer remains importable when its identifier or completion facts establish that a lookup took place. The import summary reports imported decisions separately from observations.
 
 Import validates the entire document before merging it. Each record must name a readable entity reference, and relationship-completion markers must be booleans. Completed recording/release evidence must retain readable credits, works, parent works and their attributes; malformed nested collections are refused without changing existing sources, catalog, personal data or audio. Empty completed answers remain valid, and older incomplete snapshots keep their compatibility rules. See the [source format](../design/attribution.md).
@@ -13,6 +15,8 @@ Import validates the entire document before merging it. Each record must name a 
 The import path must resolve to an ordinary local JSON file. Directories, devices and named pipes are refused before opening; a symbolic link to an ordinary file remains supported. A refused input preserves existing stores and releases the writer lock.
 
 The import checks the file's identity and length around the read. A detected replacement, truncation or disappearance stops the operation before merging sources.
+
+Stored and imported source documents reject repeated JSON keys, including within nested objects.
 
 --forget removes source records and their review/exclusion decisions in the selected scope, including decisions retained without a cached record. It reports removed records and decisions separately and never deletes tags or music. The command takes no positional name except with --template NAME: open album/artist/track to inspect one entity. Use review for trusting a proposal, credit for a precise credit correction, and backup for a complete recovery bundle.
 

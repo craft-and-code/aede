@@ -2,6 +2,8 @@
 
 missing compare les discographies MusicBrainz de confiance déjà récupérées à la collection locale. Lancer d’abord fetch --discography. Sans ces preuves, il explique que la comparaison est indisponible plutôt que prétendre la collection complète.
 
+Un résultat vide concerne les discographies récupérées jusque-là, y compris si un filtre par artiste ou par album est appliqué.
+
 L’identifiant de groupe de parutions dans les tags ou le graphe du catalogue suffit à reconnaître un album possédé, y compris une édition classée sous un autre artiste principal. Une identification MusicBrainz fiable rattachée à l’album local peut aussi fournir ce groupe. Un album local sans identité de groupe est rapproché par son titre seulement si celui-ci désigne un seul groupe dans la discographie de l’artiste. Les titres composés uniquement de signes de ponctuation gardent leur graphie littérale. L’artiste doit avoir un album local et une discographie fiable en cache. La réponse enregistrée sous la clé actuelle de l’artiste prime sur celle d’un ancien alias, même si elle est vide.
 
 La casse d’un UUID ne change pas l’identité MusicBrainz. La comparaison reconnaît les variantes majuscules/minuscules des identifiants locaux, des redirections vérifiées et des mises de côté, sans réécrire les identifiants conservés ni les tags. Deux UUID différents restent deux groupes distincts ; les anciens sélecteurs qui ne sont pas des UUID gardent leur comparaison littérale.
@@ -11,6 +13,8 @@ Normalement, il liste les albums studio absents et laisse de côté singles, con
 --forget TITRE met une parution de côté sans effacer la source. --list montre ces décisions. --forget --remove TITRE la remet. Un groupe commun à plusieurs artistes constitue un seul choix de mise de côté ; la décision reste retrouvable par chacun des artistes cités dans les discographies conservées. Des groupes différents également correspondants sont refusés pour éviter de masquer le mauvais album. Cette comparaison utilise les discographies MusicBrainz ; --source est refusé au lieu d’être ignoré silencieusement.
 
 Utilisez un UUID de groupe MusicBrainz avec `--forget`, `--list` ou `--forget --remove` pour sélectionner directement le groupe. Si le titre correspond à plusieurs groupes lors d’une modification, la commande affiche leurs identifiants et conserve les décisions. Le retrait d’une décision repose uniquement sur les données personnelles enregistrées et fonctionne même si le catalogue ou la discographie en cache est indisponible.
+
+Un album studio manquant déjà mis de côté compte encore parmi les titres correspondants. Remettre ce même album de côté par son UUID conserve la décision existante. Une identité MusicBrainz d’artiste refusée ne peut pas fournir une discographie via une ancienne référence du catalogue qui désigne la même identité.
 
 `--remove` exige `--forget` ; `--list` et `--forget` ne peuvent pas être combinés. `--limit`, `--offset` et `--all` s’appliquent au rapport normal des albums manquants et sont refusés lors de la consultation ou modification des décisions de mise de côté.
 

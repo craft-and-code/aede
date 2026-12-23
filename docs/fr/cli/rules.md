@@ -16,6 +16,8 @@ L’entrée doit désigner un fichier JSON local ordinaire. Dossiers, périphér
 
 Si le fichier change ou devient indisponible pendant la lecture, l’import s’arrête avant la fusion.
 
+Les clés JSON répétées sont refusées à tous les niveaux avant la fusion.
+
 Le résumé ne prend aucun verrou d’écriture. L’export le conserve pour obtenir un état cohérent des deux fichiers de décisions ; l’import le conserve pendant la fusion.
 
 ## Syntaxe et arguments

@@ -8,6 +8,8 @@ Seules les identités d’artiste fiables contribuent une origine. Les listes hu
 
 Si l’origine se résume à un code ISO, la liste affiche ce code comme nom. Les zones de même nom associées à des codes différents ont chacune leur ligne. Une origine qui indique seulement le nom rejoint la ligne avec code si ce nom est associé à un seul code connu. Si plusieurs pays partagent ce nom, l’origine garde une ligne distincte avec un code vide. Le nom complet peut sélectionner plusieurs lignes. Les initiales s’affichent uniquement si elles sélectionnent une seule ligne et ne reprennent aucun nom complet ni code ISO.
 
+Une zone enregistrée dont le nom contient uniquement de la ponctuation reste sélectionnable par sa graphie exacte.
+
 Cette commande de liste n’accepte pas de nom d’entité en argument. Ouvrir une entité via sa commande de détail, pas en ajoutant son nom à la liste. L’ordre est déterministe. Si disponible, --offset compte les lignes sautées depuis zéro, --limit est positif, --all est incompatible avec --limit. CSV/JSON exportent le résultat filtré/paginé, pas automatiquement toute la bibliothèque. Ajouter --all si disponible pour tout exporter. La liste reste en lecture seule.
 
 ## Syntaxe et arguments

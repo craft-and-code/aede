@@ -6,6 +6,8 @@ La liste signale les crédits, les images et la présence de biographies, sans a
 
 --export écrit le document de sources, y compris les décisions de revue et les exclusions de crédits lorsqu’aucune preuve récupérée ne reste ; --import fusionne un document du même format. --template crée des entrées vides munies de clés, éventuellement limitées à un nom en argument, pour une saisie manuelle précise. Choisir une seule opération : list, export, import, template ou forget. --output sert avec export/template. --source filtre list/forget ou nomme la source du modèle ; il est refusé avec le résumé, l’export ou l’import, qui concernent toutes les sources.
 
+L’export réimportable conserve aussi les profils Discogs en attente d’actualisation, comme l’export de sources du serveur. L’affichage courant et les exports du graphe continuent d’appliquer leurs contrôles de fraîcheur.
+
 Le filtre du modèle respecte les noms composés uniquement de signes de ponctuation. L’import ignore les lignes laissées vides et préserve les observations et revues existantes. Une réponse vide du fournisseur reste importable si son identifiant ou ses données de complétion attestent qu’une recherche a eu lieu. Le bilan d’import compte les décisions séparément des observations.
 
 L’import valide tout le document avant la fusion. Chaque ligne doit donner une référence d’entité lisible et les marqueurs de relations complètes doivent être des booléens. Une preuve d’enregistrement ou d’édition marquée complète doit contenir des crédits, œuvres, œuvres parentes et attributs lisibles ; une collection imbriquée mal formée est refusée sans modifier les sources existantes, le catalogue, les données personnelles ou les fichiers audio. Une réponse complète vide reste valable et les anciennes preuves incomplètes conservent leurs règles de compatibilité. Voir le [format des sources](../../design/attribution.md).
@@ -13,6 +15,8 @@ L’import valide tout le document avant la fusion. Chaque ligne doit donner une
 Le chemin d’import doit désigner un fichier JSON local ordinaire. Dossiers, périphériques et tubes nommés sont refusés avant ouverture ; un lien symbolique vers un fichier ordinaire reste accepté. Un refus préserve les magasins existants et libère le verrou d’écriture.
 
 L’import vérifie l’identité et la taille du fichier autour de la lecture. Un remplacement, une troncature ou une disparition détectés arrêtent l’opération avant la fusion des sources.
+
+Les documents de sources enregistrés ou importés refusent les clés JSON répétées, y compris dans les objets imbriqués.
 
 --forget retire les preuves et leurs décisions de revue/exclusion dans la portée choisie, y compris les décisions conservées sans preuve en cache. Les preuves et décisions supprimées sont comptées séparément ; aucun tag ni fichier musical ne change. Aucun nom positionnel sauf avec --template NOM : ouvrir album/artist/track pour consulter une entité. review accepte une proposition, credit corrige un crédit précis, backup sauvegarde tout.
 

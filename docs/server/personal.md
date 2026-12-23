@@ -244,6 +244,8 @@ The additive `music_search_v1` capability admits `works`, `recordings` and `rele
 
 Work search combines case variants of the same MusicBrainz UUID. Trusted titles can match the work, and the result includes all its known performances. Ambiguous release groups and works whose cards lack enough evidence to resolve the ambiguity are omitted.
 
+Works and parent works known through trusted evidence can appear without a local performance. They contribute no tracks or cover edition when the library holds only the observation and has no linked performance or movement.
+
 `kind=collections` ranks only the authenticated owner's saved collection names and remains usable if the stored music sources are unreadable.
 
 For these individual musical kinds, `collection_expressions.tracks` contains an opaque dynamic `browse-v1:` rule with `result=works|recordings|release_groups`. The existing key remains `tracks` because a collection contains local tracks, not abstract entities. The core shares the entity matcher between search and collection evaluation: works expand linked recordings (including trusted parent/movement links), recordings expand their local occurrences, and release groups expand their local editions. The rule covers every matching entity, independently of the displayed page, without title guesses, invented work identities or client-side expansion. An entity with no local playable occurrences contributes no tracks. Legacy All responses retain the original four collection-expression keys and matching semantics. When `kind=all&music=true` includes canonical music groups, its All rule uses `result=music` to include their linked local tracks as well, without duplicates. Collection-name-only searches do not offer unrelated literal music rules.

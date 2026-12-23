@@ -12,6 +12,8 @@ When local tags and trusted source claims name the same work ID, its recording l
 
 A source-only work also shows the same trusted recordings under any of its stored titles, including translations supplied for different recordings.
 
+A composition credit remains visible as source evidence without adding the recording that carries the observation. If a legacy catalog contains duplicate rows for the selected work ID, the CLI can open a source-backed page when trusted performance links cover every local recording on those rows. Otherwise it asks for a fresh scan, even if a title matched only one of the duplicate rows.
+
 The Continue section provides copyable commands for adjacent entities. These graph pages have no CSV/JSON/M3U, paging or --output options in the current CLI; use query/export for machine-readable selections or graph data.
 
 ## Syntax and arguments

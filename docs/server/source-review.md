@@ -24,6 +24,8 @@ No query parameters. The bounded JSON body must contain exactly `id`, `revision`
 
 A refreshed/replaced claim returns `409 review_changed`; reload the card instead of automatically replaying consent. A busy writer returns `409 store_busy`. Unreadable data refuses the operation without replacing the store. Successful writes notify catalogue and activity subscribers with `catalog_changed` after saving the decision, and return the updated item. `undo` removes that claim's explicit decision; it does not delete the external claim. A request already committed before client cancellation remains committed.
 
+Listing and saving reviews use the catalogue and source snapshots independently of the audio conclusions store.
+
 ## Explicit biography retrieval
 
 Review persistence and online retrieval are independent. `fetch_artist_summary_links` advertises an exact artist selector for `POST /api/admin/v1/fetch`: `{"summaries":true,"artist":"artist:example ensemble","full":true,"yes":true,"lang":"fr"}`. The `artist` value is a local stable reference, limited to 4096 bytes without NUL. It excludes positional targets and every other fetch pass. The CLI counterpart is `fetch --summaries --artist-ref=<reference>`; absent/ambiguous references fail rather than expanding by name.
