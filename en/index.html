@@ -17,7 +17,7 @@
   <meta name="twitter:title" content="Aède — Your music, in depth">
   <meta name="twitter:description" content="Aède connects the albums, artists and credits in your local music library. Explore its audio processing and access through MCP.">
   <link rel="icon" type="image/svg+xml" href="../assets/favicon.svg">
-  <link rel="stylesheet" href="../home.css?v=8a2afed1d65d">
+  <link rel="stylesheet" href="../home.css?v=ac24cc097821">
   <script src="../language.js?v=f58ca5d4070c"></script>
   <script type="module" src="../home-terminal.js?v=a5b49d6bbe26"></script>
   <script type="application/ld+json">{
@@ -80,7 +80,7 @@
       </ul>
     </nav>
 
-    <section class="band library" id="bibliotheque">
+    <div class="band library">
       <section class="terminal-demo wrap" id="terminal" aria-labelledby="terminal-title" aria-roledescription="carousel">
         <h2 id="terminal-title">Aède in practice</h2>
         <p>These commands were run on a demo catalogue.</p>
@@ -145,11 +145,13 @@
         </div>
         <p class="terminal-status" role="status"></p>
       </section>
+    </div>
 
+    <section class="band library library-credits" id="bibliotheque" aria-labelledby="credits-title">
       <div class="pair wrap">
         <div class="copy">
           <p class="marker">Library</p>
-          <h2>Follow the credits.</h2>
+          <h2 id="credits-title">Follow the credits.</h2>
           <p>Start with a track and follow its credits to musicians, composers or producers. From a person&#x27;s profile, find the other records in your collection they contributed to and see what role they played on each one.</p>
           <p>The same composition can connect different performances. The same recording can appear on the original album, a reissue and a compilation.</p>
           <ul class="capabilities">
@@ -261,7 +263,7 @@
     <div class="wrap">
       <h2>Your turn.</h2>
       <div class="footer-row">
-        <a class="button" href="https://github.com/craft-and-code/aede/releases/latest">Download Aède <span aria-hidden="true">↗</span></a>
+        <a class="button button-impact" href="https://github.com/craft-and-code/aede/releases/latest">Download Aède <span aria-hidden="true">↗</span></a>
         <nav class="foot-nav" aria-label="Footer navigation">
           <a href="../docs/en/manual/install.html">Installation guide</a>
           <a href="../docs/en/index.html">Documentation</a>

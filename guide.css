@@ -1,8 +1,11 @@
-/* Generated documentation uses the same wordmark and four section colours. */
+/* Section colours are shared by articles, navigation groups and overview cards. */
 body.guide-document { --guide-bg:#121317; --guide-text:#f4f2ec; --guide-muted:#b1b4bf; --guide-border:#343740; --guide-panel:#1a1d23; --guide-accent:#d8f36a; margin:0; color:var(--guide-text); background:var(--guide-bg); font-family:Inter,"Helvetica Neue",Arial,sans-serif; line-height:1.65; }
-body.guide-document[data-section="server"] { --guide-accent:#52def4; }
-body.guide-document[data-section="dsp"] { --guide-accent:#c1a5ff; }
-body.guide-document[data-section="cli"] { --guide-accent:#d8f36a; }
+body.guide-document[data-section="manual"], [data-nav-section="manual"], [data-card-section="manual"] { --guide-accent:#ffc28a; }
+body.guide-document[data-section="cli"], [data-nav-section="cli"], [data-card-section="cli"] { --guide-accent:#d8f36a; }
+body.guide-document[data-section="server"], [data-nav-section="server"], [data-card-section="server"] { --guide-accent:#52def4; }
+body.guide-document[data-section="mcp"], [data-nav-section="mcp"], [data-card-section="mcp"] { --guide-accent:#ff98b3; }
+body.guide-document[data-section="dsp"], [data-nav-section="dsp"], [data-card-section="dsp"] { --guide-accent:#c1a5ff; }
+body.guide-document[data-section="compatibility"], [data-nav-section="compatibility"], [data-card-section="compatibility"] { --guide-accent:#71e9bd; }
 .guide-document * { box-sizing:border-box; }
 .guide-document [hidden] { display:none !important; }
 .guide-document a { color:var(--guide-accent); text-decoration:none; }
@@ -34,7 +37,7 @@ body.guide-document[data-section="cli"] { --guide-accent:#d8f36a; }
 .guide-search input::-webkit-search-cancel-button { cursor:pointer; }
 .guide-search-status { font-size:13px; color:var(--guide-muted); min-height:18px; margin:5px 9px 17px; }
 .guide-document #guide-nav details { margin-bottom:22px; padding-bottom:18px; border-bottom:1px solid var(--guide-border); }
-.guide-document #guide-nav summary { display:flex; align-items:center; justify-content:space-between; cursor:pointer; padding:5px 9px 10px; list-style:none; font-size:14px; font-weight:600; color:var(--guide-text); }
+.guide-document #guide-nav summary { display:flex; align-items:center; justify-content:space-between; cursor:pointer; padding:5px 9px 10px; list-style:none; font-size:14px; font-weight:600; color:var(--guide-accent); }
 .guide-document #guide-nav summary::-webkit-details-marker { display:none; }
 .guide-nav-chevron {
   flex:none;
@@ -110,12 +113,9 @@ body.guide-document[data-section="cli"] { --guide-accent:#d8f36a; }
 .guide-footer { flex-wrap:wrap; border-top:1px solid var(--guide-border); max-width:1540px; margin:0 auto; padding:24px 34px; display:flex; gap:6px; align-items:center; font-size:20px; font-weight:600; letter-spacing:-1px; }
 .guide-footer a { font-size:13px; font-weight:400; letter-spacing:0; margin-left:26px; }.guide-footer a:first-of-type { margin-left:auto; }
 .guide-cards { display:grid; grid-template-columns:1fr 1fr; gap:18px; margin:28px 0 48px; }
-.guide-document .guide-card { background:#213018; border:1px solid #455b31; border-radius:15px; padding:24px; color:#e5efda; position:relative; transition:background-color .18s ease; }
-.guide-document .guide-card[data-card-section="cli"] { background:#283519; border-color:#52632a; }.guide-document .guide-card[data-card-section="server"] { background:#123a43; border-color:#286675; }.guide-document .guide-card[data-card-section="dsp"] { background:#322450; border-color:#634c91; }
-.guide-document .guide-card:is(:hover,:focus-visible) { background:#2d4120; text-decoration:none; }
-.guide-document .guide-card[data-card-section="cli"]:is(:hover,:focus-visible) { background:#3a4b24; }
-.guide-document .guide-card[data-card-section="server"]:is(:hover,:focus-visible) { background:#184f5a; }
-.guide-document .guide-card[data-card-section="dsp"]:is(:hover,:focus-visible) { background:#443164; }
+.guide-document .guide-card { background:color-mix(in srgb,var(--guide-bg),var(--guide-accent) 15%); border:1px solid color-mix(in srgb,var(--guide-bg),var(--guide-accent) 37%); border-radius:15px; padding:24px; color:var(--guide-text); position:relative; transition:background-color .18s ease; }
+.guide-document .guide-card:is(:hover,:focus-visible) { background:color-mix(in srgb,var(--guide-bg),var(--guide-accent) 22%); text-decoration:none; }
+.guide-card small,.guide-card span { color:var(--guide-accent); }
 .guide-card small { font-size:12px; text-transform:uppercase; letter-spacing:.06em; }.guide-card h2 { font-size:22px; margin:10px 0; }.guide-card p { font-size:15px; margin:0; color:#d0d2d8; }.guide-card span { position:absolute; top:22px; right:22px; }
 .guide-locale { width:min(600px,calc(100% - 44px)); margin:12vh auto; }.guide-locale h1 { font-size:48px; letter-spacing:-2px; }.guide-locale > a:not(.guide-logo) { display:block; font-size:23px; padding:22px; border:1px solid var(--guide-border); border-radius:12px; margin:18px 0; }
 /* Every visual is an explicit mathematical illustration, not an audio player. */

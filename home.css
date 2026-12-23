@@ -106,7 +106,7 @@ h2 { font-size: clamp(3.1rem, 6vw, 6rem); margin-block: .69rem 1.11rem; }
   text-decoration: none;
 }
 .button:hover { background: var(--chalk); }
-.hero .button-impact {
+.button.button-impact {
   position: relative;
   isolation: isolate;
   background: transparent;
@@ -257,9 +257,9 @@ h2 { font-size: clamp(3.1rem, 6vw, 6rem); margin-block: .69rem 1.11rem; }
 .capabilities { padding-inline-start: 1.13rem; margin-block: .95rem .28rem; max-inline-size: 43ch; }
 .capabilities li { padding-inline-start: .3rem; margin-block-start: .32rem; }
 .library { background: var(--chalk); color: #181713; color-scheme: light; }
+.library-credits { background: var(--red); }
 .terminal-demo {
   max-inline-size: 55rem;
-  margin-block-end: clamp(3rem, 7vw, 6rem);
   scroll-margin-block-start: 1.5rem;
 }
 .terminal-demo h2 { margin-block-start: 0; }
