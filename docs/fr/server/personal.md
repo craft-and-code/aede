@@ -170,7 +170,7 @@ La capacité facultative `m3u_artwork_v1` ajoute `artwork=true` aux deux routes 
 
 ## Fichiers M3U présents dans les dossiers surveillés
 
-Avec SQLite, la liste sans pochette et la lecture du contenu d’un M3U s’appuient sur les racines et les exclusions enregistrées sans remplir le cache du catalogue complet. La recherche du M3U d’un album par `ref` vérifie le fichier prévu par Aède sans parcourir le dossier ni ses sous-dossiers.
+Avec SQLite, la liste sans pochette et la lecture du contenu d’un M3U s’appuient sur les racines et les exclusions enregistrées sans remplir le cache du catalogue complet. La recherche du M3U d’un album par `ref` vérifie le fichier prévu par Aède sans parcourir le dossier ni ses sous-dossiers. Une playlist dépassant la limite individuelle de 8 Mio ne consomme pas le budget de lecture commun. Les autres playlists de la page peuvent toujours afficher leurs pochettes.
 
 La capacité `library_m3u_files` annonce deux nouvelles routes authentifiées en lecture seule. Elles exposent des fichiers partagés de la bibliothèque, séparément des exports privés enregistrés ; aucun fichier n’est importé dans `user.json` ni réécrit. Toute session de compte, y compris un auditeur, peut les lire. Un jeton administratif seul n’autorise pas `/api/me/v1`.
 
@@ -251,6 +251,8 @@ La remise à zéro de l’historique de ce compte efface ses preuves ; les troph
 La capacité additive `dynamic_browse_tracks` accepte une expression `browse-v1:` dont la vue `view` vaut `tracks`. Elle utilise `mode`, les bornes inclusives `years`, l’initiale du titre `alphabet`, `includeUnknownYear` et la recherche `query`. Le booléen optionnel `reverse` est réservé à cette vue ; il inverse la sélection complète avant pagination. Les critères de pays ou de genre sont refusés pour cette vue. Une piste sans album a une année d’album inconnue ; une piste retenue n’ajoute pas les autres titres de son album. La recherche couvre titres, artiste principal, clés et valeurs des tags locaux et noms/rôles crédités. Les collections peuvent conserver cette même expression pour le compte authentifié ; les futures pistes correspondantes les rejoignent. Les anciennes vues et règles enregistrées restent inchangées.
 
 
+Dans les vues qui acceptent `countries`, la valeur `null` sélectionne les artistes dont l’origine est inconnue. Une chaîne vide ou composée uniquement d’espaces est refusée.
+
 ## Collections manuelles
 
 La capacité `manual_collections_v1` ajoute les collections manuelles. Les vues indiquent `kind` (`smart` ou `manual`), `revision`, `can_restore_rule` et, pour le mode manuel, `member_count`. L'expression publique manuelle est vide : les clients utilisent l'identité immuable et sa révision, sans recopier le codec ni réévaluer l'ancienne règle.
@@ -296,6 +298,8 @@ La capacité additive `album_disc_playback` permet le paramètre entier non sign
 Un répertoire de données configuré par un chemin relatif, comme `--data=./data`, conserve le même comportement de navigation et d’export des fichiers annexes que son chemin absolu. Les exclusions des données et playlists privées restent appliquées.
 
 La capacité `library_folders_v1` annonce `GET /api/me/v1/folders` : racines surveillées, puis métadonnées des enfants avec `id` et pagination `cursor` liée à une révision. `id` avec `resolve=true` permet de demander explicitement le chemin courant pour la copie ou une action système locale validée séparément. Les identifiants sont opaques ; ils ne constituent pas une autorisation.
+
+Le navigateur affiche le type `audio` pour toutes les extensions prises en compte par le scan, y compris `.oga`, `.m4b` et `.aifc`. Il se fonde sur le nom pour l’affichage. La lecture par cette interface reste réservée aux pistes déjà indexées.
 
 `POST /api/me/v1/folders/playback` reçoit `{ids:[...]}` et renvoie la sélection canonique `{items,scanned_at}` des pistes déjà indexées. Les dossiers sont développés dans l’ordre des noms de fichiers, sans doublons ; les pistes masquées sont omises lors du développement d’un dossier, mais restent lisibles par sélection explicite. Limites : 200 sélecteurs, 4096 pistes ; un dépassement refuse la sélection entière. Cette préparation explicite suit l’admission Play FIFO d’au plus deux secondes ; un arrêt ou une révocation pendant l’attente ne peut publier une sélection.
 

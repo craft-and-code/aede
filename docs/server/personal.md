@@ -193,7 +193,7 @@ Pagination defaults to 50 items and permits 1–200. Search has the same text va
 
 Listing without `artwork=true` does not open playlist content. Invalid or oversized files are therefore visible and may produce an error when selected. The detail preserves exact UTF-8 text, including BOM, CRLF, whitespace and filename extension. Both shared CLI renderings, extended M3U and `playlist --simple`, are admitted. `track_count` counts nonempty, noncomment entry lines, including repeated entries and URL lines; it does not assert that those entries are playable. Playlist entry paths, directives and URLs never cause filesystem resolution, audio reads or network requests. Binary/control-character content other than tab/CR/LF is refused. Legacy files in other encodings are listed but require an explicit user conversion outside this API before their content can be read.
 
-On SQLite, metadata-only listing and file detail use the stored roots and exclusions without populating the server's full catalogue cache. Optional artwork uses the catalogue when available.
+On SQLite, metadata-only listing and file detail use the stored roots and exclusions without populating the server's full catalogue cache. Optional artwork uses the catalogue when available. A file above the individual 8 MiB limit is skipped before it consumes the shared artwork read budget, so other playlists on the page can still show their covers.
 
 A read whose byte count differs from the opened file's size is refused as a changed playlist, even when the returned text is valid UTF-8.
 
@@ -285,6 +285,8 @@ When legacy counters contain repeated rows for one track and owner, album comple
 The additive `dynamic_browse_tracks` capability accepts a `browse-v1:` expression whose `view` is `tracks`. It uses the existing `mode`, inclusive `years`, title-initial `alphabet`, `includeUnknownYear` and text `query` fields. Optional boolean `reverse` is valid only for this view and reverses the full track selection before paging. Country/genre facets are refused for this view rather than ignored. A track without a release has an unknown release year; a matching track never expands into the rest of its album. Text searches track/release/principal-artist names, local tag keys/values and credited names/roles. Existing collection writes can retain the same expression for the authenticated owner; future matching tracks join on evaluation. Old browse views and stored rules are unchanged.
 
 
+For browse views that accept `countries`, a `null` entry selects artists of unknown origin. Country strings must be nonempty after trimming.
+
 ## Manual collections
 
 `manual_collections_v1` advertises manual membership alongside intelligent rules. See the [UX and shared domain design](../design/manual-collections.md). Existing collection views add `id`, `kind` (`smart` or `manual`), `revision` and `can_restore_rule`; manual views also add `member_count` (including unavailable saved entries) and `radio_count`. Their `expression` is empty: membership remains opaque to clients. Smart expressions retain their existing contract. List duration evaluates the stored definition, including zero for an empty manual set.
@@ -355,6 +357,8 @@ Use the existing private annotation GET/PUT, with `album_dsp` and `expected_albu
 A relative configured data directory, such as `--data=./data`, retains the same browsing and companion-export behavior as its absolute path. Private directory and playlist exclusions still apply.
 
 The `library_folders_v1` capability provides authenticated, read-only metadata under current watched roots. `GET /api/me/v1/folders` returns `{roots:[{id,rootId,name}]}`. Add `id` and optional revision-bound `cursor` for `{location:{id,rootId,name,trail},entries,revision,nextCursor}`. Add `id` and `resolve=true` to explicitly resolve a current selector to `{id,path,root,directory}` for copy-location or a separately admitted local OS action. Selectors are opaque path selectors, not authorization tokens. Unknown query fields and nonempty GET bodies are refused.
+
+Every extension eligible for scanning receives the `audio` display kind, including alternate extensions such as `.oga`, `.m4b` and `.aifc`. Browsing does not open these files or establish whether they contain playable audio.
 
 `POST /api/me/v1/folders/playback` accepts `{ids:[...]}` (1–200 entries within the existing personal body bound) and returns the canonical playback selection `{items,scanned_at}`. Selection uses currently indexed tracks only, deduplicates overlapping directories, retains selected-entry order and sorts each directory by catalogue filename. The shared album-omission policy applies to directory expansion; an explicitly selected file remains explicit playback. A selection exceeding 4096 tracks is refused rather than truncated. No decoder or file content is read while browsing. This explicit preparation uses the FIFO Play admission wait of at most two seconds; shutdown or revocation while queued cannot publish a selection.
 
