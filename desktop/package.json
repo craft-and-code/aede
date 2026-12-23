@@ -40,5 +40,10 @@
     "storybook": "10.6.3",
     "storybook-solidjs-vite": "10.7.2",
     "@storybook/addon-docs": "10.6.3"
+  },
+  "overrides": {
+    "babel-plugin-jsx-dom-expressions": {
+      "parse5": "8.1.1"
+    }
   }
 }
