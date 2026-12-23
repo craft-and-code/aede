@@ -81,21 +81,17 @@ fn obtain(
         return invalid_front.map_or(Ok(None), Err);
     };
     coverart::validate_index(&index)?;
-    let Some(front) = coverart::front(&index, Size::Thumbnail(500)) else {
+    let fronts = coverart::front_variants(&index, Size::Thumbnail(500));
+    if fronts.is_empty() {
         return invalid_front.map_or(Ok(None), Err);
-    };
+    }
     let https = |url: String| {
         url.strip_prefix("http://")
             .map(|rest| format!("https://{rest}"))
             .unwrap_or(url)
     };
-    // Each size uses the same front priority and retains rows with any
-    // supported size. Try the remaining addresses of that front if needed.
-    let alternatives = [Size::Original, Size::Thumbnail(1200), Size::Thumbnail(250)]
-        .into_iter()
-        .filter_map(|size| coverart::front(&index, size));
     let mut attempted = std::collections::BTreeSet::new();
-    for front in std::iter::once(front).chain(alternatives) {
+    for front in fronts {
         let candidate = https(front.url);
         if !attempted.insert(candidate.clone()) {
             continue;

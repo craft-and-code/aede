@@ -32,6 +32,27 @@ fn a_label_profile_keeps_its_source_and_refuses_another_identity() {
 }
 
 #[test]
+fn discogs_lookup_preserves_the_exact_unsigned_identity() {
+    let response = crate::json::parse(
+        r#"{"id":9007199254740993,"name":"Example Records","profile":"An independent label."}"#,
+    )
+    .unwrap();
+    let id = label_id("https://www.discogs.com/label/9007199254740993").unwrap();
+    assert!(profile(&response, id, "Example Records").is_some());
+    assert_eq!(
+        label_name(&response, id).as_deref(),
+        Some("Example Records")
+    );
+    assert_eq!(
+        artist_name(&response, id).as_deref(),
+        Some("Example Records")
+    );
+    assert!(profile(&response, id - 1, "Example Records").is_none());
+    assert!(label_name(&response, id - 1).is_none());
+    assert!(artist_name(&response, id - 1).is_none());
+}
+
+#[test]
 fn symbolic_label_names_keep_their_literal_identity() {
     let response =
         crate::json::parse(r#"{"id":33088,"name":"!!!","profile":"An independent label."}"#)

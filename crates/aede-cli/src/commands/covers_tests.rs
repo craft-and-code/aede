@@ -881,6 +881,81 @@ fn a_missing_cached_cover_address_reopens_its_index_without_losing_valid_evidenc
 }
 
 #[test]
+fn a_missing_thumbnail_uses_another_size_of_the_same_front() {
+    let thumbnail = "https://coverartarchive.org/x/1-1200.jpg";
+    let original = "https://coverartarchive.org/x/1.jpg";
+    for cached in [false, true] {
+        let dir = sandbox(if cached {
+            "cached_thumbnail"
+        } else {
+            "fresh_thumbnail"
+        });
+        let catalog = library(&dir, false, None);
+        let path = sources::sources_path(&dir);
+        let mut layer = Sources::default();
+        let target = targets(&catalog, &layer).remove(0);
+        if cached {
+            store(&mut layer, &target, Some(thumbnail.into()));
+        }
+        let mut transport = Canned::new(
+            vec![Ok(INDEX.into())],
+            vec![Err(Refusal::Missing), Ok(JPEG.to_vec())],
+        );
+        run(
+            &catalog,
+            &mut transport,
+            &[],
+            &mut layer,
+            &path,
+            &asked(DEFAULT_SIZE, false, false),
+        )
+        .unwrap();
+
+        let index = target.index_url();
+        let expected = if cached {
+            [thumbnail, index, original]
+        } else {
+            [index, thumbnail, original]
+        };
+        assert_eq!(transport.asked, expected);
+        assert_eq!(std::fs::read(cover_in(&dir)).unwrap(), JPEG);
+        let saved = sources::load_all(&path).unwrap().unwrap();
+        assert!(matches!(
+            &saved.get(&target.entity, coverart::SOURCE).unwrap().facts,
+            Facts::Release(facts) if facts.cover_art.as_deref() == Some(original)
+        ));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
+fn an_unreachable_new_front_is_retried_after_the_first_attempt() {
+    let dir = sandbox("retry_new_front");
+    let catalog = library(&dir, false, None);
+    let mut layer = Sources::default();
+    let mut transport = Canned::new(
+        vec![Ok(INDEX.into()), Ok(INDEX.into())],
+        vec![
+            Err(Refusal::Unreachable("connection lost".into())),
+            Ok(JPEG.to_vec()),
+        ],
+    );
+    run(
+        &catalog,
+        &mut transport,
+        &[],
+        &mut layer,
+        &sources::sources_path(&dir),
+        &asked(DEFAULT_SIZE, false, false),
+    )
+    .unwrap();
+    assert_eq!(transport.asked.len(), 4);
+    assert_eq!(transport.asked[..2], transport.asked[2..]);
+    assert_eq!(std::fs::read(cover_in(&dir)).unwrap(), JPEG);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn an_album_the_archive_had_nothing_for_stays_a_finished_question() {
     // The other half of the same rule. Without it, every album with no artwork
     // anywhere would be asked about on every single run for ever.
@@ -1148,6 +1223,45 @@ fn a_file_that_appeared_since_the_scan_is_left_alone() {
         b"mine, chosen by hand",
         "what was already there is what is still there"
     );
+}
+
+#[test]
+fn a_cover_created_during_transfer_counts_as_already_present() {
+    struct AddsCover(std::path::PathBuf, Result<Vec<u8>, Refusal>);
+    impl Ask for AddsCover {
+        fn get_json(&mut self, _: &str) -> Result<Json, Refusal> {
+            panic!("the cover address is already known")
+        }
+
+        fn get_bytes(&mut self, _: &str) -> Result<Vec<u8>, Refusal> {
+            std::fs::write(&self.0, JPEG).unwrap();
+            self.1.clone()
+        }
+    }
+
+    let dir = sandbox("cover_appears_during_transfer");
+    let folder = dir.join("music/Miles Davis/Kind of Blue");
+    let existing = folder.join("Folder.jpg");
+    for (response, expected) in [
+        (Ok(JPEG.to_vec()), Ok(false)),
+        (Err(Refusal::Missing), Ok(false)),
+        (Err(Refusal::TooManyRequests), Err(Refusal::TooManyRequests)),
+    ] {
+        let mut transport = AddsCover(existing.clone(), response);
+        assert_eq!(
+            download(
+                &mut transport,
+                &[],
+                "https://coverartarchive.org/x/1.jpg",
+                folder.to_str().unwrap()
+            ),
+            expected
+        );
+        assert_eq!(std::fs::read(&existing).unwrap(), JPEG);
+        assert!(!cover_in(&dir).exists());
+        std::fs::remove_file(&existing).unwrap();
+    }
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]

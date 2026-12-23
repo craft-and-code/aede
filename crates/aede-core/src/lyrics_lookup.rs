@@ -262,6 +262,13 @@ fn has_timed_words(lines: &[crate::lyrics::Line]) -> bool {
         .iter()
         .any(|line| line.at_ms.is_some() && !line.text.trim().is_empty())
 }
+
+/// Whether retrieved lyrics have visible timed text as well as a timeline.
+/// Clearing cues alone remain usable when no better result is available.
+pub fn has_timed_text(words: &Words) -> bool {
+    words.synced && has_timed_words(&crate::lyrics::parse(&words.text))
+}
+
 /// Select real timed cues only from matching title/performer and a duration within two seconds.
 /// Prefer the matching release and the closest measured duration.
 pub fn read_search(value: &Json, query: &Query<'_>) -> Option<Words> {

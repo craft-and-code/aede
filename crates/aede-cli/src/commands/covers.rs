@@ -289,7 +289,8 @@ pub fn run(
             continue;
         }
 
-        let Some(front) = coverart::front(&index, size) else {
+        let fronts = coverart::front_variants(&index, size);
+        let Some(front) = fronts.first() else {
             none += 1;
             store(held, target, None);
             sources::save(held, path)?;
@@ -308,13 +309,25 @@ pub fn run(
             sources::save(held, path)?;
         }
 
-        match download(transport, backoff, &front.url, &target.folder) {
-            Ok(new) => {
+        let result = fronts
+            .into_iter()
+            .filter(|front| !target.known || front.url != target.url)
+            .find_map(
+                |front| match download(transport, backoff, &front.url, &target.folder) {
+                    Err(Refusal::Missing) => None,
+                    result => Some(result.map(|new| (new, front.url))),
+                },
+            )
+            .unwrap_or(Err(Refusal::Missing));
+
+        match result {
+            Ok((new, url)) => {
                 written += usize::from(new);
-                store(held, target, Some(front.url));
+                store(held, target, Some(url));
                 sources::save(held, path)?;
             }
             Err(why) if why.must_stop() => return Err(why.into()),
+            Err(why) if defer(&mut pending, target, retried, &why) => continue,
             Err(why) => {
                 failed += 1;
                 super::fetch::report_failed(&target.title, &why);
@@ -355,17 +368,25 @@ fn download(
 ) -> Result<bool, Refusal> {
     // A completed download may be newer than the catalog used by this pass.
     // Share the writer's cover lookup so every accepted filename is reused.
-    if aede_core::scan::cover_in(std::path::Path::new(folder)).is_some() {
+    let folder = std::path::Path::new(folder);
+    if aede_core::scan::cover_in(folder).is_some() {
         return Ok(false);
     }
-    let bytes = ask_bytes(transport, url, backoff)?;
+    let bytes = match ask_bytes(transport, url, backoff) {
+        Err(why) if !why.must_stop() && aede_core::scan::cover_in(folder).is_some() => {
+            return Ok(false);
+        }
+        result => result?,
+    };
     // Both guards — a recognised image header, and nothing overwritten — live
     // in one place, shared with `aede artwork`. Written twice they would
     // eventually differ, and the difference would only show as a corrupt file
     // in somebody's library.
-    coverart::write_beside(std::path::Path::new(folder), &bytes)
-        .map(|_| true)
-        .map_err(Refusal::Failed)
+    match coverart::write_beside(folder, &bytes) {
+        Ok(_) => Ok(true),
+        Err(_) if aede_core::scan::cover_in(folder).is_some() => Ok(false),
+        Err(error) => Err(Refusal::Failed(error)),
+    }
 }
 
 struct Extra {

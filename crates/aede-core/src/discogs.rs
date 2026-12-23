@@ -70,9 +70,8 @@ pub fn same_label_name(expected: &str, found: &str) -> bool {
 /// A label's profile is CC0 data under Discogs' API terms. The display also
 /// prints the required “Data provided by Discogs.” notice beside the text.
 pub fn profile(response: &Json, id: u64, expected_name: &str) -> Option<Prose> {
-    let found_id = response.field_u32("id")? as u64;
-    let found_name = response.field_str("name")?;
-    if found_id != id || !same_label_name(expected_name, &found_name) {
+    let found_name = label_name(response, id)?;
+    if !same_label_name(expected_name, &found_name) {
         return None;
     }
     let content = response.field_str("profile")?;
@@ -170,7 +169,7 @@ pub fn artist_name(response: &Json, id: u64) -> Option<String> {
 }
 
 fn named_entity(response: &Json, id: u64) -> Option<String> {
-    if response.field_u32("id")? as u64 != id {
+    if response.field_u64("id")? != id {
         return None;
     }
     response

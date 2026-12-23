@@ -80,19 +80,26 @@ fn label_image(answer: &Json, id: u64) -> Result<Option<String>, &'static str> {
     if label_name(answer, id).is_none() {
         return Err("Discogs returned a different label");
     }
-    let Some(images) = answer.get("images").and_then(Json::as_arr) else {
-        return Ok(None);
+    let images = match answer.get("images") {
+        None | Some(Json::Null) => return Ok(None),
+        Some(Json::Arr(images)) => images,
+        Some(_) => return Err("Discogs returned an unreadable label image list"),
     };
-    let image = images
-        .iter()
-        .find(|image| image.field_str("type").as_deref() == Some("primary"))
-        .or_else(|| images.first());
-    Ok(image.and_then(|image| {
-        ["uri", "uri150"]
+    let mut fallback = None;
+    for image in images {
+        let Some(url) = ["uri", "uri150"]
             .into_iter()
-            .filter_map(|field| image.field_str(field))
+            .filter_map(|field| image.get(field).and_then(Json::as_str))
             .find(|url| image_url(url))
-    }))
+        else {
+            continue;
+        };
+        if image.get("type").and_then(Json::as_str) == Some("primary") {
+            return Ok(Some(url.to_owned()));
+        }
+        fallback.get_or_insert(url);
+    }
+    Ok(fallback.map(str::to_owned))
 }
 
 fn image_url(url: &str) -> bool {

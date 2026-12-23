@@ -57,8 +57,8 @@
 use aede_core::lrclib::{self, Found};
 use aede_core::lyrics::find_local_sidecar;
 use aede_core::lyrics_lookup::{
-    Candidate, Query, candidates, read_better, read_candidate, read_direct, read_plain,
-    validate_search,
+    Candidate, Query, candidates, has_timed_text, read_better, read_candidate, read_direct,
+    read_plain, read_search, validate_search,
 };
 use aede_core::model::Catalog;
 use aede_core::musicbrainz;
@@ -680,12 +680,12 @@ fn version_lookup(
     } else {
         Err(Refusal::Missing)
     };
-    let plain = match initial {
+    let fallback = match initial {
         Ok(value) => {
             let direct = read_direct(&value, &query).map_err(Refusal::Failed)?;
             match direct {
                 Found::Instrumental => return Ok(Version::Found(Found::Instrumental)),
-                Found::Words(words) if words.synced => {
+                Found::Words(words) if has_timed_text(&words) => {
                     return Ok(Version::Found(Found::Words(attributed(words, "LRCLIB")?)));
                 }
                 Found::Words(words) => Found::Words(words),
@@ -707,7 +707,11 @@ fn version_lookup(
         Err(error) if error.must_stop() => return Err(error),
         Err(_) => {}
     }
-    Ok(Version::Found(plain))
+    let fallback = match fallback {
+        Found::Words(words) if words.synced => Found::Words(attributed(words, "LRCLIB")?),
+        fallback => fallback,
+    };
+    Ok(Version::Found(fallback))
 }
 
 fn attributed(words: lrclib::Words, provider: &str) -> Result<lrclib::Words, Refusal> {
@@ -763,7 +767,6 @@ fn lookup(
     target: &Target,
     backoff: &[std::time::Duration],
 ) -> Result<Found, Refusal> {
-    use aede_core::lyrics_lookup::{Query, read_better, read_search};
     let query = Query {
         artist: &target.artist,
         title: &target.title,
@@ -780,7 +783,9 @@ fn lookup(
         Err(Refusal::Missing) => Found::Nothing,
         Err(e) => return Err(e),
     };
-    if initial == Found::Instrumental || matches!(&initial,Found::Words(words) if words.synced) {
+    if initial == Found::Instrumental
+        || matches!(&initial, Found::Words(words) if has_timed_text(words))
+    {
         return Ok(initial);
     }
     let mut search_failure = None;

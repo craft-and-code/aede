@@ -222,6 +222,18 @@ fn m1_audit_archive_images_with_supported_thumbnails_survive_other_requested_siz
         validate_index(&response).is_ok(),
         "supported thumbnails establish real images"
     );
+    let variants = front_variants(&response, Size::Thumbnail(500));
+    assert_eq!(
+        variants
+            .iter()
+            .map(|front| front.url.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "https://example.test/front-500.jpg",
+            "https://example.test/front-250.jpg"
+        ],
+        "fallback stays on the approved front and tries each address once"
+    );
     for (asked, front_width, booklet_width) in [
         (Size::Original, 500, 1200),
         (Size::Thumbnail(1200), 500, 1200),

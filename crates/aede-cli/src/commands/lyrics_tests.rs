@@ -557,14 +557,15 @@ fn metadata_only_lyrics_do_not_hide_missing_or_readable_words_during_acquisition
         let path = file.path.clone();
         let catalog = shelf(&dir, vec![file]);
         let mut transport = Canned {
-            answers: vec![Ok(answer.into())],
+            answers: vec![
+                Ok(answer.into()),
+                Err(Refusal::Missing),
+                Err(Refusal::Missing),
+            ],
             asked: Vec::new(),
         };
         run(&args(), &catalog, &mut transport, &[], &asked_for(&[])).unwrap();
-        assert_eq!(
-            transport.asked.len(),
-            if name == "clearing_response" { 1 } else { 3 }
-        );
+        assert_eq!(transport.asked.len(), 3);
         let sidecar = dir.join(format!("{name}.lrc"));
         if let Some(expected) = expected {
             assert_eq!(std::fs::read_to_string(&sidecar).unwrap(), expected);
@@ -1113,6 +1114,7 @@ fn synchronized_alternatives_win_before_plain_text_is_saved() {
         hint: None,
     };
     let plain = r#"{"instrumental":false,"plainLyrics":"plain fallback","syncedLyrics":null}"#;
+    let clearing = r#"{"instrumental":false,"plainLyrics":null,"syncedLyrics":"[00:01]\n[00:02]"}"#;
     let compatible = r#"[{"artistName":"Artist","trackName":"Song","albumName":"Album","duration":120,"instrumental":false,"plainLyrics":null,"syncedLyrics":"[00:01]LRCLIB alternative"}]"#;
     let better = r#"{"provider":"kugou","lyrics":"[00:02]Second source"}"#;
     for (answers, expected, count) in [
@@ -1120,6 +1122,16 @@ fn synchronized_alternatives_win_before_plain_text_is_saved() {
             vec![Ok(plain.into()), Ok(compatible.into())],
             "[by:Aède via LRCLIB]\n[00:01]LRCLIB alternative",
             2,
+        ),
+        (
+            vec![Ok(clearing.into()), Ok(compatible.into())],
+            "[by:Aède via LRCLIB]\n[00:01]LRCLIB alternative",
+            2,
+        ),
+        (
+            vec![Ok(clearing.into()), Ok("[]".into()), Err(Refusal::Missing)],
+            "[00:01]\n[00:02]",
+            3,
         ),
         (
             vec![Err(Refusal::Missing), Ok("[]".into()), Ok(better.into())],
@@ -1178,6 +1190,29 @@ fn synchronized_alternatives_win_before_plain_text_is_saved() {
             version_lookup(&mut transport, &target, 120_000, 0, &[]).unwrap()
         else {
             panic!("the usable lyrics should survive an invalid LRCLIB timeline");
+        };
+        assert_eq!(words.text, expected);
+        assert_eq!(transport.asked.len(), 3);
+    }
+
+    for (fallback, expected) in [
+        (
+            Ok(better.into()),
+            "[by:Aède via Better Lyrics / Kugou]\n[00:02]Second source",
+        ),
+        (
+            Err(Refusal::Missing),
+            "[by:Aède via LRCLIB]\n[00:01]\n[00:02]",
+        ),
+    ] {
+        let mut transport = Canned {
+            answers: vec![Ok("[]".into()), Ok(clearing.into()), fallback],
+            asked: vec![],
+        };
+        let Version::Found(Found::Words(words)) =
+            version_lookup(&mut transport, &target, 120_000, 0, &[]).unwrap()
+        else {
+            panic!("a clearing-only direct answer should allow a timed fallback");
         };
         assert_eq!(words.text, expected);
         assert_eq!(transport.asked.len(), 3);

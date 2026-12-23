@@ -176,6 +176,32 @@ pub struct Front {
 /// like a record with no artwork, which is a different thing entirely.
 /// Entries without a usable address are skipped before approval is compared.
 pub fn front(response: &Json, size: Size) -> Option<Front> {
+    front_image(response, size).map(|(_, front)| front)
+}
+
+/// Distinct download addresses for the selected front, in size preference order.
+/// A failed thumbnail can fall back to another size of the same image.
+pub fn front_variants(response: &Json, size: Size) -> Vec<Front> {
+    let Some((image, preferred)) = front_image(response, size) else {
+        return Vec::new();
+    };
+    let mut variants = vec![preferred];
+    for size in [
+        Size::Original,
+        Size::Thumbnail(1200),
+        Size::Thumbnail(500),
+        Size::Thumbnail(250),
+    ] {
+        if let Some(alternate) = at_size(image, size)
+            && !variants.iter().any(|front| front.url == alternate.url)
+        {
+            variants.push(alternate);
+        }
+    }
+    variants
+}
+
+fn front_image(response: &Json, size: Size) -> Option<(&Json, Front)> {
     let images = response.get("images")?.as_arr()?;
     let mut fallback = None;
     for image in images.iter().filter(|image| is_front(image)) {
@@ -183,10 +209,10 @@ pub fn front(response: &Json, size: Size) -> Option<Front> {
             continue;
         };
         if image.field_bool("approved") {
-            return Some(found);
+            return Some((image, found));
         }
         if fallback.is_none() {
-            fallback = Some(found);
+            fallback = Some((image, found));
         }
     }
     fallback
