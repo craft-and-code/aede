@@ -138,6 +138,18 @@ fn album_lineups_report_unplaceable_members_even_without_a_dated_player() {
             false,
             false,
         ),
+        (
+            "past-with-unknown-start",
+            vec![member("Past Player", None, Some("1990"), Some(true))],
+            false,
+            false,
+        ),
+        (
+            "ends-in-year-with-unknown-start",
+            vec![member("Unplaced Player", None, Some("2000"), Some(true))],
+            false,
+            true,
+        ),
         ("empty", vec![], false, false),
     ];
     for (case, members, placed, unknown) in cases {

@@ -431,8 +431,8 @@ fn import(args: &Args, path: &std::path::Path) -> Res {
     };
     let text = aede_core::store::read_text(std::path::Path::new(file))
         .map_err(|e| format!("cannot read \"{file}\": {e}"))?;
-    let value =
-        aede_core::json::parse(&text).map_err(|e| format!("\"{file}\" is not JSON: {e}"))?;
+    let value = aede_core::json::parse_unique_keys(&text)
+        .map_err(|e| format!("\"{file}\" is not an unambiguous JSON document: {e}"))?;
     let incoming = sources::from_json(&value)?;
 
     let mut held = sources::load_all(path)?.unwrap_or_default();
@@ -466,7 +466,7 @@ fn import(args: &Args, path: &std::path::Path) -> Res {
 /// else about. `aede notes --export` already draws the same round trip for
 /// what the user writes.
 fn export(args: &Args, path: &std::path::Path) -> Res {
-    let held = sources::load(path)?.unwrap_or_default();
+    let held = sources::load_all(path)?.unwrap_or_default();
     if held.records.is_empty() && held.reviews.is_empty() && held.credit_exclusions.is_empty() {
         // Writing an empty document and reporting success would look like the
         // export worked and the layer was empty — two different things, and

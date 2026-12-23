@@ -30,8 +30,8 @@ pub fn rules(args: &Args) -> Res {
     if let Some(path) = args.value("import") {
         let text = aede_core::store::read_text(std::path::Path::new(path))
             .map_err(|error| format!("cannot read \"{path}\": {error}"))?;
-        let root = aede_core::json::parse(&text)
-            .map_err(|error| format!("\"{path}\" is not JSON: {error}"))?;
+        let root = aede_core::json::parse_unique_keys(&text)
+            .map_err(|error| format!("\"{path}\" is not an unambiguous JSON document: {error}"))?;
         let (incoming_user, incoming_sources) = aede_core::portable_rules::parse(&root)?;
         let report = user::merge(&mut personal, incoming_user);
         let (added, updated, decisions) =

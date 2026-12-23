@@ -488,14 +488,14 @@ impl Membership {
     /// Whether this membership was running in a given year: `Some(true)`,
     /// `Some(false)`, or `None` where the source's dates cannot say.
     ///
-    /// The three-way answer is the point. A membership with no start date
-    /// places nobody, and one the source says has **ended without saying
-    /// when** places nobody either — the end is somewhere, and "somewhere"
-    /// cannot be compared with a year. Both come back `None`, so a caller has
-    /// to decide what to do about them rather than being handed a `false` that
-    /// looks like knowledge.
+    /// An absent start cannot establish presence, but a known end rules out
+    /// later years. An unknown end cannot establish presence either unless the
+    /// source explicitly says the membership is ongoing.
     pub fn covers(&self, year: u32) -> Option<bool> {
-        let began = self.began.as_deref()?;
+        let Some(began) = self.began.as_deref() else {
+            let stopped = Self::year(self.ended.as_deref()?)?;
+            return (stopped < year).then_some(false);
+        };
         let started = Self::year(began)?;
         let stopped = if let Some(ended) = self.ended.as_deref() {
             let stopped = Self::year(ended)?;
@@ -2212,20 +2212,9 @@ impl Sources {
             let review = self.review_for(record).map(|review| review.decision);
             let trusted = self.is_trusted(catalog, record);
             for membership in &facts.members {
-                let related_artist_id = if crate::musicbrainz::valid_id(&membership.mbid) {
-                    artist_identities
-                        .get_or_insert_with(|| {
-                            crate::credit_artists::CreditArtists::new(catalog, self)
-                        })
-                        .exact(&membership.mbid)
-                } else {
-                    let mut matches = catalog
-                        .artists
-                        .iter()
-                        .filter(|artist| artist.mbid.as_deref() == Some(membership.mbid.as_str()));
-                    let first = matches.next().map(|artist| artist.id);
-                    first.filter(|_| matches.next().is_none())
-                };
+                let related_artist_id = artist_identities
+                    .get_or_insert_with(|| crate::credit_artists::CreditArtists::new(catalog, self))
+                    .member(&membership.mbid);
                 links.push(SourcedMembershipLink {
                     artist_id,
                     related_artist_id,
@@ -2896,9 +2885,8 @@ pub fn load(path: &Path) -> Result<Option<Sources>, crate::store::StoreError> {
         return Ok(None);
     };
     let now = crate::clock::now_seconds();
-    // Discogs' API terms prohibit displaying an old snapshot. Readers and
-    // exports see only current profiles; writers use load_all so an unrelated
-    // change does not erase the local copy before it can be refreshed.
+    // Display and graph exports use only current Discogs profiles. Writers
+    // and source backups retain the local copy until it can be refreshed.
     sources.records.retain(|record| {
         record.source != crate::discogs::SOURCE
             || !matches!(&record.facts, Facts::Label(_))
@@ -2915,7 +2903,7 @@ pub fn load_all(path: &Path) -> Result<Option<Sources>, crate::store::StoreError
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error.into()),
     };
-    let value = crate::json::parse(&text).map_err(crate::store::StoreError::Parse)?;
+    let value = crate::json::parse_unique_keys(&text).map_err(crate::store::StoreError::Parse)?;
     from_json(&value).map(Some)
 }
 

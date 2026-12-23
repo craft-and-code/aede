@@ -6,7 +6,9 @@
 use std::error::Error;
 
 use aede_core::contributors::{self, SourcedContributor};
+use aede_core::credit_artists::CreditArtists;
 use aede_core::model::{Artist, Catalog, EntityKind, Id};
+use aede_core::sources::Sources;
 use aede_core::text;
 
 use super::{
@@ -237,7 +239,7 @@ pub fn show_artist(args: &Args) -> Res {
     // panel on the page: a band's history is a table with dates in it, and a
     // person's is the same table read from the other end.
     if args.has("members") {
-        return print_members(args, &catalog, artist);
+        return print_members(args, &catalog, &held, &artists, artist);
     }
 
     // `--role` narrows the page to what this person did *in that role*. The
@@ -578,10 +580,16 @@ fn say_who_played(args: &Args, catalog: &Catalog, artist: Id, name: &str) {
 /// they played in. This prints whichever the artist has, and both when an
 /// artist is both — a soloist whose backing band carries their own name is
 /// exactly that, and picking one at write time would lose the other.
-fn print_members(args: &Args, catalog: &Catalog, artist: &Artist) -> Res {
+fn print_members(
+    args: &Args,
+    catalog: &Catalog,
+    held: &Sources,
+    artists: &CreditArtists<'_>,
+    artist: &Artist,
+) -> Res {
     // `--members` never had a `--csv`/`--json`/`--m3u` form to begin with.
     super::refuse_output_without_a_format(args)?;
-    let facts = super::artist_facts_for(args, catalog, artist.id);
+    let facts = super::artist_facts_in(held, catalog, artist.id);
     let Some(facts) = facts else {
         return Err(format!(
             "nothing has been fetched about {name} yet: aede fetch {quoted_name}",
@@ -614,12 +622,7 @@ fn print_members(args: &Args, catalog: &Catalog, artist: &Artist) -> Res {
             .limit(1, 32)
             .limit(4, 44);
         for row in rows_in_order(rows) {
-            let local = catalog.artists.iter().any(|artist| {
-                artist
-                    .mbid
-                    .as_deref()
-                    .is_some_and(|id| aede_core::musicbrainz::same_id(id, &row.mbid))
-            });
+            let local = artists.member(&row.mbid).is_some();
             table.push(vec![
                 ui::literal(&row.name),
                 ui::literal(&row.kind),

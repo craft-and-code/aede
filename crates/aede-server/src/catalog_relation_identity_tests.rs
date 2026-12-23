@@ -282,3 +282,82 @@ fn undated_memberships_keep_ongoing_and_finished_periods_distinct() {
         ])
     );
 }
+
+#[test]
+fn a_literal_legacy_member_id_links_both_local_artist_pages_only_when_unique() {
+    let mut catalog = fixture::library();
+    catalog.artists.push(aede_core::model::Artist {
+        id: 1,
+        name: "Local Person".into(),
+        key: "local person".into(),
+        mbid: Some("legacy-person".into()),
+        ..Default::default()
+    });
+    let band = EntityRef::of(&catalog, EntityKind::Artist, 0).unwrap();
+    let person = EntityRef::of(&catalog, EntityKind::Artist, 1).unwrap();
+    let held = fixture::membership(&catalog, "legacy-person");
+    let links = |catalog: &Catalog, held: &Sources, selected: &EntityRef, reason: &str| {
+        project(catalog, held, selected).unwrap()["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|row| row["reason"] == reason)
+            .map(|row| row["reference"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        links(&catalog, &held, &band, "members"),
+        [person.to_token()]
+    );
+    assert_eq!(links(&catalog, &held, &person, "bands"), [band.to_token()]);
+
+    let different_case = fixture::membership(&catalog, "LEGACY-PERSON");
+    assert!(links(&catalog, &different_case, &band, "members").is_empty());
+    assert!(links(&catalog, &different_case, &person, "bands").is_empty());
+
+    catalog.artists.push(aede_core::model::Artist {
+        id: 2,
+        key: "different person".into(),
+        mbid: Some("legacy-person".into()),
+        ..Default::default()
+    });
+    assert!(links(&catalog, &held, &band, "members").is_empty());
+    assert!(links(&catalog, &held, &person, "bands").is_empty());
+
+    catalog.artists[1].mbid = Some(" ".into());
+    let blank = fixture::membership(&catalog, " ");
+    assert!(links(&catalog, &blank, &band, "members").is_empty());
+    assert!(links(&catalog, &blank, &person, "bands").is_empty());
+}
+
+#[test]
+fn a_start_and_an_end_on_the_same_date_remain_two_membership_spells() {
+    let catalog = fixture::library();
+    let mut held = fixture::membership(&catalog, PERSON);
+    let sources::Facts::Artist(facts) = &mut held.records[0].facts else {
+        unreachable!();
+    };
+    facts.members[0].began = Some("2001-02".into());
+    facts.members[0].over = None;
+    facts.members.push(sources::Membership {
+        began: None,
+        ended: Some("2001-02".into()),
+        ..facts.members[0].clone()
+    });
+    let member = EntityRef::new(EntityKind::Artist, format!("mbid:{PERSON}"));
+    let page = project(&catalog, &held, &member).unwrap();
+    let details: BTreeSet<_> = page["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| row["reason"] == "bands")
+        .filter_map(|row| row["detail"].as_str())
+        .collect();
+    assert_eq!(
+        details,
+        BTreeSet::from([
+            "member of band · started 2001-02",
+            "member of band · ended 2001-02",
+        ])
+    );
+}

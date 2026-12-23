@@ -28,16 +28,13 @@ pub(super) fn memberships_limited(
         let direct = link.artist_id == artist;
         let (related, name, mbid, credited_as) = if direct {
             (
-                link.related_artist_id.filter(|_| valid_id(&row.mbid)),
+                link.related_artist_id,
                 row.name.as_str(),
                 row.mbid.as_str(),
                 row.credited_as.as_deref(),
             )
         } else {
-            if link.source != sources::MUSICBRAINZ
-                || !valid_id(&row.mbid)
-                || link.related_artist_id != Some(artist)
-            {
+            if link.source != sources::MUSICBRAINZ || link.related_artist_id != Some(artist) {
                 continue;
             }
             let Some(host) = catalog.artist(link.artist_id) else {

@@ -54,7 +54,12 @@ pub fn show_work(args: &Args) -> Res {
         sourced.retain(|work| exact(&work.mbid));
         parent_only.retain(|_, (mbid, _)| exact(mbid));
     }
-    let count = found.len() + sourced.len() + parent_only.len();
+    let local_count = found
+        .iter()
+        .map(|work| id_key(&work.mbid))
+        .collect::<BTreeSet<_>>()
+        .len();
+    let count = local_count + sourced.len() + parent_only.len();
     if count == 0 {
         return Err(format!("no work matches \"{query}\"").into());
     }
@@ -63,28 +68,42 @@ pub fn show_work(args: &Args) -> Res {
     }
 
     let parent = parent_only.into_values().next();
-    if found.is_empty()
-        && let Some(mbid) = sourced
-            .first()
-            .map(|work| work.mbid.as_str())
-            .or_else(|| parent.as_ref().map(|(mbid, _)| mbid.as_str()))
-    {
+    let selected_id = found
+        .first()
+        .map(|work| work.mbid.clone())
+        .or_else(|| sourced.first().map(|work| work.mbid.clone()))
+        .or_else(|| parent.as_ref().map(|(mbid, _)| mbid.clone()))
+        .ok_or("work identity could not be resolved")?;
+    if found.is_empty() || !same_id(&selected_id, &query) {
         // A provider spelling (including a parent title) selects an identity.
         // Open its complete page even when the local title is different.
-        found = catalog.find_works(mbid);
-        found.retain(|work| same_id(&work.mbid, mbid));
-        if found.len() > 1 {
+        found = catalog.find_works(&selected_id);
+        found.retain(|work| same_id(&work.mbid, &selected_id));
+    }
+    if found.len() > 1 || (found.is_empty() && parent.is_some()) {
+        sourced = held.find_sourced_works(&catalog, &selected_id);
+        sourced.retain(|work| same_id(&work.mbid, &selected_id));
+    }
+    if found.len() > 1 {
+        let confirmed: BTreeSet<_> = sourced
+            .iter()
+            .flat_map(|work| &work.links)
+            .map(|link| link.recording_id)
+            .collect();
+        if confirmed.is_empty()
+            || found
+                .iter()
+                .flat_map(|work| &work.recording_ids)
+                .any(|id| !confirmed.contains(id))
+        {
             return Err(
                 "this work ID matches several local catalogue rows; run aede scan to rebuild the catalogue"
                     .into(),
             );
         }
-        if found.is_empty()
-            && let Some((parent_mbid, _)) = &parent
-        {
-            sourced = held.find_sourced_works(&catalog, parent_mbid);
-            sourced.retain(|work| same_id(&work.mbid, parent_mbid));
-        }
+        // As on the HTTP card, an independently complete source view need not
+        // choose a title or a local relation panel from the duplicated rows.
+        found.clear();
     }
 
     if let Some(work) = found.first() {
@@ -93,7 +112,7 @@ pub fn show_work(args: &Args) -> Res {
             "  {}",
             ui::dim(&ui::literal(&format!("MusicBrainz work: {}", work.mbid)))
         );
-        let work_links = held.work_links(&catalog);
+        let work_links = held.observed_work_links(&catalog);
         let recording_ids = recordings_of_work(work, &work_links);
         print_recordings(&catalog, &recording_ids);
         let mut navigation = Navigation::default();
@@ -171,25 +190,18 @@ pub fn show_work(args: &Args) -> Res {
         "  {}",
         ui::dim("external evidence; local tags are unchanged")
     );
-    let recording_ids: BTreeSet<_> = work
-        .links
-        .iter()
-        .map(|link| link.recording_id)
-        .chain(
-            catalog
-                .works
-                .iter()
-                .filter(|local| same_id(&local.mbid, &work.mbid))
-                .flat_map(|local| local.recording_ids.iter().copied()),
-        )
-        .collect();
+    let recording_ids = work.links.iter().map(|link| link.recording_id).collect();
     print_recordings(&catalog, &recording_ids);
     let mut navigation = Navigation::default();
     for &recording_id in &recording_ids {
         navigation.entity(&catalog, "Recording", EntityKind::Recording, recording_id);
     }
     print_family(&family, &work.mbid, &mut navigation);
-    for link in &work.links {
+    for link in held
+        .observed_work_links(&catalog)
+        .into_iter()
+        .filter(|link| same_id(&link.work.mbid, &work.mbid))
+    {
         let attributes = link
             .work
             .attributes
@@ -239,7 +251,11 @@ fn recordings_of_work(
         .chain(
             links
                 .iter()
-                .filter(|link| link.trusted && same_id(&link.work.mbid, &work.mbid))
+                .filter(|link| {
+                    link.trusted
+                        && link.asserts_performance()
+                        && same_id(&link.work.mbid, &work.mbid)
+                })
                 .map(|link| link.recording_id),
         )
         .collect()

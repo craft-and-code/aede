@@ -658,6 +658,13 @@ impl<'a> Context<'a> {
             }))
     }
 
+    pub(crate) fn searchable_unperformed_works(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.sourced
+            .unperformed_works
+            .iter()
+            .map(|(id, title)| (id.as_str(), title.as_str()))
+    }
+
     /// Creates a query context over local tags and user data.
     pub fn new(catalog: &'a Catalog, data: &'a UserData, owner: &'a str) -> Context<'a> {
         Context {
@@ -697,6 +704,7 @@ struct SourcedRelations<'a> {
     artists: Option<crate::credit_artists::CreditArtists<'a>>,
     works: BTreeMap<Id, Vec<crate::sources::WorkLink>>,
     work_parents: BTreeMap<Id, Vec<crate::sources::WorkParentLink>>,
+    unperformed_works: BTreeSet<(String, String)>,
     credits: BTreeMap<Id, Vec<crate::sources::CreditLink>>,
     edition_credits: BTreeMap<Id, Vec<crate::sources::CreditLink>>,
     label_mbids: BTreeMap<Id, String>,
@@ -709,10 +717,16 @@ impl<'a> SourcedRelations<'a> {
             ..Default::default()
         };
         for link in sources
-            .work_links(catalog)
+            .observed_work_links(catalog)
             .into_iter()
             .filter(|link| link.trusted)
         {
+            if !link.asserts_performance() {
+                indexed
+                    .unperformed_works
+                    .insert((link.work.mbid, link.work.title));
+                continue;
+            }
             let works = indexed.works.entry(link.recording_id).or_default();
             if !works.contains(&link.work) {
                 works.push(link.work);
@@ -723,6 +737,12 @@ impl<'a> SourcedRelations<'a> {
             .into_iter()
             .filter(|link| link.trusted)
         {
+            if link.applicable_recording_ids.is_empty() {
+                indexed
+                    .unperformed_works
+                    .insert((link.parent.mbid, link.parent.title));
+                continue;
+            }
             for &recording_id in link.applicable_recording_ids.iter() {
                 let parents = indexed.work_parents.entry(recording_id).or_default();
                 if !parents.contains(&link.parent) {

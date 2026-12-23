@@ -134,7 +134,7 @@ fn load(path: &Path) -> Result<Sources, ApiError> {
 }
 
 fn read_catalog(path: &Path) -> Result<Catalog, ApiError> {
-    store::load(path)
+    store::load_catalog_only(path)
         .map_err(|_| unavailable())?
         .ok_or_else(unavailable)
 }

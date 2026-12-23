@@ -88,6 +88,42 @@ fn a_malformed_selector_refuses_the_whole_source_import() {
 }
 
 #[test]
+fn repeated_json_keys_refuse_source_and_rule_imports_without_changes() {
+    let library = Library::new("duplicate_source_properties", false);
+    drop(aede_core::store_lock::StoreLock::acquire(&library.data).unwrap());
+    let before_data = filesystem::snapshot(&library.data);
+    let before_music = filesystem::snapshot(&library.music);
+    let input = library.directory.join("incoming.json");
+    let source_document = r#"{"format_version":2,"records":[{
+        "entity":"artist:miles davis","source":"manual","confidence":"identified",
+        "facts":{"area":"Original","\u0061rea":"Replacement"}
+    }]}"#;
+    let rules = format!(
+        r#"{{"format":"aede-rules","format_version":1,"user":{},"sources":{source_document}}}"#,
+        user::to_json(&user::UserData::default()).to_string_compact()
+    );
+    for (command, document) in [("sources", source_document), ("rules", rules.as_str())] {
+        std::fs::write(&input, document).unwrap();
+        let output = library.run(&[command, "--import", input.to_str().unwrap()]);
+        assert!(!output.status.success(), "{command} accepted repeated keys");
+        assert!(String::from_utf8_lossy(&output.stderr).contains("duplicate object key"));
+        assert_eq!(filesystem::snapshot(&library.data), before_data);
+        assert_eq!(filesystem::snapshot(&library.music), before_music);
+        assert_eq!(std::fs::read_to_string(&input).unwrap(), document);
+    }
+
+    let active = sources::sources_path(&library.data);
+    std::fs::write(&active, source_document).unwrap();
+    let output = library.run(&["sources", "--export"]);
+    assert!(
+        !output.status.success(),
+        "an ambiguous stored document was exported"
+    );
+    assert!(String::from_utf8_lossy(&output.stderr).contains("duplicate object key"));
+    assert_eq!(std::fs::read_to_string(active).unwrap(), source_document);
+}
+
+#[test]
 fn country_diagnostics_distinguish_untrusted_identity_from_a_missing_area() {
     use sources::{Confidence, Facts};
 
@@ -348,6 +384,29 @@ fn an_empty_source_export_advises_a_working_template_file_command() {
     assert!(!template.records.is_empty());
     assert_eq!(filesystem::snapshot(&library.data), before_data);
     assert_eq!(filesystem::snapshot(&library.music), before_music);
+}
+
+#[test]
+fn a_source_export_keeps_discogs_evidence_awaiting_refresh() {
+    let library = Library::new("export_retained_label_profile", false);
+    let path = sources::sources_path(&library.data);
+    let stored = json::parse(
+        r#"{"format_version":2,"records":[{
+        "entity":"label:columbia","source":"discogs","source_id":"42","confidence":"identified",
+        "fetched_at":0,"facts":{"summary":{"text":"Retained profile",
+            "url":"https://www.discogs.com/label/42","lang":"und","licence":"CC0"}}
+    }]}"#,
+    )
+    .unwrap();
+    let held = sources::from_json(&stored).unwrap();
+    sources::save(&held, &path).unwrap();
+    assert!(sources::load(&path).unwrap().unwrap().records.is_empty());
+    let before = std::fs::read(&path).unwrap();
+    let output = library.run(&["sources", "--export"]);
+    assert!(output.status.success(), "{output:?}");
+    let document = json::parse_unique_keys(&String::from_utf8(output.stdout).unwrap()).unwrap();
+    assert_eq!(sources::from_json(&document).unwrap(), held);
+    assert_eq!(std::fs::read(&path).unwrap(), before);
 }
 
 #[test]

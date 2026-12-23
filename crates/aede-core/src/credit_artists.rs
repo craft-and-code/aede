@@ -98,6 +98,23 @@ impl<'a> CreditArtists<'a> {
         }
     }
 
+    /// Resolve a member by exact identity, with literal lookup for legacy IDs.
+    pub fn member(&self, mbid: &str) -> Option<Id> {
+        if mbid.trim().is_empty() {
+            return None;
+        }
+        if valid_id(mbid) {
+            return self.exact(mbid);
+        }
+        let mut matches = self
+            .catalog
+            .artists
+            .iter()
+            .filter(|artist| artist.mbid.as_deref() == Some(mbid));
+        let first = matches.next()?.id;
+        matches.next().is_none().then_some(first)
+    }
+
     /// Resolve an exact credited identity or the graph's explicit named manual endpoint.
     pub fn credit(&self, credit: &CreditLink) -> Option<Id> {
         if !valid_id(&credit.artist_mbid) {
@@ -128,6 +145,7 @@ impl<'a> CreditArtists<'a> {
                 artist.name.as_str(),
                 credit.credited_as.as_deref().unwrap_or(""),
             ];
+            let rejected = self.rejected.get(&artist.id);
             let matching: BTreeSet<_> = external
                 .clone()
                 .filter(|sourced| {
@@ -141,16 +159,17 @@ impl<'a> CreditArtists<'a> {
                                     .is_some_and(|alias| same_name(name, alias))
                         })
                 })
-                .map(|sourced| id_key(&sourced.artist_mbid).into_owned())
+                .filter_map(|sourced| {
+                    let mbid = id_key(&sourced.artist_mbid);
+                    rejected
+                        .is_none_or(|ids| !ids.contains(mbid.as_ref()))
+                        .then(|| mbid.into_owned())
+                })
                 .collect();
             if matching.len() > 1 {
                 ambiguous.extend(matching);
             } else if let Some(mbid) = matching.first()
                 && !self.by_mbid.contains_key(mbid)
-                && !self
-                    .rejected
-                    .get(&artist.id)
-                    .is_some_and(|ids| ids.contains(mbid))
             {
                 proposals.entry(mbid.clone()).or_default().insert(artist.id);
             }

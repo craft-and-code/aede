@@ -98,6 +98,7 @@ pub(super) fn external_rows<'a>(
             "role": credit.role,
             "role_id": credit.role_id,
             "relation_id": credit.relation_id,
+            "direction": credit.direction,
             "credited_as": credit.credited_as,
             "attributes": credit.attributes.iter().map(|attribute| json!({
                 "id": attribute.id, "name": attribute.name, "value": attribute.value,
@@ -105,6 +106,7 @@ pub(super) fn external_rows<'a>(
             })).collect::<Vec<_>>(),
             "began": credit.began,
             "ended": credit.ended,
+            "over": credit.over,
             "order": credit.order,
             "source": source,
             "work": work.map(|work| json!({"mbid":work.mbid,"title":work.title,

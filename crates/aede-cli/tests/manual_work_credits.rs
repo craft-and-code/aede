@@ -563,16 +563,33 @@ fn m1_audit_credit_coverage_release_selectors_share_uuid_identity_and_keep_legac
 }
 
 #[test]
-fn m1_audit_member_local_indicators_share_uuid_identity_and_keep_legacy_literal() {
+fn member_local_indicators_require_a_unique_exact_or_verified_identity() {
     let band = "11111111-1111-4111-8111-111111111111";
     let uuid = "abcdefab-cdef-4abc-8def-abcdefabcdef";
-    for (identifier, sourced, local) in [
-        (uuid.to_ascii_uppercase(), uuid, true),
-        ("legacy-member".into(), "legacy-member", true),
-        ("LEGACY-MEMBER".into(), "legacy-member", false),
+    let canonical = "22222222-2222-4222-8222-222222222222";
+    for (identifier, sourced, claim, ambiguous, local) in [
+        (uuid.to_ascii_uppercase(), uuid, None, false, true),
+        (uuid.to_ascii_uppercase(), uuid, None, true, false),
+        ("legacy-member".into(), "legacy-member", None, false, true),
+        ("legacy-member".into(), "legacy-member", None, true, false),
+        ("LEGACY-MEMBER".into(), "legacy-member", None, false, false),
+        (
+            canonical.into(),
+            uuid,
+            Some(sources::Confidence::Identified),
+            false,
+            true,
+        ),
+        (
+            canonical.into(),
+            uuid,
+            Some(sources::Confidence::Matched(88)),
+            false,
+            false,
+        ),
     ] {
         let library = Library::new();
-        let catalog = model::Catalog {
+        let mut catalog = model::Catalog {
             artists: vec![
                 model::Artist {
                     name: "Example Band".into(),
@@ -590,7 +607,16 @@ fn m1_audit_member_local_indicators_share_uuid_identity_and_keep_legacy_literal(
             ],
             ..Default::default()
         };
-        let held = sources::Sources {
+        if ambiguous {
+            catalog.artists.push(model::Artist {
+                id: 2,
+                name: "Another Member".into(),
+                key: "another member".into(),
+                mbid: Some(identifier.clone()),
+                ..Default::default()
+            });
+        }
+        let mut held = sources::Sources {
             records: vec![sources::SourceRecord {
                 key: "example band".into(),
                 source: sources::MUSICBRAINZ.into(),
@@ -617,6 +643,20 @@ fn m1_audit_member_local_indicators_share_uuid_identity_and_keep_legacy_literal(
             }],
             ..Default::default()
         };
+        if let Some(confidence) = claim {
+            held.set(sources::SourceRecord {
+                key: "example member".into(),
+                source: sources::MUSICBRAINZ.into(),
+                source_id: Some(canonical.into()),
+                fetched_at: 2,
+                confidence,
+                facts: sources::Facts::Artist(sources::ArtistFacts {
+                    lookup_mbid: Some(uuid.into()),
+                    relationships_complete: true,
+                    ..Default::default()
+                }),
+            });
+        }
         store::save(&catalog, &store::catalog_path(&library.data())).unwrap();
         sources::save(&held, &sources::sources_path(&library.data())).unwrap();
         let page = library.text(&["artist", "Example Band", "--members"], false);
@@ -801,6 +841,82 @@ fn m1_audit_work_detail_unites_case_equivalent_local_and_source_evidence() {
             page.contains("#1") && !page.contains("#9"),
             "fresh trusted parent observation: {page}"
         );
+    }
+}
+
+#[test]
+fn a_legacy_work_duplicate_requires_complete_independent_source_evidence() {
+    let (library, child, _) = m1_case_work_library(false);
+    let path = store::catalog_path(&library.data());
+    let mut catalog = store::load(&path).unwrap().unwrap();
+    catalog.works[0].title = "Legacy local wording".into();
+    catalog.works[0].key = "legacy local wording".into();
+    catalog.works.push(model::Work {
+        id: 1,
+        mbid: child.into(),
+        title: "Second local wording".into(),
+        key: "second local wording".into(),
+        recording_ids: vec![1],
+    });
+    catalog.recordings[1].work_ids.push(1);
+    store::save(&catalog, &path).unwrap();
+    let path = sources::sources_path(&library.data());
+    let complete = sources::load(&path).unwrap().unwrap();
+    let mut partial = complete.clone();
+    partial
+        .records
+        .retain(|record| record.key.ends_with("1.flac"));
+    sources::save(&partial, &path).unwrap();
+
+    for selector in [child, "Legacy local wording", "Example Work"] {
+        let output = library.run(&["work", selector], false);
+        assert!(!output.status.success(), "{selector}: {output:?}");
+        assert!(String::from_utf8_lossy(&output.stderr).contains("run aede scan"));
+    }
+
+    sources::save(&complete, &path).unwrap();
+    for selector in [child, "Legacy local wording", "Example Work"] {
+        let view = library.text(&["work", selector], false);
+        assert!(view.contains("Example Work"), "{selector}: {view}");
+        assert!(view.contains("Tagged Performance") && view.contains("Sourced Performance"));
+        assert!(!view.contains("Legacy local wording") && !view.contains("Second local wording"));
+    }
+}
+
+#[test]
+fn work_detail_shows_composition_evidence_without_linking_its_observation_host() {
+    let (library, child, _) = m1_case_work_library(false);
+    let catalogue = store::catalog_path(&library.data());
+    let mut catalog = store::load(&catalogue).unwrap().unwrap();
+    let path = sources::sources_path(&library.data());
+    let mut held = sources::load(&path).unwrap().unwrap();
+    let manual = held
+        .records
+        .iter_mut()
+        .find(|record| record.key.ends_with("1.flac"))
+        .unwrap();
+    manual.source = "manual".into();
+    let sources::Facts::Track(facts) = &mut manual.facts else {
+        unreachable!();
+    };
+    facts.works[0].credit_only = true;
+    sources::save(&held, &path).unwrap();
+    for local in [true, false] {
+        if !local {
+            catalog.works.clear();
+            catalog.recordings[0].work_ids.clear();
+            model::rebuild_relations(&mut catalog);
+            store::save(&catalog, &catalogue).unwrap();
+        }
+        let view = library.text(&["work", child], false);
+        let provenance = if local {
+            "source evidence: manual · identified ·"
+        } else {
+            "manual · identified ·"
+        };
+        assert!(view.contains(provenance), "{view}");
+        assert!(view.contains("Tagged Performance"), "{view}");
+        assert!(!view.contains("Sourced Performance"), "{view}");
     }
 }
 

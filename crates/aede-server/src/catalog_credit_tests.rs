@@ -43,6 +43,56 @@ fn m1_credit_identity_fixture(local_mbid: &str, credited_mbid: &str) -> (Catalog
 }
 
 #[test]
+fn external_credits_keep_distinct_direction_and_ended_state() {
+    let (catalog, held) = m1_credit_identity_fixture(PERFORMER, PERFORMER);
+    let Facts::Track(facts) = &held.records[0].facts else {
+        panic!("track facts")
+    };
+    let observations = [
+        ("forward", None, 1),
+        ("forward", Some(false), 2),
+        ("forward", Some(true), 3),
+        ("backward", Some(true), 4),
+        ("forward", Some(true), 5),
+    ]
+    .map(|(direction, over, time)| {
+        let mut credit = facts.credits[0].clone();
+        credit.direction = Some(direction.into());
+        credit.over = over;
+        (credit, time)
+    });
+    let rows = credits::external_rows(
+        &catalog,
+        &held,
+        EntityKind::Track,
+        Some(0),
+        observations
+            .iter()
+            .map(|(credit, time)| (credit, sources::MUSICBRAINZ, *time, None)),
+    );
+    assert_eq!(rows.len(), 4);
+    let projected: BTreeSet<_> = rows
+        .iter()
+        .map(|row| {
+            (
+                row["direction"].as_str().unwrap(),
+                row.get("over").unwrap().as_bool(),
+                row["fetched_at"].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        projected,
+        BTreeSet::from([
+            ("forward", None, 1),
+            ("forward", Some(false), 2),
+            ("backward", Some(true), 4),
+            ("forward", Some(true), 5),
+        ])
+    );
+}
+
+#[test]
 fn m1_audit_server_credit_uuid_casing_keeps_exact_artist_roles_and_cards() {
     let lower = "abcdefab-cdef-4abc-8def-abcdefabcdef";
     let (catalog, held) = m1_credit_identity_fixture(&lower.to_ascii_uppercase(), lower);

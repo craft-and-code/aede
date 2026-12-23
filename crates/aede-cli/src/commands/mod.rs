@@ -434,6 +434,14 @@ pub(super) fn artist_facts_for(
     artist: Id,
 ) -> Option<aede_core::sources::ArtistFacts> {
     let held = sources_held(args).ok()?;
+    artist_facts_in(&held, catalog, artist).cloned()
+}
+
+fn artist_facts_in<'a>(
+    held: &'a aede_core::sources::Sources,
+    catalog: &Catalog,
+    artist: Id,
+) -> Option<&'a aede_core::sources::ArtistFacts> {
     let entity =
         aede_core::user::EntityRef::of(catalog, aede_core::model::EntityKind::Artist, artist)?;
     let record = held.get(&entity, aede_core::sources::MUSICBRAINZ)?;
@@ -441,7 +449,7 @@ pub(super) fn artist_facts_for(
         return None;
     }
     match &record.facts {
-        aede_core::sources::Facts::Artist(facts) => Some(facts.clone()),
+        aede_core::sources::Facts::Artist(facts) => Some(facts),
         _ => None,
     }
 }

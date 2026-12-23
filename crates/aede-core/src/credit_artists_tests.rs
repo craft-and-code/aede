@@ -288,6 +288,11 @@ fn m1_audit_contextual_links_honor_rejections_without_the_rejected_artist_receip
         over: None,
         order: None,
     };
+    let alternative = CreditLink {
+        artist_mbid: other.into(),
+        artist_name: "Robert Example".into(),
+        ..external.clone()
+    };
     for current in [None, Some(other)] {
         for provider in [MUSICBRAINZ, "other"] {
             let mut held = Sources::default();
@@ -315,6 +320,18 @@ fn m1_audit_contextual_links_honor_rejections_without_the_rejected_artist_receip
                 provider == MUSICBRAINZ,
                 "current={current:?}, review provider={provider}: {links:?}"
             );
+            let links = index.contextual(
+                std::iter::once(&local),
+                [&external, &alternative].into_iter(),
+            );
+            if provider == MUSICBRAINZ {
+                assert_eq!(links, BTreeMap::from([(other.into(), 0)]));
+            } else {
+                assert!(
+                    links.is_empty(),
+                    "another provider cannot settle the ambiguity"
+                );
+            }
             assert!(
                 held.reviews
                     .iter()

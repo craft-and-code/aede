@@ -362,3 +362,66 @@ fn music_work_results_and_collections_admit_only_trusted_sourced_links_and_paren
     assert!(musical(&uncertain, "Complete suite", CollectionScope::Works).is_empty());
     assert!(collection_tracks(&uncertain, "Movement work", CollectionScope::Works).is_empty());
 }
+
+#[test]
+fn a_work_known_without_a_performance_is_searchable_but_has_no_playable_tracks() {
+    use crate::sources::{
+        Confidence, Facts, SourceRecord, Sources, TrackFacts, WorkLink, WorkParentLink,
+    };
+
+    let catalog = model::build(
+        vec![model::tests::track(
+            "/music/host.flac",
+            &[("title", "An unrelated performance"), ("album", "Edition")],
+            1000,
+        )],
+        vec!["/music".into()],
+        1,
+        &[],
+    );
+    let data = UserData::default();
+    let mut sources = Sources::default();
+    let mut record = SourceRecord {
+        key: EntityRef::of(&catalog, EntityKind::Track, 0).unwrap().key,
+        source: "manual".into(),
+        source_id: None,
+        fetched_at: 1,
+        confidence: Confidence::Identified,
+        facts: Facts::Track(TrackFacts {
+            works: vec![WorkLink {
+                mbid: "movement-1".into(),
+                title: "Retained movement".into(),
+                credit_only: true,
+                parents: vec![WorkParentLink {
+                    mbid: "suite-1".into(),
+                    title: "Retained suite".into(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }],
+            ..Default::default()
+        }),
+    };
+    sources.set(record.clone());
+    let context = Context::new(&catalog, &data, "listener").with_sources(&sources);
+    for (title, id) in [
+        ("Retained movement", "movement-1"),
+        ("Retained suite", "suite-1"),
+    ] {
+        for selector in [title, id] {
+            let hits = musical(&context, selector, CollectionScope::Works);
+            assert_eq!(hits.len(), 1, "{selector}");
+            assert_eq!(
+                hits[0].reference,
+                EntityRef::new(model::EntityKind::Work, id)
+            );
+            assert!(hits[0].release.is_none());
+            assert!(collection_tracks(&context, selector, CollectionScope::Works).is_empty());
+        }
+    }
+
+    record.confidence = Confidence::Matched(70);
+    sources.set(record);
+    let context = Context::new(&catalog, &data, "listener").with_sources(&sources);
+    assert!(musical(&context, "Retained", CollectionScope::Works).is_empty());
+}

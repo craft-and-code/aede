@@ -163,6 +163,9 @@ fn source_review_uses_the_current_disk_identity_and_notifies_after_commit() {
             let _writer = StoreLock::try_acquire(&fixture.0.data_dir).unwrap();
             store::save_catalog_only(&changed, &path).unwrap();
         }
+        let conclusions = aede_core::conclusions::conclusions_path(&fixture.0.data_dir);
+        let unreadable = b"{ unreadable analysis data";
+        std::fs::write(&conclusions, unreadable).unwrap();
         let (status, after, _) = http(address, "GET", ROUTE, Some(&admin), "");
         assert_eq!(status, 200, "{after}");
         let current = &after["items"][0];
@@ -180,6 +183,7 @@ fn source_review_uses_the_current_disk_identity_and_notifies_after_commit() {
         let (status, saved, _) = http(address, "PATCH", ROUTE, Some(&admin), &decision(current));
         assert_eq!(status, 200, "{saved}");
         assert_eq!(saved["decision"], "accepted");
+        assert_eq!(std::fs::read(conclusions).unwrap(), unreadable);
         assert!(matches!(
             events.try_recv().unwrap(),
             CatalogEvent::CatalogChanged { scanned_at: Some(date) } if date == changed.scanned_at

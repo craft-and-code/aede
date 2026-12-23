@@ -93,6 +93,12 @@ pub fn musical(context: &Context<'_>, value: &str, scope: CollectionScope) -> Ve
                     work.source_performances.insert(recording);
                 }
             }
+            for (key, title) in context.searchable_unperformed_works() {
+                let work = works.entry(id_key(key)).or_default();
+                if !title.trim().is_empty() {
+                    work.source_titles.insert(title);
+                }
+            }
             for work in &catalog.works {
                 let row = works.entry(id_key(&work.mbid)).or_default();
                 row.local.push(work);
