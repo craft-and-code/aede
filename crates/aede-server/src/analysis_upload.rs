@@ -85,14 +85,13 @@ pub(super) async fn import(
         }).transpose()?;
         let summary = analysis::merge_into(&mut catalog, report.files, clock::now_seconds());
         let conclusions_path = conclusions::conclusions_path(&state.data_dir);
-        let mut gathered = conclusions::load(&conclusions_path)
-            .map_err(|_| storage_error())?
-            .unwrap_or_default();
-        gathered.update_from_catalog(&catalog);
+        let output = conclusions::stage_analyses(&catalog, &conclusions_path).map_err(|_| storage_error())?;
         auth::confirm_access(state, &identity)?;
         let archived = archival.as_ref().map(|plan| plan.save(&document).map(|path| path.is_some()))
             .transpose().map_err(|_| error(StatusCode::CONFLICT, "analysis_archive_failed", "the report could not be copied to the music folder; check its access and existing files"))?;
-        conclusions::save(&gathered, &conclusions_path).map_err(|_| storage_error())?;
+        if let Some(output) = output {
+            output.publish().map_err(|_| storage_error())?;
+        }
         let scanned_at = catalog.scanned_at;
         {
             let mut published = state.catalog.blocking_write();

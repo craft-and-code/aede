@@ -163,6 +163,39 @@ fn excluded_folders_cannot_supply_covering_reports_or_receive_archives() {
     assert!(has_report(&f.catalog, 0).is_err());
     assert!(plan(&f.catalog, &report, 0).is_err());
 }
+
+#[test]
+fn explicitly_excluded_reports_neither_count_as_coverage_nor_receive_a_new_archive() {
+    let mut f = Fixture::new();
+    let album = f.root.join("Artist/Album0");
+    let excluded_report = album.join("existing.json");
+    let excluded_destination = album.join(NAME);
+    let document = f.document(1);
+    std::fs::write(&excluded_report, &document).unwrap();
+    f.catalog.excluded.extend(
+        [&excluded_report, &excluded_destination]
+            .into_iter()
+            .map(|path| path.to_str().unwrap().to_owned()),
+    );
+
+    assert!(!has_report(&f.catalog, 0).unwrap());
+    let saved = plan(&f.catalog, &parse_report(&document).unwrap(), 0)
+        .unwrap()
+        .save(&document)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        saved,
+        album
+            .canonicalize()
+            .unwrap()
+            .join("FlacCompagnon-import-2.json")
+    );
+    assert!(has_report(&f.catalog, 0).unwrap());
+    assert!(!excluded_destination.exists());
+    assert_eq!(std::fs::read_to_string(excluded_report).unwrap(), document);
+    assert_eq!(std::fs::read_to_string(saved).unwrap(), document);
+}
 #[test]
 fn unrelated_json_is_preserved_and_colliding_targets_are_never_overwritten() {
     let f = Fixture::new();

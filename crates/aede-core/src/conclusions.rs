@@ -500,14 +500,28 @@ pub fn save(conclusions: &Conclusions, path: &Path) -> Result<(), StoreError> {
 /// When the independent store is absent, carry forward the loaded legacy conclusions.
 /// The caller holds the data-directory writer lock.
 pub fn save_analyses(catalog: &Catalog, path: &Path) -> Result<(), StoreError> {
-    let Some(mut held) = load(path)? else {
-        return save(&Conclusions::from_catalog(catalog), path);
-    };
-    if held.analyses != catalog.analyses {
-        held.analyses.clone_from(&catalog.analyses);
-        save(&held, path)?;
+    if let Some(output) = stage_analyses(catalog, path)? {
+        output.publish().map_err(std::io::Error::other)?;
     }
     Ok(())
+}
+
+/// Prepare an analysis-only replacement before publishing any companion output.
+/// The caller holds the data-directory writer lock. An unchanged store needs no write.
+pub fn stage_analyses(
+    catalog: &Catalog,
+    path: &Path,
+) -> Result<Option<crate::copy::TemporaryOutput>, StoreError> {
+    let updated = match load(path)? {
+        Some(held) if held.analyses == catalog.analyses => return Ok(None),
+        Some(mut held) => {
+            held.analyses.clone_from(&catalog.analyses);
+            held
+        }
+        None => Conclusions::from_catalog(catalog),
+    };
+    let document = to_json(&updated).to_string_compact();
+    Ok(Some(crate::atomic_file::stage(path, document.as_bytes())?))
 }
 
 /// Publish integrity outcomes only for attempted files. A failed check clears

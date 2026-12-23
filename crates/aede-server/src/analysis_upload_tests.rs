@@ -99,6 +99,64 @@ fn analysis_upload_is_admin_only_and_visible_without_rescanning() {
 }
 
 #[test]
+fn importing_an_analysis_preserves_file_conclusions_for_an_older_revision() {
+    use aede_core::{audit::integrity::Verdict, model::IntegrityRecord};
+
+    for sqlite in [false, true] {
+        let fixture = Fixture::new();
+        let dir = &fixture.0.data_dir;
+        let file = fixture.0.catalog.blocking_read().as_ref().unwrap().files[0].clone();
+        if sqlite {
+            store::sqlite::migrate(dir).unwrap();
+        }
+        let path = conclusions::conclusions_path(dir);
+        let mut held = conclusions::load(&path).unwrap().unwrap_or_default();
+        held.files.insert(
+            file.path.clone(),
+            conclusions::FileConclusion {
+                size: file.size + 1,
+                mtime: file.mtime,
+                mtime_subseconds: None,
+                integrity: Some(IntegrityRecord {
+                    verdict: Verdict::Intact,
+                    method: "frame checksums".into(),
+                    checked_at: 20,
+                }),
+                fingerprint: Some(aede_core::fingerprint::Fingerprint {
+                    data: "old".into(),
+                    seconds: 60,
+                }),
+            },
+        );
+        conclusions::save(&held, &path).unwrap();
+        let old_evidence = conclusions::to_json(&held).get("file").cloned().unwrap();
+        let report = json!({"format":analysis::FLACCOMPAGNON_FORMAT,"version":1,
+            "report":{"files":[{"path":file.path,"size_bytes":file.size,"modified_unix":file.mtime}]}})
+        .to_string();
+        let runtime = test_runtime();
+        let (address, server) = runtime.block_on(start_server(fixture.0.clone()));
+        let admin = login(address, "operator");
+        let (status, reply, _) = http(
+            address,
+            "POST",
+            "/api/admin/v1/analysis/import",
+            Some(&admin),
+            &json!({"report":report}).to_string(),
+        );
+        server.abort();
+        assert_eq!(status, 200, "{reply}");
+        assert_eq!(reply["matched"], 1);
+        let saved = conclusions::load(&path).unwrap().unwrap();
+        assert_eq!(
+            conclusions::to_json(&saved).get("file"),
+            Some(&old_evidence)
+        );
+        assert_eq!(saved.analyses.len(), 1);
+        assert_eq!(saved.analyses[0].path, file.path);
+    }
+}
+
+#[test]
 fn track_analysis_resolves_only_the_selected_catalogue_file() {
     let mut fixture = Fixture::new();
     let runtime = test_runtime();
@@ -210,7 +268,24 @@ fn scoped_upload_archives_once_and_refuses_a_foreign_scope_before_importing() {
             .analyses
             .is_empty()
     );
-    std::fs::remove_file(collision).unwrap();
+    std::fs::remove_file(&collision).unwrap();
+    #[cfg(unix)]
+    {
+        let destination = conclusions::conclusions_path(&fixture.0.data_dir);
+        let readable = fixture.0.data_dir.join("readable-conclusions.json");
+        conclusions::save(&conclusions::Conclusions::default(), &readable).unwrap();
+        let original = std::fs::read(&readable).unwrap();
+        std::os::unix::fs::symlink(&readable, &destination).unwrap();
+        let (status, failure, _) = http(address, "POST", endpoint, Some(&admin), &upload);
+        assert_eq!(status, 500, "{failure}");
+        assert_eq!(failure["error"]["code"], "store_error");
+        assert!(
+            !collision.exists(),
+            "a refused upload cannot leave a sidecar"
+        );
+        assert_eq!(std::fs::read(&readable).unwrap(), original);
+        std::fs::remove_file(destination).unwrap();
+    }
     let (status, value, _) = http(address, "POST", endpoint, Some(&admin), &upload);
     assert_eq!(status, 200, "{value}");
     assert_eq!(value["archived"], true);

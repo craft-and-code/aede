@@ -14,6 +14,7 @@ type ExpectedFiles = BTreeMap<String, (u64, u64)>;
 pub struct Plan {
     destination: PathBuf,
     folders: BTreeSet<PathBuf>,
+    excluded: BTreeSet<PathBuf>,
     expected: ExpectedFiles,
 }
 
@@ -78,6 +79,7 @@ pub fn plan(catalog: &Catalog, report: &Report, selected: Id) -> Result<Plan, St
     Ok(Plan {
         destination: destination_folder.join(NAME),
         folders,
+        excluded: excluded_paths(catalog),
         expected,
     })
 }
@@ -96,7 +98,28 @@ pub fn has_report(catalog: &Catalog, selected: Id) -> Result<bool, String> {
                 .ok_or("Album file unavailable.")
         })
         .collect::<Result<ExpectedFiles, _>>()?;
-    existing_report(&report_folders(catalog, selection)?, &expected, None)
+    existing_report(
+        &report_folders(catalog, selection)?,
+        &excluded_paths(catalog),
+        &expected,
+        None,
+    )
+}
+
+fn excluded_paths(catalog: &Catalog) -> BTreeSet<PathBuf> {
+    let mut paths = BTreeSet::new();
+    for raw in &catalog.excluded {
+        let path = PathBuf::from(raw);
+        if let Ok(resolved) = crate::scan::resolve_path_identity(&path) {
+            paths.insert(resolved);
+        }
+        paths.insert(path);
+    }
+    paths
+}
+
+fn is_excluded(path: &Path, excluded: &BTreeSet<PathBuf>) -> bool {
+    excluded.iter().any(|rule| path.starts_with(rule))
 }
 
 fn report_folders(
@@ -202,6 +225,7 @@ fn available_folder(
 
 fn existing_report(
     folders: &BTreeSet<PathBuf>,
+    excluded: &BTreeSet<PathBuf>,
     expected: &ExpectedFiles,
     uploaded: Option<&[u8]>,
 ) -> Result<bool, String> {
@@ -222,6 +246,7 @@ fn existing_report(
             if !path
                 .extension()
                 .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
+                || is_excluded(&path, excluded)
                 || !entry
                     .file_type()
                     .map_err(|error| error.to_string())?
@@ -298,7 +323,12 @@ impl Plan {
     /// removes this operation's partial file; an interrupted process may leave
     /// an incomplete JSON, which normal report parsing refuses.
     pub fn save(&self, document: &str) -> Result<Option<PathBuf>, String> {
-        if existing_report(&self.folders, &self.expected, Some(document.as_bytes()))? {
+        if existing_report(
+            &self.folders,
+            &self.excluded,
+            &self.expected,
+            Some(document.as_bytes()),
+        )? {
             return Ok(None);
         }
         let (mut file, destination) = self.create_sidecar()?;
@@ -320,22 +350,27 @@ impl Plan {
     fn create_sidecar(&self) -> Result<(std::fs::File, PathBuf), String> {
         let mut options = std::fs::OpenOptions::new();
         options.write(true).create_new(true);
-        match options.open(&self.destination) {
-            Ok(file) => return Ok((file, self.destination.clone())),
-            Err(error)
-                if error.kind() == ErrorKind::AlreadyExists
-                    && std::fs::symlink_metadata(&self.destination).is_ok_and(|metadata| {
-                        metadata.is_file()
-                            && (metadata.len() == 0
-                                || super::looks_like_a_report(&self.destination))
-                    }) => {}
-            Err(error) => return Err(format!("Cannot create analysis sidecar: {error}")),
+        if !is_excluded(&self.destination, &self.excluded) {
+            match options.open(&self.destination) {
+                Ok(file) => return Ok((file, self.destination.clone())),
+                Err(error)
+                    if error.kind() == ErrorKind::AlreadyExists
+                        && std::fs::symlink_metadata(&self.destination).is_ok_and(|metadata| {
+                            metadata.is_file()
+                                && (metadata.len() == 0
+                                    || super::looks_like_a_report(&self.destination))
+                        }) => {}
+                Err(error) => return Err(format!("Cannot create analysis sidecar: {error}")),
+            }
         }
-        // Preserve a partial FC document and leave every occupied name untouched.
+        // Preserve partial FC documents and skip occupied or excluded names.
         for suffix in 2..=32 {
             let path = self
                 .destination
                 .with_file_name(format!("FlacCompagnon-import-{suffix}.json"));
+            if is_excluded(&path, &self.excluded) {
+                continue;
+            }
             match options.open(&path) {
                 Ok(file) => return Ok((file, path)),
                 Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
