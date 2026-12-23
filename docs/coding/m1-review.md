@@ -144,6 +144,8 @@ Deleting a downloaded Wikidata/Fanart portrait reopens that positive provider re
 
 Ordinary label-logo acquisition likewise reopens a positive Fanart receipt when its image has disappeared. Completed absences, exact rejections, explicit imported logos and retained regular images keep their existing priority; a failed retry preserves earlier evidence and decisions.
 
+Administrative label-logo searches apply retained MusicBrainz rejections to local UUIDs, including verified aliases of a rejected answer. The edition lookup also checks the discovered UUID against the reviews before using it. A different exact local identity can still drive lookup.
+
 Fanart cdART retains the provider's positive disc number through ranking and publication. Gaps remain gaps in filenames, and numeric spellings such as `2` and `02` identify the same disc. Filling a gap cannot renumber or redownload already present numbered discs. A supplied unreadable disc number fails metadata admission before binary requests or completion receipts; the legacy omitted number still means disc one. The field is documented in the [Fanart API](https://api.fanart.tv/).
 
 Artwork lookup receipts, including empty answers and legacy family-completion markers, apply only to their captured artist, label or release-group identity. A corrected MusicBrainz identity reopens the corresponding lookup without forcing unchanged identities to repeat requests or overwriting images already present. Fanart.tv image entries require a readable address, and album entries require their release-group selector; malformed entries retain the prior answer and remain retryable instead of establishing a completed absence.
@@ -171,6 +173,8 @@ The shared [lyrics parser](../design/lyrics.md) applies LRC offset metadata to t
 Explicit lyrics-version choices require an eligible local track. Retained embedded words or an occupied sidecar destination refuse the choice before provider access rather than reporting a provider absence; ordinary batches still skip them without replacement. Exact track references work with both JSON and SQLite catalogues, using the indexed reader only for the latter and preserving storage errors.
 
 Lyrics acquisition checks adjacent uppercase and mixed-case LRC spellings during selection and again before publication. The version chooser discards results when the captured audio identity changes during the lookup. A valid synchronized answer to the exact LRCLIB lookup remains usable when the provider omits a version ID. Explicit selection by ID retains its signature and identifier validation.
+
+MusicBrainz edition timing treats an unnumbered local disc (`0`) as disc one when resolving a recording by track position. A known positive disc number still selects that exact medium, including when a recording appears on several discs.
 
 Batch retrieval and the version chooser rank compatible candidates by matching album and by the unrounded duration difference. The chooser reports the earliest nonempty timed cue and keeps an unreadable search separate from a valid empty result. Local reads, timing and presence hints find an adjacent replacement when the remembered LRC spelling disappears.
 
