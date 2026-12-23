@@ -260,29 +260,29 @@
 <a href=#260 id=260 data-nosnippet>260</a>    // folder that is not here is not an error — the drive may simply not be
 <a href=#261 id=261 data-nosnippet>261</a>    // mounted yet. Scans retain temporarily unavailable roots, but cannot bring
 <a href=#262 id=262 data-nosnippet>262</a>    // their entries up to date until the original folder is reachable again.
-<a href=#263 id=263 data-nosnippet>263</a>    </span><span class="kw">let </span>absent: Vec&lt;<span class="kw-2">&amp;</span>String&gt; = catalog
+<a href=#263 id=263 data-nosnippet>263</a>    </span><span class="kw">let </span>unavailable: Vec&lt;<span class="kw-2">&amp;</span>String&gt; = catalog
 <a href=#264 id=264 data-nosnippet>264</a>        .roots
 <a href=#265 id=265 data-nosnippet>265</a>        .iter()
-<a href=#266 id=266 data-nosnippet>266</a>        .filter(|root| !std::path::Path::new(root).exists())
+<a href=#266 id=266 data-nosnippet>266</a>        .filter(|root| !std::path::Path::new(root).is_dir())
 <a href=#267 id=267 data-nosnippet>267</a>        .collect();
-<a href=#268 id=268 data-nosnippet>268</a>    <span class="kw">if </span>absent.is_empty() {
+<a href=#268 id=268 data-nosnippet>268</a>    <span class="kw">if </span>unavailable.is_empty() {
 <a href=#269 id=269 data-nosnippet>269</a>        <span class="kw">return</span>;
 <a href=#270 id=270 data-nosnippet>270</a>    }
 <a href=#271 id=271 data-nosnippet>271</a>    <span class="macro">println!</span>(
-<a href=#272 id=272 data-nosnippet>272</a>        <span class="string">"  {} {} on this machine:"</span>,
+<a href=#272 id=272 data-nosnippet>272</a>        <span class="string">"  {} {} available on this machine:"</span>,
 <a href=#273 id=273 data-nosnippet>273</a>        ui::yellow(<span class="string">"!"</span>),
-<a href=#274 id=274 data-nosnippet>274</a>        <span class="kw">match </span>absent.len() {
+<a href=#274 id=274 data-nosnippet>274</a>        <span class="kw">match </span>unavailable.len() {
 <a href=#275 id=275 data-nosnippet>275</a>            <span class="number">1 </span>=&gt; <span class="string">"one watched folder is not"</span>.to_string(),
 <a href=#276 id=276 data-nosnippet>276</a>            n =&gt; <span class="macro">format!</span>(<span class="string">"{n} watched folders are not"</span>),
 <a href=#277 id=277 data-nosnippet>277</a>        }
 <a href=#278 id=278 data-nosnippet>278</a>    );
-<a href=#279 id=279 data-nosnippet>279</a>    <span class="kw">for </span>root <span class="kw">in </span><span class="kw-2">&amp;</span>absent {
+<a href=#279 id=279 data-nosnippet>279</a>    <span class="kw">for </span>root <span class="kw">in </span><span class="kw-2">&amp;</span>unavailable {
 <a href=#280 id=280 data-nosnippet>280</a>        <span class="macro">println!</span>(<span class="string">"      {}"</span>, ui::literal(root));
 <a href=#281 id=281 data-nosnippet>281</a>    }
 <a href=#282 id=282 data-nosnippet>282</a>    <span class="macro">println!</span>(
 <a href=#283 id=283 data-nosnippet>283</a>        <span class="string">"  {}"</span>,
 <a href=#284 id=284 data-nosnippet>284</a>        ui::dim(
-<a href=#285 id=285 data-nosnippet>285</a>            <span class="string">"a scan now retains unavailable roots without refreshing them — mount it first, or \
+<a href=#285 id=285 data-nosnippet>285</a>            <span class="string">"a scan now retains unavailable roots without refreshing them — make them available as folders first, or \
 <a href=#286 id=286 data-nosnippet>286</a>             aede roots --remove says you meant to let it go"
 <a href=#287 id=287 data-nosnippet>287</a>        </span>)
 <a href=#288 id=288 data-nosnippet>288</a>    );

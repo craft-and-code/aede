@@ -701,7 +701,7 @@
 <a href=#701 id=701 data-nosnippet>701</a>
 <a href=#702 id=702 data-nosnippet>702</a>    <span class="kw">let </span><span class="kw-2">mut </span>list: Vec&lt;<span class="kw-2">&amp;</span>aede_core::model::Release&gt; =
 <a href=#703 id=703 data-nosnippet>703</a>        ids.iter().filter_map(|<span class="kw-2">&amp;</span>id| catalog.release(id)).collect();
-<a href=#704 id=704 data-nosnippet>704</a>    list.sort_by_key(|r| (r.year.unwrap_or(u32::MAX), r.title.clone()));
+<a href=#704 id=704 data-nosnippet>704</a>    list.sort_by_key(|r| (r.known_year().unwrap_or(u32::MAX), r.title.clone()));
 <a href=#705 id=705 data-nosnippet>705</a>
 <a href=#706 id=706 data-nosnippet>706</a>    <span class="kw">let </span>total = list.len();
 <a href=#707 id=707 data-nosnippet>707</a>    <span class="kw">for </span>release <span class="kw">in </span>list.into_iter().skip(window.offset).take(window.limit) {
@@ -727,7 +727,7 @@
 <a href=#727 id=727 data-nosnippet>727</a>        <span class="kw">let </span>(duration, size) = totals(catalog, <span class="kw-2">&amp;</span>counted);
 <a href=#728 id=728 data-nosnippet>728</a>        <span class="kw">let </span>album_artist = <span class="kw">super</span>::album_artist_name(catalog, release);
 <a href=#729 id=729 data-nosnippet>729</a>        t.push(<span class="macro">vec!</span>[
-<a href=#730 id=730 data-nosnippet>730</a>            <span class="kw">super</span>::year_label(release.year),
+<a href=#730 id=730 data-nosnippet>730</a>            <span class="kw">super</span>::year_label(release.known_year()),
 <a href=#731 id=731 data-nosnippet>731</a>            <span class="macro">format!</span>(
 <a href=#732 id=732 data-nosnippet>732</a>                <span class="string">"{}{}"</span>,
 <a href=#733 id=733 data-nosnippet>733</a>                <span class="kw">super</span>::album_booklet_title(catalog, release, <span class="kw-2">&amp;</span>ui::literal(<span class="kw-2">&amp;</span>release.title)),
@@ -957,11 +957,11 @@
 <a href=#957 id=957 data-nosnippet>957</a>        <span class="kw">let </span>left_release = left.release_id.and_then(|id| catalog.release(id));
 <a href=#958 id=958 data-nosnippet>958</a>        <span class="kw">let </span>right_release = right.release_id.and_then(|id| catalog.release(id));
 <a href=#959 id=959 data-nosnippet>959</a>        left_release
-<a href=#960 id=960 data-nosnippet>960</a>            .and_then(|release| release.year)
+<a href=#960 id=960 data-nosnippet>960</a>            .and_then(|release| release.known_year())
 <a href=#961 id=961 data-nosnippet>961</a>            .unwrap_or(u32::MAX)
 <a href=#962 id=962 data-nosnippet>962</a>            .cmp(
 <a href=#963 id=963 data-nosnippet>963</a>                <span class="kw-2">&amp;</span>right_release
-<a href=#964 id=964 data-nosnippet>964</a>                    .and_then(|release| release.year)
+<a href=#964 id=964 data-nosnippet>964</a>                    .and_then(|release| release.known_year())
 <a href=#965 id=965 data-nosnippet>965</a>                    .unwrap_or(u32::MAX),
 <a href=#966 id=966 data-nosnippet>966</a>            )
 <a href=#967 id=967 data-nosnippet>967</a>            .then_with(|| {
@@ -996,7 +996,7 @@
 <a href=#996 id=996 data-nosnippet>996</a>            <span class="kw">let </span>release = track.release_id.and_then(|id| catalog.release(id));
 <a href=#997 id=997 data-nosnippet>997</a>            <span class="kw">let </span>file = catalog.file(track.file_id);
 <a href=#998 id=998 data-nosnippet>998</a>            (
-<a href=#999 id=999 data-nosnippet>999</a>                release.and_then(|r| r.year),
+<a href=#999 id=999 data-nosnippet>999</a>                release.and_then(|r| r.known_year()),
 <a href=#1000 id=1000 data-nosnippet>1000</a>                release.map(|r| r.title.clone()).unwrap_or_default(),
 <a href=#1001 id=1001 data-nosnippet>1001</a>                track.title.clone(),
 <a href=#1002 id=1002 data-nosnippet>1002</a>                track.duration_ms.unwrap_or(<span class="number">0</span>),

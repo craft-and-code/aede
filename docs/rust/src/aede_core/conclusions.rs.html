@@ -500,76 +500,90 @@
 <a href=#500 id=500 data-nosnippet>500</a>/// When the independent store is absent, carry forward the loaded legacy conclusions.
 <a href=#501 id=501 data-nosnippet>501</a>/// The caller holds the data-directory writer lock.
 <a href=#502 id=502 data-nosnippet>502</a></span><span class="kw">pub fn </span>save_analyses(catalog: <span class="kw-2">&amp;</span>Catalog, path: <span class="kw-2">&amp;</span>Path) -&gt; <span class="prelude-ty">Result</span>&lt;(), StoreError&gt; {
-<a href=#503 id=503 data-nosnippet>503</a>    <span class="kw">let </span><span class="prelude-val">Some</span>(<span class="kw-2">mut </span>held) = load(path)<span class="question-mark">? </span><span class="kw">else </span>{
-<a href=#504 id=504 data-nosnippet>504</a>        <span class="kw">return </span>save(<span class="kw-2">&amp;</span>Conclusions::from_catalog(catalog), path);
-<a href=#505 id=505 data-nosnippet>505</a>    };
-<a href=#506 id=506 data-nosnippet>506</a>    <span class="kw">if </span>held.analyses != catalog.analyses {
-<a href=#507 id=507 data-nosnippet>507</a>        held.analyses.clone_from(<span class="kw-2">&amp;</span>catalog.analyses);
-<a href=#508 id=508 data-nosnippet>508</a>        save(<span class="kw-2">&amp;</span>held, path)<span class="question-mark">?</span>;
-<a href=#509 id=509 data-nosnippet>509</a>    }
-<a href=#510 id=510 data-nosnippet>510</a>    <span class="prelude-val">Ok</span>(())
-<a href=#511 id=511 data-nosnippet>511</a>}
-<a href=#512 id=512 data-nosnippet>512</a>
-<a href=#513 id=513 data-nosnippet>513</a><span class="doccomment">/// Publish integrity outcomes only for attempted files. A failed check clears
-<a href=#514 id=514 data-nosnippet>514</a>/// an applicable verdict while retaining fingerprints and unrelated evidence.
-<a href=#515 id=515 data-nosnippet>515</a>/// The caller holds the data-directory writer lock.
-<a href=#516 id=516 data-nosnippet>516</a></span><span class="kw">pub fn </span>save_integrity(
-<a href=#517 id=517 data-nosnippet>517</a>    catalog: <span class="kw-2">&amp;</span>Catalog,
-<a href=#518 id=518 data-nosnippet>518</a>    attempted: <span class="kw">impl </span>IntoIterator&lt;Item = Id&gt;,
-<a href=#519 id=519 data-nosnippet>519</a>    path: <span class="kw-2">&amp;</span>Path,
-<a href=#520 id=520 data-nosnippet>520</a>) -&gt; <span class="prelude-ty">Result</span>&lt;(), StoreError&gt; {
-<a href=#521 id=521 data-nosnippet>521</a>    <span class="kw">let </span><span class="prelude-val">Some</span>(<span class="kw-2">mut </span>held) = load(path)<span class="question-mark">? </span><span class="kw">else </span>{
-<a href=#522 id=522 data-nosnippet>522</a>        <span class="kw">return </span>save(<span class="kw-2">&amp;</span>Conclusions::from_catalog(catalog), path);
-<a href=#523 id=523 data-nosnippet>523</a>    };
-<a href=#524 id=524 data-nosnippet>524</a>    <span class="kw">let </span><span class="kw-2">mut </span>changed = <span class="bool-val">false</span>;
-<a href=#525 id=525 data-nosnippet>525</a>    <span class="kw">for </span>id <span class="kw">in </span>attempted {
-<a href=#526 id=526 data-nosnippet>526</a>        <span class="kw">let </span>file = catalog
-<a href=#527 id=527 data-nosnippet>527</a>            .file(id)
-<a href=#528 id=528 data-nosnippet>528</a>            .ok_or(StoreError::Invalid(<span class="string">"missing checked file"</span>))<span class="question-mark">?</span>;
-<a href=#529 id=529 data-nosnippet>529</a>        <span class="kw">let </span>fraction = catalog.file_mtime_subseconds.get(<span class="kw-2">&amp;</span>file.path).copied();
-<a href=#530 id=530 data-nosnippet>530</a>        <span class="kw">let </span>previous_verdict = held
-<a href=#531 id=531 data-nosnippet>531</a>            .files
-<a href=#532 id=532 data-nosnippet>532</a>            .get(<span class="kw-2">&amp;</span>file.path)
-<a href=#533 id=533 data-nosnippet>533</a>            .is_some_and(|record| record.integrity.is_some() &amp;&amp; record.applies_to(file, fraction));
-<a href=#534 id=534 data-nosnippet>534</a>        <span class="kw">if </span>file.integrity.is_some() || previous_verdict {
-<a href=#535 id=535 data-nosnippet>535</a>            held.update_file(catalog, file, file.fingerprint.as_ref());
-<a href=#536 id=536 data-nosnippet>536</a>            changed = <span class="bool-val">true</span>;
-<a href=#537 id=537 data-nosnippet>537</a>        }
-<a href=#538 id=538 data-nosnippet>538</a>    }
-<a href=#539 id=539 data-nosnippet>539</a>    <span class="kw">if </span>changed {
-<a href=#540 id=540 data-nosnippet>540</a>        save(<span class="kw-2">&amp;</span>held, path)<span class="question-mark">?</span>;
-<a href=#541 id=541 data-nosnippet>541</a>    }
-<a href=#542 id=542 data-nosnippet>542</a>    <span class="prelude-val">Ok</span>(())
-<a href=#543 id=543 data-nosnippet>543</a>}
-<a href=#544 id=544 data-nosnippet>544</a>
-<a href=#545 id=545 data-nosnippet>545</a><span class="doccomment">/// Publish only the files for which a new fingerprint was established.
-<a href=#546 id=546 data-nosnippet>546</a>/// The caller holds the data-directory writer lock.
-<a href=#547 id=547 data-nosnippet>547</a></span><span class="kw">pub fn </span>save_fingerprints(
-<a href=#548 id=548 data-nosnippet>548</a>    catalog: <span class="kw-2">&amp;</span>Catalog,
-<a href=#549 id=549 data-nosnippet>549</a>    measured: <span class="kw-2">&amp;</span>[(Id, Fingerprint)],
-<a href=#550 id=550 data-nosnippet>550</a>    path: <span class="kw-2">&amp;</span>Path,
-<a href=#551 id=551 data-nosnippet>551</a>) -&gt; <span class="prelude-ty">Result</span>&lt;(), StoreError&gt; {
-<a href=#552 id=552 data-nosnippet>552</a>    <span class="kw">let </span><span class="kw-2">mut </span>held = load(path)<span class="question-mark">?</span>.unwrap_or_else(|| Conclusions::from_catalog(catalog));
-<a href=#553 id=553 data-nosnippet>553</a>    <span class="kw">for </span>(id, fingerprint) <span class="kw">in </span>measured {
-<a href=#554 id=554 data-nosnippet>554</a>        <span class="kw">let </span>file = catalog
-<a href=#555 id=555 data-nosnippet>555</a>            .file(<span class="kw-2">*</span>id)
-<a href=#556 id=556 data-nosnippet>556</a>            .ok_or(StoreError::Invalid(<span class="string">"missing fingerprinted file"</span>))<span class="question-mark">?</span>;
-<a href=#557 id=557 data-nosnippet>557</a>        held.update_file(catalog, file, <span class="prelude-val">Some</span>(fingerprint));
-<a href=#558 id=558 data-nosnippet>558</a>    }
-<a href=#559 id=559 data-nosnippet>559</a>    save(<span class="kw-2">&amp;</span>held, path)
-<a href=#560 id=560 data-nosnippet>560</a>}
-<a href=#561 id=561 data-nosnippet>561</a>
-<a href=#562 id=562 data-nosnippet>562</a><span class="doccomment">/// Loads the independent store, or returns `None` when it does not exist.
-<a href=#563 id=563 data-nosnippet>563</a></span><span class="kw">pub fn </span>load(path: <span class="kw-2">&amp;</span>Path) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="prelude-ty">Option</span>&lt;Conclusions&gt;, StoreError&gt; {
-<a href=#564 id=564 data-nosnippet>564</a>    <span class="kw">let </span>content = <span class="kw">match </span><span class="kw">crate</span>::store::read_text(path) {
-<a href=#565 id=565 data-nosnippet>565</a>        <span class="prelude-val">Ok</span>(content) =&gt; content,
-<a href=#566 id=566 data-nosnippet>566</a>        <span class="prelude-val">Err</span>(error) <span class="kw">if </span>error.kind() == std::io::ErrorKind::NotFound =&gt; <span class="kw">return </span><span class="prelude-val">Ok</span>(<span class="prelude-val">None</span>),
-<a href=#567 id=567 data-nosnippet>567</a>        <span class="prelude-val">Err</span>(error) =&gt; <span class="kw">return </span><span class="prelude-val">Err</span>(error.into()),
-<a href=#568 id=568 data-nosnippet>568</a>    };
-<a href=#569 id=569 data-nosnippet>569</a>    <span class="kw">let </span>value = json::parse(<span class="kw-2">&amp;</span>content).map_err(StoreError::ConclusionsParse)<span class="question-mark">?</span>;
-<a href=#570 id=570 data-nosnippet>570</a>    from_json(<span class="kw-2">&amp;</span>value).map(<span class="prelude-val">Some</span>)
-<a href=#571 id=571 data-nosnippet>571</a>}
-<a href=#572 id=572 data-nosnippet>572</a>
-<a href=#573 id=573 data-nosnippet>573</a><span class="attr">#[cfg(test)]
-<a href=#574 id=574 data-nosnippet>574</a>#[path = <span class="string">"conclusions_tests.rs"</span>]
-<a href=#575 id=575 data-nosnippet>575</a></span><span class="kw">mod </span>tests;</code></pre></div></section></main></body></html>
+<a href=#503 id=503 data-nosnippet>503</a>    <span class="kw">if let </span><span class="prelude-val">Some</span>(output) = stage_analyses(catalog, path)<span class="question-mark">? </span>{
+<a href=#504 id=504 data-nosnippet>504</a>        output.publish().map_err(std::io::Error::other)<span class="question-mark">?</span>;
+<a href=#505 id=505 data-nosnippet>505</a>    }
+<a href=#506 id=506 data-nosnippet>506</a>    <span class="prelude-val">Ok</span>(())
+<a href=#507 id=507 data-nosnippet>507</a>}
+<a href=#508 id=508 data-nosnippet>508</a>
+<a href=#509 id=509 data-nosnippet>509</a><span class="doccomment">/// Prepare an analysis-only replacement before publishing any companion output.
+<a href=#510 id=510 data-nosnippet>510</a>/// The caller holds the data-directory writer lock. An unchanged store needs no write.
+<a href=#511 id=511 data-nosnippet>511</a></span><span class="kw">pub fn </span>stage_analyses(
+<a href=#512 id=512 data-nosnippet>512</a>    catalog: <span class="kw-2">&amp;</span>Catalog,
+<a href=#513 id=513 data-nosnippet>513</a>    path: <span class="kw-2">&amp;</span>Path,
+<a href=#514 id=514 data-nosnippet>514</a>) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="prelude-ty">Option</span>&lt;<span class="kw">crate</span>::copy::TemporaryOutput&gt;, StoreError&gt; {
+<a href=#515 id=515 data-nosnippet>515</a>    <span class="kw">let </span>updated = <span class="kw">match </span>load(path)<span class="question-mark">? </span>{
+<a href=#516 id=516 data-nosnippet>516</a>        <span class="prelude-val">Some</span>(held) <span class="kw">if </span>held.analyses == catalog.analyses =&gt; <span class="kw">return </span><span class="prelude-val">Ok</span>(<span class="prelude-val">None</span>),
+<a href=#517 id=517 data-nosnippet>517</a>        <span class="prelude-val">Some</span>(<span class="kw-2">mut </span>held) =&gt; {
+<a href=#518 id=518 data-nosnippet>518</a>            held.analyses.clone_from(<span class="kw-2">&amp;</span>catalog.analyses);
+<a href=#519 id=519 data-nosnippet>519</a>            held
+<a href=#520 id=520 data-nosnippet>520</a>        }
+<a href=#521 id=521 data-nosnippet>521</a>        <span class="prelude-val">None </span>=&gt; Conclusions::from_catalog(catalog),
+<a href=#522 id=522 data-nosnippet>522</a>    };
+<a href=#523 id=523 data-nosnippet>523</a>    <span class="kw">let </span>document = to_json(<span class="kw-2">&amp;</span>updated).to_string_compact();
+<a href=#524 id=524 data-nosnippet>524</a>    <span class="prelude-val">Ok</span>(<span class="prelude-val">Some</span>(<span class="kw">crate</span>::atomic_file::stage(path, document.as_bytes())<span class="question-mark">?</span>))
+<a href=#525 id=525 data-nosnippet>525</a>}
+<a href=#526 id=526 data-nosnippet>526</a>
+<a href=#527 id=527 data-nosnippet>527</a><span class="doccomment">/// Publish integrity outcomes only for attempted files. A failed check clears
+<a href=#528 id=528 data-nosnippet>528</a>/// an applicable verdict while retaining fingerprints and unrelated evidence.
+<a href=#529 id=529 data-nosnippet>529</a>/// The caller holds the data-directory writer lock.
+<a href=#530 id=530 data-nosnippet>530</a></span><span class="kw">pub fn </span>save_integrity(
+<a href=#531 id=531 data-nosnippet>531</a>    catalog: <span class="kw-2">&amp;</span>Catalog,
+<a href=#532 id=532 data-nosnippet>532</a>    attempted: <span class="kw">impl </span>IntoIterator&lt;Item = Id&gt;,
+<a href=#533 id=533 data-nosnippet>533</a>    path: <span class="kw-2">&amp;</span>Path,
+<a href=#534 id=534 data-nosnippet>534</a>) -&gt; <span class="prelude-ty">Result</span>&lt;(), StoreError&gt; {
+<a href=#535 id=535 data-nosnippet>535</a>    <span class="kw">let </span><span class="prelude-val">Some</span>(<span class="kw-2">mut </span>held) = load(path)<span class="question-mark">? </span><span class="kw">else </span>{
+<a href=#536 id=536 data-nosnippet>536</a>        <span class="kw">return </span>save(<span class="kw-2">&amp;</span>Conclusions::from_catalog(catalog), path);
+<a href=#537 id=537 data-nosnippet>537</a>    };
+<a href=#538 id=538 data-nosnippet>538</a>    <span class="kw">let </span><span class="kw-2">mut </span>changed = <span class="bool-val">false</span>;
+<a href=#539 id=539 data-nosnippet>539</a>    <span class="kw">for </span>id <span class="kw">in </span>attempted {
+<a href=#540 id=540 data-nosnippet>540</a>        <span class="kw">let </span>file = catalog
+<a href=#541 id=541 data-nosnippet>541</a>            .file(id)
+<a href=#542 id=542 data-nosnippet>542</a>            .ok_or(StoreError::Invalid(<span class="string">"missing checked file"</span>))<span class="question-mark">?</span>;
+<a href=#543 id=543 data-nosnippet>543</a>        <span class="kw">let </span>fraction = catalog.file_mtime_subseconds.get(<span class="kw-2">&amp;</span>file.path).copied();
+<a href=#544 id=544 data-nosnippet>544</a>        <span class="kw">let </span>previous_verdict = held
+<a href=#545 id=545 data-nosnippet>545</a>            .files
+<a href=#546 id=546 data-nosnippet>546</a>            .get(<span class="kw-2">&amp;</span>file.path)
+<a href=#547 id=547 data-nosnippet>547</a>            .is_some_and(|record| record.integrity.is_some() &amp;&amp; record.applies_to(file, fraction));
+<a href=#548 id=548 data-nosnippet>548</a>        <span class="kw">if </span>file.integrity.is_some() || previous_verdict {
+<a href=#549 id=549 data-nosnippet>549</a>            held.update_file(catalog, file, file.fingerprint.as_ref());
+<a href=#550 id=550 data-nosnippet>550</a>            changed = <span class="bool-val">true</span>;
+<a href=#551 id=551 data-nosnippet>551</a>        }
+<a href=#552 id=552 data-nosnippet>552</a>    }
+<a href=#553 id=553 data-nosnippet>553</a>    <span class="kw">if </span>changed {
+<a href=#554 id=554 data-nosnippet>554</a>        save(<span class="kw-2">&amp;</span>held, path)<span class="question-mark">?</span>;
+<a href=#555 id=555 data-nosnippet>555</a>    }
+<a href=#556 id=556 data-nosnippet>556</a>    <span class="prelude-val">Ok</span>(())
+<a href=#557 id=557 data-nosnippet>557</a>}
+<a href=#558 id=558 data-nosnippet>558</a>
+<a href=#559 id=559 data-nosnippet>559</a><span class="doccomment">/// Publish only the files for which a new fingerprint was established.
+<a href=#560 id=560 data-nosnippet>560</a>/// The caller holds the data-directory writer lock.
+<a href=#561 id=561 data-nosnippet>561</a></span><span class="kw">pub fn </span>save_fingerprints(
+<a href=#562 id=562 data-nosnippet>562</a>    catalog: <span class="kw-2">&amp;</span>Catalog,
+<a href=#563 id=563 data-nosnippet>563</a>    measured: <span class="kw-2">&amp;</span>[(Id, Fingerprint)],
+<a href=#564 id=564 data-nosnippet>564</a>    path: <span class="kw-2">&amp;</span>Path,
+<a href=#565 id=565 data-nosnippet>565</a>) -&gt; <span class="prelude-ty">Result</span>&lt;(), StoreError&gt; {
+<a href=#566 id=566 data-nosnippet>566</a>    <span class="kw">let </span><span class="kw-2">mut </span>held = load(path)<span class="question-mark">?</span>.unwrap_or_else(|| Conclusions::from_catalog(catalog));
+<a href=#567 id=567 data-nosnippet>567</a>    <span class="kw">for </span>(id, fingerprint) <span class="kw">in </span>measured {
+<a href=#568 id=568 data-nosnippet>568</a>        <span class="kw">let </span>file = catalog
+<a href=#569 id=569 data-nosnippet>569</a>            .file(<span class="kw-2">*</span>id)
+<a href=#570 id=570 data-nosnippet>570</a>            .ok_or(StoreError::Invalid(<span class="string">"missing fingerprinted file"</span>))<span class="question-mark">?</span>;
+<a href=#571 id=571 data-nosnippet>571</a>        held.update_file(catalog, file, <span class="prelude-val">Some</span>(fingerprint));
+<a href=#572 id=572 data-nosnippet>572</a>    }
+<a href=#573 id=573 data-nosnippet>573</a>    save(<span class="kw-2">&amp;</span>held, path)
+<a href=#574 id=574 data-nosnippet>574</a>}
+<a href=#575 id=575 data-nosnippet>575</a>
+<a href=#576 id=576 data-nosnippet>576</a><span class="doccomment">/// Loads the independent store, or returns `None` when it does not exist.
+<a href=#577 id=577 data-nosnippet>577</a></span><span class="kw">pub fn </span>load(path: <span class="kw-2">&amp;</span>Path) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="prelude-ty">Option</span>&lt;Conclusions&gt;, StoreError&gt; {
+<a href=#578 id=578 data-nosnippet>578</a>    <span class="kw">let </span>content = <span class="kw">match </span><span class="kw">crate</span>::store::read_text(path) {
+<a href=#579 id=579 data-nosnippet>579</a>        <span class="prelude-val">Ok</span>(content) =&gt; content,
+<a href=#580 id=580 data-nosnippet>580</a>        <span class="prelude-val">Err</span>(error) <span class="kw">if </span>error.kind() == std::io::ErrorKind::NotFound =&gt; <span class="kw">return </span><span class="prelude-val">Ok</span>(<span class="prelude-val">None</span>),
+<a href=#581 id=581 data-nosnippet>581</a>        <span class="prelude-val">Err</span>(error) =&gt; <span class="kw">return </span><span class="prelude-val">Err</span>(error.into()),
+<a href=#582 id=582 data-nosnippet>582</a>    };
+<a href=#583 id=583 data-nosnippet>583</a>    <span class="kw">let </span>value = json::parse(<span class="kw-2">&amp;</span>content).map_err(StoreError::ConclusionsParse)<span class="question-mark">?</span>;
+<a href=#584 id=584 data-nosnippet>584</a>    from_json(<span class="kw-2">&amp;</span>value).map(<span class="prelude-val">Some</span>)
+<a href=#585 id=585 data-nosnippet>585</a>}
+<a href=#586 id=586 data-nosnippet>586</a>
+<a href=#587 id=587 data-nosnippet>587</a><span class="attr">#[cfg(test)]
+<a href=#588 id=588 data-nosnippet>588</a>#[path = <span class="string">"conclusions_tests.rs"</span>]
+<a href=#589 id=589 data-nosnippet>589</a></span><span class="kw">mod </span>tests;</code></pre></div></section></main></body></html>

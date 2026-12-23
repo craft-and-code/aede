@@ -364,7 +364,7 @@
 <a href=#364 id=364 data-nosnippet>364</a>    <span class="kw">let </span>release = track.release_id.and_then(|id| catalog.release(id));
 <a href=#365 id=365 data-nosnippet>365</a>    <span class="kw">let </span><span class="kw-2">mut </span>context = Table::plain(<span class="number">2</span>);
 <a href=#366 id=366 data-nosnippet>366</a>    <span class="kw">if let </span><span class="prelude-val">Some</span>(release) = release {
-<a href=#367 id=367 data-nosnippet>367</a>        <span class="kw">let </span>album = <span class="kw">match </span>release.year {
+<a href=#367 id=367 data-nosnippet>367</a>        <span class="kw">let </span>album = <span class="kw">match </span>release.known_year() {
 <a href=#368 id=368 data-nosnippet>368</a>            <span class="prelude-val">Some</span>(year) =&gt; <span class="macro">format!</span>(<span class="string">"{} ({year})"</span>, release.title),
 <a href=#369 id=369 data-nosnippet>369</a>            <span class="prelude-val">None </span>=&gt; release.title.clone(),
 <a href=#370 id=370 data-nosnippet>370</a>        };
@@ -646,7 +646,7 @@
 <a href=#646 id=646 data-nosnippet>646</a>        <span class="string">"release"</span>,
 <a href=#647 id=647 data-nosnippet>647</a>        release.map(|r| r.title.clone()).unwrap_or_default().into(),
 <a href=#648 id=648 data-nosnippet>648</a>    );
-<a href=#649 id=649 data-nosnippet>649</a>    o.set(<span class="string">"year"</span>, release.and_then(|r| r.year).into());
+<a href=#649 id=649 data-nosnippet>649</a>    o.set(<span class="string">"year"</span>, release.and_then(|r| r.known_year()).into());
 <a href=#650 id=650 data-nosnippet>650</a>    o.set(
 <a href=#651 id=651 data-nosnippet>651</a>        <span class="string">"album_artist"</span>,
 <a href=#652 id=652 data-nosnippet>652</a>        release

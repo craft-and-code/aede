@@ -303,9 +303,9 @@
 <a href=#303 id=303 data-nosnippet>303</a>        })
 <a href=#304 id=304 data-nosnippet>304</a>        .collect();
 <a href=#305 id=305 data-nosnippet>305</a>    rows.sort_by(|a, b| {
-<a href=#306 id=306 data-nosnippet>306</a>        a.<span class="number">0</span>.year
+<a href=#306 id=306 data-nosnippet>306</a>        a.<span class="number">0</span>.known_year()
 <a href=#307 id=307 data-nosnippet>307</a>            .unwrap_or(u32::MAX)
-<a href=#308 id=308 data-nosnippet>308</a>            .cmp(<span class="kw-2">&amp;</span>b.<span class="number">0</span>.year.unwrap_or(u32::MAX))
+<a href=#308 id=308 data-nosnippet>308</a>            .cmp(<span class="kw-2">&amp;</span>b.<span class="number">0</span>.known_year().unwrap_or(u32::MAX))
 <a href=#309 id=309 data-nosnippet>309</a>            .then_with(|| a.<span class="number">0</span>.title.cmp(<span class="kw-2">&amp;</span>b.<span class="number">0</span>.title))
 <a href=#310 id=310 data-nosnippet>310</a>    });
 <a href=#311 id=311 data-nosnippet>311</a>
@@ -320,7 +320,7 @@
 <a href=#320 id=320 data-nosnippet>320</a>    <span class="kw">for </span>(release, duration, size) <span class="kw">in </span>rows.into_iter().skip(window.offset).take(window.limit) {
 <a href=#321 id=321 data-nosnippet>321</a>        <span class="kw">let </span>artist = <span class="kw">super</span>::album_artist_name(catalog, release);
 <a href=#322 id=322 data-nosnippet>322</a>        t.push(<span class="macro">vec!</span>[
-<a href=#323 id=323 data-nosnippet>323</a>            <span class="kw">super</span>::year_label(release.year),
+<a href=#323 id=323 data-nosnippet>323</a>            <span class="kw">super</span>::year_label(release.known_year()),
 <a href=#324 id=324 data-nosnippet>324</a>            <span class="kw">super</span>::album_booklet_title(catalog, release, <span class="kw-2">&amp;</span>ui::literal(<span class="kw-2">&amp;</span>release.title)),
 <a href=#325 id=325 data-nosnippet>325</a>            artist,
 <a href=#326 id=326 data-nosnippet>326</a>            release.track_ids.len().to_string(),

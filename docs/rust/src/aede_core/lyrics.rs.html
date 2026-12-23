@@ -304,69 +304,73 @@
 <a href=#304 id=304 data-nosnippet>304</a>    <span class="kw">let </span><span class="prelude-val">Some</span>((key, <span class="kw">_</span>)) = inner.split_once(<span class="string">':'</span>) <span class="kw">else </span>{
 <a href=#305 id=305 data-nosnippet>305</a>        <span class="kw">return </span><span class="bool-val">false</span>;
 <a href=#306 id=306 data-nosnippet>306</a>    };
-<a href=#307 id=307 data-nosnippet>307</a>    <span class="comment">// A timestamp is `[mm:ss…]`, so a key of digits is not a header.
-<a href=#308 id=308 data-nosnippet>308</a>    </span>!key.is_empty() &amp;&amp; key.chars().all(|c| c.is_ascii_alphabetic())
-<a href=#309 id=309 data-nosnippet>309</a>}
-<a href=#310 id=310 data-nosnippet>310</a>
-<a href=#311 id=311 data-nosnippet>311</a><span class="doccomment">/// Every timestamp at the head of a line, and what follows them.
-<a href=#312 id=312 data-nosnippet>312</a></span><span class="kw">fn </span>timestamps(line: <span class="kw-2">&amp;</span>str) -&gt; (Vec&lt;i64&gt;, <span class="kw-2">&amp;</span>str) {
-<a href=#313 id=313 data-nosnippet>313</a>    <span class="kw">let </span><span class="kw-2">mut </span>rest = line;
-<a href=#314 id=314 data-nosnippet>314</a>    <span class="kw">let </span><span class="kw-2">mut </span>found = Vec::new();
-<a href=#315 id=315 data-nosnippet>315</a>    <span class="kw">loop </span>{
-<a href=#316 id=316 data-nosnippet>316</a>        <span class="kw">let </span>trimmed = rest.trim_start();
-<a href=#317 id=317 data-nosnippet>317</a>        <span class="kw">let </span><span class="prelude-val">Some</span>(close) = trimmed.find(<span class="string">']'</span>) <span class="kw">else </span>{
-<a href=#318 id=318 data-nosnippet>318</a>            <span class="kw">break</span>;
-<a href=#319 id=319 data-nosnippet>319</a>        };
-<a href=#320 id=320 data-nosnippet>320</a>        <span class="kw">if </span>!trimmed.starts_with(<span class="string">'['</span>) {
-<a href=#321 id=321 data-nosnippet>321</a>            <span class="kw">break</span>;
-<a href=#322 id=322 data-nosnippet>322</a>        }
-<a href=#323 id=323 data-nosnippet>323</a>        <span class="kw">let </span><span class="prelude-val">Some</span>(at) = moment(<span class="kw-2">&amp;</span>trimmed[<span class="number">1</span>..close]) <span class="kw">else </span>{
-<a href=#324 id=324 data-nosnippet>324</a>            <span class="kw">break</span>;
-<a href=#325 id=325 data-nosnippet>325</a>        };
-<a href=#326 id=326 data-nosnippet>326</a>        found.push(at);
-<a href=#327 id=327 data-nosnippet>327</a>        rest = <span class="kw-2">&amp;</span>trimmed[close + <span class="number">1</span>..];
-<a href=#328 id=328 data-nosnippet>328</a>    }
-<a href=#329 id=329 data-nosnippet>329</a>    (found, rest)
-<a href=#330 id=330 data-nosnippet>330</a>}
-<a href=#331 id=331 data-nosnippet>331</a>
-<a href=#332 id=332 data-nosnippet>332</a><span class="doccomment">/// `mm:ss`, `mm:ss.cc` or `mm:ss.mmm`, in milliseconds.
-<a href=#333 id=333 data-nosnippet>333</a></span><span class="kw">fn </span>moment(inner: <span class="kw-2">&amp;</span>str) -&gt; <span class="prelude-ty">Option</span>&lt;i64&gt; {
-<a href=#334 id=334 data-nosnippet>334</a>    <span class="kw">let </span>(minutes, rest) = inner.split_once(<span class="string">':'</span>)<span class="question-mark">?</span>;
-<a href=#335 id=335 data-nosnippet>335</a>    <span class="kw">let </span>(seconds, fraction) = <span class="kw">match </span>rest.split_once([<span class="string">'.'</span>, <span class="string">':'</span>]) {
-<a href=#336 id=336 data-nosnippet>336</a>        <span class="prelude-val">Some</span>((seconds, fraction)) =&gt; {
-<a href=#337 id=337 data-nosnippet>337</a>            <span class="kw">if </span>fraction.is_empty() || !fraction.bytes().all(|byte| byte.is_ascii_digit()) {
-<a href=#338 id=338 data-nosnippet>338</a>                <span class="kw">return </span><span class="prelude-val">None</span>;
-<a href=#339 id=339 data-nosnippet>339</a>            }
-<a href=#340 id=340 data-nosnippet>340</a>            (seconds, fraction)
-<a href=#341 id=341 data-nosnippet>341</a>        }
-<a href=#342 id=342 data-nosnippet>342</a>        <span class="prelude-val">None </span>=&gt; (rest, <span class="string">""</span>),
-<a href=#343 id=343 data-nosnippet>343</a>    };
-<a href=#344 id=344 data-nosnippet>344</a>    <span class="kw">let </span>minutes = minutes.trim();
-<a href=#345 id=345 data-nosnippet>345</a>    <span class="kw">let </span>seconds = seconds.trim();
-<a href=#346 id=346 data-nosnippet>346</a>    <span class="kw">if </span>!minutes
-<a href=#347 id=347 data-nosnippet>347</a>        .bytes()
-<a href=#348 id=348 data-nosnippet>348</a>        .chain(seconds.bytes())
-<a href=#349 id=349 data-nosnippet>349</a>        .all(|byte| byte.is_ascii_digit())
-<a href=#350 id=350 data-nosnippet>350</a>    {
-<a href=#351 id=351 data-nosnippet>351</a>        <span class="kw">return </span><span class="prelude-val">None</span>;
-<a href=#352 id=352 data-nosnippet>352</a>    }
-<a href=#353 id=353 data-nosnippet>353</a>    <span class="kw">let </span>minutes: i64 = minutes.parse().ok()<span class="question-mark">?</span>;
-<a href=#354 id=354 data-nosnippet>354</a>    <span class="kw">let </span>seconds: i64 = seconds.parse().ok()<span class="question-mark">?</span>;
-<a href=#355 id=355 data-nosnippet>355</a>    <span class="kw">if </span>seconds &gt;= <span class="number">60 </span>{
-<a href=#356 id=356 data-nosnippet>356</a>        <span class="kw">return </span><span class="prelude-val">None</span>;
-<a href=#357 id=357 data-nosnippet>357</a>    }
-<a href=#358 id=358 data-nosnippet>358</a>    <span class="comment">// Two digits are hundredths, three are milliseconds — both are written.
-<a href=#359 id=359 data-nosnippet>359</a>    </span><span class="kw">let </span>fraction: i64 = <span class="kw">match </span>fraction.len() {
-<a href=#360 id=360 data-nosnippet>360</a>        <span class="number">0 </span>=&gt; <span class="number">0</span>,
-<a href=#361 id=361 data-nosnippet>361</a>        <span class="number">1 </span>=&gt; fraction.parse::&lt;i64&gt;().ok()<span class="question-mark">? </span>* <span class="number">100</span>,
-<a href=#362 id=362 data-nosnippet>362</a>        <span class="number">2 </span>=&gt; fraction.parse::&lt;i64&gt;().ok()<span class="question-mark">? </span>* <span class="number">10</span>,
-<a href=#363 id=363 data-nosnippet>363</a>        <span class="kw">_ </span>=&gt; fraction[..<span class="number">3</span>].parse().ok()<span class="question-mark">?</span>,
-<a href=#364 id=364 data-nosnippet>364</a>    };
-<a href=#365 id=365 data-nosnippet>365</a>    minutes
-<a href=#366 id=366 data-nosnippet>366</a>        .checked_mul(<span class="number">60_000</span>)<span class="question-mark">?
-<a href=#367 id=367 data-nosnippet>367</a>        </span>.checked_add(seconds * <span class="number">1_000 </span>+ fraction)
-<a href=#368 id=368 data-nosnippet>368</a>}
-<a href=#369 id=369 data-nosnippet>369</a>
-<a href=#370 id=370 data-nosnippet>370</a><span class="attr">#[cfg(test)]
-<a href=#371 id=371 data-nosnippet>371</a>#[path = <span class="string">"lyrics_tests.rs"</span>]
-<a href=#372 id=372 data-nosnippet>372</a></span><span class="kw">mod </span>tests;</code></pre></div></section></main></body></html>
+<a href=#307 id=307 data-nosnippet>307</a>    <span class="comment">// Other bracketed text can be part of the song, including speaker labels.
+<a href=#308 id=308 data-nosnippet>308</a>    </span><span class="kw">const </span>KEYS: <span class="kw-2">&amp;</span>[<span class="kw-2">&amp;</span>str] = <span class="kw-2">&amp;</span>[
+<a href=#309 id=309 data-nosnippet>309</a>        <span class="string">"al"</span>, <span class="string">"ar"</span>, <span class="string">"au"</span>, <span class="string">"by"</span>, <span class="string">"id"</span>, <span class="string">"la"</span>, <span class="string">"language"</span>, <span class="string">"length"</span>, <span class="string">"re"</span>, <span class="string">"ti"</span>, <span class="string">"tool"</span>, <span class="string">"ve"</span>,
+<a href=#310 id=310 data-nosnippet>310</a>    ];
+<a href=#311 id=311 data-nosnippet>311</a>    <span class="kw">let </span>key = key.trim();
+<a href=#312 id=312 data-nosnippet>312</a>    KEYS.iter().any(|name| key.eq_ignore_ascii_case(name))
+<a href=#313 id=313 data-nosnippet>313</a>}
+<a href=#314 id=314 data-nosnippet>314</a>
+<a href=#315 id=315 data-nosnippet>315</a><span class="doccomment">/// Every timestamp at the head of a line, and what follows them.
+<a href=#316 id=316 data-nosnippet>316</a></span><span class="kw">fn </span>timestamps(line: <span class="kw-2">&amp;</span>str) -&gt; (Vec&lt;i64&gt;, <span class="kw-2">&amp;</span>str) {
+<a href=#317 id=317 data-nosnippet>317</a>    <span class="kw">let </span><span class="kw-2">mut </span>rest = line;
+<a href=#318 id=318 data-nosnippet>318</a>    <span class="kw">let </span><span class="kw-2">mut </span>found = Vec::new();
+<a href=#319 id=319 data-nosnippet>319</a>    <span class="kw">loop </span>{
+<a href=#320 id=320 data-nosnippet>320</a>        <span class="kw">let </span>trimmed = rest.trim_start();
+<a href=#321 id=321 data-nosnippet>321</a>        <span class="kw">let </span><span class="prelude-val">Some</span>(close) = trimmed.find(<span class="string">']'</span>) <span class="kw">else </span>{
+<a href=#322 id=322 data-nosnippet>322</a>            <span class="kw">break</span>;
+<a href=#323 id=323 data-nosnippet>323</a>        };
+<a href=#324 id=324 data-nosnippet>324</a>        <span class="kw">if </span>!trimmed.starts_with(<span class="string">'['</span>) {
+<a href=#325 id=325 data-nosnippet>325</a>            <span class="kw">break</span>;
+<a href=#326 id=326 data-nosnippet>326</a>        }
+<a href=#327 id=327 data-nosnippet>327</a>        <span class="kw">let </span><span class="prelude-val">Some</span>(at) = moment(<span class="kw-2">&amp;</span>trimmed[<span class="number">1</span>..close]) <span class="kw">else </span>{
+<a href=#328 id=328 data-nosnippet>328</a>            <span class="kw">break</span>;
+<a href=#329 id=329 data-nosnippet>329</a>        };
+<a href=#330 id=330 data-nosnippet>330</a>        found.push(at);
+<a href=#331 id=331 data-nosnippet>331</a>        rest = <span class="kw-2">&amp;</span>trimmed[close + <span class="number">1</span>..];
+<a href=#332 id=332 data-nosnippet>332</a>    }
+<a href=#333 id=333 data-nosnippet>333</a>    (found, rest)
+<a href=#334 id=334 data-nosnippet>334</a>}
+<a href=#335 id=335 data-nosnippet>335</a>
+<a href=#336 id=336 data-nosnippet>336</a><span class="doccomment">/// `mm:ss`, `mm:ss.cc` or `mm:ss.mmm`, in milliseconds.
+<a href=#337 id=337 data-nosnippet>337</a></span><span class="kw">fn </span>moment(inner: <span class="kw-2">&amp;</span>str) -&gt; <span class="prelude-ty">Option</span>&lt;i64&gt; {
+<a href=#338 id=338 data-nosnippet>338</a>    <span class="kw">let </span>(minutes, rest) = inner.split_once(<span class="string">':'</span>)<span class="question-mark">?</span>;
+<a href=#339 id=339 data-nosnippet>339</a>    <span class="kw">let </span>(seconds, fraction) = <span class="kw">match </span>rest.split_once([<span class="string">'.'</span>, <span class="string">':'</span>]) {
+<a href=#340 id=340 data-nosnippet>340</a>        <span class="prelude-val">Some</span>((seconds, fraction)) =&gt; {
+<a href=#341 id=341 data-nosnippet>341</a>            <span class="kw">if </span>fraction.is_empty() || !fraction.bytes().all(|byte| byte.is_ascii_digit()) {
+<a href=#342 id=342 data-nosnippet>342</a>                <span class="kw">return </span><span class="prelude-val">None</span>;
+<a href=#343 id=343 data-nosnippet>343</a>            }
+<a href=#344 id=344 data-nosnippet>344</a>            (seconds, fraction)
+<a href=#345 id=345 data-nosnippet>345</a>        }
+<a href=#346 id=346 data-nosnippet>346</a>        <span class="prelude-val">None </span>=&gt; (rest, <span class="string">""</span>),
+<a href=#347 id=347 data-nosnippet>347</a>    };
+<a href=#348 id=348 data-nosnippet>348</a>    <span class="kw">let </span>minutes = minutes.trim();
+<a href=#349 id=349 data-nosnippet>349</a>    <span class="kw">let </span>seconds = seconds.trim();
+<a href=#350 id=350 data-nosnippet>350</a>    <span class="kw">if </span>!minutes
+<a href=#351 id=351 data-nosnippet>351</a>        .bytes()
+<a href=#352 id=352 data-nosnippet>352</a>        .chain(seconds.bytes())
+<a href=#353 id=353 data-nosnippet>353</a>        .all(|byte| byte.is_ascii_digit())
+<a href=#354 id=354 data-nosnippet>354</a>    {
+<a href=#355 id=355 data-nosnippet>355</a>        <span class="kw">return </span><span class="prelude-val">None</span>;
+<a href=#356 id=356 data-nosnippet>356</a>    }
+<a href=#357 id=357 data-nosnippet>357</a>    <span class="kw">let </span>minutes: i64 = minutes.parse().ok()<span class="question-mark">?</span>;
+<a href=#358 id=358 data-nosnippet>358</a>    <span class="kw">let </span>seconds: i64 = seconds.parse().ok()<span class="question-mark">?</span>;
+<a href=#359 id=359 data-nosnippet>359</a>    <span class="kw">if </span>seconds &gt;= <span class="number">60 </span>{
+<a href=#360 id=360 data-nosnippet>360</a>        <span class="kw">return </span><span class="prelude-val">None</span>;
+<a href=#361 id=361 data-nosnippet>361</a>    }
+<a href=#362 id=362 data-nosnippet>362</a>    <span class="comment">// Two digits are hundredths, three are milliseconds — both are written.
+<a href=#363 id=363 data-nosnippet>363</a>    </span><span class="kw">let </span>fraction: i64 = <span class="kw">match </span>fraction.len() {
+<a href=#364 id=364 data-nosnippet>364</a>        <span class="number">0 </span>=&gt; <span class="number">0</span>,
+<a href=#365 id=365 data-nosnippet>365</a>        <span class="number">1 </span>=&gt; fraction.parse::&lt;i64&gt;().ok()<span class="question-mark">? </span>* <span class="number">100</span>,
+<a href=#366 id=366 data-nosnippet>366</a>        <span class="number">2 </span>=&gt; fraction.parse::&lt;i64&gt;().ok()<span class="question-mark">? </span>* <span class="number">10</span>,
+<a href=#367 id=367 data-nosnippet>367</a>        <span class="kw">_ </span>=&gt; fraction[..<span class="number">3</span>].parse().ok()<span class="question-mark">?</span>,
+<a href=#368 id=368 data-nosnippet>368</a>    };
+<a href=#369 id=369 data-nosnippet>369</a>    minutes
+<a href=#370 id=370 data-nosnippet>370</a>        .checked_mul(<span class="number">60_000</span>)<span class="question-mark">?
+<a href=#371 id=371 data-nosnippet>371</a>        </span>.checked_add(seconds * <span class="number">1_000 </span>+ fraction)
+<a href=#372 id=372 data-nosnippet>372</a>}
+<a href=#373 id=373 data-nosnippet>373</a>
+<a href=#374 id=374 data-nosnippet>374</a><span class="attr">#[cfg(test)]
+<a href=#375 id=375 data-nosnippet>375</a>#[path = <span class="string">"lyrics_tests.rs"</span>]
+<a href=#376 id=376 data-nosnippet>376</a></span><span class="kw">mod </span>tests;</code></pre></div></section></main></body></html>

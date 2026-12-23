@@ -949,7 +949,7 @@
 <a href=#949 id=949 data-nosnippet>949</a>            ui::literal(<span class="kw-2">&amp;</span>artist),
 <a href=#950 id=950 data-nosnippet>950</a>            ui::literal(<span class="kw-2">&amp;</span>release.map(|r| r.title.clone()).unwrap_or_default()),
 <a href=#951 id=951 data-nosnippet>951</a>            release
-<a href=#952 id=952 data-nosnippet>952</a>                .and_then(|r| r.year)
+<a href=#952 id=952 data-nosnippet>952</a>                .and_then(|r| r.known_year())
 <a href=#953 id=953 data-nosnippet>953</a>                .map(|y| y.to_string())
 <a href=#954 id=954 data-nosnippet>954</a>                .unwrap_or_else(|| <span class="string">"—"</span>.into()),
 <a href=#955 id=955 data-nosnippet>955</a>            track
@@ -1409,7 +1409,7 @@
 <a href=#1409 id=1409 data-nosnippet>1409</a>                    .and_then(|a| catalog.artist(a))
 <a href=#1410 id=1410 data-nosnippet>1410</a>                    .map(|a| a.name.clone())
 <a href=#1411 id=1411 data-nosnippet>1411</a>                    .unwrap_or_else(|| <span class="string">"Various Artists"</span>.into());
-<a href=#1412 id=1412 data-nosnippet>1412</a>                <span class="kw">match </span>r.year {
+<a href=#1412 id=1412 data-nosnippet>1412</a>                <span class="kw">match </span>r.known_year() {
 <a href=#1413 id=1413 data-nosnippet>1413</a>                    <span class="prelude-val">Some</span>(year) =&gt; <span class="macro">format!</span>(<span class="string">"{} — {artist} ({year})"</span>, r.title),
 <a href=#1414 id=1414 data-nosnippet>1414</a>                    <span class="prelude-val">None </span>=&gt; <span class="macro">format!</span>(<span class="string">"{} — {artist}"</span>, r.title),
 <a href=#1415 id=1415 data-nosnippet>1415</a>                }

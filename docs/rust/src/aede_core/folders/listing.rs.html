@@ -59,9 +59,9 @@
 <a href=#59 id=59 data-nosnippet>59</a>        .unwrap_or(<span class="string">""</span>)
 <a href=#60 id=60 data-nosnippet>60</a>        .to_ascii_lowercase();
 <a href=#61 id=61 data-nosnippet>61</a>    <span class="kw">match </span>extension.as_str() {
-<a href=#62 id=62 data-nosnippet>62</a>        <span class="string">"flac" </span>| <span class="string">"wav" </span>| <span class="string">"wave" </span>| <span class="string">"mp3" </span>| <span class="string">"ogg" </span>| <span class="string">"opus" </span>| <span class="string">"m4a" </span>| <span class="string">"aac" </span>| <span class="string">"alac" </span>| <span class="string">"aiff"
-<a href=#63 id=63 data-nosnippet>63</a>        </span>| <span class="string">"aif" </span>| <span class="string">"ape" </span>| <span class="string">"wv" </span>| <span class="string">"dsf" </span>| <span class="string">"dff" </span>| <span class="string">"sacd" </span>| <span class="string">"iso" </span>| <span class="string">"mka" </span>| <span class="string">"mkv" </span>| <span class="string">"mp4" </span>| <span class="string">"mpc"
-<a href=#64 id=64 data-nosnippet>64</a>        </span>| <span class="string">"tta" </span>| <span class="string">"wma" </span>=&gt; <span class="string">"audio"</span>,
+<a href=#62 id=62 data-nosnippet>62</a>        <span class="comment">// Keep the existing display types for audio outside the scanner's extension list.
+<a href=#63 id=63 data-nosnippet>63</a>        </span><span class="string">"sacd" </span>| <span class="string">"tta" </span>| <span class="string">"wma" </span>=&gt; <span class="string">"audio"</span>,
+<a href=#64 id=64 data-nosnippet>64</a>        extension <span class="kw">if </span><span class="kw">crate</span>::tags::AUDIO_EXTENSIONS.contains(<span class="kw-2">&amp;</span>extension) =&gt; <span class="string">"audio"</span>,
 <a href=#65 id=65 data-nosnippet>65</a>        <span class="string">"pdf" </span>=&gt; <span class="string">"pdf"</span>,
 <a href=#66 id=66 data-nosnippet>66</a>        <span class="string">"png" </span>| <span class="string">"jpg" </span>| <span class="string">"jpeg" </span>| <span class="string">"webp" </span>| <span class="string">"gif" </span>=&gt; <span class="string">"image"</span>,
 <a href=#67 id=67 data-nosnippet>67</a>        <span class="kw">_ </span>=&gt; <span class="string">"file"</span>,

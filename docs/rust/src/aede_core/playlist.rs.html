@@ -267,96 +267,98 @@
 <a href=#267 id=267 data-nosnippet>267</a>    path.starts_with(<span class="string">'/'</span>) || windows_absolute(path)
 <a href=#268 id=268 data-nosnippet>268</a>}
 <a href=#269 id=269 data-nosnippet>269</a>
-<a href=#270 id=270 data-nosnippet>270</a><span class="doccomment">/// Protect a known-relative native name from being read as a Windows root.
+<a href=#270 id=270 data-nosnippet>270</a><span class="doccomment">/// Protect a known-relative native name from being read as a Windows path prefix.
 <a href=#271 id=271 data-nosnippet>271</a>/// Absolute exports never enter this boundary and keep their original spelling.
 <a href=#272 id=272 data-nosnippet>272</a></span><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>relative_entry(path: String) -&gt; String {
-<a href=#273 id=273 data-nosnippet>273</a>    <span class="kw">if </span>windows_absolute(<span class="kw-2">&amp;</span>path) {
-<a href=#274 id=274 data-nosnippet>274</a>        <span class="macro">format!</span>(<span class="string">"./{path}"</span>)
-<a href=#275 id=275 data-nosnippet>275</a>    } <span class="kw">else </span>{
-<a href=#276 id=276 data-nosnippet>276</a>        path
-<a href=#277 id=277 data-nosnippet>277</a>    }
-<a href=#278 id=278 data-nosnippet>278</a>}
-<a href=#279 id=279 data-nosnippet>279</a>
-<a href=#280 id=280 data-nosnippet>280</a><span class="doccomment">/// The name of the playlist a folder should hold: the folder's own name.
-<a href=#281 id=281 data-nosnippet>281</a>///
-<a href=#282 id=282 data-nosnippet>282</a>/// Not the album title, which is tempting and wrong twice over: two folders can
-<a href=#283 id=283 data-nosnippet>283</a>/// hold the same title (a rip and a remaster), and a title carries `/` and `:`
-<a href=#284 id=284 data-nosnippet>284</a>/// on records that were named by people rather than by filesystems. The folder
-<a href=#285 id=285 data-nosnippet>285</a>/// name is unique where the file goes, is already legal there, and is what the
-<a href=#286 id=286 data-nosnippet>286</a>/// user recognises in a player's list.
-<a href=#287 id=287 data-nosnippet>287</a></span><span class="kw">pub fn </span>file_name(folder: <span class="kw-2">&amp;</span>Path) -&gt; String {
-<a href=#288 id=288 data-nosnippet>288</a>    <span class="kw">let </span>stem = folder
-<a href=#289 id=289 data-nosnippet>289</a>        .file_name()
-<a href=#290 id=290 data-nosnippet>290</a>        .and_then(|n| n.to_str())
-<a href=#291 id=291 data-nosnippet>291</a>        .unwrap_or(<span class="string">"playlist"</span>);
-<a href=#292 id=292 data-nosnippet>292</a>    <span class="macro">format!</span>(<span class="string">"{stem}.m3u"</span>)
-<a href=#293 id=293 data-nosnippet>293</a>}
-<a href=#294 id=294 data-nosnippet>294</a>
-<a href=#295 id=295 data-nosnippet>295</a><span class="doccomment">/// `true` when the file already holds exactly this, byte for byte.
-<a href=#296 id=296 data-nosnippet>296</a>///
-<a href=#297 id=297 data-nosnippet>297</a>/// Content rather than a modification date, because a playlist is derived from
-<a href=#298 id=298 data-nosnippet>298</a>/// the *set* of tracks and not from their bytes: adding a track to an album
-<a href=#299 id=299 data-nosnippet>299</a>/// changes what the playlist should say without touching any file the playlist
-<a href=#300 id=300 data-nosnippet>300</a>/// already names. Comparing the text answers both questions at once, and
-<a href=#301 id=301 data-nosnippet>301</a>/// leaves the file's date alone when nothing changed — which matters to
-<a href=#302 id=302 data-nosnippet>302</a>/// whatever syncs the folder afterwards.
-<a href=#303 id=303 data-nosnippet>303</a>///
-<a href=#304 id=304 data-nosnippet>304</a>/// Only regular destination files are compared, using a fixed-size buffer.
-<a href=#305 id=305 data-nosnippet>305</a>/// Existing links/special files are not accepted as current output. As with
-<a href=#306 id=306 data-nosnippet>306</a>/// the replacement writer, this is not a sandbox against concurrent path changes.
-<a href=#307 id=307 data-nosnippet>307</a></span><span class="kw">pub fn </span>already_says(path: <span class="kw-2">&amp;</span>Path, content: <span class="kw-2">&amp;</span>str) -&gt; bool {
-<a href=#308 id=308 data-nosnippet>308</a>    <span class="kw">crate</span>::copy::regular_destination(path)
-<a href=#309 id=309 data-nosnippet>309</a>        .is_ok_and(|metadata| metadata.is_some_and(|file| file.len() == content.len() <span class="kw">as </span>u64))
-<a href=#310 id=310 data-nosnippet>310</a>        &amp;&amp; <span class="kw">crate</span>::copy::file_matches_bytes(path, content.as_bytes()).is_ok_and(|matches| matches)
-<a href=#311 id=311 data-nosnippet>311</a>}
-<a href=#312 id=312 data-nosnippet>312</a>
-<a href=#313 id=313 data-nosnippet>313</a><span class="doccomment">/// Checks a folder playlist destination without opening or creating output files.
-<a href=#314 id=314 data-nosnippet>314</a></span><span class="kw">pub fn </span>validate_folder_output(path: <span class="kw-2">&amp;</span>Path) -&gt; <span class="prelude-ty">Result</span>&lt;(), String&gt; {
-<a href=#315 id=315 data-nosnippet>315</a>    require_output_folder(path)<span class="question-mark">?</span>;
-<a href=#316 id=316 data-nosnippet>316</a>    <span class="kw">crate</span>::copy::regular_destination(path).map(|<span class="kw">_</span>| ())
-<a href=#317 id=317 data-nosnippet>317</a>}
-<a href=#318 id=318 data-nosnippet>318</a>
-<a href=#319 id=319 data-nosnippet>319</a><span class="kw">fn </span>require_output_folder(path: <span class="kw-2">&amp;</span>Path) -&gt; <span class="prelude-ty">Result</span>&lt;(), String&gt; {
-<a href=#320 id=320 data-nosnippet>320</a>    <span class="kw">let </span>parent = path
-<a href=#321 id=321 data-nosnippet>321</a>        .parent()
-<a href=#322 id=322 data-nosnippet>322</a>        .filter(|parent| !parent.as_os_str().is_empty())
-<a href=#323 id=323 data-nosnippet>323</a>        .unwrap_or_else(|| Path::new(<span class="string">"."</span>));
-<a href=#324 id=324 data-nosnippet>324</a>    <span class="kw">if </span>parent.is_dir() {
-<a href=#325 id=325 data-nosnippet>325</a>        <span class="prelude-val">Ok</span>(())
-<a href=#326 id=326 data-nosnippet>326</a>    } <span class="kw">else </span>{
-<a href=#327 id=327 data-nosnippet>327</a>        <span class="prelude-val">Err</span>(<span class="string">"playlist folder is unavailable; scan and retry"</span>.into())
-<a href=#328 id=328 data-nosnippet>328</a>    }
-<a href=#329 id=329 data-nosnippet>329</a>}
-<a href=#330 id=330 data-nosnippet>330</a>
-<a href=#331 id=331 data-nosnippet>331</a><span class="doccomment">/// Replaces a playlist only after its complete text has been written and synced.
-<a href=#332 id=332 data-nosnippet>332</a>///
-<a href=#333 id=333 data-nosnippet>333</a>/// Shares the exclusive temporary-output policy used by copying. A symbolic
-<a href=#334 id=334 data-nosnippet>334</a>/// link or non-regular final path is refused; failed publication leaves the
-<a href=#335 id=335 data-nosnippet>335</a>/// previous playlist intact and removes unfinished temporary output.
-<a href=#336 id=336 data-nosnippet>336</a></span><span class="kw">pub fn </span>write_atomic(path: <span class="kw-2">&amp;</span>Path, content: <span class="kw-2">&amp;</span>str) -&gt; <span class="prelude-ty">Result</span>&lt;(), String&gt; {
-<a href=#337 id=337 data-nosnippet>337</a>    write_atomic_with_sync(path, content, std::fs::File::sync_all)
-<a href=#338 id=338 data-nosnippet>338</a>}
-<a href=#339 id=339 data-nosnippet>339</a>
-<a href=#340 id=340 data-nosnippet>340</a><span class="kw">fn </span>write_atomic_with_sync(
-<a href=#341 id=341 data-nosnippet>341</a>    path: <span class="kw-2">&amp;</span>Path,
-<a href=#342 id=342 data-nosnippet>342</a>    content: <span class="kw-2">&amp;</span>str,
-<a href=#343 id=343 data-nosnippet>343</a>    sync: <span class="kw">impl </span>FnOnce(<span class="kw-2">&amp;</span>std::fs::File) -&gt; std::io::Result&lt;()&gt;,
-<a href=#344 id=344 data-nosnippet>344</a>) -&gt; <span class="prelude-ty">Result</span>&lt;(), String&gt; {
-<a href=#345 id=345 data-nosnippet>345</a>    <span class="kw">use </span>std::io::Write;
-<a href=#346 id=346 data-nosnippet>346</a>    require_output_folder(path)<span class="question-mark">?</span>;
-<a href=#347 id=347 data-nosnippet>347</a>    <span class="kw">let </span>output = <span class="kw">crate</span>::copy::TemporaryOutput::new_in_existing_parent(path)<span class="question-mark">?</span>;
-<a href=#348 id=348 data-nosnippet>348</a>    <span class="kw">let </span>failure = |error| <span class="macro">format!</span>(<span class="string">"{}: {error}"</span>, path.display());
-<a href=#349 id=349 data-nosnippet>349</a>    <span class="kw">let </span><span class="kw-2">mut </span>file = std::fs::OpenOptions::new()
-<a href=#350 id=350 data-nosnippet>350</a>        .write(<span class="bool-val">true</span>)
-<a href=#351 id=351 data-nosnippet>351</a>        .create_new(<span class="bool-val">true</span>)
-<a href=#352 id=352 data-nosnippet>352</a>        .open(output.path())
-<a href=#353 id=353 data-nosnippet>353</a>        .map_err(failure)<span class="question-mark">?</span>;
-<a href=#354 id=354 data-nosnippet>354</a>    file.write_all(content.as_bytes()).map_err(failure)<span class="question-mark">?</span>;
-<a href=#355 id=355 data-nosnippet>355</a>    sync(<span class="kw-2">&amp;</span>file).map_err(failure)<span class="question-mark">?</span>;
-<a href=#356 id=356 data-nosnippet>356</a>    drop(file);
-<a href=#357 id=357 data-nosnippet>357</a>    output.publish()
-<a href=#358 id=358 data-nosnippet>358</a>}
-<a href=#359 id=359 data-nosnippet>359</a>
-<a href=#360 id=360 data-nosnippet>360</a><span class="attr">#[cfg(test)]
-<a href=#361 id=361 data-nosnippet>361</a>#[path = <span class="string">"playlist_tests.rs"</span>]
-<a href=#362 id=362 data-nosnippet>362</a></span><span class="kw">mod </span>tests;</code></pre></div></section></main></body></html>
+<a href=#273 id=273 data-nosnippet>273</a>    <span class="kw">if </span>path.starts_with(<span class="string">'\\'</span>)
+<a href=#274 id=274 data-nosnippet>274</a>        || <span class="macro">matches!</span>(path.as_bytes(), [drive, <span class="string">b':'</span>, ..] <span class="kw">if </span>drive.is_ascii_alphabetic())
+<a href=#275 id=275 data-nosnippet>275</a>    {
+<a href=#276 id=276 data-nosnippet>276</a>        <span class="macro">format!</span>(<span class="string">"./{path}"</span>)
+<a href=#277 id=277 data-nosnippet>277</a>    } <span class="kw">else </span>{
+<a href=#278 id=278 data-nosnippet>278</a>        path
+<a href=#279 id=279 data-nosnippet>279</a>    }
+<a href=#280 id=280 data-nosnippet>280</a>}
+<a href=#281 id=281 data-nosnippet>281</a>
+<a href=#282 id=282 data-nosnippet>282</a><span class="doccomment">/// The name of the playlist a folder should hold: the folder's own name.
+<a href=#283 id=283 data-nosnippet>283</a>///
+<a href=#284 id=284 data-nosnippet>284</a>/// Not the album title, which is tempting and wrong twice over: two folders can
+<a href=#285 id=285 data-nosnippet>285</a>/// hold the same title (a rip and a remaster), and a title carries `/` and `:`
+<a href=#286 id=286 data-nosnippet>286</a>/// on records that were named by people rather than by filesystems. The folder
+<a href=#287 id=287 data-nosnippet>287</a>/// name is unique where the file goes, is already legal there, and is what the
+<a href=#288 id=288 data-nosnippet>288</a>/// user recognises in a player's list.
+<a href=#289 id=289 data-nosnippet>289</a></span><span class="kw">pub fn </span>file_name(folder: <span class="kw-2">&amp;</span>Path) -&gt; String {
+<a href=#290 id=290 data-nosnippet>290</a>    <span class="kw">let </span>stem = folder
+<a href=#291 id=291 data-nosnippet>291</a>        .file_name()
+<a href=#292 id=292 data-nosnippet>292</a>        .and_then(|n| n.to_str())
+<a href=#293 id=293 data-nosnippet>293</a>        .unwrap_or(<span class="string">"playlist"</span>);
+<a href=#294 id=294 data-nosnippet>294</a>    <span class="macro">format!</span>(<span class="string">"{stem}.m3u"</span>)
+<a href=#295 id=295 data-nosnippet>295</a>}
+<a href=#296 id=296 data-nosnippet>296</a>
+<a href=#297 id=297 data-nosnippet>297</a><span class="doccomment">/// `true` when the file already holds exactly this, byte for byte.
+<a href=#298 id=298 data-nosnippet>298</a>///
+<a href=#299 id=299 data-nosnippet>299</a>/// Content rather than a modification date, because a playlist is derived from
+<a href=#300 id=300 data-nosnippet>300</a>/// the *set* of tracks and not from their bytes: adding a track to an album
+<a href=#301 id=301 data-nosnippet>301</a>/// changes what the playlist should say without touching any file the playlist
+<a href=#302 id=302 data-nosnippet>302</a>/// already names. Comparing the text answers both questions at once, and
+<a href=#303 id=303 data-nosnippet>303</a>/// leaves the file's date alone when nothing changed — which matters to
+<a href=#304 id=304 data-nosnippet>304</a>/// whatever syncs the folder afterwards.
+<a href=#305 id=305 data-nosnippet>305</a>///
+<a href=#306 id=306 data-nosnippet>306</a>/// Only regular destination files are compared, using a fixed-size buffer.
+<a href=#307 id=307 data-nosnippet>307</a>/// Existing links/special files are not accepted as current output. As with
+<a href=#308 id=308 data-nosnippet>308</a>/// the replacement writer, this is not a sandbox against concurrent path changes.
+<a href=#309 id=309 data-nosnippet>309</a></span><span class="kw">pub fn </span>already_says(path: <span class="kw-2">&amp;</span>Path, content: <span class="kw-2">&amp;</span>str) -&gt; bool {
+<a href=#310 id=310 data-nosnippet>310</a>    <span class="kw">crate</span>::copy::regular_destination(path)
+<a href=#311 id=311 data-nosnippet>311</a>        .is_ok_and(|metadata| metadata.is_some_and(|file| file.len() == content.len() <span class="kw">as </span>u64))
+<a href=#312 id=312 data-nosnippet>312</a>        &amp;&amp; <span class="kw">crate</span>::copy::file_matches_bytes(path, content.as_bytes()).is_ok_and(|matches| matches)
+<a href=#313 id=313 data-nosnippet>313</a>}
+<a href=#314 id=314 data-nosnippet>314</a>
+<a href=#315 id=315 data-nosnippet>315</a><span class="doccomment">/// Checks a folder playlist destination without opening or creating output files.
+<a href=#316 id=316 data-nosnippet>316</a></span><span class="kw">pub fn </span>validate_folder_output(path: <span class="kw-2">&amp;</span>Path) -&gt; <span class="prelude-ty">Result</span>&lt;(), String&gt; {
+<a href=#317 id=317 data-nosnippet>317</a>    require_output_folder(path)<span class="question-mark">?</span>;
+<a href=#318 id=318 data-nosnippet>318</a>    <span class="kw">crate</span>::copy::regular_destination(path).map(|<span class="kw">_</span>| ())
+<a href=#319 id=319 data-nosnippet>319</a>}
+<a href=#320 id=320 data-nosnippet>320</a>
+<a href=#321 id=321 data-nosnippet>321</a><span class="kw">fn </span>require_output_folder(path: <span class="kw-2">&amp;</span>Path) -&gt; <span class="prelude-ty">Result</span>&lt;(), String&gt; {
+<a href=#322 id=322 data-nosnippet>322</a>    <span class="kw">let </span>parent = path
+<a href=#323 id=323 data-nosnippet>323</a>        .parent()
+<a href=#324 id=324 data-nosnippet>324</a>        .filter(|parent| !parent.as_os_str().is_empty())
+<a href=#325 id=325 data-nosnippet>325</a>        .unwrap_or_else(|| Path::new(<span class="string">"."</span>));
+<a href=#326 id=326 data-nosnippet>326</a>    <span class="kw">if </span>parent.is_dir() {
+<a href=#327 id=327 data-nosnippet>327</a>        <span class="prelude-val">Ok</span>(())
+<a href=#328 id=328 data-nosnippet>328</a>    } <span class="kw">else </span>{
+<a href=#329 id=329 data-nosnippet>329</a>        <span class="prelude-val">Err</span>(<span class="string">"playlist folder is unavailable; scan and retry"</span>.into())
+<a href=#330 id=330 data-nosnippet>330</a>    }
+<a href=#331 id=331 data-nosnippet>331</a>}
+<a href=#332 id=332 data-nosnippet>332</a>
+<a href=#333 id=333 data-nosnippet>333</a><span class="doccomment">/// Replaces a playlist only after its complete text has been written and synced.
+<a href=#334 id=334 data-nosnippet>334</a>///
+<a href=#335 id=335 data-nosnippet>335</a>/// Shares the exclusive temporary-output policy used by copying. A symbolic
+<a href=#336 id=336 data-nosnippet>336</a>/// link or non-regular final path is refused; failed publication leaves the
+<a href=#337 id=337 data-nosnippet>337</a>/// previous playlist intact and removes unfinished temporary output.
+<a href=#338 id=338 data-nosnippet>338</a></span><span class="kw">pub fn </span>write_atomic(path: <span class="kw-2">&amp;</span>Path, content: <span class="kw-2">&amp;</span>str) -&gt; <span class="prelude-ty">Result</span>&lt;(), String&gt; {
+<a href=#339 id=339 data-nosnippet>339</a>    write_atomic_with_sync(path, content, std::fs::File::sync_all)
+<a href=#340 id=340 data-nosnippet>340</a>}
+<a href=#341 id=341 data-nosnippet>341</a>
+<a href=#342 id=342 data-nosnippet>342</a><span class="kw">fn </span>write_atomic_with_sync(
+<a href=#343 id=343 data-nosnippet>343</a>    path: <span class="kw-2">&amp;</span>Path,
+<a href=#344 id=344 data-nosnippet>344</a>    content: <span class="kw-2">&amp;</span>str,
+<a href=#345 id=345 data-nosnippet>345</a>    sync: <span class="kw">impl </span>FnOnce(<span class="kw-2">&amp;</span>std::fs::File) -&gt; std::io::Result&lt;()&gt;,
+<a href=#346 id=346 data-nosnippet>346</a>) -&gt; <span class="prelude-ty">Result</span>&lt;(), String&gt; {
+<a href=#347 id=347 data-nosnippet>347</a>    <span class="kw">use </span>std::io::Write;
+<a href=#348 id=348 data-nosnippet>348</a>    require_output_folder(path)<span class="question-mark">?</span>;
+<a href=#349 id=349 data-nosnippet>349</a>    <span class="kw">let </span>output = <span class="kw">crate</span>::copy::TemporaryOutput::new_in_existing_parent(path)<span class="question-mark">?</span>;
+<a href=#350 id=350 data-nosnippet>350</a>    <span class="kw">let </span>failure = |error| <span class="macro">format!</span>(<span class="string">"{}: {error}"</span>, path.display());
+<a href=#351 id=351 data-nosnippet>351</a>    <span class="kw">let </span><span class="kw-2">mut </span>file = std::fs::OpenOptions::new()
+<a href=#352 id=352 data-nosnippet>352</a>        .write(<span class="bool-val">true</span>)
+<a href=#353 id=353 data-nosnippet>353</a>        .create_new(<span class="bool-val">true</span>)
+<a href=#354 id=354 data-nosnippet>354</a>        .open(output.path())
+<a href=#355 id=355 data-nosnippet>355</a>        .map_err(failure)<span class="question-mark">?</span>;
+<a href=#356 id=356 data-nosnippet>356</a>    file.write_all(content.as_bytes()).map_err(failure)<span class="question-mark">?</span>;
+<a href=#357 id=357 data-nosnippet>357</a>    sync(<span class="kw-2">&amp;</span>file).map_err(failure)<span class="question-mark">?</span>;
+<a href=#358 id=358 data-nosnippet>358</a>    drop(file);
+<a href=#359 id=359 data-nosnippet>359</a>    output.publish()
+<a href=#360 id=360 data-nosnippet>360</a>}
+<a href=#361 id=361 data-nosnippet>361</a>
+<a href=#362 id=362 data-nosnippet>362</a><span class="attr">#[cfg(test)]
+<a href=#363 id=363 data-nosnippet>363</a>#[path = <span class="string">"playlist_tests.rs"</span>]
+<a href=#364 id=364 data-nosnippet>364</a></span><span class="kw">mod </span>tests;</code></pre></div></section></main></body></html>

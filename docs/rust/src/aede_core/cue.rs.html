@@ -319,259 +319,274 @@
 <a href=#319 id=319 data-nosnippet>319</a>        .ok_or(<span class="string">"invalid CUE name"</span>)<span class="question-mark">?</span>;
 <a href=#320 id=320 data-nosnippet>320</a>    <span class="kw">let </span>ranges = sheet.ranges(name, total)<span class="question-mark">?</span>;
 <a href=#321 id=321 data-nosnippet>321</a>    <span class="kw">let </span>album = sheet.title.as_deref().or_else(|| file.tags.first(<span class="string">"album"</span>));
-<a href=#322 id=322 data-nosnippet>322</a>    <span class="kw">let </span>album_artist = sheet
-<a href=#323 id=323 data-nosnippet>323</a>        .performer
-<a href=#324 id=324 data-nosnippet>324</a>        .as_deref()
-<a href=#325 id=325 data-nosnippet>325</a>        .or_else(|| file.tags.first(<span class="string">"albumartist"</span>))
-<a href=#326 id=326 data-nosnippet>326</a>        .or_else(|| file.tags.first(<span class="string">"artist"</span>));
-<a href=#327 id=327 data-nosnippet>327</a>    <span class="kw">let </span><span class="kw-2">mut </span>entries = Vec::with_capacity(ranges.len());
-<a href=#328 id=328 data-nosnippet>328</a>    <span class="kw">for </span>(range, track) <span class="kw">in </span>ranges.into_iter().zip(sheet.tracks) {
-<a href=#329 id=329 data-nosnippet>329</a>        <span class="kw">let </span><span class="kw-2">mut </span>tags = RawTags {
-<a href=#330 id=330 data-nosnippet>330</a>            properties: file.tags.properties.clone(),
-<a href=#331 id=331 data-nosnippet>331</a>            has_embedded_art: file.tags.has_embedded_art,
-<a href=#332 id=332 data-nosnippet>332</a>            ..Default::default()
-<a href=#333 id=333 data-nosnippet>333</a>        };
-<a href=#334 id=334 data-nosnippet>334</a>        tags.properties.duration_ms = <span class="prelude-val">Some</span>(range.duration_ms());
-<a href=#335 id=335 data-nosnippet>335</a>        <span class="kw">for </span>key <span class="kw">in </span>[
-<a href=#336 id=336 data-nosnippet>336</a>            <span class="string">"date"</span>,
-<a href=#337 id=337 data-nosnippet>337</a>            <span class="string">"year"</span>,
-<a href=#338 id=338 data-nosnippet>338</a>            <span class="string">"genre"</span>,
-<a href=#339 id=339 data-nosnippet>339</a>            <span class="string">"discnumber"</span>,
-<a href=#340 id=340 data-nosnippet>340</a>            <span class="string">"label"</span>,
-<a href=#341 id=341 data-nosnippet>341</a>            <span class="string">"musicbrainz_labelid"</span>,
-<a href=#342 id=342 data-nosnippet>342</a>            <span class="string">"musicbrainz_albumid"</span>,
-<a href=#343 id=343 data-nosnippet>343</a>            <span class="string">"musicbrainz_releasegroupid"</span>,
-<a href=#344 id=344 data-nosnippet>344</a>        ] {
-<a href=#345 id=345 data-nosnippet>345</a>            <span class="kw">if let </span><span class="prelude-val">Some</span>(value) = file.tags.fields.get(key) {
-<a href=#346 id=346 data-nosnippet>346</a>                tags.fields.insert(key.to_owned(), value.clone());
-<a href=#347 id=347 data-nosnippet>347</a>            }
-<a href=#348 id=348 data-nosnippet>348</a>        }
-<a href=#349 id=349 data-nosnippet>349</a>        <span class="comment">// An inherited DATE still follows the APE's original-date priority.
-<a href=#350 id=350 data-nosnippet>350</a>        // A date written on the sheet takes precedence over both source tags.
-<a href=#351 id=351 data-nosnippet>351</a>        </span><span class="kw">if </span>sheet.date.is_none()
-<a href=#352 id=352 data-nosnippet>352</a>            &amp;&amp; <span class="kw">let </span><span class="prelude-val">Some</span>(value) = file.tags.fields.get(<span class="string">"originaldate"</span>)
-<a href=#353 id=353 data-nosnippet>353</a>        {
-<a href=#354 id=354 data-nosnippet>354</a>            tags.fields.insert(<span class="string">"originaldate"</span>.to_owned(), value.clone());
+<a href=#322 id=322 data-nosnippet>322</a>    <span class="kw">let </span><span class="kw-2">mut </span>inherited_artists = Vec::new();
+<a href=#323 id=323 data-nosnippet>323</a>    <span class="kw">if </span>sheet.performer.is_none() {
+<a href=#324 id=324 data-nosnippet>324</a>        <span class="kw">use </span><span class="kw">crate</span>::model::builder::credited;
+<a href=#325 id=325 data-nosnippet>325</a>        inherited_artists = credited(<span class="kw-2">&amp;</span>file.tags.fields, <span class="string">"albumartists"</span>, <span class="string">"albumartist"</span>);
+<a href=#326 id=326 data-nosnippet>326</a>        <span class="kw">if </span>inherited_artists.is_empty() {
+<a href=#327 id=327 data-nosnippet>327</a>            inherited_artists = credited(<span class="kw-2">&amp;</span>file.tags.fields, <span class="string">"artists"</span>, <span class="string">"artist"</span>);
+<a href=#328 id=328 data-nosnippet>328</a>        }
+<a href=#329 id=329 data-nosnippet>329</a>    }
+<a href=#330 id=330 data-nosnippet>330</a>    <span class="kw">let </span>album_artist = sheet
+<a href=#331 id=331 data-nosnippet>331</a>        .performer
+<a href=#332 id=332 data-nosnippet>332</a>        .as_deref()
+<a href=#333 id=333 data-nosnippet>333</a>        .or_else(|| inherited_artists.first().map(String::as_str));
+<a href=#334 id=334 data-nosnippet>334</a>    <span class="kw">let </span><span class="kw-2">mut </span>entries = Vec::with_capacity(ranges.len());
+<a href=#335 id=335 data-nosnippet>335</a>    <span class="kw">for </span>(range, track) <span class="kw">in </span>ranges.into_iter().zip(sheet.tracks) {
+<a href=#336 id=336 data-nosnippet>336</a>        <span class="kw">let </span><span class="kw-2">mut </span>tags = RawTags {
+<a href=#337 id=337 data-nosnippet>337</a>            properties: file.tags.properties.clone(),
+<a href=#338 id=338 data-nosnippet>338</a>            has_embedded_art: file.tags.has_embedded_art,
+<a href=#339 id=339 data-nosnippet>339</a>            ..Default::default()
+<a href=#340 id=340 data-nosnippet>340</a>        };
+<a href=#341 id=341 data-nosnippet>341</a>        tags.properties.duration_ms = <span class="prelude-val">Some</span>(range.duration_ms());
+<a href=#342 id=342 data-nosnippet>342</a>        <span class="kw">for </span>key <span class="kw">in </span>[
+<a href=#343 id=343 data-nosnippet>343</a>            <span class="string">"date"</span>,
+<a href=#344 id=344 data-nosnippet>344</a>            <span class="string">"year"</span>,
+<a href=#345 id=345 data-nosnippet>345</a>            <span class="string">"genre"</span>,
+<a href=#346 id=346 data-nosnippet>346</a>            <span class="string">"discnumber"</span>,
+<a href=#347 id=347 data-nosnippet>347</a>            <span class="string">"label"</span>,
+<a href=#348 id=348 data-nosnippet>348</a>            <span class="string">"musicbrainz_labelid"</span>,
+<a href=#349 id=349 data-nosnippet>349</a>            <span class="string">"musicbrainz_albumid"</span>,
+<a href=#350 id=350 data-nosnippet>350</a>            <span class="string">"musicbrainz_releasegroupid"</span>,
+<a href=#351 id=351 data-nosnippet>351</a>        ] {
+<a href=#352 id=352 data-nosnippet>352</a>            <span class="kw">if let </span><span class="prelude-val">Some</span>(value) = file.tags.fields.get(key) {
+<a href=#353 id=353 data-nosnippet>353</a>                tags.fields.insert(key.to_owned(), value.clone());
+<a href=#354 id=354 data-nosnippet>354</a>            }
 <a href=#355 id=355 data-nosnippet>355</a>        }
-<a href=#356 id=356 data-nosnippet>356</a>        <span class="kw">for </span>(key, value) <span class="kw">in </span>[
-<a href=#357 id=357 data-nosnippet>357</a>            (<span class="string">"album"</span>, album),
-<a href=#358 id=358 data-nosnippet>358</a>            (<span class="string">"albumartist"</span>, album_artist),
-<a href=#359 id=359 data-nosnippet>359</a>            (<span class="string">"artist"</span>, track.performer.as_deref().or(album_artist)),
-<a href=#360 id=360 data-nosnippet>360</a>            (<span class="string">"date"</span>, sheet.date.as_deref()),
-<a href=#361 id=361 data-nosnippet>361</a>            (<span class="string">"genre"</span>, sheet.genre.as_deref()),
-<a href=#362 id=362 data-nosnippet>362</a>        ] {
-<a href=#363 id=363 data-nosnippet>363</a>            <span class="kw">if let </span><span class="prelude-val">Some</span>(value) = value {
-<a href=#364 id=364 data-nosnippet>364</a>                tags.fields.insert(key.to_owned(), <span class="macro">vec!</span>[value.to_owned()]);
-<a href=#365 id=365 data-nosnippet>365</a>            }
-<a href=#366 id=366 data-nosnippet>366</a>        }
-<a href=#367 id=367 data-nosnippet>367</a>        <span class="kw">if let </span><span class="prelude-val">Some</span>(title) = track.title {
-<a href=#368 id=368 data-nosnippet>368</a>            tags.insert(<span class="string">"title"</span>, title);
-<a href=#369 id=369 data-nosnippet>369</a>        }
-<a href=#370 id=370 data-nosnippet>370</a>        tags.fields
-<a href=#371 id=371 data-nosnippet>371</a>            .insert(<span class="string">"tracknumber"</span>.to_owned(), <span class="macro">vec!</span>[track.number.to_string()]);
-<a href=#372 id=372 data-nosnippet>372</a>        entries.push(Entry {
-<a href=#373 id=373 data-nosnippet>373</a>            path: coordinate(track.number),
-<a href=#374 id=374 data-nosnippet>374</a>            size: file.size,
-<a href=#375 id=375 data-nosnippet>375</a>            tags,
-<a href=#376 id=376 data-nosnippet>376</a>            cue: <span class="prelude-val">Some</span>(range),
-<a href=#377 id=377 data-nosnippet>377</a>        });
-<a href=#378 id=378 data-nosnippet>378</a>    }
-<a href=#379 id=379 data-nosnippet>379</a>    <span class="prelude-val">Ok</span>(Metadata {
-<a href=#380 id=380 data-nosnippet>380</a>        filesystem: FORMAT.to_owned(),
-<a href=#381 id=381 data-nosnippet>381</a>        entries,
-<a href=#382 id=382 data-nosnippet>382</a>    })
-<a href=#383 id=383 data-nosnippet>383</a>}
-<a href=#384 id=384 data-nosnippet>384</a>
-<a href=#385 id=385 data-nosnippet>385</a><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>attach&lt;<span class="lifetime">'a</span>&gt;(
-<a href=#386 id=386 data-nosnippet>386</a>    files: <span class="kw-2">&amp;mut </span>[ScannedFile],
-<a href=#387 id=387 data-nosnippet>387</a>    sheets: <span class="kw-2">&amp;</span>[PathBuf],
-<a href=#388 id=388 data-nosnippet>388</a>    failures: <span class="kw-2">&amp;mut </span>Vec&lt;(String, String)&gt;,
-<a href=#389 id=389 data-nosnippet>389</a>    fractions: <span class="kw-2">&amp;</span>BTreeMap&lt;String, u32&gt;,
-<a href=#390 id=390 data-nosnippet>390</a>    previous: <span class="kw">impl </span>Fn(<span class="kw-2">&amp;</span>ScannedFile) -&gt; <span class="prelude-ty">Option</span>&lt;<span class="kw-2">&amp;</span><span class="lifetime">'a </span>Metadata&gt;,
-<a href=#391 id=391 data-nosnippet>391</a>    unavailable: <span class="kw">impl </span>FnMut(<span class="kw-2">&amp;</span>Path) -&gt; bool,
-<a href=#392 id=392 data-nosnippet>392</a>) {
-<a href=#393 id=393 data-nosnippet>393</a>    attach_with_reader(
-<a href=#394 id=394 data-nosnippet>394</a>        files,
-<a href=#395 id=395 data-nosnippet>395</a>        sheets,
-<a href=#396 id=396 data-nosnippet>396</a>        failures,
-<a href=#397 id=397 data-nosnippet>397</a>        fractions,
-<a href=#398 id=398 data-nosnippet>398</a>        previous,
-<a href=#399 id=399 data-nosnippet>399</a>        unavailable,
-<a href=#400 id=400 data-nosnippet>400</a>        read_sheet,
-<a href=#401 id=401 data-nosnippet>401</a>    );
-<a href=#402 id=402 data-nosnippet>402</a>}
-<a href=#403 id=403 data-nosnippet>403</a>
-<a href=#404 id=404 data-nosnippet>404</a><span class="kw">fn </span>attach_with_reader&lt;<span class="lifetime">'a</span>&gt;(
-<a href=#405 id=405 data-nosnippet>405</a>    files: <span class="kw-2">&amp;mut </span>[ScannedFile],
-<a href=#406 id=406 data-nosnippet>406</a>    sheets: <span class="kw-2">&amp;</span>[PathBuf],
-<a href=#407 id=407 data-nosnippet>407</a>    failures: <span class="kw-2">&amp;mut </span>Vec&lt;(String, String)&gt;,
-<a href=#408 id=408 data-nosnippet>408</a>    fractions: <span class="kw-2">&amp;</span>BTreeMap&lt;String, u32&gt;,
-<a href=#409 id=409 data-nosnippet>409</a>    previous: <span class="kw">impl </span>Fn(<span class="kw-2">&amp;</span>ScannedFile) -&gt; <span class="prelude-ty">Option</span>&lt;<span class="kw-2">&amp;</span><span class="lifetime">'a </span>Metadata&gt;,
-<a href=#410 id=410 data-nosnippet>410</a>    <span class="kw-2">mut </span>unavailable: <span class="kw">impl </span>FnMut(<span class="kw-2">&amp;</span>Path) -&gt; bool,
-<a href=#411 id=411 data-nosnippet>411</a>    <span class="kw-2">mut </span>read: <span class="kw">impl </span>FnMut(<span class="kw-2">&amp;</span>Path) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="prelude-ty">Option</span>&lt;Sheet&gt;, TagError&gt;,
-<a href=#412 id=412 data-nosnippet>412</a>) {
-<a href=#413 id=413 data-nosnippet>413</a>    <span class="kw">let </span>observed: HashSet&lt;<span class="kw">_</span>&gt; = sheets.iter().map(PathBuf::as_path).collect();
-<a href=#414 id=414 data-nosnippet>414</a>    <span class="kw">let </span><span class="kw-2">mut </span>eligible = HashMap::new();
-<a href=#415 id=415 data-nosnippet>415</a>    <span class="kw">for </span>(index, file) <span class="kw">in </span>files.iter_mut().enumerate() {
-<a href=#416 id=416 data-nosnippet>416</a>        <span class="kw">if </span>file
-<a href=#417 id=417 data-nosnippet>417</a>            .tags
-<a href=#418 id=418 data-nosnippet>418</a>            .data_image
-<a href=#419 id=419 data-nosnippet>419</a>            .as_ref()
-<a href=#420 id=420 data-nosnippet>420</a>            .is_some_and(|image| image.filesystem == FORMAT)
-<a href=#421 id=421 data-nosnippet>421</a>        {
-<a href=#422 id=422 data-nosnippet>422</a>            file.tags.data_image = <span class="prelude-val">None</span>;
-<a href=#423 id=423 data-nosnippet>423</a>        }
-<a href=#424 id=424 data-nosnippet>424</a>        <span class="kw">if </span>file.tags.properties.codec == <span class="string">"ape" </span>{
-<a href=#425 id=425 data-nosnippet>425</a>            eligible.insert(PathBuf::from(<span class="kw-2">&amp;</span>file.path), index);
-<a href=#426 id=426 data-nosnippet>426</a>        }
-<a href=#427 id=427 data-nosnippet>427</a>    }
-<a href=#428 id=428 data-nosnippet>428</a>    <span class="kw">let </span>eligible_folders: HashSet&lt;<span class="kw">_</span>&gt; = eligible.keys().filter_map(|file| file.parent()).collect();
-<a href=#429 id=429 data-nosnippet>429</a>    <span class="kw">let </span><span class="kw-2">mut </span>selected = HashMap::&lt;PathBuf, (PathBuf, Sheet)&gt;::new();
-<a href=#430 id=430 data-nosnippet>430</a>    <span class="kw">let </span><span class="kw-2">mut </span>ambiguous = HashSet::new();
-<a href=#431 id=431 data-nosnippet>431</a>    <span class="kw">let </span><span class="kw-2">mut </span>unreadable = HashSet::new();
-<a href=#432 id=432 data-nosnippet>432</a>    <span class="kw">for </span>path <span class="kw">in </span>sheets {
-<a href=#433 id=433 data-nosnippet>433</a>        <span class="kw">let </span><span class="prelude-val">Some</span>(folder) = path
-<a href=#434 id=434 data-nosnippet>434</a>            .parent()
-<a href=#435 id=435 data-nosnippet>435</a>            .filter(|folder| eligible_folders.contains(folder))
-<a href=#436 id=436 data-nosnippet>436</a>        <span class="kw">else </span>{
-<a href=#437 id=437 data-nosnippet>437</a>            <span class="kw">continue</span>;
-<a href=#438 id=438 data-nosnippet>438</a>        };
-<a href=#439 id=439 data-nosnippet>439</a>        <span class="kw">match </span>read(path) {
-<a href=#440 id=440 data-nosnippet>440</a>            <span class="prelude-val">Ok</span>(<span class="prelude-val">Some</span>(sheet)) =&gt; {
-<a href=#441 id=441 data-nosnippet>441</a>                <span class="kw">let </span>source = folder.join(<span class="kw-2">&amp;</span>sheet.source);
-<a href=#442 id=442 data-nosnippet>442</a>                <span class="kw">if </span>!eligible.contains_key(<span class="kw-2">&amp;</span>source) {
-<a href=#443 id=443 data-nosnippet>443</a>                    <span class="kw">continue</span>;
-<a href=#444 id=444 data-nosnippet>444</a>                }
-<a href=#445 id=445 data-nosnippet>445</a>                <span class="kw">if </span>selected
-<a href=#446 id=446 data-nosnippet>446</a>                    .insert(source.clone(), (path.clone(), sheet))
-<a href=#447 id=447 data-nosnippet>447</a>                    .is_some()
-<a href=#448 id=448 data-nosnippet>448</a>                {
-<a href=#449 id=449 data-nosnippet>449</a>                    ambiguous.insert(source);
-<a href=#450 id=450 data-nosnippet>450</a>                }
-<a href=#451 id=451 data-nosnippet>451</a>            }
-<a href=#452 id=452 data-nosnippet>452</a>            <span class="prelude-val">Ok</span>(<span class="kw">_</span>) =&gt; {}
-<a href=#453 id=453 data-nosnippet>453</a>            <span class="prelude-val">Err</span>(error) =&gt; {
-<a href=#454 id=454 data-nosnippet>454</a>                <span class="kw">if </span><span class="macro">matches!</span>(<span class="kw-2">&amp;</span>error, TagError::Io(error)
-<a href=#455 id=455 data-nosnippet>455</a>                    <span class="kw">if </span>!<span class="macro">matches!</span>(error.kind(), io::ErrorKind::InvalidData | io::ErrorKind::InvalidInput))
-<a href=#456 id=456 data-nosnippet>456</a>                {
-<a href=#457 id=457 data-nosnippet>457</a>                    unreadable.insert(path.as_path());
-<a href=#458 id=458 data-nosnippet>458</a>                }
-<a href=#459 id=459 data-nosnippet>459</a>                failures.push((path.to_string_lossy().into_owned(), error.to_string()));
-<a href=#460 id=460 data-nosnippet>460</a>            }
-<a href=#461 id=461 data-nosnippet>461</a>        }
-<a href=#462 id=462 data-nosnippet>462</a>    }
-<a href=#463 id=463 data-nosnippet>463</a>    <span class="kw">for </span>(source, index) <span class="kw">in </span>eligible {
-<a href=#464 id=464 data-nosnippet>464</a>        <span class="kw">if </span>ambiguous.contains(<span class="kw-2">&amp;</span>source) {
-<a href=#465 id=465 data-nosnippet>465</a>            failures.push((
-<a href=#466 id=466 data-nosnippet>466</a>                source.to_string_lossy().into_owned(),
-<a href=#467 id=467 data-nosnippet>467</a>                <span class="string">"multiple CUE sheets describe this APE source"</span>.into(),
-<a href=#468 id=468 data-nosnippet>468</a>            ));
-<a href=#469 id=469 data-nosnippet>469</a>            <span class="kw">continue</span>;
-<a href=#470 id=470 data-nosnippet>470</a>        }
-<a href=#471 id=471 data-nosnippet>471</a>        <span class="kw">let </span>file = <span class="kw-2">&amp;mut </span>files[index];
-<a href=#472 id=472 data-nosnippet>472</a>        <span class="kw">if let </span><span class="prelude-val">Some</span>((path, sheet)) = selected.remove(<span class="kw-2">&amp;</span>source) {
-<a href=#473 id=473 data-nosnippet>473</a>            <span class="kw">match </span>metadata(<span class="kw-2">&amp;</span>path, sheet, file, fractions.get(<span class="kw-2">&amp;</span>file.path).copied()) {
-<a href=#474 id=474 data-nosnippet>474</a>                <span class="prelude-val">Ok</span>(image) =&gt; file.tags.data_image = <span class="prelude-val">Some</span>(image),
-<a href=#475 id=475 data-nosnippet>475</a>                <span class="prelude-val">Err</span>(error) =&gt; failures.push((path.to_string_lossy().into_owned(), error)),
-<a href=#476 id=476 data-nosnippet>476</a>            }
-<a href=#477 id=477 data-nosnippet>477</a>        } <span class="kw">else if let </span><span class="prelude-val">Some</span>(image) = previous(file).filter(|image| image.filesystem == FORMAT)
-<a href=#478 id=478 data-nosnippet>478</a>            &amp;&amp; <span class="kw">let </span><span class="prelude-val">Some</span>(range) = image.entries.first().and_then(|entry| entry.cue.as_ref())
-<a href=#479 id=479 data-nosnippet>479</a>        {
-<a href=#480 id=480 data-nosnippet>480</a>            <span class="kw">let </span>sheet = source.with_file_name(<span class="kw-2">&amp;</span>range.sheet);
-<a href=#481 id=481 data-nosnippet>481</a>            <span class="comment">// A sheet that failed before discovery may be absent from `sheets`.
-<a href=#482 id=482 data-nosnippet>482</a>            // A discovered sheet that was parsed and rejected stays rejected.
-<a href=#483 id=483 data-nosnippet>483</a>            </span><span class="kw">if </span>unreadable.contains(sheet.as_path())
-<a href=#484 id=484 data-nosnippet>484</a>                || (!observed.contains(sheet.as_path()) &amp;&amp; unavailable(<span class="kw-2">&amp;</span>sheet))
-<a href=#485 id=485 data-nosnippet>485</a>            {
-<a href=#486 id=486 data-nosnippet>486</a>                file.tags.data_image = <span class="prelude-val">Some</span>(image.clone());
-<a href=#487 id=487 data-nosnippet>487</a>            }
-<a href=#488 id=488 data-nosnippet>488</a>        }
-<a href=#489 id=489 data-nosnippet>489</a>    }
-<a href=#490 id=490 data-nosnippet>490</a>}
-<a href=#491 id=491 data-nosnippet>491</a>
-<a href=#492 id=492 data-nosnippet>492</a><span class="doccomment">/// A progressive source visit with a clip-relative clock and exact end frame.
-<a href=#493 id=493 data-nosnippet>493</a></span><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">struct </span>Playback {
-<a href=#494 id=494 data-nosnippet>494</a>    decoder: ApePcm16Decoder,
-<a href=#495 id=495 data-nosnippet>495</a>    range: Range,
-<a href=#496 id=496 data-nosnippet>496</a>    position: u64,
-<a href=#497 id=497 data-nosnippet>497</a>}
-<a href=#498 id=498 data-nosnippet>498</a>
-<a href=#499 id=499 data-nosnippet>499</a><span class="kw">impl </span>Playback {
-<a href=#500 id=500 data-nosnippet>500</a>    <span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>open(path: <span class="kw-2">&amp;</span>Path, member: <span class="kw-2">&amp;</span>Entry, range: Range) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="self">Self</span>, String&gt; {
-<a href=#501 id=501 data-nosnippet>501</a>        <span class="kw">let </span>decoder = <span class="self">Self</span>::open_checked_decoder(path, member, <span class="kw-2">&amp;</span>range)<span class="question-mark">?</span>;
-<a href=#502 id=502 data-nosnippet>502</a>        <span class="kw">let </span><span class="kw-2">mut </span>playback = <span class="self">Self </span>{
-<a href=#503 id=503 data-nosnippet>503</a>            decoder,
-<a href=#504 id=504 data-nosnippet>504</a>            range,
-<a href=#505 id=505 data-nosnippet>505</a>            position: <span class="number">0</span>,
-<a href=#506 id=506 data-nosnippet>506</a>        };
-<a href=#507 id=507 data-nosnippet>507</a>        playback.seek(<span class="number">0</span>)<span class="question-mark">?</span>;
-<a href=#508 id=508 data-nosnippet>508</a>        <span class="prelude-val">Ok</span>(playback)
-<a href=#509 id=509 data-nosnippet>509</a>    }
-<a href=#510 id=510 data-nosnippet>510</a>
-<a href=#511 id=511 data-nosnippet>511</a>    <span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>open_checked_decoder(
-<a href=#512 id=512 data-nosnippet>512</a>        path: <span class="kw-2">&amp;</span>Path,
-<a href=#513 id=513 data-nosnippet>513</a>        member: <span class="kw-2">&amp;</span>Entry,
-<a href=#514 id=514 data-nosnippet>514</a>        range: <span class="kw-2">&amp;</span>Range,
-<a href=#515 id=515 data-nosnippet>515</a>    ) -&gt; <span class="prelude-ty">Result</span>&lt;ApePcm16Decoder, String&gt; {
-<a href=#516 id=516 data-nosnippet>516</a>        <span class="kw">if </span>!range.valid(<span class="kw-2">&amp;</span>member.path) {
-<a href=#517 id=517 data-nosnippet>517</a>            <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="string">"invalid CUE selection"</span>.into());
-<a href=#518 id=518 data-nosnippet>518</a>        }
-<a href=#519 id=519 data-nosnippet>519</a>        <span class="kw">let </span>cue = path.with_file_name(<span class="kw-2">&amp;</span>range.sheet);
-<a href=#520 id=520 data-nosnippet>520</a>        <span class="kw">let </span>sheet = read_sheet(<span class="kw-2">&amp;</span>cue)
-<a href=#521 id=521 data-nosnippet>521</a>            .map_err(|error| error.to_string())<span class="question-mark">?
-<a href=#522 id=522 data-nosnippet>522</a>            </span>.ok_or(<span class="string">"missing APE CUE selection"</span>)<span class="question-mark">?</span>;
-<a href=#523 id=523 data-nosnippet>523</a>        <span class="kw">if </span>path.file_name().and_then(|name| name.to_str()) != <span class="prelude-val">Some</span>(sheet.source.as_str()) {
-<a href=#524 id=524 data-nosnippet>524</a>            <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="string">"CUE audio source changed; scan again"</span>.into());
-<a href=#525 id=525 data-nosnippet>525</a>        }
-<a href=#526 id=526 data-nosnippet>526</a>        <span class="kw">let </span>file = <span class="kw">crate</span>::tags::bytes::open_regular(path).map_err(|error| error.to_string())<span class="question-mark">?</span>;
-<a href=#527 id=527 data-nosnippet>527</a>        <span class="kw">if </span>file.metadata().map_err(|e| e.to_string())<span class="question-mark">?</span>.len() != member.size {
-<a href=#528 id=528 data-nosnippet>528</a>            <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="string">"APE file changed; scan again"</span>.into());
-<a href=#529 id=529 data-nosnippet>529</a>        }
-<a href=#530 id=530 data-nosnippet>530</a>        <span class="kw">let </span>(decoder, frames) = decoder(file)<span class="question-mark">?</span>;
-<a href=#531 id=531 data-nosnippet>531</a>        <span class="kw">if </span>!sheet.ranges(<span class="kw-2">&amp;</span>range.sheet, frames)<span class="question-mark">?</span>.contains(range) {
-<a href=#532 id=532 data-nosnippet>532</a>            <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="string">"CUE track boundaries changed; scan again"</span>.into());
+<a href=#356 id=356 data-nosnippet>356</a>        <span class="comment">// An inherited DATE still follows the APE's original-date priority.
+<a href=#357 id=357 data-nosnippet>357</a>        // A date written on the sheet takes precedence over both source tags.
+<a href=#358 id=358 data-nosnippet>358</a>        </span><span class="kw">if </span>sheet.date.is_none()
+<a href=#359 id=359 data-nosnippet>359</a>            &amp;&amp; <span class="kw">let </span><span class="prelude-val">Some</span>(value) = file.tags.fields.get(<span class="string">"originaldate"</span>)
+<a href=#360 id=360 data-nosnippet>360</a>        {
+<a href=#361 id=361 data-nosnippet>361</a>            tags.fields.insert(<span class="string">"originaldate"</span>.to_owned(), value.clone());
+<a href=#362 id=362 data-nosnippet>362</a>        }
+<a href=#363 id=363 data-nosnippet>363</a>        <span class="kw">for </span>(key, value) <span class="kw">in </span>[
+<a href=#364 id=364 data-nosnippet>364</a>            (<span class="string">"album"</span>, album),
+<a href=#365 id=365 data-nosnippet>365</a>            (<span class="string">"albumartist"</span>, album_artist),
+<a href=#366 id=366 data-nosnippet>366</a>            (<span class="string">"artist"</span>, track.performer.as_deref().or(album_artist)),
+<a href=#367 id=367 data-nosnippet>367</a>            (<span class="string">"date"</span>, sheet.date.as_deref()),
+<a href=#368 id=368 data-nosnippet>368</a>            (<span class="string">"genre"</span>, sheet.genre.as_deref()),
+<a href=#369 id=369 data-nosnippet>369</a>        ] {
+<a href=#370 id=370 data-nosnippet>370</a>            <span class="kw">if let </span><span class="prelude-val">Some</span>(value) = value {
+<a href=#371 id=371 data-nosnippet>371</a>                tags.fields.insert(key.to_owned(), <span class="macro">vec!</span>[value.to_owned()]);
+<a href=#372 id=372 data-nosnippet>372</a>            }
+<a href=#373 id=373 data-nosnippet>373</a>        }
+<a href=#374 id=374 data-nosnippet>374</a>        <span class="kw">if </span>inherited_artists.len() &gt; <span class="number">1 </span>{
+<a href=#375 id=375 data-nosnippet>375</a>            tags.fields
+<a href=#376 id=376 data-nosnippet>376</a>                .insert(<span class="string">"albumartists"</span>.into(), inherited_artists.clone());
+<a href=#377 id=377 data-nosnippet>377</a>            <span class="kw">if </span>track.performer.is_none() {
+<a href=#378 id=378 data-nosnippet>378</a>                tags.fields
+<a href=#379 id=379 data-nosnippet>379</a>                    .insert(<span class="string">"artists"</span>.into(), inherited_artists.clone());
+<a href=#380 id=380 data-nosnippet>380</a>            }
+<a href=#381 id=381 data-nosnippet>381</a>        }
+<a href=#382 id=382 data-nosnippet>382</a>        <span class="kw">if let </span><span class="prelude-val">Some</span>(title) = track.title {
+<a href=#383 id=383 data-nosnippet>383</a>            tags.insert(<span class="string">"title"</span>, title);
+<a href=#384 id=384 data-nosnippet>384</a>        }
+<a href=#385 id=385 data-nosnippet>385</a>        tags.fields
+<a href=#386 id=386 data-nosnippet>386</a>            .insert(<span class="string">"tracknumber"</span>.to_owned(), <span class="macro">vec!</span>[track.number.to_string()]);
+<a href=#387 id=387 data-nosnippet>387</a>        entries.push(Entry {
+<a href=#388 id=388 data-nosnippet>388</a>            path: coordinate(track.number),
+<a href=#389 id=389 data-nosnippet>389</a>            size: file.size,
+<a href=#390 id=390 data-nosnippet>390</a>            tags,
+<a href=#391 id=391 data-nosnippet>391</a>            cue: <span class="prelude-val">Some</span>(range),
+<a href=#392 id=392 data-nosnippet>392</a>        });
+<a href=#393 id=393 data-nosnippet>393</a>    }
+<a href=#394 id=394 data-nosnippet>394</a>    <span class="prelude-val">Ok</span>(Metadata {
+<a href=#395 id=395 data-nosnippet>395</a>        filesystem: FORMAT.to_owned(),
+<a href=#396 id=396 data-nosnippet>396</a>        entries,
+<a href=#397 id=397 data-nosnippet>397</a>    })
+<a href=#398 id=398 data-nosnippet>398</a>}
+<a href=#399 id=399 data-nosnippet>399</a>
+<a href=#400 id=400 data-nosnippet>400</a><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>attach&lt;<span class="lifetime">'a</span>&gt;(
+<a href=#401 id=401 data-nosnippet>401</a>    files: <span class="kw-2">&amp;mut </span>[ScannedFile],
+<a href=#402 id=402 data-nosnippet>402</a>    sheets: <span class="kw-2">&amp;</span>[PathBuf],
+<a href=#403 id=403 data-nosnippet>403</a>    failures: <span class="kw-2">&amp;mut </span>Vec&lt;(String, String)&gt;,
+<a href=#404 id=404 data-nosnippet>404</a>    fractions: <span class="kw-2">&amp;</span>BTreeMap&lt;String, u32&gt;,
+<a href=#405 id=405 data-nosnippet>405</a>    previous: <span class="kw">impl </span>Fn(<span class="kw-2">&amp;</span>ScannedFile) -&gt; <span class="prelude-ty">Option</span>&lt;<span class="kw-2">&amp;</span><span class="lifetime">'a </span>Metadata&gt;,
+<a href=#406 id=406 data-nosnippet>406</a>    unavailable: <span class="kw">impl </span>FnMut(<span class="kw-2">&amp;</span>Path) -&gt; bool,
+<a href=#407 id=407 data-nosnippet>407</a>) {
+<a href=#408 id=408 data-nosnippet>408</a>    attach_with_reader(
+<a href=#409 id=409 data-nosnippet>409</a>        files,
+<a href=#410 id=410 data-nosnippet>410</a>        sheets,
+<a href=#411 id=411 data-nosnippet>411</a>        failures,
+<a href=#412 id=412 data-nosnippet>412</a>        fractions,
+<a href=#413 id=413 data-nosnippet>413</a>        previous,
+<a href=#414 id=414 data-nosnippet>414</a>        unavailable,
+<a href=#415 id=415 data-nosnippet>415</a>        read_sheet,
+<a href=#416 id=416 data-nosnippet>416</a>    );
+<a href=#417 id=417 data-nosnippet>417</a>}
+<a href=#418 id=418 data-nosnippet>418</a>
+<a href=#419 id=419 data-nosnippet>419</a><span class="kw">fn </span>attach_with_reader&lt;<span class="lifetime">'a</span>&gt;(
+<a href=#420 id=420 data-nosnippet>420</a>    files: <span class="kw-2">&amp;mut </span>[ScannedFile],
+<a href=#421 id=421 data-nosnippet>421</a>    sheets: <span class="kw-2">&amp;</span>[PathBuf],
+<a href=#422 id=422 data-nosnippet>422</a>    failures: <span class="kw-2">&amp;mut </span>Vec&lt;(String, String)&gt;,
+<a href=#423 id=423 data-nosnippet>423</a>    fractions: <span class="kw-2">&amp;</span>BTreeMap&lt;String, u32&gt;,
+<a href=#424 id=424 data-nosnippet>424</a>    previous: <span class="kw">impl </span>Fn(<span class="kw-2">&amp;</span>ScannedFile) -&gt; <span class="prelude-ty">Option</span>&lt;<span class="kw-2">&amp;</span><span class="lifetime">'a </span>Metadata&gt;,
+<a href=#425 id=425 data-nosnippet>425</a>    <span class="kw-2">mut </span>unavailable: <span class="kw">impl </span>FnMut(<span class="kw-2">&amp;</span>Path) -&gt; bool,
+<a href=#426 id=426 data-nosnippet>426</a>    <span class="kw-2">mut </span>read: <span class="kw">impl </span>FnMut(<span class="kw-2">&amp;</span>Path) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="prelude-ty">Option</span>&lt;Sheet&gt;, TagError&gt;,
+<a href=#427 id=427 data-nosnippet>427</a>) {
+<a href=#428 id=428 data-nosnippet>428</a>    <span class="kw">let </span>observed: HashSet&lt;<span class="kw">_</span>&gt; = sheets.iter().map(PathBuf::as_path).collect();
+<a href=#429 id=429 data-nosnippet>429</a>    <span class="kw">let </span><span class="kw-2">mut </span>eligible = HashMap::new();
+<a href=#430 id=430 data-nosnippet>430</a>    <span class="kw">for </span>(index, file) <span class="kw">in </span>files.iter_mut().enumerate() {
+<a href=#431 id=431 data-nosnippet>431</a>        <span class="kw">if </span>file
+<a href=#432 id=432 data-nosnippet>432</a>            .tags
+<a href=#433 id=433 data-nosnippet>433</a>            .data_image
+<a href=#434 id=434 data-nosnippet>434</a>            .as_ref()
+<a href=#435 id=435 data-nosnippet>435</a>            .is_some_and(|image| image.filesystem == FORMAT)
+<a href=#436 id=436 data-nosnippet>436</a>        {
+<a href=#437 id=437 data-nosnippet>437</a>            file.tags.data_image = <span class="prelude-val">None</span>;
+<a href=#438 id=438 data-nosnippet>438</a>        }
+<a href=#439 id=439 data-nosnippet>439</a>        <span class="kw">if </span>file.tags.properties.codec == <span class="string">"ape" </span>{
+<a href=#440 id=440 data-nosnippet>440</a>            eligible.insert(PathBuf::from(<span class="kw-2">&amp;</span>file.path), index);
+<a href=#441 id=441 data-nosnippet>441</a>        }
+<a href=#442 id=442 data-nosnippet>442</a>    }
+<a href=#443 id=443 data-nosnippet>443</a>    <span class="kw">let </span>eligible_folders: HashSet&lt;<span class="kw">_</span>&gt; = eligible.keys().filter_map(|file| file.parent()).collect();
+<a href=#444 id=444 data-nosnippet>444</a>    <span class="kw">let </span><span class="kw-2">mut </span>selected = HashMap::&lt;PathBuf, (PathBuf, Sheet)&gt;::new();
+<a href=#445 id=445 data-nosnippet>445</a>    <span class="kw">let </span><span class="kw-2">mut </span>ambiguous = HashSet::new();
+<a href=#446 id=446 data-nosnippet>446</a>    <span class="kw">let </span><span class="kw-2">mut </span>unreadable = HashSet::new();
+<a href=#447 id=447 data-nosnippet>447</a>    <span class="kw">for </span>path <span class="kw">in </span>sheets {
+<a href=#448 id=448 data-nosnippet>448</a>        <span class="kw">let </span><span class="prelude-val">Some</span>(folder) = path
+<a href=#449 id=449 data-nosnippet>449</a>            .parent()
+<a href=#450 id=450 data-nosnippet>450</a>            .filter(|folder| eligible_folders.contains(folder))
+<a href=#451 id=451 data-nosnippet>451</a>        <span class="kw">else </span>{
+<a href=#452 id=452 data-nosnippet>452</a>            <span class="kw">continue</span>;
+<a href=#453 id=453 data-nosnippet>453</a>        };
+<a href=#454 id=454 data-nosnippet>454</a>        <span class="kw">match </span>read(path) {
+<a href=#455 id=455 data-nosnippet>455</a>            <span class="prelude-val">Ok</span>(<span class="prelude-val">Some</span>(sheet)) =&gt; {
+<a href=#456 id=456 data-nosnippet>456</a>                <span class="kw">let </span>source = folder.join(<span class="kw-2">&amp;</span>sheet.source);
+<a href=#457 id=457 data-nosnippet>457</a>                <span class="kw">if </span>!eligible.contains_key(<span class="kw-2">&amp;</span>source) {
+<a href=#458 id=458 data-nosnippet>458</a>                    <span class="kw">continue</span>;
+<a href=#459 id=459 data-nosnippet>459</a>                }
+<a href=#460 id=460 data-nosnippet>460</a>                <span class="kw">if </span>selected
+<a href=#461 id=461 data-nosnippet>461</a>                    .insert(source.clone(), (path.clone(), sheet))
+<a href=#462 id=462 data-nosnippet>462</a>                    .is_some()
+<a href=#463 id=463 data-nosnippet>463</a>                {
+<a href=#464 id=464 data-nosnippet>464</a>                    ambiguous.insert(source);
+<a href=#465 id=465 data-nosnippet>465</a>                }
+<a href=#466 id=466 data-nosnippet>466</a>            }
+<a href=#467 id=467 data-nosnippet>467</a>            <span class="prelude-val">Ok</span>(<span class="kw">_</span>) =&gt; {}
+<a href=#468 id=468 data-nosnippet>468</a>            <span class="prelude-val">Err</span>(error) =&gt; {
+<a href=#469 id=469 data-nosnippet>469</a>                <span class="kw">if </span><span class="macro">matches!</span>(<span class="kw-2">&amp;</span>error, TagError::Io(error)
+<a href=#470 id=470 data-nosnippet>470</a>                    <span class="kw">if </span>!<span class="macro">matches!</span>(error.kind(), io::ErrorKind::InvalidData | io::ErrorKind::InvalidInput))
+<a href=#471 id=471 data-nosnippet>471</a>                {
+<a href=#472 id=472 data-nosnippet>472</a>                    unreadable.insert(path.as_path());
+<a href=#473 id=473 data-nosnippet>473</a>                }
+<a href=#474 id=474 data-nosnippet>474</a>                failures.push((path.to_string_lossy().into_owned(), error.to_string()));
+<a href=#475 id=475 data-nosnippet>475</a>            }
+<a href=#476 id=476 data-nosnippet>476</a>        }
+<a href=#477 id=477 data-nosnippet>477</a>    }
+<a href=#478 id=478 data-nosnippet>478</a>    <span class="kw">for </span>(source, index) <span class="kw">in </span>eligible {
+<a href=#479 id=479 data-nosnippet>479</a>        <span class="kw">if </span>ambiguous.contains(<span class="kw-2">&amp;</span>source) {
+<a href=#480 id=480 data-nosnippet>480</a>            failures.push((
+<a href=#481 id=481 data-nosnippet>481</a>                source.to_string_lossy().into_owned(),
+<a href=#482 id=482 data-nosnippet>482</a>                <span class="string">"multiple CUE sheets describe this APE source"</span>.into(),
+<a href=#483 id=483 data-nosnippet>483</a>            ));
+<a href=#484 id=484 data-nosnippet>484</a>            <span class="kw">continue</span>;
+<a href=#485 id=485 data-nosnippet>485</a>        }
+<a href=#486 id=486 data-nosnippet>486</a>        <span class="kw">let </span>file = <span class="kw-2">&amp;mut </span>files[index];
+<a href=#487 id=487 data-nosnippet>487</a>        <span class="kw">if let </span><span class="prelude-val">Some</span>((path, sheet)) = selected.remove(<span class="kw-2">&amp;</span>source) {
+<a href=#488 id=488 data-nosnippet>488</a>            <span class="kw">match </span>metadata(<span class="kw-2">&amp;</span>path, sheet, file, fractions.get(<span class="kw-2">&amp;</span>file.path).copied()) {
+<a href=#489 id=489 data-nosnippet>489</a>                <span class="prelude-val">Ok</span>(image) =&gt; file.tags.data_image = <span class="prelude-val">Some</span>(image),
+<a href=#490 id=490 data-nosnippet>490</a>                <span class="prelude-val">Err</span>(error) =&gt; failures.push((path.to_string_lossy().into_owned(), error)),
+<a href=#491 id=491 data-nosnippet>491</a>            }
+<a href=#492 id=492 data-nosnippet>492</a>        } <span class="kw">else if let </span><span class="prelude-val">Some</span>(image) = previous(file).filter(|image| image.filesystem == FORMAT)
+<a href=#493 id=493 data-nosnippet>493</a>            &amp;&amp; <span class="kw">let </span><span class="prelude-val">Some</span>(range) = image.entries.first().and_then(|entry| entry.cue.as_ref())
+<a href=#494 id=494 data-nosnippet>494</a>        {
+<a href=#495 id=495 data-nosnippet>495</a>            <span class="kw">let </span>sheet = source.with_file_name(<span class="kw-2">&amp;</span>range.sheet);
+<a href=#496 id=496 data-nosnippet>496</a>            <span class="comment">// A sheet that failed before discovery may be absent from `sheets`.
+<a href=#497 id=497 data-nosnippet>497</a>            // A discovered sheet that was parsed and rejected stays rejected.
+<a href=#498 id=498 data-nosnippet>498</a>            </span><span class="kw">if </span>unreadable.contains(sheet.as_path())
+<a href=#499 id=499 data-nosnippet>499</a>                || (!observed.contains(sheet.as_path()) &amp;&amp; unavailable(<span class="kw-2">&amp;</span>sheet))
+<a href=#500 id=500 data-nosnippet>500</a>            {
+<a href=#501 id=501 data-nosnippet>501</a>                file.tags.data_image = <span class="prelude-val">Some</span>(image.clone());
+<a href=#502 id=502 data-nosnippet>502</a>            }
+<a href=#503 id=503 data-nosnippet>503</a>        }
+<a href=#504 id=504 data-nosnippet>504</a>    }
+<a href=#505 id=505 data-nosnippet>505</a>}
+<a href=#506 id=506 data-nosnippet>506</a>
+<a href=#507 id=507 data-nosnippet>507</a><span class="doccomment">/// A progressive source visit with a clip-relative clock and exact end frame.
+<a href=#508 id=508 data-nosnippet>508</a></span><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">struct </span>Playback {
+<a href=#509 id=509 data-nosnippet>509</a>    decoder: ApePcm16Decoder,
+<a href=#510 id=510 data-nosnippet>510</a>    range: Range,
+<a href=#511 id=511 data-nosnippet>511</a>    position: u64,
+<a href=#512 id=512 data-nosnippet>512</a>}
+<a href=#513 id=513 data-nosnippet>513</a>
+<a href=#514 id=514 data-nosnippet>514</a><span class="kw">impl </span>Playback {
+<a href=#515 id=515 data-nosnippet>515</a>    <span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>open(path: <span class="kw-2">&amp;</span>Path, member: <span class="kw-2">&amp;</span>Entry, range: Range) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="self">Self</span>, String&gt; {
+<a href=#516 id=516 data-nosnippet>516</a>        <span class="kw">let </span>decoder = <span class="self">Self</span>::open_checked_decoder(path, member, <span class="kw-2">&amp;</span>range)<span class="question-mark">?</span>;
+<a href=#517 id=517 data-nosnippet>517</a>        <span class="kw">let </span><span class="kw-2">mut </span>playback = <span class="self">Self </span>{
+<a href=#518 id=518 data-nosnippet>518</a>            decoder,
+<a href=#519 id=519 data-nosnippet>519</a>            range,
+<a href=#520 id=520 data-nosnippet>520</a>            position: <span class="number">0</span>,
+<a href=#521 id=521 data-nosnippet>521</a>        };
+<a href=#522 id=522 data-nosnippet>522</a>        playback.seek(<span class="number">0</span>)<span class="question-mark">?</span>;
+<a href=#523 id=523 data-nosnippet>523</a>        <span class="prelude-val">Ok</span>(playback)
+<a href=#524 id=524 data-nosnippet>524</a>    }
+<a href=#525 id=525 data-nosnippet>525</a>
+<a href=#526 id=526 data-nosnippet>526</a>    <span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>open_checked_decoder(
+<a href=#527 id=527 data-nosnippet>527</a>        path: <span class="kw-2">&amp;</span>Path,
+<a href=#528 id=528 data-nosnippet>528</a>        member: <span class="kw-2">&amp;</span>Entry,
+<a href=#529 id=529 data-nosnippet>529</a>        range: <span class="kw-2">&amp;</span>Range,
+<a href=#530 id=530 data-nosnippet>530</a>    ) -&gt; <span class="prelude-ty">Result</span>&lt;ApePcm16Decoder, String&gt; {
+<a href=#531 id=531 data-nosnippet>531</a>        <span class="kw">if </span>!range.valid(<span class="kw-2">&amp;</span>member.path) {
+<a href=#532 id=532 data-nosnippet>532</a>            <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="string">"invalid CUE selection"</span>.into());
 <a href=#533 id=533 data-nosnippet>533</a>        }
-<a href=#534 id=534 data-nosnippet>534</a>        <span class="prelude-val">Ok</span>(decoder)
-<a href=#535 id=535 data-nosnippet>535</a>    }
-<a href=#536 id=536 data-nosnippet>536</a>
-<a href=#537 id=537 data-nosnippet>537</a>    <span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>seek(<span class="kw-2">&amp;mut </span><span class="self">self</span>, relative: u64) -&gt; <span class="prelude-ty">Result</span>&lt;u64, String&gt; {
-<a href=#538 id=538 data-nosnippet>538</a>        <span class="self">self</span>.position = <span class="self">self</span>.range.start + relative.min(<span class="self">self</span>.range.end - <span class="self">self</span>.range.start);
-<a href=#539 id=539 data-nosnippet>539</a>        <span class="self">self</span>.decoder
-<a href=#540 id=540 data-nosnippet>540</a>            .seek(<span class="self">self</span>.position)
-<a href=#541 id=541 data-nosnippet>541</a>            .map_err(|e| e.to_string())<span class="question-mark">?</span>;
-<a href=#542 id=542 data-nosnippet>542</a>        <span class="prelude-val">Ok</span>(<span class="self">self</span>.position - <span class="self">self</span>.range.start)
-<a href=#543 id=543 data-nosnippet>543</a>    }
-<a href=#544 id=544 data-nosnippet>544</a>
-<a href=#545 id=545 data-nosnippet>545</a>    <span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>next_chunk(<span class="kw-2">&amp;mut </span><span class="self">self</span>) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="prelude-ty">Option</span>&lt;Vec&lt;f64&gt;&gt;, String&gt; {
-<a href=#546 id=546 data-nosnippet>546</a>        <span class="kw">if </span><span class="self">self</span>.position == <span class="self">self</span>.range.end {
-<a href=#547 id=547 data-nosnippet>547</a>            <span class="kw">return </span><span class="prelude-val">Ok</span>(<span class="prelude-val">None</span>);
+<a href=#534 id=534 data-nosnippet>534</a>        <span class="kw">let </span>cue = path.with_file_name(<span class="kw-2">&amp;</span>range.sheet);
+<a href=#535 id=535 data-nosnippet>535</a>        <span class="kw">let </span>sheet = read_sheet(<span class="kw-2">&amp;</span>cue)
+<a href=#536 id=536 data-nosnippet>536</a>            .map_err(|error| error.to_string())<span class="question-mark">?
+<a href=#537 id=537 data-nosnippet>537</a>            </span>.ok_or(<span class="string">"missing APE CUE selection"</span>)<span class="question-mark">?</span>;
+<a href=#538 id=538 data-nosnippet>538</a>        <span class="kw">if </span>path.file_name().and_then(|name| name.to_str()) != <span class="prelude-val">Some</span>(sheet.source.as_str()) {
+<a href=#539 id=539 data-nosnippet>539</a>            <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="string">"CUE audio source changed; scan again"</span>.into());
+<a href=#540 id=540 data-nosnippet>540</a>        }
+<a href=#541 id=541 data-nosnippet>541</a>        <span class="kw">let </span>file = <span class="kw">crate</span>::tags::bytes::open_regular(path).map_err(|error| error.to_string())<span class="question-mark">?</span>;
+<a href=#542 id=542 data-nosnippet>542</a>        <span class="kw">if </span>file.metadata().map_err(|e| e.to_string())<span class="question-mark">?</span>.len() != member.size {
+<a href=#543 id=543 data-nosnippet>543</a>            <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="string">"APE file changed; scan again"</span>.into());
+<a href=#544 id=544 data-nosnippet>544</a>        }
+<a href=#545 id=545 data-nosnippet>545</a>        <span class="kw">let </span>(decoder, frames) = decoder(file)<span class="question-mark">?</span>;
+<a href=#546 id=546 data-nosnippet>546</a>        <span class="kw">if </span>!sheet.ranges(<span class="kw-2">&amp;</span>range.sheet, frames)<span class="question-mark">?</span>.contains(range) {
+<a href=#547 id=547 data-nosnippet>547</a>            <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="string">"CUE track boundaries changed; scan again"</span>.into());
 <a href=#548 id=548 data-nosnippet>548</a>        }
-<a href=#549 id=549 data-nosnippet>549</a>        <span class="kw">let </span>bytes = <span class="self">self
-<a href=#550 id=550 data-nosnippet>550</a>            </span>.decoder
-<a href=#551 id=551 data-nosnippet>551</a>            .next_chunk()
-<a href=#552 id=552 data-nosnippet>552</a>            .map_err(|e| e.to_string())<span class="question-mark">?
-<a href=#553 id=553 data-nosnippet>553</a>            </span>.ok_or(<span class="string">"APE ended before the CUE track boundary"</span>)<span class="question-mark">?</span>;
-<a href=#554 id=554 data-nosnippet>554</a>        <span class="kw">let </span>frame_bytes = bytes.as_chunks::&lt;<span class="number">4</span>&gt;();
-<a href=#555 id=555 data-nosnippet>555</a>        <span class="kw">if </span>!frame_bytes.<span class="number">1</span>.is_empty() || frame_bytes.<span class="number">0</span>.is_empty() {
-<a href=#556 id=556 data-nosnippet>556</a>            <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="string">"incomplete APE PCM frames"</span>.into());
-<a href=#557 id=557 data-nosnippet>557</a>        }
-<a href=#558 id=558 data-nosnippet>558</a>        <span class="kw">let </span>available = frame_bytes
-<a href=#559 id=559 data-nosnippet>559</a>            .<span class="number">0
-<a href=#560 id=560 data-nosnippet>560</a>            </span>.len()
-<a href=#561 id=561 data-nosnippet>561</a>            .min((<span class="self">self</span>.range.end - <span class="self">self</span>.position) <span class="kw">as </span>usize);
-<a href=#562 id=562 data-nosnippet>562</a>        <span class="self">self</span>.position += available <span class="kw">as </span>u64;
-<a href=#563 id=563 data-nosnippet>563</a>        <span class="kw">let </span>pcm = frame_bytes.<span class="number">0</span>[..available]
-<a href=#564 id=564 data-nosnippet>564</a>            .iter()
-<a href=#565 id=565 data-nosnippet>565</a>            .flat_map(|frame| {
-<a href=#566 id=566 data-nosnippet>566</a>                <span class="kw">let </span>left = i16::from_le_bytes([frame[<span class="number">0</span>], frame[<span class="number">1</span>]]);
-<a href=#567 id=567 data-nosnippet>567</a>                <span class="kw">let </span>right = i16::from_le_bytes([frame[<span class="number">2</span>], frame[<span class="number">3</span>]]);
-<a href=#568 id=568 data-nosnippet>568</a>                [f64::from(left) / <span class="number">32768.0</span>, f64::from(right) / <span class="number">32768.0</span>]
-<a href=#569 id=569 data-nosnippet>569</a>            })
-<a href=#570 id=570 data-nosnippet>570</a>            .collect();
-<a href=#571 id=571 data-nosnippet>571</a>        <span class="prelude-val">Ok</span>(<span class="prelude-val">Some</span>(pcm))
-<a href=#572 id=572 data-nosnippet>572</a>    }
-<a href=#573 id=573 data-nosnippet>573</a>}
-<a href=#574 id=574 data-nosnippet>574</a>
-<a href=#575 id=575 data-nosnippet>575</a><span class="attr">#[cfg(test)]
-<a href=#576 id=576 data-nosnippet>576</a>#[path = <span class="string">"cue_tests.rs"</span>]
-<a href=#577 id=577 data-nosnippet>577</a></span><span class="kw">mod </span>tests;</code></pre></div></section></main></body></html>
+<a href=#549 id=549 data-nosnippet>549</a>        <span class="prelude-val">Ok</span>(decoder)
+<a href=#550 id=550 data-nosnippet>550</a>    }
+<a href=#551 id=551 data-nosnippet>551</a>
+<a href=#552 id=552 data-nosnippet>552</a>    <span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>seek(<span class="kw-2">&amp;mut </span><span class="self">self</span>, relative: u64) -&gt; <span class="prelude-ty">Result</span>&lt;u64, String&gt; {
+<a href=#553 id=553 data-nosnippet>553</a>        <span class="self">self</span>.position = <span class="self">self</span>.range.start + relative.min(<span class="self">self</span>.range.end - <span class="self">self</span>.range.start);
+<a href=#554 id=554 data-nosnippet>554</a>        <span class="self">self</span>.decoder
+<a href=#555 id=555 data-nosnippet>555</a>            .seek(<span class="self">self</span>.position)
+<a href=#556 id=556 data-nosnippet>556</a>            .map_err(|e| e.to_string())<span class="question-mark">?</span>;
+<a href=#557 id=557 data-nosnippet>557</a>        <span class="prelude-val">Ok</span>(<span class="self">self</span>.position - <span class="self">self</span>.range.start)
+<a href=#558 id=558 data-nosnippet>558</a>    }
+<a href=#559 id=559 data-nosnippet>559</a>
+<a href=#560 id=560 data-nosnippet>560</a>    <span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>next_chunk(<span class="kw-2">&amp;mut </span><span class="self">self</span>) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="prelude-ty">Option</span>&lt;Vec&lt;f64&gt;&gt;, String&gt; {
+<a href=#561 id=561 data-nosnippet>561</a>        <span class="kw">if </span><span class="self">self</span>.position == <span class="self">self</span>.range.end {
+<a href=#562 id=562 data-nosnippet>562</a>            <span class="kw">return </span><span class="prelude-val">Ok</span>(<span class="prelude-val">None</span>);
+<a href=#563 id=563 data-nosnippet>563</a>        }
+<a href=#564 id=564 data-nosnippet>564</a>        <span class="kw">let </span>bytes = <span class="self">self
+<a href=#565 id=565 data-nosnippet>565</a>            </span>.decoder
+<a href=#566 id=566 data-nosnippet>566</a>            .next_chunk()
+<a href=#567 id=567 data-nosnippet>567</a>            .map_err(|e| e.to_string())<span class="question-mark">?
+<a href=#568 id=568 data-nosnippet>568</a>            </span>.ok_or(<span class="string">"APE ended before the CUE track boundary"</span>)<span class="question-mark">?</span>;
+<a href=#569 id=569 data-nosnippet>569</a>        <span class="kw">let </span>frame_bytes = bytes.as_chunks::&lt;<span class="number">4</span>&gt;();
+<a href=#570 id=570 data-nosnippet>570</a>        <span class="kw">if </span>!frame_bytes.<span class="number">1</span>.is_empty() || frame_bytes.<span class="number">0</span>.is_empty() {
+<a href=#571 id=571 data-nosnippet>571</a>            <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="string">"incomplete APE PCM frames"</span>.into());
+<a href=#572 id=572 data-nosnippet>572</a>        }
+<a href=#573 id=573 data-nosnippet>573</a>        <span class="kw">let </span>available = frame_bytes
+<a href=#574 id=574 data-nosnippet>574</a>            .<span class="number">0
+<a href=#575 id=575 data-nosnippet>575</a>            </span>.len()
+<a href=#576 id=576 data-nosnippet>576</a>            .min((<span class="self">self</span>.range.end - <span class="self">self</span>.position) <span class="kw">as </span>usize);
+<a href=#577 id=577 data-nosnippet>577</a>        <span class="self">self</span>.position += available <span class="kw">as </span>u64;
+<a href=#578 id=578 data-nosnippet>578</a>        <span class="kw">let </span>pcm = frame_bytes.<span class="number">0</span>[..available]
+<a href=#579 id=579 data-nosnippet>579</a>            .iter()
+<a href=#580 id=580 data-nosnippet>580</a>            .flat_map(|frame| {
+<a href=#581 id=581 data-nosnippet>581</a>                <span class="kw">let </span>left = i16::from_le_bytes([frame[<span class="number">0</span>], frame[<span class="number">1</span>]]);
+<a href=#582 id=582 data-nosnippet>582</a>                <span class="kw">let </span>right = i16::from_le_bytes([frame[<span class="number">2</span>], frame[<span class="number">3</span>]]);
+<a href=#583 id=583 data-nosnippet>583</a>                [f64::from(left) / <span class="number">32768.0</span>, f64::from(right) / <span class="number">32768.0</span>]
+<a href=#584 id=584 data-nosnippet>584</a>            })
+<a href=#585 id=585 data-nosnippet>585</a>            .collect();
+<a href=#586 id=586 data-nosnippet>586</a>        <span class="prelude-val">Ok</span>(<span class="prelude-val">Some</span>(pcm))
+<a href=#587 id=587 data-nosnippet>587</a>    }
+<a href=#588 id=588 data-nosnippet>588</a>}
+<a href=#589 id=589 data-nosnippet>589</a>
+<a href=#590 id=590 data-nosnippet>590</a><span class="attr">#[cfg(test)]
+<a href=#591 id=591 data-nosnippet>591</a>#[path = <span class="string">"cue_tests.rs"</span>]
+<a href=#592 id=592 data-nosnippet>592</a></span><span class="kw">mod </span>tests;</code></pre></div></section></main></body></html>

@@ -124,7 +124,7 @@
 <a href=#124 id=124 data-nosnippet>124</a>/// nobody has fetched has no dates: none of those is a fault, and a page does
 <a href=#125 id=125 data-nosnippet>125</a>/// not fail because a line could not be filled.
 <a href=#126 id=126 data-nosnippet>126</a></span><span class="kw">fn </span>say_who_was_in_the_band(args: <span class="kw-2">&amp;</span>Args, catalog: <span class="kw-2">&amp;</span>Catalog, release: <span class="kw-2">&amp;</span>Release) {
-<a href=#127 id=127 data-nosnippet>127</a>    <span class="kw">let </span>(<span class="prelude-val">Some</span>(year), <span class="prelude-val">Some</span>(artist_id)) = (release.year, release.album_artist_id) <span class="kw">else </span>{
+<a href=#127 id=127 data-nosnippet>127</a>    <span class="kw">let </span>(<span class="prelude-val">Some</span>(year), <span class="prelude-val">Some</span>(artist_id)) = (release.known_year(), release.album_artist_id) <span class="kw">else </span>{
 <a href=#128 id=128 data-nosnippet>128</a>        <span class="kw">return</span>;
 <a href=#129 id=129 data-nosnippet>129</a>    };
 <a href=#130 id=130 data-nosnippet>130</a>    <span class="kw">let </span><span class="prelude-val">Some</span>(facts) = <span class="kw">super</span>::artist_facts_for(args, catalog, artist_id) <span class="kw">else </span>{
@@ -188,7 +188,7 @@
 <a href=#188 id=188 data-nosnippet>188</a>        ))
 <a href=#189 id=189 data-nosnippet>189</a>    );
 <a href=#190 id=190 data-nosnippet>190</a>    <span class="macro">println!</span>(<span class="string">"  {}"</span>, ui::bold(<span class="kw-2">&amp;</span>artist));
-<a href=#191 id=191 data-nosnippet>191</a>    <span class="kw">if let </span><span class="prelude-val">Some</span>(year) = release.year {
+<a href=#191 id=191 data-nosnippet>191</a>    <span class="kw">if let </span><span class="prelude-val">Some</span>(year) = release.known_year() {
 <a href=#192 id=192 data-nosnippet>192</a>        <span class="macro">println!</span>(<span class="string">"  {year}"</span>);
 <a href=#193 id=193 data-nosnippet>193</a>    }
 <a href=#194 id=194 data-nosnippet>194</a>    <span class="kw">let </span>labels: Vec&lt;String&gt; = release
@@ -239,7 +239,7 @@
 <a href=#239 id=239 data-nosnippet>239</a>            }
 <a href=#240 id=240 data-nosnippet>240</a>            <span class="kw">if let </span><span class="prelude-val">Some</span>(edition) = catalog.release(edition_id) {
 <a href=#241 id=241 data-nosnippet>241</a>                <span class="kw">let </span>year = edition
-<a href=#242 id=242 data-nosnippet>242</a>                    .year
+<a href=#242 id=242 data-nosnippet>242</a>                    .known_year()
 <a href=#243 id=243 data-nosnippet>243</a>                    .map(|year| <span class="macro">format!</span>(<span class="string">" ({year})"</span>))
 <a href=#244 id=244 data-nosnippet>244</a>                    .unwrap_or_default();
 <a href=#245 id=245 data-nosnippet>245</a>                <span class="macro">println!</span>(

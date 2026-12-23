@@ -803,299 +803,302 @@
 <a href=#803 id=803 data-nosnippet>803</a>        <span class="kw">if </span>extras == Extras::Images &amp;&amp; !is_image(<span class="kw-2">&amp;</span>name) {
 <a href=#804 id=804 data-nosnippet>804</a>            <span class="kw">continue</span>;
 <a href=#805 id=805 data-nosnippet>805</a>        }
-<a href=#806 id=806 data-nosnippet>806</a>        <span class="kw">let </span>source = path.to_str().ok_or_else(|| Failed {
-<a href=#807 id=807 data-nosnippet>807</a>            source: path.clone(),
-<a href=#808 id=808 data-nosnippet>808</a>            reason: <span class="string">"companion path is not valid UTF-8"</span>.into(),
-<a href=#809 id=809 data-nosnippet>809</a>        })<span class="question-mark">?</span>;
-<a href=#810 id=810 data-nosnippet>810</a>        found.push(source.to_owned());
-<a href=#811 id=811 data-nosnippet>811</a>    }
-<a href=#812 id=812 data-nosnippet>812</a>    folders.sort();
-<a href=#813 id=813 data-nosnippet>813</a>    <span class="prelude-val">Ok</span>(folders)
-<a href=#814 id=814 data-nosnippet>814</a>}
-<a href=#815 id=815 data-nosnippet>815</a>
-<a href=#816 id=816 data-nosnippet>816</a><span class="kw">fn </span>companion_is_excluded(path: <span class="kw-2">&amp;</span>Path, excluded: <span class="kw-2">&amp;</span>[String]) -&gt; <span class="prelude-ty">Result</span>&lt;bool, Failed&gt; {
-<a href=#817 id=817 data-nosnippet>817</a>    <span class="kw">if </span>excluded.is_empty() {
-<a href=#818 id=818 data-nosnippet>818</a>        <span class="kw">return </span><span class="prelude-val">Ok</span>(<span class="bool-val">false</span>);
-<a href=#819 id=819 data-nosnippet>819</a>    }
-<a href=#820 id=820 data-nosnippet>820</a>    <span class="kw">let </span>is_excluded = |path: <span class="kw-2">&amp;</span>Path| excluded.iter().any(|root| path.starts_with(root));
-<a href=#821 id=821 data-nosnippet>821</a>    <span class="kw">if </span>is_excluded(path) {
-<a href=#822 id=822 data-nosnippet>822</a>        <span class="kw">return </span><span class="prelude-val">Ok</span>(<span class="bool-val">true</span>);
-<a href=#823 id=823 data-nosnippet>823</a>    }
-<a href=#824 id=824 data-nosnippet>824</a>    <span class="kw">let </span>resolved = path
-<a href=#825 id=825 data-nosnippet>825</a>        .canonicalize()
-<a href=#826 id=826 data-nosnippet>826</a>        .map_err(|error| extra_error(path, error))<span class="question-mark">?</span>;
-<a href=#827 id=827 data-nosnippet>827</a>    <span class="prelude-val">Ok</span>(is_excluded(<span class="kw-2">&amp;</span>resolved))
-<a href=#828 id=828 data-nosnippet>828</a>}
-<a href=#829 id=829 data-nosnippet>829</a>
-<a href=#830 id=830 data-nosnippet>830</a><span class="kw">fn </span>extra_error(path: <span class="kw-2">&amp;</span>Path, error: std::io::Error) -&gt; Failed {
-<a href=#831 id=831 data-nosnippet>831</a>    Failed {
-<a href=#832 id=832 data-nosnippet>832</a>        source: path.to_path_buf(),
-<a href=#833 id=833 data-nosnippet>833</a>        reason: <span class="macro">format!</span>(<span class="string">"cannot read requested companions: {error}"</span>),
-<a href=#834 id=834 data-nosnippet>834</a>    }
-<a href=#835 id=835 data-nosnippet>835</a>}
-<a href=#836 id=836 data-nosnippet>836</a>
-<a href=#837 id=837 data-nosnippet>837</a><span class="doccomment">/// `true` when a file name ends in an extension pictures use.
-<a href=#838 id=838 data-nosnippet>838</a></span><span class="kw">fn </span>is_image(name: <span class="kw-2">&amp;</span>str) -&gt; bool {
-<a href=#839 id=839 data-nosnippet>839</a>    name.rsplit_once(<span class="string">'.'</span>).is_some_and(|(<span class="kw">_</span>, extension)| {
-<a href=#840 id=840 data-nosnippet>840</a>        <span class="kw">let </span>extension = extension.to_ascii_lowercase();
-<a href=#841 id=841 data-nosnippet>841</a>        IMAGE_EXTENSIONS.contains(<span class="kw-2">&amp;</span>extension.as_str())
-<a href=#842 id=842 data-nosnippet>842</a>    })
-<a href=#843 id=843 data-nosnippet>843</a>}
-<a href=#844 id=844 data-nosnippet>844</a>
-<a href=#845 id=845 data-nosnippet>845</a><span class="doccomment">/// The path of a file relative to the watched root that holds it.
-<a href=#846 id=846 data-nosnippet>846</a>///
-<a href=#847 id=847 data-nosnippet>847</a>/// `None` when no root does, which is not a fault to hide: the file has no tree
-<a href=#848 id=848 data-nosnippet>848</a>/// to keep, and putting it at the destination's top level would silently mix it
-<a href=#849 id=849 data-nosnippet>849</a>/// in with the folders that do.
-<a href=#850 id=850 data-nosnippet>850</a></span><span class="kw">fn </span>under_a_root(catalog: <span class="kw-2">&amp;</span>Catalog, path: <span class="kw-2">&amp;</span>str) -&gt; <span class="prelude-ty">Option</span>&lt;String&gt; {
-<a href=#851 id=851 data-nosnippet>851</a>    watched_root(catalog, path)
-<a href=#852 id=852 data-nosnippet>852</a>        .and_then(|root| text::relative_under(path, root).filter(|rest| !rest.is_empty()))
-<a href=#853 id=853 data-nosnippet>853</a>}
-<a href=#854 id=854 data-nosnippet>854</a>
-<a href=#855 id=855 data-nosnippet>855</a><span class="kw">fn </span>watched_root&lt;<span class="lifetime">'a</span>&gt;(catalog: <span class="kw-2">&amp;</span><span class="lifetime">'a </span>Catalog, path: <span class="kw-2">&amp;</span>str) -&gt; <span class="prelude-ty">Option</span>&lt;<span class="kw-2">&amp;</span><span class="lifetime">'a </span>str&gt; {
-<a href=#856 id=856 data-nosnippet>856</a>    <span class="comment">// The longest matching root wins. Nesting one watched folder inside another
-<a href=#857 id=857 data-nosnippet>857</a>    // is legal, and taking the shorter one would carry the intermediate
-<a href=#858 id=858 data-nosnippet>858</a>    // folders into a destination the user asked to be rid of.
-<a href=#859 id=859 data-nosnippet>859</a>    </span>catalog
-<a href=#860 id=860 data-nosnippet>860</a>        .roots
-<a href=#861 id=861 data-nosnippet>861</a>        .iter()
-<a href=#862 id=862 data-nosnippet>862</a>        .filter(|root| text::is_under(path, root))
-<a href=#863 id=863 data-nosnippet>863</a>        .max_by_key(|root| root.len())
-<a href=#864 id=864 data-nosnippet>864</a>        .map(String::as_str)
-<a href=#865 id=865 data-nosnippet>865</a>}
-<a href=#866 id=866 data-nosnippet>866</a>
-<a href=#867 id=867 data-nosnippet>867</a><span class="doccomment">/// Original directories have stable placements; each output parent has its
-<a href=#868 id=868 data-nosnippet>868</a>/// own namespace shared by files and directories. Conservative matching keys make
-<a href=#869 id=869 data-nosnippet>869</a>/// the plan portable without allowing a case variant to silently merge albums.
-<a href=#870 id=870 data-nosnippet>870</a></span><span class="attr">#[derive(Default)]
-<a href=#871 id=871 data-nosnippet>871</a></span><span class="kw">struct </span>Placement {
-<a href=#872 id=872 data-nosnippet>872</a>    directories: BTreeMap&lt;String, PathBuf&gt;,
-<a href=#873 id=873 data-nosnippet>873</a>    names: BTreeMap&lt;PathBuf, BTreeSet&lt;String&gt;&gt;,
-<a href=#874 id=874 data-nosnippet>874</a>}
-<a href=#875 id=875 data-nosnippet>875</a>
-<a href=#876 id=876 data-nosnippet>876</a><span class="kw">impl </span>Placement {
-<a href=#877 id=877 data-nosnippet>877</a>    <span class="kw">fn </span>place(<span class="kw-2">&amp;mut </span><span class="self">self</span>, relative: <span class="kw-2">&amp;</span>str, source: <span class="kw-2">&amp;</span>str, restrict: bool) -&gt; PathBuf {
-<a href=#878 id=878 data-nosnippet>878</a>        <span class="kw">let </span>parts: Vec&lt;<span class="kw-2">&amp;</span>str&gt; = relative
-<a href=#879 id=879 data-nosnippet>879</a>            .split(<span class="string">'/'</span>)
-<a href=#880 id=880 data-nosnippet>880</a>            .filter(|part| !part.is_empty())
-<a href=#881 id=881 data-nosnippet>881</a>            .collect();
-<a href=#882 id=882 data-nosnippet>882</a>        <span class="kw">let </span><span class="prelude-val">Some</span>((file, folders)) = parts.split_last() <span class="kw">else </span>{
-<a href=#883 id=883 data-nosnippet>883</a>            <span class="kw">return </span>PathBuf::new();
-<a href=#884 id=884 data-nosnippet>884</a>        };
-<a href=#885 id=885 data-nosnippet>885</a>        <span class="kw">let </span>adapt = |part: <span class="kw-2">&amp;</span>str| {
-<a href=#886 id=886 data-nosnippet>886</a>            <span class="kw">if </span>restrict {
-<a href=#887 id=887 data-nosnippet>887</a>                names::adapt(part).unwrap_or_else(|| part.to_string())
-<a href=#888 id=888 data-nosnippet>888</a>            } <span class="kw">else </span>{
-<a href=#889 id=889 data-nosnippet>889</a>                part.to_string()
-<a href=#890 id=890 data-nosnippet>890</a>            }
-<a href=#891 id=891 data-nosnippet>891</a>        };
-<a href=#892 id=892 data-nosnippet>892</a>        <span class="comment">// Output folder names may be virtual or adapted. Their source ancestry
-<a href=#893 id=893 data-nosnippet>893</a>        // distinguishes directories without splitting a shared physical parent.
-<a href=#894 id=894 data-nosnippet>894</a>        </span><span class="kw">let </span><span class="kw-2">mut </span>originals = Vec::with_capacity(folders.len());
-<a href=#895 id=895 data-nosnippet>895</a>        <span class="kw">let </span><span class="kw-2">mut </span>original = text::folder(source);
-<a href=#896 id=896 data-nosnippet>896</a>        <span class="kw">for _ in </span>folders {
-<a href=#897 id=897 data-nosnippet>897</a>            originals.push(original);
-<a href=#898 id=898 data-nosnippet>898</a>            original = text::folder(original);
-<a href=#899 id=899 data-nosnippet>899</a>        }
-<a href=#900 id=900 data-nosnippet>900</a>        <span class="kw">let </span><span class="kw-2">mut </span>parent = PathBuf::new();
-<a href=#901 id=901 data-nosnippet>901</a>        <span class="kw">for </span>(folder, original) <span class="kw">in </span>folders.iter().zip(originals.into_iter().rev()) {
-<a href=#902 id=902 data-nosnippet>902</a>            parent = <span class="kw">match </span><span class="self">self</span>.directories.get(original) {
-<a href=#903 id=903 data-nosnippet>903</a>                <span class="prelude-val">Some</span>(held) =&gt; held.clone(),
-<a href=#904 id=904 data-nosnippet>904</a>                <span class="prelude-val">None </span>=&gt; {
-<a href=#905 id=905 data-nosnippet>905</a>                    <span class="kw">let </span>name = names::make_unique_portable(
-<a href=#906 id=906 data-nosnippet>906</a>                        <span class="kw-2">&amp;</span>adapt(folder),
-<a href=#907 id=907 data-nosnippet>907</a>                        <span class="self">self</span>.names.entry(parent.clone()).or_default(),
-<a href=#908 id=908 data-nosnippet>908</a>                    );
-<a href=#909 id=909 data-nosnippet>909</a>                    <span class="kw">let </span>placed = parent.join(name);
-<a href=#910 id=910 data-nosnippet>910</a>                    <span class="self">self</span>.directories
-<a href=#911 id=911 data-nosnippet>911</a>                        .insert(original.to_string(), placed.clone());
-<a href=#912 id=912 data-nosnippet>912</a>                    placed
-<a href=#913 id=913 data-nosnippet>913</a>                }
-<a href=#914 id=914 data-nosnippet>914</a>            };
-<a href=#915 id=915 data-nosnippet>915</a>        }
-<a href=#916 id=916 data-nosnippet>916</a>        <span class="kw">let </span>name = names::make_unique_portable(
-<a href=#917 id=917 data-nosnippet>917</a>            <span class="kw-2">&amp;</span>adapt(file),
-<a href=#918 id=918 data-nosnippet>918</a>            <span class="self">self</span>.names.entry(parent.clone()).or_default(),
-<a href=#919 id=919 data-nosnippet>919</a>        );
-<a href=#920 id=920 data-nosnippet>920</a>        parent.join(name)
-<a href=#921 id=921 data-nosnippet>921</a>    }
-<a href=#922 id=922 data-nosnippet>922</a>}
-<a href=#923 id=923 data-nosnippet>923</a>
-<a href=#924 id=924 data-nosnippet>924</a><span class="doccomment">/// The retained watched root that overlaps a canonical destination, if any.
-<a href=#925 id=925 data-nosnippet>925</a>///
-<a href=#926 id=926 data-nosnippet>926</a>/// Copying a library into itself is not a mistake to warn about afterwards: the
-<a href=#927 id=927 data-nosnippet>927</a>/// next scan reads the copies as new files, the catalog doubles, and `doctor`
-<a href=#928 id=928 data-nosnippet>928</a>/// reports every album as a duplicate of itself. Refused before anything is
-<a href=#929 id=929 data-nosnippet>929</a>/// written. Both retained paths and their current resolved locations remain
-<a href=#930 id=930 data-nosnippet>930</a>/// protected; an unavailable root keeps its retained-path protection.
-<a href=#931 id=931 data-nosnippet>931</a></span><span class="kw">pub fn </span>inside_a_watched_root(catalog: <span class="kw-2">&amp;</span>Catalog, destination: <span class="kw-2">&amp;</span>Path) -&gt; <span class="prelude-ty">Option</span>&lt;String&gt; {
-<a href=#932 id=932 data-nosnippet>932</a>    <span class="kw">let </span>destination = destination.to_string_lossy().to_string();
-<a href=#933 id=933 data-nosnippet>933</a>    catalog
-<a href=#934 id=934 data-nosnippet>934</a>        .roots
-<a href=#935 id=935 data-nosnippet>935</a>        .iter()
-<a href=#936 id=936 data-nosnippet>936</a>        .find(|root| {
-<a href=#937 id=937 data-nosnippet>937</a>            <span class="kw">let </span>overlaps = |root: <span class="kw-2">&amp;</span>str| {
-<a href=#938 id=938 data-nosnippet>938</a>                text::is_under(<span class="kw-2">&amp;</span>destination, root) || text::is_under(root, <span class="kw-2">&amp;</span>destination)
-<a href=#939 id=939 data-nosnippet>939</a>            };
-<a href=#940 id=940 data-nosnippet>940</a>            overlaps(root)
-<a href=#941 id=941 data-nosnippet>941</a>                || Path::new(root.as_str())
-<a href=#942 id=942 data-nosnippet>942</a>                    .canonicalize()
-<a href=#943 id=943 data-nosnippet>943</a>                    .is_ok_and(|path| path.to_str().is_some_and(overlaps))
-<a href=#944 id=944 data-nosnippet>944</a>        })
-<a href=#945 id=945 data-nosnippet>945</a>        .cloned()
-<a href=#946 id=946 data-nosnippet>946</a>}
-<a href=#947 id=947 data-nosnippet>947</a>
-<a href=#948 id=948 data-nosnippet>948</a><span class="doccomment">/// Recognizes the fixed temporary pathname used by older versions.
-<a href=#949 id=949 data-nosnippet>949</a>///
-<a href=#950 id=950 data-nosnippet>950</a>/// New writes use [`TemporaryOutput`] with an exclusive private directory;
-<a href=#951 id=951 data-nosnippet>951</a>/// this helper remains available for callers identifying abandoned old files.
-<a href=#952 id=952 data-nosnippet>952</a></span><span class="kw">pub fn </span>partial_path(destination: <span class="kw-2">&amp;</span>Path) -&gt; PathBuf {
-<a href=#953 id=953 data-nosnippet>953</a>    <span class="kw">let </span>name = destination
-<a href=#954 id=954 data-nosnippet>954</a>        .file_name()
-<a href=#955 id=955 data-nosnippet>955</a>        .map(|n| n.to_string_lossy().to_string())
-<a href=#956 id=956 data-nosnippet>956</a>        .unwrap_or_default();
-<a href=#957 id=957 data-nosnippet>957</a>    <span class="kw">let </span>(stem, extension) = <span class="kw">match </span>name.rfind(<span class="string">'.'</span>) {
-<a href=#958 id=958 data-nosnippet>958</a>        <span class="prelude-val">Some</span>(dot) <span class="kw">if </span>dot &gt; <span class="number">0 </span>=&gt; (<span class="kw-2">&amp;</span>name[..dot], <span class="kw-2">&amp;</span>name[dot..]),
-<a href=#959 id=959 data-nosnippet>959</a>        <span class="kw">_ </span>=&gt; (name.as_str(), <span class="string">""</span>),
-<a href=#960 id=960 data-nosnippet>960</a>    };
-<a href=#961 id=961 data-nosnippet>961</a>    destination.with_file_name(<span class="macro">format!</span>(<span class="string">"{stem}.aede-partial{extension}"</span>))
-<a href=#962 id=962 data-nosnippet>962</a>}
-<a href=#963 id=963 data-nosnippet>963</a>
-<a href=#964 id=964 data-nosnippet>964</a><span class="doccomment">/// What became of one file the plan named.
-<a href=#965 id=965 data-nosnippet>965</a></span><span class="attr">#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-<a href=#966 id=966 data-nosnippet>966</a></span><span class="kw">pub enum </span>Wrote {
-<a href=#967 id=967 data-nosnippet>967</a>    <span class="doccomment">/// Written, and verified if verification was asked for.
-<a href=#968 id=968 data-nosnippet>968</a>    </span>Copied,
-<a href=#969 id=969 data-nosnippet>969</a>    <span class="doccomment">/// Already there, the same size, and left alone — which is what makes an
-<a href=#970 id=970 data-nosnippet>970</a>    /// interrupted run cheap to finish.
-<a href=#971 id=971 data-nosnippet>971</a>    </span>Skipped,
-<a href=#972 id=972 data-nosnippet>972</a>}
-<a href=#973 id=973 data-nosnippet>973</a>
-<a href=#974 id=974 data-nosnippet>974</a><span class="doccomment">/// Why one file did not make it.
-<a href=#975 id=975 data-nosnippet>975</a></span><span class="attr">#[derive(Debug, Clone, PartialEq, Eq)]
-<a href=#976 id=976 data-nosnippet>976</a></span><span class="kw">pub struct </span>Failed {
-<a href=#977 id=977 data-nosnippet>977</a>    <span class="doccomment">/// The file that was being written.
-<a href=#978 id=978 data-nosnippet>978</a>    </span><span class="kw">pub </span>source: PathBuf,
-<a href=#979 id=979 data-nosnippet>979</a>    <span class="doccomment">/// What went wrong, worded for the user.
-<a href=#980 id=980 data-nosnippet>980</a>    </span><span class="kw">pub </span>reason: String,
-<a href=#981 id=981 data-nosnippet>981</a>}
-<a href=#982 id=982 data-nosnippet>982</a>
-<a href=#983 id=983 data-nosnippet>983</a><span class="doccomment">/// Copies one file through isolated temporary output.
-<a href=#984 id=984 data-nosnippet>984</a>///
-<a href=#985 id=985 data-nosnippet>985</a>/// `verify` flushes and compares newly copied bytes using constant memory.
-<a href=#986 id=986 data-nosnippet>986</a>/// Read-back may still come from the operating-system cache; it does not prove
-<a href=#987 id=987 data-nosnippet>987</a>/// durable media contents. Existing same-size files are a resume heuristic and
-<a href=#988 id=988 data-nosnippet>988</a>/// remain unchecked by this wrapper. Use [`copy_one_checked`] to check them.
-<a href=#989 id=989 data-nosnippet>989</a>/// Call [`validate_destination`] first when the destination belongs to a plan.
-<a href=#990 id=990 data-nosnippet>990</a></span><span class="kw">pub fn </span>copy_one(
-<a href=#991 id=991 data-nosnippet>991</a>    source: <span class="kw-2">&amp;</span>Path,
-<a href=#992 id=992 data-nosnippet>992</a>    destination: <span class="kw-2">&amp;</span>Path,
-<a href=#993 id=993 data-nosnippet>993</a>    expected_size: u64,
-<a href=#994 id=994 data-nosnippet>994</a>    verify: bool,
-<a href=#995 id=995 data-nosnippet>995</a>    replace: bool,
-<a href=#996 id=996 data-nosnippet>996</a>) -&gt; <span class="prelude-ty">Result</span>&lt;Wrote, String&gt; {
-<a href=#997 id=997 data-nosnippet>997</a>    copy_one_checked(source, destination, expected_size, verify, replace, <span class="bool-val">false</span>)
-<a href=#998 id=998 data-nosnippet>998</a>}
-<a href=#999 id=999 data-nosnippet>999</a>
-<a href=#1000 id=1000 data-nosnippet>1000</a><span class="doccomment">/// Copies a file, optionally requiring matching bytes for an existing output.
-<a href=#1001 id=1001 data-nosnippet>1001</a>///
-<a href=#1002 id=1002 data-nosnippet>1002</a>/// A mismatching existing output is retained and reported as an error; explicit
-<a href=#1003 id=1003 data-nosnippet>1003</a>/// replacement is required to refresh it. Verification has fixed memory use.
-<a href=#1004 id=1004 data-nosnippet>1004</a>/// A pending write must match the planned `expected_size`, including zero bytes.
-<a href=#1005 id=1005 data-nosnippet>1005</a></span><span class="kw">pub fn </span>copy_one_checked(
-<a href=#1006 id=1006 data-nosnippet>1006</a>    source: <span class="kw-2">&amp;</span>Path,
-<a href=#1007 id=1007 data-nosnippet>1007</a>    destination: <span class="kw-2">&amp;</span>Path,
-<a href=#1008 id=1008 data-nosnippet>1008</a>    expected_size: u64,
-<a href=#1009 id=1009 data-nosnippet>1009</a>    verify: bool,
-<a href=#1010 id=1010 data-nosnippet>1010</a>    replace: bool,
-<a href=#1011 id=1011 data-nosnippet>1011</a>    verify_existing: bool,
-<a href=#1012 id=1012 data-nosnippet>1012</a>) -&gt; <span class="prelude-ty">Result</span>&lt;Wrote, String&gt; {
-<a href=#1013 id=1013 data-nosnippet>1013</a>    <span class="kw">let </span>source_snapshot = output::regular_source(source)<span class="question-mark">?</span>;
-<a href=#1014 id=1014 data-nosnippet>1014</a>    <span class="kw">let </span>source_size = source_snapshot.len();
-<a href=#1015 id=1015 data-nosnippet>1015</a>    <span class="kw">if let </span>(<span class="prelude-val">Ok</span>(source_path), <span class="prelude-val">Ok</span>(destination_path)) =
-<a href=#1016 id=1016 data-nosnippet>1016</a>        (source.canonicalize(), destination.canonicalize())
-<a href=#1017 id=1017 data-nosnippet>1017</a>        &amp;&amp; source_path == destination_path
-<a href=#1018 id=1018 data-nosnippet>1018</a>    {
-<a href=#1019 id=1019 data-nosnippet>1019</a>        <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="macro">format!</span>(
-<a href=#1020 id=1020 data-nosnippet>1020</a>            <span class="string">"{}: source and destination are the same file"</span>,
-<a href=#1021 id=1021 data-nosnippet>1021</a>            destination.display()
-<a href=#1022 id=1022 data-nosnippet>1022</a>        ));
-<a href=#1023 id=1023 data-nosnippet>1023</a>    }
-<a href=#1024 id=1024 data-nosnippet>1024</a>    <span class="kw">let </span>existing = <span class="kw">if </span>replace {
-<a href=#1025 id=1025 data-nosnippet>1025</a>        <span class="prelude-val">None
-<a href=#1026 id=1026 data-nosnippet>1026</a>    </span>} <span class="kw">else </span>{
-<a href=#1027 id=1027 data-nosnippet>1027</a>        output::regular_destination(destination)<span class="question-mark">?
-<a href=#1028 id=1028 data-nosnippet>1028</a>    </span>};
-<a href=#1029 id=1029 data-nosnippet>1029</a>    <span class="kw">if let </span><span class="prelude-val">Some</span>(existing) = <span class="kw-2">&amp;</span>existing {
-<a href=#1030 id=1030 data-nosnippet>1030</a>        <span class="kw">if </span>verify_existing {
-<a href=#1031 id=1031 data-nosnippet>1031</a>            <span class="kw">let </span>matches = files_match(source, destination)<span class="question-mark">?</span>;
-<a href=#1032 id=1032 data-nosnippet>1032</a>            output::validate_source_snapshot(source, <span class="kw-2">&amp;</span>source_snapshot)<span class="question-mark">?</span>;
-<a href=#1033 id=1033 data-nosnippet>1033</a>            <span class="kw">return match </span>matches {
-<a href=#1034 id=1034 data-nosnippet>1034</a>                <span class="bool-val">true </span>=&gt; <span class="prelude-val">Ok</span>(Wrote::Skipped),
-<a href=#1035 id=1035 data-nosnippet>1035</a>                <span class="bool-val">false </span>=&gt; <span class="prelude-val">Err</span>(<span class="macro">format!</span>(
-<a href=#1036 id=1036 data-nosnippet>1036</a>                    <span class="string">"{}: existing content does not match the source; use --replace to refresh it"</span>,
-<a href=#1037 id=1037 data-nosnippet>1037</a>                    destination.display()
-<a href=#1038 id=1038 data-nosnippet>1038</a>                )),
-<a href=#1039 id=1039 data-nosnippet>1039</a>            };
-<a href=#1040 id=1040 data-nosnippet>1040</a>        }
-<a href=#1041 id=1041 data-nosnippet>1041</a>        <span class="kw">if </span>existing.len() == source_size &amp;&amp; (source_size &gt; <span class="number">0 </span>|| expected_size == <span class="number">0</span>) {
-<a href=#1042 id=1042 data-nosnippet>1042</a>            <span class="kw">return </span><span class="prelude-val">Ok</span>(Wrote::Skipped);
+<a href=#806 id=806 data-nosnippet>806</a>        <span class="kw">if </span>companion_is_excluded(<span class="kw-2">&amp;</span>path, excluded)<span class="question-mark">? </span>{
+<a href=#807 id=807 data-nosnippet>807</a>            <span class="kw">continue</span>;
+<a href=#808 id=808 data-nosnippet>808</a>        }
+<a href=#809 id=809 data-nosnippet>809</a>        <span class="kw">let </span>source = path.to_str().ok_or_else(|| Failed {
+<a href=#810 id=810 data-nosnippet>810</a>            source: path.clone(),
+<a href=#811 id=811 data-nosnippet>811</a>            reason: <span class="string">"companion path is not valid UTF-8"</span>.into(),
+<a href=#812 id=812 data-nosnippet>812</a>        })<span class="question-mark">?</span>;
+<a href=#813 id=813 data-nosnippet>813</a>        found.push(source.to_owned());
+<a href=#814 id=814 data-nosnippet>814</a>    }
+<a href=#815 id=815 data-nosnippet>815</a>    folders.sort();
+<a href=#816 id=816 data-nosnippet>816</a>    <span class="prelude-val">Ok</span>(folders)
+<a href=#817 id=817 data-nosnippet>817</a>}
+<a href=#818 id=818 data-nosnippet>818</a>
+<a href=#819 id=819 data-nosnippet>819</a><span class="kw">fn </span>companion_is_excluded(path: <span class="kw-2">&amp;</span>Path, excluded: <span class="kw-2">&amp;</span>[String]) -&gt; <span class="prelude-ty">Result</span>&lt;bool, Failed&gt; {
+<a href=#820 id=820 data-nosnippet>820</a>    <span class="kw">if </span>excluded.is_empty() {
+<a href=#821 id=821 data-nosnippet>821</a>        <span class="kw">return </span><span class="prelude-val">Ok</span>(<span class="bool-val">false</span>);
+<a href=#822 id=822 data-nosnippet>822</a>    }
+<a href=#823 id=823 data-nosnippet>823</a>    <span class="kw">let </span>is_excluded = |path: <span class="kw-2">&amp;</span>Path| excluded.iter().any(|root| path.starts_with(root));
+<a href=#824 id=824 data-nosnippet>824</a>    <span class="kw">if </span>is_excluded(path) {
+<a href=#825 id=825 data-nosnippet>825</a>        <span class="kw">return </span><span class="prelude-val">Ok</span>(<span class="bool-val">true</span>);
+<a href=#826 id=826 data-nosnippet>826</a>    }
+<a href=#827 id=827 data-nosnippet>827</a>    <span class="kw">let </span>resolved = path
+<a href=#828 id=828 data-nosnippet>828</a>        .canonicalize()
+<a href=#829 id=829 data-nosnippet>829</a>        .map_err(|error| extra_error(path, error))<span class="question-mark">?</span>;
+<a href=#830 id=830 data-nosnippet>830</a>    <span class="prelude-val">Ok</span>(is_excluded(<span class="kw-2">&amp;</span>resolved))
+<a href=#831 id=831 data-nosnippet>831</a>}
+<a href=#832 id=832 data-nosnippet>832</a>
+<a href=#833 id=833 data-nosnippet>833</a><span class="kw">fn </span>extra_error(path: <span class="kw-2">&amp;</span>Path, error: std::io::Error) -&gt; Failed {
+<a href=#834 id=834 data-nosnippet>834</a>    Failed {
+<a href=#835 id=835 data-nosnippet>835</a>        source: path.to_path_buf(),
+<a href=#836 id=836 data-nosnippet>836</a>        reason: <span class="macro">format!</span>(<span class="string">"cannot read requested companions: {error}"</span>),
+<a href=#837 id=837 data-nosnippet>837</a>    }
+<a href=#838 id=838 data-nosnippet>838</a>}
+<a href=#839 id=839 data-nosnippet>839</a>
+<a href=#840 id=840 data-nosnippet>840</a><span class="doccomment">/// `true` when a file name ends in an extension pictures use.
+<a href=#841 id=841 data-nosnippet>841</a></span><span class="kw">fn </span>is_image(name: <span class="kw-2">&amp;</span>str) -&gt; bool {
+<a href=#842 id=842 data-nosnippet>842</a>    name.rsplit_once(<span class="string">'.'</span>).is_some_and(|(<span class="kw">_</span>, extension)| {
+<a href=#843 id=843 data-nosnippet>843</a>        <span class="kw">let </span>extension = extension.to_ascii_lowercase();
+<a href=#844 id=844 data-nosnippet>844</a>        IMAGE_EXTENSIONS.contains(<span class="kw-2">&amp;</span>extension.as_str())
+<a href=#845 id=845 data-nosnippet>845</a>    })
+<a href=#846 id=846 data-nosnippet>846</a>}
+<a href=#847 id=847 data-nosnippet>847</a>
+<a href=#848 id=848 data-nosnippet>848</a><span class="doccomment">/// The path of a file relative to the watched root that holds it.
+<a href=#849 id=849 data-nosnippet>849</a>///
+<a href=#850 id=850 data-nosnippet>850</a>/// `None` when no root does, which is not a fault to hide: the file has no tree
+<a href=#851 id=851 data-nosnippet>851</a>/// to keep, and putting it at the destination's top level would silently mix it
+<a href=#852 id=852 data-nosnippet>852</a>/// in with the folders that do.
+<a href=#853 id=853 data-nosnippet>853</a></span><span class="kw">fn </span>under_a_root(catalog: <span class="kw-2">&amp;</span>Catalog, path: <span class="kw-2">&amp;</span>str) -&gt; <span class="prelude-ty">Option</span>&lt;String&gt; {
+<a href=#854 id=854 data-nosnippet>854</a>    watched_root(catalog, path)
+<a href=#855 id=855 data-nosnippet>855</a>        .and_then(|root| text::relative_under(path, root).filter(|rest| !rest.is_empty()))
+<a href=#856 id=856 data-nosnippet>856</a>}
+<a href=#857 id=857 data-nosnippet>857</a>
+<a href=#858 id=858 data-nosnippet>858</a><span class="kw">fn </span>watched_root&lt;<span class="lifetime">'a</span>&gt;(catalog: <span class="kw-2">&amp;</span><span class="lifetime">'a </span>Catalog, path: <span class="kw-2">&amp;</span>str) -&gt; <span class="prelude-ty">Option</span>&lt;<span class="kw-2">&amp;</span><span class="lifetime">'a </span>str&gt; {
+<a href=#859 id=859 data-nosnippet>859</a>    <span class="comment">// The longest matching root wins. Nesting one watched folder inside another
+<a href=#860 id=860 data-nosnippet>860</a>    // is legal, and taking the shorter one would carry the intermediate
+<a href=#861 id=861 data-nosnippet>861</a>    // folders into a destination the user asked to be rid of.
+<a href=#862 id=862 data-nosnippet>862</a>    </span>catalog
+<a href=#863 id=863 data-nosnippet>863</a>        .roots
+<a href=#864 id=864 data-nosnippet>864</a>        .iter()
+<a href=#865 id=865 data-nosnippet>865</a>        .filter(|root| text::is_under(path, root))
+<a href=#866 id=866 data-nosnippet>866</a>        .max_by_key(|root| root.len())
+<a href=#867 id=867 data-nosnippet>867</a>        .map(String::as_str)
+<a href=#868 id=868 data-nosnippet>868</a>}
+<a href=#869 id=869 data-nosnippet>869</a>
+<a href=#870 id=870 data-nosnippet>870</a><span class="doccomment">/// Original directories have stable placements; each output parent has its
+<a href=#871 id=871 data-nosnippet>871</a>/// own namespace shared by files and directories. Conservative matching keys make
+<a href=#872 id=872 data-nosnippet>872</a>/// the plan portable without allowing a case variant to silently merge albums.
+<a href=#873 id=873 data-nosnippet>873</a></span><span class="attr">#[derive(Default)]
+<a href=#874 id=874 data-nosnippet>874</a></span><span class="kw">struct </span>Placement {
+<a href=#875 id=875 data-nosnippet>875</a>    directories: BTreeMap&lt;String, PathBuf&gt;,
+<a href=#876 id=876 data-nosnippet>876</a>    names: BTreeMap&lt;PathBuf, BTreeSet&lt;String&gt;&gt;,
+<a href=#877 id=877 data-nosnippet>877</a>}
+<a href=#878 id=878 data-nosnippet>878</a>
+<a href=#879 id=879 data-nosnippet>879</a><span class="kw">impl </span>Placement {
+<a href=#880 id=880 data-nosnippet>880</a>    <span class="kw">fn </span>place(<span class="kw-2">&amp;mut </span><span class="self">self</span>, relative: <span class="kw-2">&amp;</span>str, source: <span class="kw-2">&amp;</span>str, restrict: bool) -&gt; PathBuf {
+<a href=#881 id=881 data-nosnippet>881</a>        <span class="kw">let </span>parts: Vec&lt;<span class="kw-2">&amp;</span>str&gt; = relative
+<a href=#882 id=882 data-nosnippet>882</a>            .split(<span class="string">'/'</span>)
+<a href=#883 id=883 data-nosnippet>883</a>            .filter(|part| !part.is_empty())
+<a href=#884 id=884 data-nosnippet>884</a>            .collect();
+<a href=#885 id=885 data-nosnippet>885</a>        <span class="kw">let </span><span class="prelude-val">Some</span>((file, folders)) = parts.split_last() <span class="kw">else </span>{
+<a href=#886 id=886 data-nosnippet>886</a>            <span class="kw">return </span>PathBuf::new();
+<a href=#887 id=887 data-nosnippet>887</a>        };
+<a href=#888 id=888 data-nosnippet>888</a>        <span class="kw">let </span>adapt = |part: <span class="kw-2">&amp;</span>str| {
+<a href=#889 id=889 data-nosnippet>889</a>            <span class="kw">if </span>restrict {
+<a href=#890 id=890 data-nosnippet>890</a>                names::adapt(part).unwrap_or_else(|| part.to_string())
+<a href=#891 id=891 data-nosnippet>891</a>            } <span class="kw">else </span>{
+<a href=#892 id=892 data-nosnippet>892</a>                part.to_string()
+<a href=#893 id=893 data-nosnippet>893</a>            }
+<a href=#894 id=894 data-nosnippet>894</a>        };
+<a href=#895 id=895 data-nosnippet>895</a>        <span class="comment">// Output folder names may be virtual or adapted. Their source ancestry
+<a href=#896 id=896 data-nosnippet>896</a>        // distinguishes directories without splitting a shared physical parent.
+<a href=#897 id=897 data-nosnippet>897</a>        </span><span class="kw">let </span><span class="kw-2">mut </span>originals = Vec::with_capacity(folders.len());
+<a href=#898 id=898 data-nosnippet>898</a>        <span class="kw">let </span><span class="kw-2">mut </span>original = text::folder(source);
+<a href=#899 id=899 data-nosnippet>899</a>        <span class="kw">for _ in </span>folders {
+<a href=#900 id=900 data-nosnippet>900</a>            originals.push(original);
+<a href=#901 id=901 data-nosnippet>901</a>            original = text::folder(original);
+<a href=#902 id=902 data-nosnippet>902</a>        }
+<a href=#903 id=903 data-nosnippet>903</a>        <span class="kw">let </span><span class="kw-2">mut </span>parent = PathBuf::new();
+<a href=#904 id=904 data-nosnippet>904</a>        <span class="kw">for </span>(folder, original) <span class="kw">in </span>folders.iter().zip(originals.into_iter().rev()) {
+<a href=#905 id=905 data-nosnippet>905</a>            parent = <span class="kw">match </span><span class="self">self</span>.directories.get(original) {
+<a href=#906 id=906 data-nosnippet>906</a>                <span class="prelude-val">Some</span>(held) =&gt; held.clone(),
+<a href=#907 id=907 data-nosnippet>907</a>                <span class="prelude-val">None </span>=&gt; {
+<a href=#908 id=908 data-nosnippet>908</a>                    <span class="kw">let </span>name = names::make_unique_portable(
+<a href=#909 id=909 data-nosnippet>909</a>                        <span class="kw-2">&amp;</span>adapt(folder),
+<a href=#910 id=910 data-nosnippet>910</a>                        <span class="self">self</span>.names.entry(parent.clone()).or_default(),
+<a href=#911 id=911 data-nosnippet>911</a>                    );
+<a href=#912 id=912 data-nosnippet>912</a>                    <span class="kw">let </span>placed = parent.join(name);
+<a href=#913 id=913 data-nosnippet>913</a>                    <span class="self">self</span>.directories
+<a href=#914 id=914 data-nosnippet>914</a>                        .insert(original.to_string(), placed.clone());
+<a href=#915 id=915 data-nosnippet>915</a>                    placed
+<a href=#916 id=916 data-nosnippet>916</a>                }
+<a href=#917 id=917 data-nosnippet>917</a>            };
+<a href=#918 id=918 data-nosnippet>918</a>        }
+<a href=#919 id=919 data-nosnippet>919</a>        <span class="kw">let </span>name = names::make_unique_portable(
+<a href=#920 id=920 data-nosnippet>920</a>            <span class="kw-2">&amp;</span>adapt(file),
+<a href=#921 id=921 data-nosnippet>921</a>            <span class="self">self</span>.names.entry(parent.clone()).or_default(),
+<a href=#922 id=922 data-nosnippet>922</a>        );
+<a href=#923 id=923 data-nosnippet>923</a>        parent.join(name)
+<a href=#924 id=924 data-nosnippet>924</a>    }
+<a href=#925 id=925 data-nosnippet>925</a>}
+<a href=#926 id=926 data-nosnippet>926</a>
+<a href=#927 id=927 data-nosnippet>927</a><span class="doccomment">/// The retained watched root that overlaps a canonical destination, if any.
+<a href=#928 id=928 data-nosnippet>928</a>///
+<a href=#929 id=929 data-nosnippet>929</a>/// Copying a library into itself is not a mistake to warn about afterwards: the
+<a href=#930 id=930 data-nosnippet>930</a>/// next scan reads the copies as new files, the catalog doubles, and `doctor`
+<a href=#931 id=931 data-nosnippet>931</a>/// reports every album as a duplicate of itself. Refused before anything is
+<a href=#932 id=932 data-nosnippet>932</a>/// written. Both retained paths and their current resolved locations remain
+<a href=#933 id=933 data-nosnippet>933</a>/// protected; an unavailable root keeps its retained-path protection.
+<a href=#934 id=934 data-nosnippet>934</a></span><span class="kw">pub fn </span>inside_a_watched_root(catalog: <span class="kw-2">&amp;</span>Catalog, destination: <span class="kw-2">&amp;</span>Path) -&gt; <span class="prelude-ty">Option</span>&lt;String&gt; {
+<a href=#935 id=935 data-nosnippet>935</a>    <span class="kw">let </span>destination = destination.to_string_lossy().to_string();
+<a href=#936 id=936 data-nosnippet>936</a>    catalog
+<a href=#937 id=937 data-nosnippet>937</a>        .roots
+<a href=#938 id=938 data-nosnippet>938</a>        .iter()
+<a href=#939 id=939 data-nosnippet>939</a>        .find(|root| {
+<a href=#940 id=940 data-nosnippet>940</a>            <span class="kw">let </span>overlaps = |root: <span class="kw-2">&amp;</span>str| {
+<a href=#941 id=941 data-nosnippet>941</a>                text::is_under(<span class="kw-2">&amp;</span>destination, root) || text::is_under(root, <span class="kw-2">&amp;</span>destination)
+<a href=#942 id=942 data-nosnippet>942</a>            };
+<a href=#943 id=943 data-nosnippet>943</a>            overlaps(root)
+<a href=#944 id=944 data-nosnippet>944</a>                || Path::new(root.as_str())
+<a href=#945 id=945 data-nosnippet>945</a>                    .canonicalize()
+<a href=#946 id=946 data-nosnippet>946</a>                    .is_ok_and(|path| path.to_str().is_some_and(overlaps))
+<a href=#947 id=947 data-nosnippet>947</a>        })
+<a href=#948 id=948 data-nosnippet>948</a>        .cloned()
+<a href=#949 id=949 data-nosnippet>949</a>}
+<a href=#950 id=950 data-nosnippet>950</a>
+<a href=#951 id=951 data-nosnippet>951</a><span class="doccomment">/// Recognizes the fixed temporary pathname used by older versions.
+<a href=#952 id=952 data-nosnippet>952</a>///
+<a href=#953 id=953 data-nosnippet>953</a>/// New writes use [`TemporaryOutput`] with an exclusive private directory;
+<a href=#954 id=954 data-nosnippet>954</a>/// this helper remains available for callers identifying abandoned old files.
+<a href=#955 id=955 data-nosnippet>955</a></span><span class="kw">pub fn </span>partial_path(destination: <span class="kw-2">&amp;</span>Path) -&gt; PathBuf {
+<a href=#956 id=956 data-nosnippet>956</a>    <span class="kw">let </span>name = destination
+<a href=#957 id=957 data-nosnippet>957</a>        .file_name()
+<a href=#958 id=958 data-nosnippet>958</a>        .map(|n| n.to_string_lossy().to_string())
+<a href=#959 id=959 data-nosnippet>959</a>        .unwrap_or_default();
+<a href=#960 id=960 data-nosnippet>960</a>    <span class="kw">let </span>(stem, extension) = <span class="kw">match </span>name.rfind(<span class="string">'.'</span>) {
+<a href=#961 id=961 data-nosnippet>961</a>        <span class="prelude-val">Some</span>(dot) <span class="kw">if </span>dot &gt; <span class="number">0 </span>=&gt; (<span class="kw-2">&amp;</span>name[..dot], <span class="kw-2">&amp;</span>name[dot..]),
+<a href=#962 id=962 data-nosnippet>962</a>        <span class="kw">_ </span>=&gt; (name.as_str(), <span class="string">""</span>),
+<a href=#963 id=963 data-nosnippet>963</a>    };
+<a href=#964 id=964 data-nosnippet>964</a>    destination.with_file_name(<span class="macro">format!</span>(<span class="string">"{stem}.aede-partial{extension}"</span>))
+<a href=#965 id=965 data-nosnippet>965</a>}
+<a href=#966 id=966 data-nosnippet>966</a>
+<a href=#967 id=967 data-nosnippet>967</a><span class="doccomment">/// What became of one file the plan named.
+<a href=#968 id=968 data-nosnippet>968</a></span><span class="attr">#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+<a href=#969 id=969 data-nosnippet>969</a></span><span class="kw">pub enum </span>Wrote {
+<a href=#970 id=970 data-nosnippet>970</a>    <span class="doccomment">/// Written, and verified if verification was asked for.
+<a href=#971 id=971 data-nosnippet>971</a>    </span>Copied,
+<a href=#972 id=972 data-nosnippet>972</a>    <span class="doccomment">/// Already there, the same size, and left alone — which is what makes an
+<a href=#973 id=973 data-nosnippet>973</a>    /// interrupted run cheap to finish.
+<a href=#974 id=974 data-nosnippet>974</a>    </span>Skipped,
+<a href=#975 id=975 data-nosnippet>975</a>}
+<a href=#976 id=976 data-nosnippet>976</a>
+<a href=#977 id=977 data-nosnippet>977</a><span class="doccomment">/// Why one file did not make it.
+<a href=#978 id=978 data-nosnippet>978</a></span><span class="attr">#[derive(Debug, Clone, PartialEq, Eq)]
+<a href=#979 id=979 data-nosnippet>979</a></span><span class="kw">pub struct </span>Failed {
+<a href=#980 id=980 data-nosnippet>980</a>    <span class="doccomment">/// The file that was being written.
+<a href=#981 id=981 data-nosnippet>981</a>    </span><span class="kw">pub </span>source: PathBuf,
+<a href=#982 id=982 data-nosnippet>982</a>    <span class="doccomment">/// What went wrong, worded for the user.
+<a href=#983 id=983 data-nosnippet>983</a>    </span><span class="kw">pub </span>reason: String,
+<a href=#984 id=984 data-nosnippet>984</a>}
+<a href=#985 id=985 data-nosnippet>985</a>
+<a href=#986 id=986 data-nosnippet>986</a><span class="doccomment">/// Copies one file through isolated temporary output.
+<a href=#987 id=987 data-nosnippet>987</a>///
+<a href=#988 id=988 data-nosnippet>988</a>/// `verify` flushes and compares newly copied bytes using constant memory.
+<a href=#989 id=989 data-nosnippet>989</a>/// Read-back may still come from the operating-system cache; it does not prove
+<a href=#990 id=990 data-nosnippet>990</a>/// durable media contents. Existing same-size files are a resume heuristic and
+<a href=#991 id=991 data-nosnippet>991</a>/// remain unchecked by this wrapper. Use [`copy_one_checked`] to check them.
+<a href=#992 id=992 data-nosnippet>992</a>/// Call [`validate_destination`] first when the destination belongs to a plan.
+<a href=#993 id=993 data-nosnippet>993</a></span><span class="kw">pub fn </span>copy_one(
+<a href=#994 id=994 data-nosnippet>994</a>    source: <span class="kw-2">&amp;</span>Path,
+<a href=#995 id=995 data-nosnippet>995</a>    destination: <span class="kw-2">&amp;</span>Path,
+<a href=#996 id=996 data-nosnippet>996</a>    expected_size: u64,
+<a href=#997 id=997 data-nosnippet>997</a>    verify: bool,
+<a href=#998 id=998 data-nosnippet>998</a>    replace: bool,
+<a href=#999 id=999 data-nosnippet>999</a>) -&gt; <span class="prelude-ty">Result</span>&lt;Wrote, String&gt; {
+<a href=#1000 id=1000 data-nosnippet>1000</a>    copy_one_checked(source, destination, expected_size, verify, replace, <span class="bool-val">false</span>)
+<a href=#1001 id=1001 data-nosnippet>1001</a>}
+<a href=#1002 id=1002 data-nosnippet>1002</a>
+<a href=#1003 id=1003 data-nosnippet>1003</a><span class="doccomment">/// Copies a file, optionally requiring matching bytes for an existing output.
+<a href=#1004 id=1004 data-nosnippet>1004</a>///
+<a href=#1005 id=1005 data-nosnippet>1005</a>/// A mismatching existing output is retained and reported as an error; explicit
+<a href=#1006 id=1006 data-nosnippet>1006</a>/// replacement is required to refresh it. Verification has fixed memory use.
+<a href=#1007 id=1007 data-nosnippet>1007</a>/// A pending write must match the planned `expected_size`, including zero bytes.
+<a href=#1008 id=1008 data-nosnippet>1008</a></span><span class="kw">pub fn </span>copy_one_checked(
+<a href=#1009 id=1009 data-nosnippet>1009</a>    source: <span class="kw-2">&amp;</span>Path,
+<a href=#1010 id=1010 data-nosnippet>1010</a>    destination: <span class="kw-2">&amp;</span>Path,
+<a href=#1011 id=1011 data-nosnippet>1011</a>    expected_size: u64,
+<a href=#1012 id=1012 data-nosnippet>1012</a>    verify: bool,
+<a href=#1013 id=1013 data-nosnippet>1013</a>    replace: bool,
+<a href=#1014 id=1014 data-nosnippet>1014</a>    verify_existing: bool,
+<a href=#1015 id=1015 data-nosnippet>1015</a>) -&gt; <span class="prelude-ty">Result</span>&lt;Wrote, String&gt; {
+<a href=#1016 id=1016 data-nosnippet>1016</a>    <span class="kw">let </span>source_snapshot = output::regular_source(source)<span class="question-mark">?</span>;
+<a href=#1017 id=1017 data-nosnippet>1017</a>    <span class="kw">let </span>source_size = source_snapshot.len();
+<a href=#1018 id=1018 data-nosnippet>1018</a>    <span class="kw">if let </span>(<span class="prelude-val">Ok</span>(source_path), <span class="prelude-val">Ok</span>(destination_path)) =
+<a href=#1019 id=1019 data-nosnippet>1019</a>        (source.canonicalize(), destination.canonicalize())
+<a href=#1020 id=1020 data-nosnippet>1020</a>        &amp;&amp; source_path == destination_path
+<a href=#1021 id=1021 data-nosnippet>1021</a>    {
+<a href=#1022 id=1022 data-nosnippet>1022</a>        <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="macro">format!</span>(
+<a href=#1023 id=1023 data-nosnippet>1023</a>            <span class="string">"{}: source and destination are the same file"</span>,
+<a href=#1024 id=1024 data-nosnippet>1024</a>            destination.display()
+<a href=#1025 id=1025 data-nosnippet>1025</a>        ));
+<a href=#1026 id=1026 data-nosnippet>1026</a>    }
+<a href=#1027 id=1027 data-nosnippet>1027</a>    <span class="kw">let </span>existing = <span class="kw">if </span>replace {
+<a href=#1028 id=1028 data-nosnippet>1028</a>        <span class="prelude-val">None
+<a href=#1029 id=1029 data-nosnippet>1029</a>    </span>} <span class="kw">else </span>{
+<a href=#1030 id=1030 data-nosnippet>1030</a>        output::regular_destination(destination)<span class="question-mark">?
+<a href=#1031 id=1031 data-nosnippet>1031</a>    </span>};
+<a href=#1032 id=1032 data-nosnippet>1032</a>    <span class="kw">if let </span><span class="prelude-val">Some</span>(existing) = <span class="kw-2">&amp;</span>existing {
+<a href=#1033 id=1033 data-nosnippet>1033</a>        <span class="kw">if </span>verify_existing {
+<a href=#1034 id=1034 data-nosnippet>1034</a>            <span class="kw">let </span>matches = files_match(source, destination)<span class="question-mark">?</span>;
+<a href=#1035 id=1035 data-nosnippet>1035</a>            output::validate_source_snapshot(source, <span class="kw-2">&amp;</span>source_snapshot)<span class="question-mark">?</span>;
+<a href=#1036 id=1036 data-nosnippet>1036</a>            <span class="kw">return match </span>matches {
+<a href=#1037 id=1037 data-nosnippet>1037</a>                <span class="bool-val">true </span>=&gt; <span class="prelude-val">Ok</span>(Wrote::Skipped),
+<a href=#1038 id=1038 data-nosnippet>1038</a>                <span class="bool-val">false </span>=&gt; <span class="prelude-val">Err</span>(<span class="macro">format!</span>(
+<a href=#1039 id=1039 data-nosnippet>1039</a>                    <span class="string">"{}: existing content does not match the source; use --replace to refresh it"</span>,
+<a href=#1040 id=1040 data-nosnippet>1040</a>                    destination.display()
+<a href=#1041 id=1041 data-nosnippet>1041</a>                )),
+<a href=#1042 id=1042 data-nosnippet>1042</a>            };
 <a href=#1043 id=1043 data-nosnippet>1043</a>        }
-<a href=#1044 id=1044 data-nosnippet>1044</a>    }
-<a href=#1045 id=1045 data-nosnippet>1045</a>    <span class="kw">if </span>source_size != expected_size {
-<a href=#1046 id=1046 data-nosnippet>1046</a>        <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="macro">format!</span>(
-<a href=#1047 id=1047 data-nosnippet>1047</a>            <span class="string">"{}: source size changed from {expected_size} to {source_size} bytes; run aede scan and retry"</span>,
-<a href=#1048 id=1048 data-nosnippet>1048</a>            source.display()
-<a href=#1049 id=1049 data-nosnippet>1049</a>        ));
-<a href=#1050 id=1050 data-nosnippet>1050</a>    }
-<a href=#1051 id=1051 data-nosnippet>1051</a>    <span class="kw">if </span>existing.is_some() {
-<a href=#1052 id=1052 data-nosnippet>1052</a>        <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="macro">format!</span>(
-<a href=#1053 id=1053 data-nosnippet>1053</a>            <span class="string">"{}: existing size differs from the source; use --replace to refresh it"</span>,
-<a href=#1054 id=1054 data-nosnippet>1054</a>            destination.display()
-<a href=#1055 id=1055 data-nosnippet>1055</a>        ));
-<a href=#1056 id=1056 data-nosnippet>1056</a>    }
-<a href=#1057 id=1057 data-nosnippet>1057</a>    <span class="kw">let </span>temporary = TemporaryOutput::new(destination)<span class="question-mark">?</span>;
-<a href=#1058 id=1058 data-nosnippet>1058</a>    <span class="kw">let </span>written = std::fs::copy(source, temporary.path())
-<a href=#1059 id=1059 data-nosnippet>1059</a>        .map_err(|error| <span class="macro">format!</span>(<span class="string">"{} → {}: {error}"</span>, source.display(), destination.display()))<span class="question-mark">?</span>;
-<a href=#1060 id=1060 data-nosnippet>1060</a>    <span class="kw">if </span>written != expected_size {
-<a href=#1061 id=1061 data-nosnippet>1061</a>        <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="macro">format!</span>(
-<a href=#1062 id=1062 data-nosnippet>1062</a>            <span class="string">"{}: {written} bytes written where {expected_size} were expected"</span>,
-<a href=#1063 id=1063 data-nosnippet>1063</a>            destination.display()
-<a href=#1064 id=1064 data-nosnippet>1064</a>        ));
-<a href=#1065 id=1065 data-nosnippet>1065</a>    }
-<a href=#1066 id=1066 data-nosnippet>1066</a>    <span class="kw">if </span>verify {
-<a href=#1067 id=1067 data-nosnippet>1067</a>        <span class="attr">#[cfg(windows)]
-<a href=#1068 id=1068 data-nosnippet>1068</a>        </span><span class="kw">if </span>!std::fs::metadata(temporary.path())
-<a href=#1069 id=1069 data-nosnippet>1069</a>            .map_err(|error| error.to_string())<span class="question-mark">?
-<a href=#1070 id=1070 data-nosnippet>1070</a>            </span>.permissions()
-<a href=#1071 id=1071 data-nosnippet>1071</a>            .readonly()
-<a href=#1072 id=1072 data-nosnippet>1072</a>        {
-<a href=#1073 id=1073 data-nosnippet>1073</a>            std::fs::OpenOptions::new()
-<a href=#1074 id=1074 data-nosnippet>1074</a>                .write(<span class="bool-val">true</span>)
-<a href=#1075 id=1075 data-nosnippet>1075</a>                .open(temporary.path())
-<a href=#1076 id=1076 data-nosnippet>1076</a>                .and_then(|file| file.sync_all())
-<a href=#1077 id=1077 data-nosnippet>1077</a>                .map_err(|error| error.to_string())<span class="question-mark">?</span>;
-<a href=#1078 id=1078 data-nosnippet>1078</a>        }
-<a href=#1079 id=1079 data-nosnippet>1079</a>        <span class="attr">#[cfg(not(windows))]
-<a href=#1080 id=1080 data-nosnippet>1080</a>        </span>std::fs::File::open(temporary.path())
-<a href=#1081 id=1081 data-nosnippet>1081</a>            .and_then(|file| file.sync_all())
-<a href=#1082 id=1082 data-nosnippet>1082</a>            .map_err(|error| error.to_string())<span class="question-mark">?</span>;
-<a href=#1083 id=1083 data-nosnippet>1083</a>        <span class="kw">if </span>!files_match(source, temporary.path())<span class="question-mark">? </span>{
-<a href=#1084 id=1084 data-nosnippet>1084</a>            <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="macro">format!</span>(
-<a href=#1085 id=1085 data-nosnippet>1085</a>                <span class="string">"{}: what was written back does not match what was read"</span>,
-<a href=#1086 id=1086 data-nosnippet>1086</a>                destination.display()
-<a href=#1087 id=1087 data-nosnippet>1087</a>            ));
-<a href=#1088 id=1088 data-nosnippet>1088</a>        }
-<a href=#1089 id=1089 data-nosnippet>1089</a>    }
-<a href=#1090 id=1090 data-nosnippet>1090</a>    output::validate_source_snapshot(source, <span class="kw-2">&amp;</span>source_snapshot)<span class="question-mark">?</span>;
-<a href=#1091 id=1091 data-nosnippet>1091</a>    <span class="kw">if </span>replace {
-<a href=#1092 id=1092 data-nosnippet>1092</a>        temporary.publish()<span class="question-mark">?</span>;
-<a href=#1093 id=1093 data-nosnippet>1093</a>    } <span class="kw">else </span>{
-<a href=#1094 id=1094 data-nosnippet>1094</a>        temporary.publish_new()<span class="question-mark">?</span>;
-<a href=#1095 id=1095 data-nosnippet>1095</a>    }
-<a href=#1096 id=1096 data-nosnippet>1096</a>    <span class="prelude-val">Ok</span>(Wrote::Copied)
-<a href=#1097 id=1097 data-nosnippet>1097</a>}
-<a href=#1098 id=1098 data-nosnippet>1098</a>
-<a href=#1099 id=1099 data-nosnippet>1099</a><span class="attr">#[cfg(test)]
-<a href=#1100 id=1100 data-nosnippet>1100</a>#[path = <span class="string">"copy_tests.rs"</span>]
-<a href=#1101 id=1101 data-nosnippet>1101</a></span><span class="kw">mod </span>tests;</code></pre></div></section></main></body></html>
+<a href=#1044 id=1044 data-nosnippet>1044</a>        <span class="kw">if </span>existing.len() == source_size &amp;&amp; (source_size &gt; <span class="number">0 </span>|| expected_size == <span class="number">0</span>) {
+<a href=#1045 id=1045 data-nosnippet>1045</a>            <span class="kw">return </span><span class="prelude-val">Ok</span>(Wrote::Skipped);
+<a href=#1046 id=1046 data-nosnippet>1046</a>        }
+<a href=#1047 id=1047 data-nosnippet>1047</a>    }
+<a href=#1048 id=1048 data-nosnippet>1048</a>    <span class="kw">if </span>source_size != expected_size {
+<a href=#1049 id=1049 data-nosnippet>1049</a>        <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="macro">format!</span>(
+<a href=#1050 id=1050 data-nosnippet>1050</a>            <span class="string">"{}: source size changed from {expected_size} to {source_size} bytes; run aede scan and retry"</span>,
+<a href=#1051 id=1051 data-nosnippet>1051</a>            source.display()
+<a href=#1052 id=1052 data-nosnippet>1052</a>        ));
+<a href=#1053 id=1053 data-nosnippet>1053</a>    }
+<a href=#1054 id=1054 data-nosnippet>1054</a>    <span class="kw">if </span>existing.is_some() {
+<a href=#1055 id=1055 data-nosnippet>1055</a>        <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="macro">format!</span>(
+<a href=#1056 id=1056 data-nosnippet>1056</a>            <span class="string">"{}: existing size differs from the source; use --replace to refresh it"</span>,
+<a href=#1057 id=1057 data-nosnippet>1057</a>            destination.display()
+<a href=#1058 id=1058 data-nosnippet>1058</a>        ));
+<a href=#1059 id=1059 data-nosnippet>1059</a>    }
+<a href=#1060 id=1060 data-nosnippet>1060</a>    <span class="kw">let </span>temporary = TemporaryOutput::new(destination)<span class="question-mark">?</span>;
+<a href=#1061 id=1061 data-nosnippet>1061</a>    <span class="kw">let </span>written = std::fs::copy(source, temporary.path())
+<a href=#1062 id=1062 data-nosnippet>1062</a>        .map_err(|error| <span class="macro">format!</span>(<span class="string">"{} → {}: {error}"</span>, source.display(), destination.display()))<span class="question-mark">?</span>;
+<a href=#1063 id=1063 data-nosnippet>1063</a>    <span class="kw">if </span>written != expected_size {
+<a href=#1064 id=1064 data-nosnippet>1064</a>        <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="macro">format!</span>(
+<a href=#1065 id=1065 data-nosnippet>1065</a>            <span class="string">"{}: {written} bytes written where {expected_size} were expected"</span>,
+<a href=#1066 id=1066 data-nosnippet>1066</a>            destination.display()
+<a href=#1067 id=1067 data-nosnippet>1067</a>        ));
+<a href=#1068 id=1068 data-nosnippet>1068</a>    }
+<a href=#1069 id=1069 data-nosnippet>1069</a>    <span class="kw">if </span>verify {
+<a href=#1070 id=1070 data-nosnippet>1070</a>        <span class="attr">#[cfg(windows)]
+<a href=#1071 id=1071 data-nosnippet>1071</a>        </span><span class="kw">if </span>!std::fs::metadata(temporary.path())
+<a href=#1072 id=1072 data-nosnippet>1072</a>            .map_err(|error| error.to_string())<span class="question-mark">?
+<a href=#1073 id=1073 data-nosnippet>1073</a>            </span>.permissions()
+<a href=#1074 id=1074 data-nosnippet>1074</a>            .readonly()
+<a href=#1075 id=1075 data-nosnippet>1075</a>        {
+<a href=#1076 id=1076 data-nosnippet>1076</a>            std::fs::OpenOptions::new()
+<a href=#1077 id=1077 data-nosnippet>1077</a>                .write(<span class="bool-val">true</span>)
+<a href=#1078 id=1078 data-nosnippet>1078</a>                .open(temporary.path())
+<a href=#1079 id=1079 data-nosnippet>1079</a>                .and_then(|file| file.sync_all())
+<a href=#1080 id=1080 data-nosnippet>1080</a>                .map_err(|error| error.to_string())<span class="question-mark">?</span>;
+<a href=#1081 id=1081 data-nosnippet>1081</a>        }
+<a href=#1082 id=1082 data-nosnippet>1082</a>        <span class="attr">#[cfg(not(windows))]
+<a href=#1083 id=1083 data-nosnippet>1083</a>        </span>std::fs::File::open(temporary.path())
+<a href=#1084 id=1084 data-nosnippet>1084</a>            .and_then(|file| file.sync_all())
+<a href=#1085 id=1085 data-nosnippet>1085</a>            .map_err(|error| error.to_string())<span class="question-mark">?</span>;
+<a href=#1086 id=1086 data-nosnippet>1086</a>        <span class="kw">if </span>!files_match(source, temporary.path())<span class="question-mark">? </span>{
+<a href=#1087 id=1087 data-nosnippet>1087</a>            <span class="kw">return </span><span class="prelude-val">Err</span>(<span class="macro">format!</span>(
+<a href=#1088 id=1088 data-nosnippet>1088</a>                <span class="string">"{}: what was written back does not match what was read"</span>,
+<a href=#1089 id=1089 data-nosnippet>1089</a>                destination.display()
+<a href=#1090 id=1090 data-nosnippet>1090</a>            ));
+<a href=#1091 id=1091 data-nosnippet>1091</a>        }
+<a href=#1092 id=1092 data-nosnippet>1092</a>    }
+<a href=#1093 id=1093 data-nosnippet>1093</a>    output::validate_source_snapshot(source, <span class="kw-2">&amp;</span>source_snapshot)<span class="question-mark">?</span>;
+<a href=#1094 id=1094 data-nosnippet>1094</a>    <span class="kw">if </span>replace {
+<a href=#1095 id=1095 data-nosnippet>1095</a>        temporary.publish()<span class="question-mark">?</span>;
+<a href=#1096 id=1096 data-nosnippet>1096</a>    } <span class="kw">else </span>{
+<a href=#1097 id=1097 data-nosnippet>1097</a>        temporary.publish_new()<span class="question-mark">?</span>;
+<a href=#1098 id=1098 data-nosnippet>1098</a>    }
+<a href=#1099 id=1099 data-nosnippet>1099</a>    <span class="prelude-val">Ok</span>(Wrote::Copied)
+<a href=#1100 id=1100 data-nosnippet>1100</a>}
+<a href=#1101 id=1101 data-nosnippet>1101</a>
+<a href=#1102 id=1102 data-nosnippet>1102</a><span class="attr">#[cfg(test)]
+<a href=#1103 id=1103 data-nosnippet>1103</a>#[path = <span class="string">"copy_tests.rs"</span>]
+<a href=#1104 id=1104 data-nosnippet>1104</a></span><span class="kw">mod </span>tests;</code></pre></div></section></main></body></html>

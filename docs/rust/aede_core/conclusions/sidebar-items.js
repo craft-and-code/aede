@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"constant":["CONCLUSIONS_FILE","FORMAT_VERSION"],"fn":["conclusions_path","from_json","load","save","save_analyses","save_fingerprints","save_integrity","to_json"],"struct":["Conclusions","FileConclusion"]};
+window.SIDEBAR_ITEMS = {"constant":["CONCLUSIONS_FILE","FORMAT_VERSION"],"fn":["conclusions_path","from_json","load","save","save_analyses","save_fingerprints","save_integrity","stage_analyses","to_json"],"struct":["Conclusions","FileConclusion"]};
