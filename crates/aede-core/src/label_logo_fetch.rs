@@ -95,6 +95,13 @@ impl Identity {
                 identity = Some(id);
             }
         }
+        if identity.as_deref().is_some_and(|id| {
+            self.rejected_ids
+                .iter()
+                .any(|rejected| musicbrainz::same_id(rejected, id))
+        }) {
+            return Ok(None);
+        }
         if identity.is_some() {
             // The exact label URL lookup may be the next request.
             std::thread::sleep(std::time::Duration::from_secs(1));

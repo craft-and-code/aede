@@ -61,6 +61,8 @@ pub struct Identity {
     #[cfg(feature = "fetch")]
     editions: Option<Vec<String>>,
     #[cfg(feature = "fetch")]
+    rejected_ids: Vec<String>,
+    #[cfg(feature = "fetch")]
     wikidata: Option<String>,
 }
 
@@ -79,19 +81,28 @@ impl Identity {
         }
         .filter(|id| musicbrainz::valid_id(id));
         let reference = crate::user::EntityRef::of(catalog, EntityKind::Label, id)?;
+        let rejected_ids = rejected_label_ids(sources, &reference);
+        let rejected_local = mbid.as_deref().is_some_and(|id| {
+            rejected_ids
+                .iter()
+                .any(|rejected| musicbrainz::same_id(rejected, id))
+        });
+        let mbid = mbid.filter(|_| !rejected_local);
         #[cfg(feature = "fetch")]
-        let editions =
-            if mbid.is_none() && !matches!(resolution, Some(Conflict { .. } | Rejected { .. })) {
-                Some(bounded_editions(
-                    catalog
-                        .releases
-                        .iter()
-                        .filter(|release| release.label_ids.contains(&id))
-                        .filter_map(|release| release.mbid.as_deref()),
-                ))
-            } else {
-                None
-            };
+        let editions = if mbid.is_none()
+            && !rejected_local
+            && !matches!(resolution, Some(Conflict { .. } | Rejected { .. }))
+        {
+            Some(bounded_editions(
+                catalog
+                    .releases
+                    .iter()
+                    .filter(|release| release.label_ids.contains(&id))
+                    .filter_map(|release| release.mbid.as_deref()),
+            ))
+        } else {
+            None
+        };
         #[cfg(feature = "fetch")]
         let wikidata = sources
             .get(&reference, sources::MUSICBRAINZ)
@@ -109,6 +120,8 @@ impl Identity {
             mbid,
             #[cfg(feature = "fetch")]
             editions,
+            #[cfg(feature = "fetch")]
+            rejected_ids: rejected_ids.into_iter().map(str::to_owned).collect(),
             #[cfg(feature = "fetch")]
             wikidata,
         })
@@ -148,6 +161,8 @@ impl Identity {
             #[cfg(feature = "fetch")]
             editions: None,
             #[cfg(feature = "fetch")]
+            rejected_ids: Vec::new(),
+            #[cfg(feature = "fetch")]
             wikidata: trusted.and_then(|record| match &record.facts {
                 sources::Facts::Artist(facts) => facts.wikidata.clone(),
                 _ => None,
@@ -165,6 +180,32 @@ impl Identity {
     pub fn searchable(&self) -> bool {
         self.mbid.is_some() || self.editions.as_ref().is_some_and(|ids| !ids.is_empty())
     }
+}
+
+fn rejected_label_ids<'a>(
+    sources: &'a sources::Sources,
+    reference: &crate::user::EntityRef,
+) -> Vec<&'a str> {
+    use sources::{MUSICBRAINZ, ReviewDecision};
+    let mut ids: Vec<_> = sources
+        .reviews
+        .iter()
+        .filter(|review| {
+            review.entity == *reference
+                && review.source == MUSICBRAINZ
+                && review.decision == ReviewDecision::Rejected
+        })
+        .filter_map(|review| review.source_id.as_deref())
+        .collect();
+    if let Some(record) = sources.get(reference, MUSICBRAINZ)
+        && sources
+            .review_for(record)
+            .is_some_and(|review| review.decision == ReviewDecision::Rejected)
+        && let Some(alias) = record.musicbrainz_lookup_alias()
+    {
+        ids.push(alias);
+    }
+    ids
 }
 
 #[cfg(feature = "fetch")]

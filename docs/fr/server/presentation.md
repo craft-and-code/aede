@@ -185,6 +185,8 @@ Le format personnel 3 conserve les identifiants dans les sauvegardes et fusions.
 
 La capacité additive `label_logos` expose la présence `logo` sur les lignes de `/api/v1/labels` et les détails de `/api/v1/label`. `/api/v1/artwork?ref=<référence-label>&kind=logo` sert uniquement le JPEG/PNG statique déjà enregistré dans le dossier protégé `assets/labels/<identifiant MusicBrainz>/`, comme l’enrichissement Fanart.tv explicite. Les identifiants locaux exacts et les identités MusicBrainz identifiées/acceptées sont admissibles ; les suggestions par nom, les sources rejetées et les identifiants prenant la forme d’un chemin ne le sont pas. Les limites d’images, les contrôles de fichiers, la projection parentale et la validation finale du compte restent applicables. Une lecture GET ne contacte jamais Fanart.tv et n’écrit aucune image source. La présence reste indicative : le client conserve une icône de remplacement si le fichier devient indisponible. Les anciens serveurs omettent ce champ et cette capacité.
 
+Une identité MusicBrainz rejetée reste écartée des recherches de logo, y compris si son UUID vient d’un tag local ou du crédit d’une édition. Cela vaut aussi pour un alias vérifié de l’identité rejetée. Un autre identifiant local exact reste utilisable.
+
 ## Appartenances aux groupes
 
 La fiche d’un artiste local et la vue Relations peuvent afficher une appartenance à un groupe issue de la fiche MusicBrainz de l’autre artiste lorsque le lien est de confiance. Lorsqu’une observation directe décrit la même période, elle fournit le nom et le crédit affichés. La vue Relations distingue une participation en cours d’une participation terminée à date inconnue, même en l’absence de date de début.

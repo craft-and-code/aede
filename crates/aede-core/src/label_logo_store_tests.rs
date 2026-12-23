@@ -3,6 +3,73 @@ use super::*;
 const PNG: &[u8] = include_bytes!("../tests/fixtures/images/rgba.png");
 
 #[test]
+fn m1_followup_logo_lookup_keeps_rejections_for_the_same_local_identity() {
+    use crate::model::{Label, Release};
+    use crate::sources::{
+        Confidence, Facts, LabelFacts, ReviewDecision, SourceRecord, SourceReview,
+    };
+    use crate::user::EntityRef;
+
+    let local = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    let canonical = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    let catalog = Catalog {
+        labels: vec![Label {
+            id: 0,
+            key: "example records".into(),
+            name: "Example Records".into(),
+            mbid: Some(local.to_ascii_uppercase()),
+        }],
+        releases: vec![Release {
+            id: 0,
+            label_ids: vec![0],
+            mbid: Some("cccccccc-cccc-4ccc-8ccc-cccccccccccc".into()),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let reference = EntityRef::of(&catalog, EntityKind::Label, 0).unwrap();
+    let reject = |id: &str| SourceReview {
+        entity: reference.clone(),
+        source: sources::MUSICBRAINZ.into(),
+        source_id: Some(id.into()),
+        decision: ReviewDecision::Rejected,
+        reviewed_at: 4,
+    };
+    let mut detached = sources::Sources::default();
+    detached.set_review(reject(local));
+
+    let mut unrelated = sources::Sources::default();
+    unrelated.set(SourceRecord {
+        key: reference.key.clone(),
+        source: sources::MUSICBRAINZ.into(),
+        source_id: Some(canonical.into()),
+        confidence: Confidence::Identified,
+        fetched_at: 1,
+        facts: Facts::Label(LabelFacts::default()),
+    });
+    unrelated.set_review(reject(canonical));
+    assert_eq!(
+        Identity::resolve(&catalog, &unrelated, 0).unwrap().mbid,
+        catalog.labels[0].mbid
+    );
+
+    let mut redirected = unrelated;
+    redirected.set(SourceRecord {
+        facts: Facts::Label(LabelFacts {
+            lookup_mbid: Some(local.into()),
+            ..Default::default()
+        }),
+        ..redirected.records[0].clone()
+    });
+    for held in [&detached, &redirected] {
+        let identity = Identity::resolve(&catalog, held, 0).unwrap();
+        assert_eq!(identity.mbid, None);
+        #[cfg(feature = "fetch")]
+        assert!(!identity.searchable());
+    }
+}
+
+#[test]
 fn m1_audit_a_logo_bundle_directory_is_not_an_already_published_import() {
     let dir = std::env::temp_dir().join(format!("aede-label-logo-blocked-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -12,6 +79,8 @@ fn m1_audit_a_logo_bundle_directory_is_not_an_already_published_import() {
         mbid: None,
         #[cfg(feature = "fetch")]
         editions: None,
+        #[cfg(feature = "fetch")]
+        rejected_ids: Vec::new(),
         #[cfg(feature = "fetch")]
         wikidata: None,
     };
@@ -50,6 +119,8 @@ fn logo_import_is_scoped_to_the_catalogue_identity_and_keeps_its_provenance() {
         mbid: None,
         #[cfg(feature = "fetch")]
         editions: None,
+        #[cfg(feature = "fetch")]
+        rejected_ids: Vec::new(),
         #[cfg(feature = "fetch")]
         wikidata: None,
     };

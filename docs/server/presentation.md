@@ -253,6 +253,8 @@ Aède resolves the artist’s shared edition folder from its current catalogue a
 
 The additive `label_logos` capability exposes `logo` presence on `/api/v1/labels` rows and `/api/v1/label` details. `GET /api/v1/label-logos/missing` lists missing label logos. In the artist artwork report, `logo_searchable` indicates that the same logo action can follow an exact artist identity. `POST /api/admin/v1/label-logo` accepts either a label or an artist reference and optionally a manually selected JPEG or PNG. Search follows exact identities through Fanart.tv, then an explicit Wikimedia Commons logo link in MusicBrainz or a Wikidata logo claim. If the label has no ID, Aède checks up to three tagged editions and uses only an unambiguous matching label credit. A general portrait or a loose name search cannot supply a logo.
 
+A rejected MusicBrainz label identity stays ineligible for logo searches, including when its UUID comes from a local tag or a matching edition credit. This also applies to a verified alias of the rejected identity. A different exact local identity remains eligible.
+
 Aède keeps the image and its origin together without replacing existing logos. `/api/v1/artwork?ref=<token>&kind=logo` serves a confined JPEG or static PNG under the usual media limits and account rules. GET never contacts a provider. Presence is a filesystem hint, so clients retain an unavailable fallback. Backgrounds and banners still use their dedicated Fanart.tv families.
 
 ## Contributor portraits
