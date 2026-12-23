@@ -243,7 +243,7 @@ fn said_about(
 pub struct Place {
     /// As the source spells it: "France", "United Kingdom".
     pub name: String,
-    /// Normalised, for matching. See [`text::normalize`].
+    /// Normalised for matching, or literal when the name has only symbols.
     pub key: String,
     /// The ISO code, lowercased, when any record carries one.
     ///
@@ -272,6 +272,7 @@ fn derive_initials(key: &str) -> Option<String> {
     let letters: String = key
         .split_whitespace()
         .filter_map(|word| word.chars().next())
+        .filter(|letter| letter.is_alphanumeric())
         .collect();
     (letters.chars().count() > 1).then_some(letters)
 }
@@ -329,7 +330,9 @@ pub fn countries(catalog: &Catalog, held: &Sources) -> Vec<Place> {
                 .or_default()
                 .push(artist);
         }
-        let key = text::normalize(&name);
+        let Some(key) = text::SearchText::new(&name).map(text::SearchText::into_key) else {
+            continue;
+        };
         out.extend(by_code.into_iter().map(|(code, artists)| Place {
             key: key.clone(),
             name: name.clone(),
@@ -413,26 +416,24 @@ pub fn without_code(places: &[Place]) -> usize {
 /// can match multiple places, since a country and some of its regions can
 /// carry the same code. A substring produces [`TitleMatch::Partial`].
 pub fn find(places: &[Place], name: &str) -> (Vec<Place>, TitleMatch) {
-    let key = text::normalize(name);
-    if key.is_empty() {
+    let Some(query) = text::SearchText::new(name) else {
         return (Vec::new(), TitleMatch::Exact);
-    }
+    };
+    let key = query.needle();
     let exact: Vec<_> = places
         .iter()
         .filter(|p| {
-            p.key == key
-                || p.code.as_deref() == Some(key.as_str())
-                || p.initials.as_deref() == Some(key.as_str())
+            p.key == key || p.code.as_deref() == Some(key) || p.initials.as_deref() == Some(key)
         })
         .cloned()
         .collect();
-    if !exact.is_empty() {
+    if !exact.is_empty() || matches!(query, text::SearchText::Literal(_)) {
         return (exact, TitleMatch::Exact);
     }
     (
         places
             .iter()
-            .filter(|p| p.key.contains(&key))
+            .filter(|p| p.key.contains(key))
             .cloned()
             .collect(),
         TitleMatch::Partial,

@@ -188,6 +188,75 @@ fn summary_link_and_prose_fetch_follow_the_resolved_artist_in_the_selected_folde
 }
 
 #[test]
+fn an_old_artist_key_cannot_trigger_another_summary_or_bypass_a_current_rejection() {
+    let id = "11111111-1111-4111-8111-111111111111";
+    let current = entity(EntityKind::Artist);
+    let catalog = aede_core::model::Catalog {
+        artists: vec![aede_core::model::Artist {
+            key: current.key.clone(),
+            name: "Language fixture".into(),
+            mbid: Some(id.into()),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let langs = ["en".into()];
+    let scope = &super::super::fetch::EVERYTHING;
+    let mut held = initial(EntityKind::Artist, None);
+    let mut legacy = held.records[0].clone();
+    legacy.key = format!("mbid:{id}");
+    legacy.facts = facts(EntityKind::Artist, None, None);
+    held.set(legacy.clone());
+
+    let dir = super::super::canonical(&std::env::temp_dir())
+        .join(format!("aede_summary_current_key_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = sources::sources_path(&dir);
+    let mut responses = transport(&[ENTITY, ENGLISH]);
+    run(
+        &mut responses,
+        &[],
+        &langs,
+        &mut held,
+        &path,
+        &super::tests::asked(false),
+        Some(&catalog),
+    )
+    .unwrap();
+    assert_eq!(responses.requested.len(), 2);
+    assert!(responses.requested[0].ends_with("Q11649.json"));
+    assert!(summary(&held, EntityKind::Artist).is_some());
+    assert_eq!(
+        held.get(&legacy.entity(), sources::MUSICBRAINZ),
+        Some(&legacy)
+    );
+
+    legacy.facts = facts(
+        EntityKind::Artist,
+        Some("https://www.wikidata.org/wiki/Q11649".into()),
+        None,
+    );
+    held.records = vec![legacy];
+    assert_eq!(
+        targets(&held, &[], scope, false, Some(&catalog), &langs).len(),
+        1
+    );
+    held.set_review(sources::SourceReview {
+        entity: current,
+        source: wikipedia::SOURCE.into(),
+        source_id: Some("Q11649".into()),
+        decision: sources::ReviewDecision::Rejected,
+        reviewed_at: 2,
+    });
+    assert!(targets(&held, &[], scope, false, Some(&catalog), &langs).is_empty());
+    assert_eq!(
+        targets(&held, &[], scope, true, Some(&catalog), &langs).len(),
+        1
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn an_unreviewed_biography_does_not_complete_an_exact_lookup() {
     let langs = ["fr".into(), "en".into()];
     for kind in [EntityKind::Artist, EntityKind::Label] {

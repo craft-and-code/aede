@@ -280,6 +280,25 @@ fn how_many_artists_were_asked_about_is_a_different_count_from_how_many_answered
 }
 
 #[test]
+fn areas_with_only_punctuation_can_be_selected_by_their_literal_name() {
+    let catalog = library(&["First artist", "Second artist", "Third artist"]);
+    let mut held = Sources::default();
+    says(&mut held, &catalog, "First artist", Some("!!!"));
+    says(&mut held, &catalog, "Second artist", Some("???"));
+    says(&mut held, &catalog, "Third artist", Some("! !"));
+    let places = countries(&catalog, &held);
+    assert_eq!(places.len(), 3);
+
+    let (found, how) = find(&places, " !!! ");
+    assert_eq!(how, TitleMatch::Exact);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].name, "!!!");
+    assert!(find(&places, "!!").0.is_empty());
+    assert!(find(&places, "!").0.is_empty());
+    assert!(find(&places, "  ").0.is_empty());
+}
+
+#[test]
 fn a_short_form_is_derived_and_never_invented() {
     // The whole design decision. A table of synonyms — UK, GB, Great Britain,
     // Royaume-Uni — is a slope with no bottom: whose vernacular, in which

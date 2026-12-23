@@ -1728,6 +1728,19 @@ fn legacy_artist_biography_keeps_its_credit_and_respects_the_current_identity() 
         assert_eq!(actual["biography_credit"].is_object(), visible);
     }
 
+    let current_entity = EntityRef::of(&catalog, EntityKind::Artist, artist.id).unwrap();
+    for (rejected_id, visible) in [("Q111", false), ("Q222", true)] {
+        let mut reviewed = held.clone();
+        reviewed.set_review(SourceReview {
+            entity: current_entity.clone(),
+            source: biography.source.clone(),
+            source_id: Some(rejected_id.into()),
+            decision: ReviewDecision::Rejected,
+            reviewed_at: 2,
+        });
+        assert_eq!(row(&reviewed)["biography_credit"].is_object(), visible);
+    }
+
     let mut current = biography;
     current.key = artist.key.clone();
     let mut rejected = held.clone();

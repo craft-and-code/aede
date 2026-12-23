@@ -87,7 +87,7 @@ fn m1_audit_discography_cannot_count_uuid_case_variants_as_distinct_albums() {
             "aabbccdd-0000-4000-8000-000000000002".into(),
             true,
         ),
-        ("legacy".into(), "LEGACY".into(), true),
+        ("legacy".into(), "LEGACY".into(), false),
     ] {
         let answer = format!(
             r#"{{"release-group-count":2,"release-groups":[{{"id":"{first}","title":"One","primary-type":"Album"}},{{"id":"{second}","title":"Two","primary-type":"Album"}}]}}"#
@@ -273,17 +273,17 @@ fn library(albums: &[(&str, Option<&str>)]) -> Catalog {
 /// A library where Miles Davis has an album of his own — the condition both
 /// halves of this module require before an artist has anything to be missing.
 fn shelf() -> Catalog {
-    library(&[("Kind of Blue", Some("g1"))])
+    library(&[("Kind of Blue", Some("00000000-0000-4000-8000-000000000001"))])
 }
 
 const PAGE_ONE: &str = r#"{"release-group-count":3,"release-groups":[
-    {"id":"g1","title":"Kind of Blue","first-release-date":"1959-08-17",
+    {"id":"00000000-0000-4000-8000-000000000001","title":"Kind of Blue","first-release-date":"1959-08-17",
      "primary-type":"Album","secondary-types":[]},
-    {"id":"g2","title":"Bitches Brew","first-release-date":"1970-03-30",
+    {"id":"00000000-0000-4000-8000-000000000002","title":"Bitches Brew","first-release-date":"1970-03-30",
      "primary-type":"Album","secondary-types":[]}]}"#;
 
 const PAGE_TWO: &str = r#"{"release-group-count":3,"release-groups":[
-    {"id":"g3","title":"Live-Evil","first-release-date":"1971",
+    {"id":"00000000-0000-4000-8000-000000000003","title":"Live-Evil","first-release-date":"1971",
      "primary-type":"Album","secondary-types":["Live"]}]}"#;
 
 const PAGE_EMPTY: &str = r#"{"release-group-count":0,"release-groups":[]}"#;
@@ -321,8 +321,12 @@ fn a_discography_browse_preserves_the_observation_date_of_artist_facts() {
 }
 
 #[test]
-fn unreadable_album_types_preserve_the_discography_review_and_retry() {
-    for (field, invalid) in [("primary-type", "false"), ("secondary-types", "false")] {
+fn unreadable_album_rows_preserve_the_discography_review_and_retry() {
+    for (field, invalid) in [
+        ("primary-type", "false"),
+        ("secondary-types", "false"),
+        ("id", r#""not-a-release-group-uuid""#),
+    ] {
         for previous in [false, true] {
             let dir = sandbox(&format!("unreadable_types_{field}_{previous}"));
             let path = sources::sources_path(&dir);
@@ -352,7 +356,7 @@ fn unreadable_album_types_preserve_the_discography_review_and_retry() {
             let before = layer.clone();
             let bytes = std::fs::read(&path).unwrap();
             let mut row = aede_core::json::parse(
-                r#"{"id":"g2","title":"Bitches Brew","primary-type":"Album","secondary-types":[]}"#,
+                r#"{"id":"00000000-0000-4000-8000-000000000002","title":"Bitches Brew","primary-type":"Album","secondary-types":[]}"#,
             )
             .unwrap();
             row.set(field, aede_core::json::parse(invalid).unwrap());
@@ -697,6 +701,61 @@ fn an_accepted_discography_match_retains_its_original_confidence() {
 }
 
 #[test]
+fn a_current_artist_rejection_cannot_be_bypassed_by_a_legacy_discography() {
+    let mut catalog = shelf();
+    let mut layer = held();
+    let current = layer.records[0].entity();
+    let legacy_id = layer.records[0].source_id.clone().unwrap();
+    let canonical = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    catalog.artists[0].mbid = Some(legacy_id.clone());
+    layer.records[0].key = format!("mbid:{legacy_id}");
+    let Facts::Artist(legacy) = &mut layer.records[0].facts else {
+        unreachable!();
+    };
+    legacy.discography = musicbrainz::discography(&aede_core::json::parse(PAGE_ONE).unwrap()).0;
+    let checked = |layer: &Sources, available: bool| {
+        let candidates = targets(&catalog, layer, &[], &super::super::fetch::EVERYTHING, true);
+        assert_eq!(candidates.len(), usize::from(available));
+        assert_eq!(
+            aede_core::missing::has_browsed_discography(&catalog, layer),
+            available
+        );
+        assert_eq!(
+            absent(&catalog, layer, &[], false).len(),
+            usize::from(available)
+        );
+    };
+    checked(&layer, true);
+
+    let reject = |id: &str| sources::SourceReview {
+        entity: current.clone(),
+        source: sources::MUSICBRAINZ.into(),
+        source_id: Some(id.into()),
+        decision: sources::ReviewDecision::Rejected,
+        reviewed_at: 4,
+    };
+    let mut detached = layer.clone();
+    detached.set_review(reject(&legacy_id.to_ascii_uppercase()));
+    checked(&detached, false);
+
+    layer.set_review(reject(canonical));
+    checked(&layer, true);
+    layer.set(SourceRecord {
+        key: current.key,
+        source: sources::MUSICBRAINZ.into(),
+        source_id: Some(canonical.into()),
+        fetched_at: 2,
+        confidence: Confidence::Identified,
+        facts: Facts::Artist(ArtistFacts {
+            lookup_mbid: Some(legacy_id),
+            ..Default::default()
+        }),
+    });
+    let reloaded = sources::from_json(&sources::to_json(&layer)).unwrap();
+    checked(&reloaded, false);
+}
+
+#[test]
 fn a_failed_discography_page_preserves_the_last_complete_answer() {
     let dir = sandbox("malformed_page");
     let mut layer = held();
@@ -725,6 +784,42 @@ fn a_failed_discography_page_preserves_the_last_complete_answer() {
     );
     assert!(!sources::sources_path(&dir).exists());
     let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_page_with_an_unnamed_album_does_not_replace_the_saved_discography() {
+    let dir = sandbox("unnamed_group");
+    let path = sources::sources_path(&dir);
+    let mut layer = held();
+    let Facts::Artist(facts) = &mut layer.records[0].facts else {
+        unreachable!();
+    };
+    facts.discography = musicbrainz::discography(&aede_core::json::parse(PAGE_ONE).unwrap()).0;
+    facts.discography_fetched_at = Some(2);
+    sources::save(&layer, &path).unwrap();
+    let before = std::fs::read(&path).unwrap();
+    for title in ["", r#", "title": null"#, r#", "title": "  ""#] {
+        let response = format!(
+            r#"{{"release-group-count":1,"release-groups":[{{"id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","primary-type":"Album"{title}}}]}}"#
+        );
+        let mut transport = Canned {
+            answers: vec![Ok(response)],
+            asked: Vec::new(),
+        };
+        run(
+            &shelf(),
+            &mut transport,
+            &[],
+            &mut layer,
+            &path,
+            &asked(true),
+        )
+        .unwrap();
+        assert_eq!(transport.asked.len(), 1);
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        assert_eq!(layer, sources::load_all(&path).unwrap().unwrap());
+    }
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
@@ -771,7 +866,7 @@ fn an_unexpected_discography_offset_preserves_the_previous_answer() {
     let bytes = std::fs::read(&path).unwrap();
     for offset in ["0", "100", "null", r#""2""#] {
         let second = format!(
-            r#"{{"release-group-count":3,"release-group-offset":{offset},"release-groups":[{{"id":"other-group","title":"Different album","primary-type":"Album"}}]}}"#
+            r#"{{"release-group-count":3,"release-group-offset":{offset},"release-groups":[{{"id":"00000000-0000-4000-8000-000000000004","title":"Different album","primary-type":"Album"}}]}}"#
         );
         let mut transport = Canned {
             answers: vec![Ok(PAGE_ONE.into()), Ok(second)],
@@ -793,12 +888,15 @@ fn an_unexpected_discography_offset_preserves_the_previous_answer() {
     let mut retry = Canned {
         answers: vec![
             Ok(PAGE_ONE.into()),
-            Ok(r#"{"release-group-count":3,"release-group-offset":2,"release-groups":[{"id":"other-group","title":"Different album","primary-type":"Album"}]}"#.into()),
+            Ok(r#"{"release-group-count":3,"release-group-offset":2,"release-groups":[{"id":"00000000-0000-4000-8000-000000000004","title":"Different album","primary-type":"Album"}]}"#.into()),
         ],
         asked: Vec::new(),
     };
     run(&catalog, &mut retry, &[], &mut layer, &path, &asked(true)).unwrap();
-    assert_eq!(discography_of(&layer)[2].mbid, "other-group");
+    assert_eq!(
+        discography_of(&layer)[2].mbid,
+        "00000000-0000-4000-8000-000000000004"
+    );
     assert_eq!(sources::load_all(&path).unwrap().unwrap(), layer);
     std::fs::remove_dir_all(dir).unwrap();
 }
@@ -813,7 +911,7 @@ fn a_page_that_comes_back_empty_ends_the_walk() {
     let mut transport = Canned {
         answers: vec![
             Ok(r#"{"release-group-count":9999,"release-groups":[
-                {"id":"g1","title":"One","primary-type":"Album"}]}"#
+                {"id":"00000000-0000-4000-8000-000000000001","title":"One","primary-type":"Album"}]}"#
                 .to_string()),
             Ok(r#"{"release-group-count":9999,"release-groups":[]}"#.to_string()),
         ],
@@ -897,7 +995,7 @@ fn only_what_is_absent_and_a_studio_album_is_reported() {
     .expect("the pass ran");
 
     // One album on the shelf, matched by its release-group identifier.
-    let catalog = library(&[("Kind of Blue", Some("g1"))]);
+    let catalog = library(&[("Kind of Blue", Some("00000000-0000-4000-8000-000000000001"))]);
     let missing = absent(&catalog, &layer, &[], false);
     let titles: Vec<&str> = missing.iter().map(|a| a.known.title.as_str()).collect();
     assert_eq!(
@@ -1084,7 +1182,7 @@ fn a_record_set_aside_leaves_the_report_and_the_source_untouched() {
 
     let aside = vec![aede_core::user::SetAside {
         owner: aede_core::user::LOCAL_USER.to_string(),
-        release_group: "g2".to_string(),
+        release_group: "00000000-0000-4000-8000-000000000002".to_string(),
         title: "Bitches Brew".to_string(),
         created_at: 1,
     }];
@@ -1098,7 +1196,9 @@ fn a_record_set_aside_leaves_the_report_and_the_source_untouched() {
     // different claims that this program keeps apart everywhere else.
     let still = discography_of(&layer);
     assert!(
-        still.iter().any(|k| k.mbid == "g2"),
+        still
+            .iter()
+            .any(|k| k.mbid == "00000000-0000-4000-8000-000000000002"),
         "what the source said is still held: {still:?}"
     );
 
@@ -1134,7 +1234,7 @@ fn put_aside() -> aede_core::user::UserData {
     aede_core::user::UserData {
         set_aside: vec![aede_core::user::SetAside {
             owner: aede_core::user::LOCAL_USER.to_string(),
-            release_group: "g2".to_string(),
+            release_group: "00000000-0000-4000-8000-000000000002".to_string(),
             title: "Bitches Brew".to_string(),
             created_at: 1,
         }],
@@ -1199,7 +1299,7 @@ fn what_is_held_back_can_be_asked_for_and_says_why_it_was() {
     // answer half the question.
     let both = vec![aede_core::user::SetAside {
         owner: aede_core::user::LOCAL_USER.to_string(),
-        release_group: "g3".to_string(),
+        release_group: "00000000-0000-4000-8000-000000000003".to_string(),
         title: "Live-Evil".to_string(),
         created_at: 1,
     }];
@@ -1246,11 +1346,21 @@ fn a_set_aside_row_names_the_artist_it_belongs_to() {
     // they are looking at.
     let layer = browsed();
     let catalog = shelf();
-    assert_eq!(whose(&catalog, &layer, "g2"), "Miles Davis");
+    assert_eq!(
+        whose(&catalog, &layer, "00000000-0000-4000-8000-000000000002"),
+        "Miles Davis"
+    );
 
     // And a decision whose discography has since been forgotten still shows:
     // an undone fetch must not erase a choice the reader made.
-    assert_eq!(whose(&catalog, &Sources::default(), "g2"), "");
+    assert_eq!(
+        whose(
+            &catalog,
+            &Sources::default(),
+            "00000000-0000-4000-8000-000000000002"
+        ),
+        ""
+    );
     let user = aede_core::user::UserData {
         set_aside: vec![aede_core::user::SetAside {
             owner: aede_core::user::LOCAL_USER.to_string(),
@@ -1307,7 +1417,10 @@ fn set_aside_listing_removal_and_insertion_keep_other_owners_independent() {
     assert_eq!(restored.set_aside.len(), 2);
     assert_eq!(restored.set_aside[0], other);
     assert_eq!(restored.set_aside[1].owner, aede_core::user::LOCAL_USER);
-    assert_eq!(restored.set_aside[1].release_group, "g2");
+    assert_eq!(
+        restored.set_aside[1].release_group,
+        "00000000-0000-4000-8000-000000000002"
+    );
     assert_eq!(sources::to_json(&layer), source_before);
 }
 
@@ -1514,6 +1627,35 @@ fn m1_strict_audit_joint_album_is_one_set_aside_candidate_without_collapsing_nam
         assert_eq!(sources::to_json(&held), source_before);
         std::fs::remove_dir_all(dir).unwrap();
     }
+}
+
+#[test]
+fn a_set_aside_namesake_does_not_make_another_album_unambiguous() {
+    let (catalog, held) = joint_album_discographies(false);
+    let dir = sandbox("already_set_aside_namesake");
+    let path = aede_core::user::user_path(&dir);
+    let mut user = aede_core::user::UserData::default();
+    let first = "11111111-1111-4111-8111-111111111111";
+    let second = "22222222-2222-4222-8222-222222222222";
+    let selector =
+        |value: &str| crate::args::Args::parse(["missing", "--forget", value].map(str::to_string));
+    set_aside(&selector(first), &catalog, &held, &mut user, &path).unwrap();
+    let before = std::fs::read(&path).unwrap();
+
+    let ambiguous = set_aside(&selector("Joint Album"), &catalog, &held, &mut user, &path)
+        .unwrap_err()
+        .to_string();
+    assert!(ambiguous.contains(first) && ambiguous.contains(second));
+    set_aside(&selector(first), &catalog, &held, &mut user, &path).unwrap();
+    assert_eq!(user.set_aside.len(), 1);
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+    assert_eq!(
+        absent(&catalog, &held, &local_asides(&user), false)[0]
+            .known
+            .mbid,
+        second
+    );
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]

@@ -773,6 +773,7 @@ fn discography_pages_distinguish_a_complete_empty_answer_from_unreadable_data() 
         r#"{"release-groups":[],"release-group-count":1.5}"#,
         r#"{"release-groups":[{"title":"No identity"}],"release-group-count":1}"#,
         r#"{"release-groups":[{"id":" "}],"release-group-count":1}"#,
+        r#"{"release-groups":[{"id":"not-a-release-group-uuid","title":"Unreadable identity"}],"release-group-count":1}"#,
     ] {
         assert_eq!(discography_page(&parse(malformed)), None, "{malformed}");
     }
@@ -1889,7 +1890,9 @@ fn m1_audit_unreadable_consumed_entity_text_cannot_replace_retained_facts() {
             );
         }
         for key in ["title", "first-release-date"] {
-            let mut group = parse(r#"{"id":"group-id","title":"An album","score":100}"#);
+            let mut group = parse(
+                r#"{"id":"11111111-1111-4111-8111-111111111111","title":"An album","score":100}"#,
+            );
             group.set(key, parse(malformed));
             assert!(release_group(&group).is_none(), "group {key}={malformed}");
             let mut search = Json::obj();

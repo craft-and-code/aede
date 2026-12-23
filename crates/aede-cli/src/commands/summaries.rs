@@ -18,6 +18,9 @@
 // of a network needs the feature.
 #![cfg_attr(not(feature = "fetch"), allow(dead_code))]
 
+use std::collections::BTreeMap;
+
+use aede_core::model::{Catalog, EntityKind, Id};
 use aede_core::sources::{self, Facts, SourceRecord};
 use aede_core::user::EntityRef;
 use aede_core::{clock, wikipedia};
@@ -258,16 +261,21 @@ pub fn waiting(
 }
 
 fn artist_in_scope(
-    catalog: &aede_core::model::Catalog,
-    entity: &EntityRef,
+    catalog: &Catalog,
+    selected: &BTreeMap<Id, &SourceRecord>,
+    record: &SourceRecord,
     wanted: &[String],
     scope: &super::fetch::Scope,
 ) -> bool {
+    let entity = record.entity();
     let artist = entity.resolve(catalog).and_then(|id| catalog.artist(id));
     if let Some(artist) = artist {
         // Use the canonical key for the folder restriction but keep the
         // original reference for its provider data and review.
-        scope.has_artist(&artist.key)
+        selected
+            .get(&artist.id)
+            .is_some_and(|claim| std::ptr::eq(*claim, record))
+            && scope.has_artist(&artist.key)
             && super::fetch::reaches(wanted, &[&artist.name, &artist.key, &entity.key])
     } else {
         scope.has_artist(&entity.key) && super::fetch::reaches(wanted, &[&entity.key])
@@ -291,13 +299,14 @@ fn targets(
     let mut targets = Vec::new();
     let empty = aede_core::model::Catalog::default();
     let catalog = catalog.unwrap_or(&empty);
+    let selected = aede_core::places::musicbrainz_artist_claims(catalog, held);
     for record in &held.records {
         if record.source != sources::MUSICBRAINZ || !held.is_trusted(catalog, record) {
             continue;
         }
         let entity = record.entity();
         let wikidata = match &record.facts {
-            Facts::Artist(artist) if artist_in_scope(catalog, &entity, wanted, scope) => {
+            Facts::Artist(artist) if artist_in_scope(catalog, &selected, record, wanted, scope) => {
                 artist.wikidata.as_deref()
             }
             Facts::Label(label)
@@ -311,10 +320,18 @@ fn targets(
         let Some(id) = wikidata.and_then(wikipedia::entity_id) else {
             continue;
         };
-        if !again
-            && held
-                .review_for_identity(&entity, wikipedia::SOURCE, Some(&id))
+        let rejected = |reference: &EntityRef| {
+            held.review_for_identity(reference, wikipedia::SOURCE, Some(&id))
                 .is_some_and(|review| review.decision == sources::ReviewDecision::Rejected)
+        };
+        if !again
+            && (rejected(&entity)
+                || (entity.kind == EntityKind::Artist
+                    && entity
+                        .resolve(catalog)
+                        .and_then(|id| EntityRef::of(catalog, EntityKind::Artist, id))
+                        .filter(|local| local != &entity)
+                        .is_some_and(|local| rejected(&local))))
         {
             continue;
         }

@@ -4508,6 +4508,7 @@ fn an_exact_artist_summary_scope_excludes_prefix_artists_and_labels() {
     let mut other = artist.clone();
     other.id = artist.id + 1;
     other.name = format!("{} Ensemble", artist.name);
+    other.key = text::normalize(&other.name);
     catalog.artists.push(other);
     aede_core::store::save(&catalog, &aede_core::store::catalog_path(&dir)).unwrap();
     let mut held = sources::Sources::default();

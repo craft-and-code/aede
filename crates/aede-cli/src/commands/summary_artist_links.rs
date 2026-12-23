@@ -1,6 +1,6 @@
 //! Complete accepted artist-search identities without upgrading their confidence or changing tags.
 use super::*;
-use aede_core::{model::Catalog, musicbrainz};
+use aede_core::musicbrainz;
 
 pub(super) fn complete(
     transport: &mut dyn Ask,
@@ -12,6 +12,7 @@ pub(super) fn complete(
 ) -> Res {
     let empty = Catalog::default();
     let catalog = catalog.unwrap_or(&empty);
+    let selected = aede_core::places::musicbrainz_artist_claims(catalog, held);
     let targets: Vec<_> = held
         .records
         .iter()
@@ -28,7 +29,7 @@ pub(super) fn complete(
             (record.source == sources::MUSICBRAINZ
                 && musicbrainz::valid_id(id)
                 && held.is_trusted(catalog, record)
-                && artist_in_scope(catalog, &record.entity(), asked.names, asked.scope)
+                && artist_in_scope(catalog, &selected, record, asked.names, asked.scope)
                 && needs_link)
                 .then(|| (index, id.to_string(), record.key.clone()))
         })

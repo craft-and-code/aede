@@ -1,8 +1,9 @@
 //! Missing studio albums are derived from trusted discographies, never catalog entities.
-use crate::model::{Catalog, Id};
+use crate::model::{Artist, Catalog, EntityKind, Id};
 use crate::musicbrainz::{id_key, same_id};
 use crate::sources::{self, Facts, KnownRelease, SourceRecord};
 use crate::text;
+use crate::user::EntityRef;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -47,7 +48,7 @@ pub(crate) fn discographies<'a>(
         else {
             continue;
         };
-        if !in_scope(artist.id) || !held.is_trusted(catalog, record) {
+        if !in_scope(artist.id) || !discography_claim_is_trusted(catalog, held, artist, record) {
             continue;
         }
         let current_key = record.key == artist.key;
@@ -104,6 +105,41 @@ fn same_artist_identity(current: &SourceRecord, cached: &SourceRecord) -> bool {
         || cached
             .musicbrainz_lookup_alias()
             .is_some_and(|alias| same_id(alias, current_id))
+}
+
+/// A MusicBrainz artist claim can supply a discography unless that identity
+/// was rejected at the artist's current catalogue key.
+pub fn discography_claim_is_trusted(
+    catalog: &Catalog,
+    held: &sources::Sources,
+    artist: &Artist,
+    record: &SourceRecord,
+) -> bool {
+    if record.source != sources::MUSICBRAINZ || !held.is_trusted(catalog, record) {
+        return false;
+    }
+    if record.key == artist.key {
+        return true;
+    }
+    let current = EntityRef::new(EntityKind::Artist, &artist.key);
+    let rejected =
+        |review: &sources::SourceReview| review.decision == sources::ReviewDecision::Rejected;
+    let exact_rejection = [
+        record.source_id.as_deref(),
+        record.musicbrainz_lookup_alias(),
+    ]
+    .into_iter()
+    .flatten()
+    .any(|id| {
+        held.review_for_identity(&current, sources::MUSICBRAINZ, Some(id))
+            .is_some_and(rejected)
+    });
+    !exact_rejection
+        && !held
+            .get(&current, sources::MUSICBRAINZ)
+            .is_some_and(|claim| {
+                same_artist_identity(claim, record) && held.review_for(claim).is_some_and(rejected)
+            })
 }
 
 /// Whether any principal album artist has a usable complete discography.

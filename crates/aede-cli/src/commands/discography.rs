@@ -281,7 +281,7 @@ fn targets(
             continue;
         };
         if !super::fetch::reaches(wanted, &[&artist.name, &artist.key, &record.key])
-            || !held.is_trusted(catalog, record)
+            || !aede_core::missing::discography_claim_is_trusted(catalog, held, artist, record)
         {
             continue;
         }
@@ -412,9 +412,9 @@ pub fn missing(args: &crate::args::Args) -> Res {
         println!(
             "  {}",
             ui::dim(match (wanted.is_empty(), everything) {
-                (true, true) => "every record MusicBrainz credits to your artists is here",
-                (true, false) => "every studio album MusicBrainz credits to your artists is here",
-                (false, _) => "nothing matching that is missing",
+                (true, true) => "no missing releases in the discographies fetched so far",
+                (true, false) => "no missing studio albums in the discographies fetched so far",
+                (false, _) => "no matching missing releases in the discographies fetched so far",
             })
         );
         left_out(&held_back, everything);
@@ -630,11 +630,14 @@ fn set_aside(
         return Err("name the album to set aside: aede missing --forget \"<title>\"".into());
     }
     let aside = local_asides(user);
-    let all = absent(catalog, held, &aside, false);
+    let all = absent(catalog, held, &aside, true);
     let mut groups = std::collections::BTreeSet::new();
     let found: Vec<&Absent> = all
         .iter()
-        .filter(|row| matches_decision(wanted, &row.known.mbid, &[&row.artist, &row.known.title]))
+        .filter(|row| {
+            row.known.is_studio_album()
+                && matches_decision(wanted, &row.known.mbid, &[&row.artist, &row.known.title])
+        })
         .filter(|a| groups.insert(musicbrainz::id_key(&a.known.mbid)))
         .collect();
     match found.len() {
@@ -662,6 +665,10 @@ fn set_aside(
         }
         _ => {
             let one = found[0];
+            if one.set_aside {
+                println!("  {}", ui::dim("this album is already set aside"));
+                return Ok(());
+            }
             user.set_aside.push(aede_core::user::SetAside {
                 owner: aede_core::user::LOCAL_USER.to_string(),
                 release_group: one.known.mbid.clone(),

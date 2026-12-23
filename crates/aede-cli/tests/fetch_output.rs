@@ -365,8 +365,14 @@ fn missing_recognises_a_complete_empty_discography() {
         "a completed empty answer was fetched: {shown}"
     );
     assert!(
-        shown.contains("every studio album MusicBrainz credits to your artists is here"),
+        shown.contains("no missing studio albums in the discographies fetched so far"),
         "the missing report must use the empty answer: {shown}"
+    );
+    let filtered = library.run(&["missing", "Another artist"]);
+    assert!(filtered.status.success());
+    assert!(
+        String::from_utf8_lossy(&filtered.stdout)
+            .contains("no matching missing releases in the discographies fetched so far")
     );
     #[cfg(feature = "fetch")]
     {

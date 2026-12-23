@@ -1,7 +1,7 @@
 //! Paged client projections retain identities, provenance and contributions.
 use super::*;
 use aede_core::coverart::Kind;
-use aede_core::sources::{Facts, Prose, SourceRecord, Sources};
+use aede_core::sources::{Facts, Prose, ReviewDecision, SourceRecord, Sources};
 use aede_core::{musicbrainz, wikipedia};
 use axum::extract::FromRequest;
 use serde_json::{Value, json};
@@ -522,6 +522,9 @@ fn artist_biography<'a>(
             || wikidata
                 .as_deref()
                 .is_some_and(|id| record.source_id.as_deref() != Some(id))
+            || sources
+                .review_for_identity(entity, wikipedia::SOURCE, record.source_id.as_deref())
+                .is_some_and(|review| review.decision == ReviewDecision::Rejected)
         {
             continue;
         }

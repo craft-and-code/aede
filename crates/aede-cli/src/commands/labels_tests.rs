@@ -447,6 +447,57 @@ fn known_mbid_ignores_a_release_naming_a_different_label() {
 }
 
 #[test]
+fn release_evidence_preserves_literal_symbol_only_label_names() {
+    let catalog = catalog_with_label(" ?! ");
+    let reference = EntityRef::of(&catalog, EntityKind::Release, 0).unwrap();
+    let exact = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    let mut held = Sources::default();
+    held.set(release_record(&reference.key, " !? ", Some(exact)));
+    assert!(targets_over(&catalog, &held, false)[0].known_mbid.is_none());
+
+    held.set(release_record(&reference.key, " ?! ", Some(exact)));
+    let target = targets_over(&catalog, &held, false).remove(0);
+    assert_eq!(target.known_mbid.as_deref(), Some(exact));
+    assert!(target.url().contains(&format!("/label/{exact}?")));
+}
+
+#[test]
+fn a_retained_label_credit_cannot_follow_a_retagged_edition_in_the_same_group() {
+    let edition = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    let alias = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    let replacement = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+    let group = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+    let label = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
+    let mut catalog = catalog_with_label("Columbia");
+    catalog.releases[0].release_group_mbid = Some(group.into());
+    let reference = EntityRef::of(&catalog, EntityKind::Release, 0).unwrap();
+    let mut record = release_record(&reference.key, "Columbia", Some(label));
+    record.source_id = Some(group.into());
+    let Facts::Release(facts) = &mut record.facts else {
+        unreachable!();
+    };
+    facts.edition_mbid = Some(edition.into());
+    facts.edition_lookup_mbid = Some(alias.into());
+    facts.relationships_complete = true;
+    let mut held = Sources::default();
+    held.set(record);
+
+    for (tag, expected) in [
+        (edition, Some(label)),
+        (alias, Some(label)),
+        (replacement, None),
+    ] {
+        catalog.releases[0].mbid = Some(tag.to_ascii_uppercase());
+        assert!(
+            held.is_trusted(&catalog, &held.records[0]),
+            "the group still agrees"
+        );
+        let target = targets_over(&catalog, &held, false).remove(0);
+        assert_eq!(target.known_mbid.as_deref(), expected, "edition {tag}");
+    }
+}
+
+#[test]
 fn known_mbid_ignores_a_release_named_but_with_no_identifier() {
     // Passive capture only fills `label_mbid` when the very same `label-info`
     // entry carried one — plenty of releases name a label and nothing else.
@@ -523,6 +574,70 @@ fn a_label_already_answered_is_not_a_target_again() {
         1,
         "--full asks again even with an identifier on file"
     );
+}
+
+#[test]
+fn a_full_label_refresh_reuses_an_accepted_identity_without_upgrading_its_score() {
+    let catalog = catalog_with_label("Example Records");
+    let entity = EntityRef::of(&catalog, EntityKind::Label, 0).unwrap();
+    let previous = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    let current = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    let mut held = Sources::default();
+    held.set(SourceRecord {
+        key: entity.key.clone(),
+        source: sources::MUSICBRAINZ.into(),
+        source_id: Some(previous.into()),
+        fetched_at: 1,
+        confidence: Confidence::Matched(91),
+        facts: Facts::Label(LabelFacts::default()),
+    });
+    assert!(targets_over(&catalog, &held, true)[0].known_mbid.is_none());
+    held.set_review(sources::SourceReview {
+        entity: entity.clone(),
+        source: sources::MUSICBRAINZ.into(),
+        source_id: Some(previous.into()),
+        decision: sources::ReviewDecision::Accepted,
+        reviewed_at: 2,
+    });
+    assert!(targets_over(&catalog, &held, false).is_empty());
+    assert_eq!(
+        targets_over(&catalog, &held, true)[0].known_mbid.as_deref(),
+        Some(previous)
+    );
+
+    let mut transport = Canned {
+        answers: vec![
+            aede_core::json::parse(&format!(r#"{{"id":"{current}","name":"Example Records"}}"#))
+                .unwrap(),
+        ],
+        asked: Vec::new(),
+    };
+    let path = std::env::temp_dir().join(format!("aede_label_full_{}.json", std::process::id()));
+    let asked = crate::commands::fetch::Asked {
+        scope: &crate::commands::fetch::EVERYTHING,
+        names: &[],
+        again: true,
+        dry_run: false,
+        size: crate::commands::covers::DEFAULT_SIZE,
+        images: false,
+        fanart: Default::default(),
+        key: None,
+        portrait_key: None,
+        langs: vec!["en".into()],
+        size_requested: false,
+    };
+    run(&catalog, &mut transport, &[], &mut held, &path, &asked).unwrap();
+    let loaded = sources::load_all(&path).unwrap().unwrap();
+    std::fs::remove_file(path).unwrap();
+    assert_eq!(transport.asked.len(), 1);
+    assert!(transport.asked[0].contains(&format!("/label/{previous}?")));
+    let record = loaded.get(&entity, sources::MUSICBRAINZ).unwrap();
+    assert_eq!(record.source_id.as_deref(), Some(current));
+    assert_eq!(record.musicbrainz_lookup_alias(), Some(previous));
+    assert_eq!(record.confidence, Confidence::Matched(91));
+    let review = loaded.review_for(record).unwrap();
+    assert_eq!(review.decision, sources::ReviewDecision::Accepted);
+    assert_eq!(review.reviewed_at, 2);
 }
 
 #[test]

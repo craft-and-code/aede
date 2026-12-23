@@ -1156,14 +1156,19 @@ pub fn discography(response: &Json) -> (Vec<crate::sources::KnownRelease>, usize
 /// Read a complete browse page without confusing missing data with an empty
 /// discography. Network callers must reject `None` and keep their prior answer.
 ///
-/// Unlike [`discography`], this requires an array, an integral total, and an
-/// identifier on every row and readable supplied classification. Skipping a
-/// malformed row or its types would invalidate pagination or album filtering.
+/// Unlike [`discography`], this requires an array, an integral total, a valid
+/// release-group UUID and nonblank title on every row, and readable supplied classification.
+/// Skipping a malformed row or its types would invalidate pagination or album filtering.
 pub fn discography_page(response: &Json) -> Option<(Vec<crate::sources::KnownRelease>, usize)> {
     let rows = response.get("release-groups")?.as_arr()?;
     let total = response.field_u32("release-group-count")? as usize;
     let (page, _) = discography(response);
-    (page.len() == rows.len() && rows.iter().all(readable_release_facts)).then_some((page, total))
+    (page.len() == rows.len()
+        && page.iter().all(|row| valid_id(&row.mbid))
+        && rows
+            .iter()
+            .all(|row| has_nonblank_string(row, "title") && readable_release_facts(row)))
+    .then_some((page, total))
 }
 
 /// A label credited on a release: its name and, when the same entry carried

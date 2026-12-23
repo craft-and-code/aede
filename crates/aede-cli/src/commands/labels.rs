@@ -17,7 +17,7 @@
 //! # A lookup where one is free, a search otherwise
 //!
 //! `MUSICBRAINZ_LABELID` can name the label directly. Without that tag, the
-//! passive capture above may already have found one for this label on another
+//! pass can refresh a trusted label identity or use the passive capture from a
 //! release. [`known_mbid`] checks that the trusted credits agree before asking
 //! an exact **lookup**. Without one unambiguous identifier it uses a **search**
 //! by name, scored and refused below the floor like every other guess in this layer.
@@ -45,10 +45,10 @@ use super::fetch::{Ask, ask_with_backoff, defer, queue};
 struct Target {
     entity: EntityRef,
     name: String,
-    /// A MusicBrainz identifier already known for this label, from a release
-    /// this catalog looked up — see [`known_mbid`]. `Some` asks a lookup, a
-    /// certainty; `None` asks a search, a guess.
+    /// An exact selector from a tag, a trusted label claim or a release credit.
     known_mbid: Option<String>,
+    /// A refresh of a reviewed match keeps the original confidence.
+    lookup_confidence: Confidence,
 }
 
 impl Target {
@@ -77,7 +77,7 @@ impl Target {
         match &self.known_mbid {
             Some(_) => musicbrainz::label(answer)
                 .filter(|candidate| musicbrainz::valid_id(&candidate.mbid))
-                .map(|c| (c, Confidence::Identified))
+                .map(|c| (c, self.lookup_confidence))
                 .ok_or(musicbrainz::NoMatch::Nothing),
             None => {
                 let mut candidates = musicbrainz::labels(answer);
@@ -120,7 +120,7 @@ pub fn run(
         println!(
             "  {}",
             ui::dim(&format!(
-                "{} already named on a release this catalog looked up — asked by identifier, not by name",
+                "{} with an identifier already available for direct lookup",
                 ui::plural(known, "label")
             ))
         );
@@ -284,17 +284,33 @@ fn targets(
         let Some(entity) = EntityRef::of(catalog, EntityKind::Label, label.id) else {
             continue;
         };
-        if !again && held.get(&entity, sources::MUSICBRAINZ).is_some() {
+        let previous = held.get(&entity, sources::MUSICBRAINZ);
+        if !again && previous.is_some() {
             continue;
         }
+        let lookup = label
+            .mbid
+            .clone()
+            .filter(|id| musicbrainz::valid_id(id))
+            .or_else(|| known_mbid(catalog, held, &label.key))
+            .map(|id| (id, Confidence::Identified))
+            .or_else(|| {
+                let record = previous.filter(|record| held.is_trusted(catalog, record))?;
+                let id = record
+                    .source_id
+                    .as_deref()
+                    .filter(|id| musicbrainz::valid_id(id))?;
+                Some((id.to_owned(), record.confidence))
+            });
+        let (known_mbid, lookup_confidence) = lookup
+            .map_or((None, Confidence::Identified), |(id, confidence)| {
+                (Some(id), confidence)
+            });
         targets.push(Target {
             entity,
             name: label.name.clone(),
-            known_mbid: label
-                .mbid
-                .clone()
-                .filter(|id| musicbrainz::valid_id(id))
-                .or_else(|| known_mbid(catalog, held, &label.key)),
+            known_mbid,
+            lookup_confidence,
         });
     }
     targets
@@ -303,20 +319,42 @@ fn targets(
 /// A label's own identifier, when a release lookup already named it.
 ///
 /// Every release this catalog has looked up that named *this* label — by its
-/// normalized name, [`text::normalize`] — must agree on one trusted identifier.
+/// catalogue name key — must agree on one trusted identifier.
 /// Conflicting label credits may name homonyms, so they require a search and
 /// cannot manufacture identifier certainty from whichever release came first.
 fn known_mbid(catalog: &Catalog, held: &sources::Sources, key: &str) -> Option<String> {
     let mut ids = held.records.iter().filter_map(|record| {
-        if record.source != sources::MUSICBRAINZ || !held.is_trusted(catalog, record) {
+        if record.source != sources::MUSICBRAINZ {
             return None;
         }
         let Facts::Release(facts) = &record.facts else {
             return None;
         };
-        let name = facts.label.as_deref()?;
-        let mbid = facts.label_mbid.as_deref()?;
-        (text::normalize(name) == key && musicbrainz::valid_id(mbid)).then_some(mbid)
+        let name = text::SearchText::new(facts.label.as_deref()?)?;
+        let mbid = facts
+            .label_mbid
+            .as_deref()
+            .filter(|id| musicbrainz::valid_id(id))?;
+        if name.needle() != key || !held.is_trusted(catalog, record) {
+            return None;
+        }
+        // Label credits describe a pressing. A matching release-group ID does
+        // not let an old answer follow a newly tagged edition at the same path.
+        if facts
+            .edition_mbid
+            .as_deref()
+            .is_some_and(musicbrainz::valid_id)
+            && let Some(local) = record
+                .entity()
+                .resolve(catalog)
+                .and_then(|id| catalog.release(id))
+                .and_then(|release| release.mbid.as_deref())
+                .filter(|id| musicbrainz::valid_id(id))
+            && !record.matches_edition(local)
+        {
+            return None;
+        }
+        Some(mbid)
     });
     let first = ids.next()?;
     ids.all(|id| id.eq_ignore_ascii_case(first))
