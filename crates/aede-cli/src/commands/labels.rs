@@ -32,7 +32,7 @@
 
 use aede_core::json::Json;
 use aede_core::model::{Catalog, EntityKind};
-use aede_core::sources::{self, Confidence, Facts, LabelFacts, SourceRecord};
+use aede_core::sources::{self, Confidence, EditionSources, Facts, LabelFacts, SourceRecord};
 use aede_core::user::EntityRef;
 use aede_core::{clock, musicbrainz, text};
 
@@ -271,6 +271,7 @@ fn targets(
     again: bool,
 ) -> Vec<Target> {
     let mut targets = Vec::new();
+    let editions = held.edition_sources(catalog);
     for label in &catalog.labels {
         if label.name.trim().is_empty() {
             continue;
@@ -292,7 +293,7 @@ fn targets(
             .mbid
             .clone()
             .filter(|id| musicbrainz::valid_id(id))
-            .or_else(|| known_mbid(catalog, held, &label.key))
+            .or_else(|| known_mbid(catalog, held, &editions, &label.key))
             .map(|id| (id, Confidence::Identified))
             .or_else(|| {
                 let record = previous.filter(|record| held.is_trusted(catalog, record))?;
@@ -322,8 +323,13 @@ fn targets(
 /// catalogue name key — must agree on one trusted identifier.
 /// Conflicting label credits may name homonyms, so they require a search and
 /// cannot manufacture identifier certainty from whichever release came first.
-fn known_mbid(catalog: &Catalog, held: &sources::Sources, key: &str) -> Option<String> {
-    let mut ids = held.records.iter().filter_map(|record| {
+fn known_mbid(
+    catalog: &Catalog,
+    held: &sources::Sources,
+    editions: &EditionSources<'_>,
+    key: &str,
+) -> Option<String> {
+    let mut ids = editions.iter().filter_map(|(id, record)| {
         if record.source != sources::MUSICBRAINZ {
             return None;
         }
@@ -344,10 +350,8 @@ fn known_mbid(catalog: &Catalog, held: &sources::Sources, key: &str) -> Option<S
             .edition_mbid
             .as_deref()
             .is_some_and(musicbrainz::valid_id)
-            && let Some(local) = record
-                .entity()
-                .resolve(catalog)
-                .and_then(|id| catalog.release(id))
+            && let Some(local) = catalog
+                .release(id)
                 .and_then(|release| release.mbid.as_deref())
                 .filter(|id| musicbrainz::valid_id(id))
             && !record.matches_edition(local)

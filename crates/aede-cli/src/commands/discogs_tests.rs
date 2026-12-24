@@ -3,6 +3,25 @@ use aede_core::model::builder::{ScannedFile, build};
 use aede_core::sources::{Confidence, Prose};
 use aede_core::tags::RawTags;
 
+fn refresh(
+    catalog: &Catalog,
+    label: Id,
+    held: &mut Sources,
+    path: &std::path::Path,
+    ask_musicbrainz: &mut dyn FnMut(&str) -> Result<Json, String>,
+    ask_discogs: &mut dyn FnMut(&str) -> Result<Json, String>,
+) -> Res {
+    super::refresh(
+        catalog,
+        label,
+        held,
+        path,
+        true,
+        ask_musicbrainz,
+        ask_discogs,
+    )
+}
+
 #[test]
 fn source_selection_blocks_unusable_ids_during_discogs_link_completion() {
     for retained in [false, true] {
@@ -593,7 +612,7 @@ fn linked_labels_are_resolved_before_the_profile_is_saved() {
         &mut |url| {
             asked.push(url.to_string());
             let payload = match url {
-                "https://api.discogs.com/labels/33088" => r#"{"id":33088,"name":"Roadracer Records","profile":"Use [l30552] and [l261823]. [b]Label Code[/b]."}"#,
+                "https://api.discogs.com/labels/33088" => r#"{"id":33088,"name":"Roadracer Records","profile":"Use [l30552] and [l261823]. [l33088]. [b]Label Code[/b]."}"#,
                 "https://api.discogs.com/labels/30552" => r#"{"id":30552,"name":"First Label"}"#,
                 "https://api.discogs.com/labels/261823" => r#"{"id":261823,"name":"Second Label"}"#,
                 _ => panic!("unexpected request: {url}"),
@@ -610,11 +629,11 @@ fn linked_labels_are_resolved_before_the_profile_is_saved() {
     };
     assert_eq!(
         facts.summary.as_ref().map(|summary| summary.text.as_str()),
-        Some("Use First Label and Second Label. Label Code.")
+        Some("Use First Label and Second Label. Roadracer Records. Label Code.")
     );
     assert_eq!(
         facts.summary_markup.as_deref(),
-        Some("Use [l30552] and [l261823]. [b]Label Code[/b].")
+        Some("Use [l30552] and [l261823]. [l33088]. [b]Label Code[/b].")
     );
 
     let mut repeat_calls = 0;
@@ -628,7 +647,7 @@ fn linked_labels_are_resolved_before_the_profile_is_saved() {
             repeat_calls += 1;
             assert_eq!(url, "https://api.discogs.com/labels/33088");
             aede_core::json::parse(
-                r#"{"id":33088,"name":"Roadracer Records","profile":"Use [l30552] and [l261823]. [b]Label Code[/b]."}"#,
+                r#"{"id":33088,"name":"Roadracer Records","profile":"Use [l30552] and [l261823]. [l33088]. [b]Label Code[/b]."}"#,
             )
             .map_err(|error| error.to_string())
         },
@@ -883,12 +902,67 @@ fn fetch_discogs_is_explicit_scoped_dry_and_reuses_fresh_profiles() {
     });
     // A review decision alone must not force another request for the same ID.
     run(&c, &mut Never, &[], &mut held, &p, &asked).unwrap();
+    held.records
+        .iter_mut()
+        .find(|record| record.source == discogs::SOURCE)
+        .unwrap()
+        .fetched_at = 0;
+    run(&c, &mut Never, &[], &mut held, &p, &asked).unwrap();
+    held.records
+        .retain(|record| record.source != discogs::SOURCE);
+    run(&c, &mut Never, &[], &mut held, &p, &asked).unwrap();
     let other = ["Other label".into()];
     asked.names = &other;
     asked.again = true;
     run(&c, &mut Never, &[], &mut held, &p, &asked).unwrap();
     assert!(!p.exists());
+    std::fs::remove_dir_all(p.parent().unwrap()).unwrap();
 }
+
+#[test]
+fn ordinary_profile_checks_respect_a_rejection_after_discovering_the_discogs_id() {
+    let c = catalog();
+    let entity = entity(&c);
+    let path = path("newly_linked_rejected_profile");
+    let mut held = Sources::default();
+    musicbrainz(&mut held, &entity);
+    let review = sources::SourceReview {
+        entity: entity.clone(),
+        source: discogs::SOURCE.into(),
+        source_id: Some("33088".into()),
+        decision: sources::ReviewDecision::Rejected,
+        reviewed_at: 4,
+    };
+    held.set_review(review.clone());
+    let mut requests = Vec::new();
+    super::refresh(
+        &c,
+        c.labels[0].id,
+        &mut held,
+        &path,
+        false,
+        &mut |url| {
+            requests.push(url.to_string());
+            Ok(aede_core::json::parse(r#"{
+                "id":"ce105941-dc16-4291-9d18-5fed7edc5e5a","name":"Roadracer Records",
+                "relations":[{"type":"discogs","url":{"resource":"https://www.discogs.com/label/33088"}}]
+            }"#).unwrap())
+        },
+        &mut |_| panic!("the exact Discogs profile was rejected"),
+    ).unwrap();
+    assert_eq!(requests.len(), 1);
+    let saved = sources::load_all(&path).unwrap().unwrap();
+    assert_eq!(
+        saved
+            .get(&entity, sources::MUSICBRAINZ)
+            .and_then(discogs_link),
+        Some(33088)
+    );
+    assert!(saved.get(&entity, discogs::SOURCE).is_none());
+    assert!(saved.reviews.contains(&review));
+    std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+}
+
 struct Never;
 impl super::super::fetch::Ask for Never {
     fn get_json(&mut self, _: &str) -> Result<Json, super::super::fetch::Refusal> {

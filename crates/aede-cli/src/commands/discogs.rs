@@ -47,29 +47,35 @@ pub(super) fn run(
             let Some(entity) = EntityRef::of(catalog, EntityKind::Label, label.id) else {
                 return false;
             };
-            super::fetch::reaches(asked.names, &[label.name.as_str()])
-                && asked.scope.has_label(&label.key)
-                && (label.mbid.is_some()
-                    || held
-                        .get(&entity, sources::MUSICBRAINZ)
-                        .is_some_and(|r| {
-                            held.is_trusted(catalog, r)
-                                && (r.source_id.is_some()
-                                    || matches!(&r.facts, Facts::Label(facts)
-                                        if facts.discogs.as_deref().and_then(discogs::label_id).is_some()))
-                        }))
-                && !has_wikipedia_biography(catalog, held, &entity)
-                && (asked.again
-                    || !held.get(&entity, discogs::SOURCE).is_some_and(|r| {
-                        discogs::fresh(r.fetched_at, clock::now_seconds())
-                            && !held.contradicts_linked_identity(catalog, r)
-                            && (held.is_trusted(catalog, r)
-                                || held.review_for(r).is_some_and(|review| {
-                                    review.decision == sources::ReviewDecision::Rejected
-                                }))
-                            && matches!(&r.facts, Facts::Label(f)
-                                if f.summary.as_ref().is_some_and(|p| !p.text.trim().is_empty()))
-                    }))
+            let musicbrainz = held.get(&entity, sources::MUSICBRAINZ);
+            let identified = label.mbid.is_some()
+                || musicbrainz.is_some_and(|record| {
+                    held.is_trusted(catalog, record)
+                        && (record.source_id.is_some() || discogs_link(record).is_some())
+                });
+            if !super::fetch::reaches(asked.names, &[&label.name])
+                || !asked.scope.has_label(&label.key)
+                || !identified
+                || has_wikipedia_biography(catalog, held, &entity)
+            {
+                return false;
+            }
+            if asked.again {
+                return true;
+            }
+            if musicbrainz
+                .and_then(discogs_link)
+                .is_some_and(|id| rejected_profile(held, &entity, id))
+            {
+                return false;
+            }
+            !held.get(&entity, discogs::SOURCE).is_some_and(|record| {
+                discogs::fresh(record.fetched_at, clock::now_seconds())
+                    && !held.contradicts_linked_identity(catalog, record)
+                    && held.is_trusted(catalog, record)
+                    && matches!(&record.facts, Facts::Label(facts)
+                        if facts.summary.as_ref().is_some_and(|prose| !prose.text.trim().is_empty()))
+            })
         })
         .collect();
     println!("{}", crate::ui::section("Discogs label biographies"));
@@ -95,6 +101,7 @@ pub(super) fn run(
             label.id,
             held,
             path,
+            asked.again,
             &mut |url| {
                 super::fetch::ask_with_backoff(*transport.borrow_mut(), url, backoff).map_err(|e| {
                     if matches!(
@@ -149,6 +156,7 @@ pub fn refresh_online(
     label: Id,
     held: &mut Sources,
     path: &std::path::Path,
+    retry_rejected_profile: bool,
 ) -> Res {
     use aede_core::http::Client;
 
@@ -164,6 +172,7 @@ pub fn refresh_online(
         label,
         held,
         path,
+        retry_rejected_profile,
         &mut |url| {
             crate::ui::with_loading("Checking MusicBrainz...", || {
                 mb.get_json(url).map_err(|error| error.to_string())
@@ -183,6 +192,7 @@ pub fn refresh_online(
     _label: Id,
     _held: &mut Sources,
     _path: &std::path::Path,
+    _retry_rejected_profile: bool,
 ) -> Res {
     Err("this build has no network support; --online requires the fetch feature".into())
 }
@@ -193,6 +203,7 @@ fn refresh(
     label_id: Id,
     held: &mut Sources,
     path: &std::path::Path,
+    retry_rejected_profile: bool,
     ask_musicbrainz: &mut dyn FnMut(&str) -> Result<Json, String>,
     ask_discogs: &mut dyn FnMut(&str) -> Result<Json, String>,
 ) -> Res {
@@ -215,10 +226,7 @@ fn refresh(
             "review this label's MusicBrainz identity before fetching its Discogs profile".into(),
         );
     }
-    let mut discogs_id = previous.as_ref().and_then(|row| match &row.facts {
-        Facts::Label(facts) => facts.discogs.as_deref().and_then(discogs::label_id),
-        _ => None,
-    });
+    let mut discogs_id = previous.as_ref().and_then(discogs_link);
     if discogs_id.is_none() {
         let mbid = previous
             .as_ref()
@@ -279,6 +287,10 @@ fn refresh(
         );
     }
     let id = discogs_id.ok_or("MusicBrainz has no Discogs link for this label")?;
+    if !retry_rejected_profile && rejected_profile(held, &entity, id) {
+        println!("  The linked Discogs profile has an existing rejection.");
+        return Ok(());
+    }
     let source_id = id.to_string();
     let answer = ask_discogs(&discogs::api_url(id)).map_err(|why| format!("Discogs: {why}"))?;
     let mut prose = discogs::profile(&answer, id, &label.name)
@@ -311,16 +323,21 @@ fn refresh(
         // profile visits must not renew those names indefinitely.
         cached
     } else {
-        let names_to_resolve = label_ids.len() + artist_ids.len();
+        let names_to_resolve =
+            label_ids.len() + artist_ids.len() - usize::from(label_ids.contains(&id));
         if names_to_resolve > 0 {
             println!("  Resolving {names_to_resolve} Discogs names...");
         }
         let mut labels = std::collections::BTreeMap::new();
         for linked_id in label_ids {
-            let answer = ask_discogs(&discogs::api_url(linked_id))
-                .map_err(|why| format!("Discogs linked label {linked_id}: {why}"))?;
-            let name = discogs::label_name(&answer, linked_id)
-                .ok_or_else(|| format!("Discogs did not identify linked label {linked_id}"))?;
+            let name = if linked_id == id {
+                discogs::label_name(&answer, id)
+            } else {
+                let linked = ask_discogs(&discogs::api_url(linked_id))
+                    .map_err(|why| format!("Discogs linked label {linked_id}: {why}"))?;
+                discogs::label_name(&linked, linked_id)
+            }
+            .ok_or_else(|| format!("Discogs did not identify linked label {linked_id}"))?;
             labels.insert(linked_id, name);
         }
         let mut artists = std::collections::BTreeMap::new();
@@ -353,6 +370,18 @@ fn refresh(
     });
     sources::save(held, path)?;
     Ok(())
+}
+
+fn discogs_link(record: &SourceRecord) -> Option<u64> {
+    let Facts::Label(facts) = &record.facts else {
+        return None;
+    };
+    facts.discogs.as_deref().and_then(discogs::label_id)
+}
+
+fn rejected_profile(held: &Sources, entity: &EntityRef, id: u64) -> bool {
+    held.review_for_identity(entity, discogs::SOURCE, Some(&id.to_string()))
+        .is_some_and(|review| review.decision == sources::ReviewDecision::Rejected)
 }
 
 /// Only a usable biography can satisfy the Wikipedia-first fallback policy.

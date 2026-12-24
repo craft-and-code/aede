@@ -1464,7 +1464,8 @@ impl<'a> EditionSources<'a> {
         self.records.get(&edition)?.get(source)?.record
     }
 
-    pub(crate) fn iter(&self) -> impl Iterator<Item = (Id, &'a SourceRecord)> + '_ {
+    /// Selected observations with their resolved local edition.
+    pub fn iter(&self) -> impl Iterator<Item = (Id, &'a SourceRecord)> + '_ {
         self.records.iter().flat_map(|(&id, answers)| {
             answers
                 .values()

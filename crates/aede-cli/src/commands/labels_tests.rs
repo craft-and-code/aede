@@ -296,23 +296,32 @@ fn a_redirected_known_label_lookup_keeps_its_identity_and_review() {
 
 /// A one-album catalog whose release is tagged with the given label.
 fn catalog_with_label(label: &str) -> Catalog {
-    let mut tags = RawTags::default();
-    tags.insert("artist", "Miles Davis");
-    tags.insert("albumartist", "Miles Davis");
-    tags.insert("album", "Kind of Blue");
-    tags.insert("title", "So What");
-    tags.insert("label", label);
+    catalog_with_label_and_albums(label, &["Kind of Blue"])
+}
+
+fn catalog_with_label_and_albums(label: &str, albums: &[&str]) -> Catalog {
     build(
-        vec![ScannedFile {
-            path: "/music/Miles Davis/Kind of Blue/01.flac".to_string(),
-            size: 1,
-            mtime: 1,
-            tags,
-            folder_cover: None,
-            sidecar: None,
-            integrity: None,
-            fingerprint: None,
-        }],
+        albums
+            .iter()
+            .map(|&album| {
+                let mut tags = RawTags::default();
+                tags.insert("artist", "Miles Davis");
+                tags.insert("albumartist", "Miles Davis");
+                tags.insert("album", album);
+                tags.insert("title", "So What");
+                tags.insert("label", label);
+                ScannedFile {
+                    path: format!("/music/Miles Davis/{album}/01.flac"),
+                    size: 1,
+                    mtime: 1,
+                    tags,
+                    folder_cover: None,
+                    sidecar: None,
+                    integrity: None,
+                    fingerprint: None,
+                }
+            })
+            .collect(),
         vec!["/music".to_string()],
         1,
         &[],
@@ -363,7 +372,20 @@ fn a_label_with_no_release_lookup_yet_is_a_target_with_no_known_identifier() {
 
 #[test]
 fn conflicting_passive_label_ids_require_a_search_instead_of_an_arbitrary_exact_lookup() {
-    let catalog = catalog_with_label("Columbia");
+    let catalog = catalog_with_label_and_albums("Columbia", &["First", "Second", "Third"]);
+    let [first_release, second_release, third_release] =
+        ["First", "Second", "Third"].map(|title| {
+            let release = catalog
+                .releases
+                .iter()
+                .find(|release| release.title == title)
+                .unwrap();
+            EntityRef::of(&catalog, EntityKind::Release, release.id)
+                .unwrap()
+                .key
+        });
+    let known =
+        |held: &Sources| known_mbid(&catalog, held, &held.edition_sources(&catalog), "columbia");
     let first = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
     let second = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
     let response = aede_core::json::parse(&format!(
@@ -372,8 +394,8 @@ fn conflicting_passive_label_ids_require_a_search_instead_of_an_arbitrary_exact_
     .unwrap();
     for (left, right) in [(first, second), (second, first)] {
         let mut held = Sources::default();
-        held.set(release_record("first release", "Columbia", Some(left)));
-        held.set(release_record("second release", "Columbia", Some(right)));
+        held.set(release_record(&first_release, "Columbia", Some(left)));
+        held.set(release_record(&second_release, "Columbia", Some(right)));
         let target = targets_over(&catalog, &held, false).remove(0);
         assert!(target.known_mbid.is_none(), "{left} versus {right}");
         assert!(target.url().contains("/label/?query="));
@@ -382,14 +404,11 @@ fn conflicting_passive_label_ids_require_a_search_instead_of_an_arbitrary_exact_
         assert_eq!(confidence, Confidence::Matched(95));
     }
     let mut held = Sources::default();
-    held.set(release_record("first release", "Columbia", Some(first)));
-    let mut other = release_record("second release", "Columbia", Some(second));
+    held.set(release_record(&first_release, "Columbia", Some(first)));
+    let mut other = release_record(&second_release, "Columbia", Some(second));
     other.confidence = Confidence::matched(90);
     held.set(other.clone());
-    assert_eq!(
-        known_mbid(&catalog, &held, "columbia").as_deref(),
-        Some(first)
-    );
+    assert_eq!(known(&held).as_deref(), Some(first));
     for (decision, expected) in [
         (sources::ReviewDecision::Accepted, None),
         (sources::ReviewDecision::Rejected, Some(first)),
@@ -401,22 +420,26 @@ fn conflicting_passive_label_ids_require_a_search_instead_of_an_arbitrary_exact_
             decision,
             reviewed_at: 2,
         });
-        assert_eq!(known_mbid(&catalog, &held, "columbia").as_deref(), expected);
+        assert_eq!(known(&held).as_deref(), expected);
     }
     let upper = first.to_uppercase();
-    held.set(release_record("third release", "Columbia", Some(&upper)));
-    assert_eq!(
-        known_mbid(&catalog, &held, "columbia").as_deref(),
-        Some(first)
-    );
+    held.set(release_record(&third_release, "Columbia", Some(&upper)));
+    assert!(known(&held).unwrap().eq_ignore_ascii_case(first));
 }
 
 #[test]
 fn known_mbid_finds_the_identifier_a_release_lookup_already_named() {
     let catalog = catalog_with_label("Columbia");
+    let local = EntityRef::of(&catalog, EntityKind::Release, 0).unwrap();
     let mut held = Sources::default();
     held.set(release_record(
-        "miles davis|kind of blue|music/Miles Davis/Kind of Blue",
+        "another artist|another album|music/another album",
+        "Columbia",
+        Some("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"),
+    ));
+    assert!(targets_over(&catalog, &held, false)[0].known_mbid.is_none());
+    held.set(release_record(
+        &local.key,
         "Columbia",
         Some("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"),
     ));
@@ -432,9 +455,10 @@ fn known_mbid_finds_the_identifier_a_release_lookup_already_named() {
 #[test]
 fn known_mbid_ignores_a_release_naming_a_different_label() {
     let catalog = catalog_with_label("Columbia");
+    let local = EntityRef::of(&catalog, EntityKind::Release, 0).unwrap();
     let mut held = Sources::default();
     held.set(release_record(
-        "some|other|release",
+        &local.key,
         "EMI",
         Some("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"),
     ));
@@ -503,7 +527,8 @@ fn known_mbid_ignores_a_release_named_but_with_no_identifier() {
     // entry carried one — plenty of releases name a label and nothing else.
     let catalog = catalog_with_label("Columbia");
     let mut held = Sources::default();
-    held.set(release_record("some|other|release", "Columbia", None));
+    let local = EntityRef::of(&catalog, EntityKind::Release, 0).unwrap();
+    held.set(release_record(&local.key, "Columbia", None));
     let list = targets_over(&catalog, &held, false);
     assert_eq!(list.len(), 1);
     assert!(list[0].known_mbid.is_none());

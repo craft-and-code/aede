@@ -117,7 +117,8 @@ pub fn show_label(args: &Args) -> Res {
     let mut refresh_failed = false;
     if crate::checks_label_online("label", args)
         && ids.len() == 1
-        && let Err(error) = super::discogs::refresh_online(&catalog, ids[0], &mut held, &path)
+        && let Err(error) =
+            super::discogs::refresh_online(&catalog, ids[0], &mut held, &path, args.has("online"))
     {
         refresh_failed = true;
         eprintln!("  {} Discogs check: {error}", ui::yellow("!"));

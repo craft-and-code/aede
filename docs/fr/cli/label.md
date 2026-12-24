@@ -10,6 +10,8 @@ Chaque raccourci vers les albums filtrés utilise le nom exact du label, même s
 
 La fiche affiche le texte des biographies Wikipédia et Discogs jugées fiables. Pour une biographie en attente de revue, rejetée ou liée à une autre identité, elle conserve la provenance et le statut. Un lien Discogs mémorisé mais inutilisable peut être actualisé à partir de l’identité MusicBrainz vérifiée du label.
 
+Une visite ordinaire ignore un profil Discogs déjà refusé pour cet identifiant, même s’il est absent du cache ou expiré. `--online` peut refaire la requête en conservant la décision. Quand un profil Discogs contient un lien vers son propre label, Aède réutilise le nom déjà vérifié.
+
 ## Syntaxe et arguments
 
 ```text

@@ -6,6 +6,8 @@ Unlike ordinary local pages, label may explicitly check a needed Discogs profile
 
 The label page displays trusted Wikipedia and Discogs biographies. An untrusted profile retains its provenance and review status on the page. A stored, unusable Discogs link can be refreshed through the label's verified MusicBrainz identity.
 
+An ordinary visit skips an exact rejected Discogs profile, including when its cache is empty or expired. `--online` can retry the transfer while preserving that decision. A link from a Discogs profile to its own label reuses the already validated name.
+
 CSV/JSON/M3U export the related local track selection, not the whole remote profile. Use the displayed precise identity when names collide. fetch --labels retrieves MusicBrainz identities, while label’s profile check is a contextual fallback when Wikipedia prose is unavailable.
 
 Each **Filtered albums** shortcut uses an exact label-name query, even when the page shows several partial matches.
