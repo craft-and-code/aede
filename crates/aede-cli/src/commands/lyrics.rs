@@ -63,6 +63,9 @@ use aede_core::lyrics_lookup::{
 use aede_core::model::Catalog;
 use aede_core::musicbrainz;
 use aede_core::user::PlaybackSource;
+use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
 
 use crate::args::Args;
 use crate::ui;
@@ -106,6 +109,8 @@ struct Skipped {
     sidecar: usize,
     /// The adjacent lyrics paths could not be checked.
     sidecar_unavailable: usize,
+    /// Two audio files would read the same generated LRC.
+    shared_destination: usize,
     /// No length, no artist or no title.
     ///
     /// Only the first two are the service's requirement — a live answer to the
@@ -144,6 +149,8 @@ pub fn run(
             "lyrics already exist in the selected track's tags; --lyrics-choice cannot replace them"
         } else if skipped.sidecar > 0 {
             "the lyrics destination is already occupied; --lyrics-choice cannot replace it"
+        } else if skipped.shared_destination > 0 {
+            "several audio files share the selected track's lyrics destination"
         } else if skipped.sidecar_unavailable > 0 {
             "could not inspect the selected track's lyrics destination"
         } else {
@@ -165,6 +172,13 @@ pub fn run(
     report(&skipped);
 
     if targets.is_empty() {
+        if skipped.shared_destination > 0 {
+            println!(
+                "  {}",
+                ui::dim("no eligible lyrics destination in the selection")
+            );
+            return Ok(());
+        }
         match asked.names.is_empty() && asked.scope.is_empty() {
             true => println!("  {}", ui::dim("no track is missing its words")),
             false => println!(
@@ -419,6 +433,7 @@ fn survey(
 ) -> (Vec<Target>, Skipped) {
     let mut targets = Vec::new();
     let mut skipped = Skipped::default();
+    let mut shared_stems = BTreeMap::new();
     for track in &catalog.tracks {
         let Some(file) = catalog.file(track.file_id) else {
             continue;
@@ -483,6 +498,24 @@ fn survey(
             skipped.unaskable += 1;
             continue;
         }
+        let Some((folder, stem)) = path.parent().zip(path.file_stem()) else {
+            skipped.sidecar_unavailable += 1;
+            continue;
+        };
+        match shared_stems
+            .entry(folder)
+            .or_insert_with(|| shared_audio_stems(folder))
+        {
+            Ok(stems) if stems.contains(stem) => {
+                skipped.shared_destination += 1;
+                continue;
+            }
+            Err(_) => {
+                skipped.sidecar_unavailable += 1;
+                continue;
+            }
+            Ok(_) => {}
+        }
         let duration = track.duration_ms.unwrap_or(0);
         if duration < 1000
             && !std::fs::symlink_metadata(&file.path).is_ok_and(|metadata| {
@@ -526,6 +559,24 @@ fn survey(
         });
     }
     (targets, skipped)
+}
+
+/// Inspect the directory even for an indexed single-track catalogue read.
+fn shared_audio_stems(folder: &Path) -> std::io::Result<BTreeSet<OsString>> {
+    let mut seen = BTreeSet::new();
+    let mut shared = BTreeSet::new();
+    for entry in std::fs::read_dir(folder)? {
+        let entry = entry?;
+        let name = PathBuf::from(entry.file_name());
+        if aede_core::tags::is_audio_path(&name)
+            && entry.file_type()?.is_file()
+            && let Some(stem) = name.file_stem()
+            && !seen.insert(stem.to_os_string())
+        {
+            shared.insert(stem.to_os_string());
+        }
+    }
+    Ok(shared)
 }
 
 fn version_choices(title: &str, count: usize) -> String {
@@ -849,6 +900,10 @@ fn report(skipped: &Skipped) {
         (
             skipped.sidecar_unavailable,
             "whose lyrics destination could not be checked",
+        ),
+        (
+            skipped.shared_destination,
+            "sharing a lyrics destination with another audio file",
         ),
         (
             skipped.unaskable,

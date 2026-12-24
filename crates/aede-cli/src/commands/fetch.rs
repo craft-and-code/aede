@@ -1445,12 +1445,6 @@ fn run_with_identification_policy(
                 .ok_or("--lyrics-track requires a stable track reference")
         })
         .transpose()?;
-    let mut held = if scoped_lyrics.is_some() {
-        sources::Sources::default()
-    } else {
-        sources::load_all(&path)?.unwrap_or_default()
-    };
-
     // An option that only means something to another pass, given on its own,
     // is refused rather than ignored: a reader who typed `--images` and got an
     // ordinary fetch would conclude the feature does not work.
@@ -1510,11 +1504,15 @@ fn run_with_identification_policy(
     // swallow the word, and `aede fetch --lyrics ~/Music/Alastis` the path.
     let (folders, wanted) = folders_and_names(args);
     let passes = Pass::asked_for(args);
-    if (args.has("lyrics-choice") || scoped_lyrics.is_some())
-        && !matches!(passes.as_slice(), [Pass::Lyrics])
-    {
+    let lyrics_only = matches!(passes.as_slice(), [Pass::Lyrics]);
+    if (args.has("lyrics-choice") || scoped_lyrics.is_some()) && !lyrics_only {
         return Err("lyrics selection requires --lyrics alone".into());
     }
+    let mut held = if lyrics_only {
+        sources::Sources::default()
+    } else {
+        sources::load_all(&path)?.unwrap_or_default()
+    };
 
     // Loaded once for the whole run, and only when something needs it. An
     // ordinary fetch always does; a pass may not; and a **folder** always
@@ -1530,7 +1528,7 @@ fn run_with_identification_policy(
         let catalog = if let Some(reader) = reader {
             reader.lyrics_track(&reference)?
         } else {
-            super::load(args)?
+            super::load_catalog(args, aede_core::store::load_catalog_only)?
         };
         let expected = reference
             .resolve(&catalog)
@@ -1545,6 +1543,11 @@ fn run_with_identification_policy(
             return Err("lyrics track requires its exact catalog file".into());
         }
         Some(catalog)
+    } else if lyrics_only {
+        Some(super::load_catalog(
+            args,
+            aede_core::store::load_catalog_only,
+        )?)
     } else {
         match args.has("artist-ref")
             || passes.is_empty()

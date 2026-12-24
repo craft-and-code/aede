@@ -61,6 +61,24 @@ fn clearing_only_timings_do_not_hide_readable_plain_lyrics() {
 }
 
 #[test]
+fn identical_search_rows_may_repeat_without_an_ambiguous_version_identifier() {
+    let row = json(
+        r#"{"id":7,"artistName":"Artist","trackName":"Song","duration":120,"instrumental":false,"plainLyrics":null,"syncedLyrics":"[00:01]Synthetic line"}"#,
+    );
+    let answer = Json::Arr(vec![row.clone(), row]);
+    validate_search(&answer).unwrap();
+    let query = Query {
+        artist: "Artist",
+        title: "Song",
+        album: "",
+        duration_ms: 120_000,
+    };
+    let versions = candidates(&answer, &query);
+    assert_eq!(versions.len(), 1);
+    assert_eq!(versions[0].id, 7);
+}
+
+#[test]
 fn catalog_versions_compare_chronological_cues_and_keep_simultaneous_line_order() {
     let query = Query {
         artist: "Artist",

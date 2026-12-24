@@ -4,6 +4,7 @@ use crate::{
     lrclib::{self, Found, Words},
     url::encode_component,
 };
+use std::collections::BTreeMap;
 
 const SEARCH_LIMIT: usize = 20;
 
@@ -53,6 +54,7 @@ pub fn validate_search(value: &Json) -> Result<(), String> {
     let rows = value
         .as_arr()
         .ok_or("LRCLIB returned an unreadable search result")?;
+    let mut by_id = BTreeMap::new();
     for (index, row) in rows.iter().take(SEARCH_LIMIT).enumerate() {
         let valid_name = |field| {
             row.get(field)
@@ -60,14 +62,14 @@ pub fn validate_search(value: &Json) -> Result<(), String> {
                 .is_some_and(|name| !name.trim().is_empty())
         };
         let valid_album = matches!(row.get("albumName"), None | Some(Json::Null | Json::Str(_)));
-        let valid_id =
-            matches!(row.get("id"), None | Some(Json::Null)) || candidate_id(row).is_some();
+        let id = candidate_id(row);
+        let valid_id = matches!(row.get("id"), None | Some(Json::Null)) || id.is_some();
         if !valid_name("artistName")
             || !valid_name("trackName")
             || !row
                 .get("duration")
                 .and_then(Json::as_f64)
-                .is_some_and(f64::is_finite)
+                .is_some_and(|seconds| seconds.is_finite() && seconds >= 0.0)
             || !valid_album
             || !valid_id
             || lrclib::validate_answer(row).is_err()
@@ -75,6 +77,14 @@ pub fn validate_search(value: &Json) -> Result<(), String> {
             return Err(format!(
                 "LRCLIB returned an unreadable search record at position {}",
                 index + 1
+            ));
+        }
+        if let Some(id) = id
+            && let Some(previous) = by_id.insert(id, row)
+            && previous != row
+        {
+            return Err(format!(
+                "LRCLIB returned conflicting search records for ID {id}"
             ));
         }
     }

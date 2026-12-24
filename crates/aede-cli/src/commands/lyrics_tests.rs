@@ -121,6 +121,102 @@ const CRAZY: &str =
     r#"{"instrumental":false,"plainLyrics":"All aboard","syncedLyrics":"[00:12.00]All aboard"}"#;
 
 #[test]
+fn a_shared_basename_refuses_batch_and_exact_lyrics_before_lookup() {
+    let dir = scratch("shared_lyrics_destination").canonicalize().unwrap();
+    let file = track(&dir, "Song", &[]);
+    let path = file.path.clone();
+    // The other recording need not be present in the selected catalogue slice.
+    let other = dir.join("Song.wav");
+    std::fs::write(&other, "different audio file").unwrap();
+    let catalog = shelf(&dir, vec![file]);
+    let (targets, skipped) = survey(&catalog, &[], &super::super::fetch::EVERYTHING, false);
+    assert!(targets.is_empty());
+    assert_eq!(skipped.shared_destination, 1);
+    let mut transport = Canned {
+        answers: vec![],
+        asked: vec![],
+    };
+    run(&args(), &catalog, &mut transport, &[], &asked_for(&[])).unwrap();
+    let mut asked = asked_for(&[]);
+    let scope = super::super::fetch::Scope::of(&catalog, &[path]).unwrap();
+    asked.scope = &scope;
+    let exact = Args::parse([
+        "fetch".into(),
+        "--lyrics".into(),
+        "--lyrics-choice=0".into(),
+    ]);
+    let error = run(&exact, &catalog, &mut transport, &[], &asked).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("share the selected track's lyrics destination")
+    );
+    assert!(transport.asked.is_empty());
+    assert!(!dir.join("Song.lrc").exists());
+    std::fs::remove_file(other).unwrap();
+    let (targets, _) = survey(&catalog, &[], &super::super::fetch::EVERYTHING, false);
+    assert_eq!(targets.len(), 1);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn lyrics_only_uses_the_catalogue_when_other_evidence_is_unreadable() {
+    for sqlite in [false, true] {
+        let dir = scratch(&format!("isolated_lyrics_{sqlite}"))
+            .canonicalize()
+            .unwrap();
+        let file = track(&dir, "Song", &[]);
+        let path = file.path.clone();
+        let catalog = shelf(&dir, vec![file]);
+        let catalogue_path = aede_core::store::catalog_path(&dir);
+        aede_core::store::save_catalog_only(&catalog, &catalogue_path).unwrap();
+        if sqlite {
+            assert!(aede_core::store::sqlite::migrate(&dir).unwrap());
+        }
+        let source_path = aede_core::sources::sources_path(&dir);
+        let analyses_path = aede_core::conclusions::conclusions_path(&dir);
+        let unreadable = b"{ unreadable document";
+        std::fs::write(&source_path, unreadable).unwrap();
+        std::fs::write(&analyses_path, unreadable).unwrap();
+        let reference = aede_core::user::EntityRef::of(
+            &catalog,
+            aede_core::model::EntityKind::Track,
+            catalog.tracks[0].id,
+        )
+        .unwrap();
+        for exact in [false, true] {
+            let mut arguments = vec![
+                "fetch".into(),
+                "--lyrics".into(),
+                format!("--data={}", dir.display()),
+            ];
+            let response = if exact {
+                arguments.extend([
+                    "--lyrics-choice=0".into(),
+                    format!("--lyrics-track={}", reference.to_token()),
+                    "--".into(),
+                    path.clone(),
+                ]);
+                r#"[{"id":10,"artistName":"Ozzy Osbourne","trackName":"Song","duration":296,"instrumental":false,"plainLyrics":null,"syncedLyrics":"[00:01]Synthetic line"}]"#
+            } else {
+                r#"{"instrumental":false,"plainLyrics":null,"syncedLyrics":"[00:01]Synthetic line"}"#
+            };
+            let mut transport = Canned {
+                answers: vec![Ok(response.into())],
+                asked: vec![],
+            };
+            super::super::fetch::run_with(&Args::parse(arguments), &mut transport, &[]).unwrap();
+            assert_eq!(transport.asked.len(), 1);
+            assert!(dir.join("Song.lrc").is_file());
+            std::fs::remove_file(dir.join("Song.lrc")).unwrap();
+        }
+        assert_eq!(std::fs::read(source_path).unwrap(), unreadable);
+        assert_eq!(std::fs::read(analyses_path).unwrap(), unreadable);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
 fn m1_resume_audit_exact_lyrics_choices_refuse_existing_words_without_replacing_them() {
     let mut actual = Vec::new();
     let mut expected = Vec::new();
@@ -1247,6 +1343,11 @@ fn an_unreadable_search_reply_cannot_report_a_missing_lyric() {
         r#"{"message":"temporarily unavailable"}"#,
         r#"[{"message":"temporarily unavailable"}]"#,
         r#"[{"artistName":"Ozzy Osbourne","trackName":"Song","duration":296,"instrumental":false,"plainLyrics":null,"syncedLyrics":[]}]"#,
+        r#"[{"artistName":"Ozzy Osbourne","trackName":"Song","duration":-10,"instrumental":false,"plainLyrics":null,"syncedLyrics":"[00:01]Synthetic line"}]"#,
+        r#"[
+            {"id":5,"artistName":"Ozzy Osbourne","trackName":"Song","duration":296,"instrumental":false,"plainLyrics":null,"syncedLyrics":"[00:01]Synthetic line"},
+            {"id":5,"artistName":"Ozzy Osbourne","trackName":"Song","duration":296,"instrumental":false,"plainLyrics":null,"syncedLyrics":"[00:03]Synthetic line"}
+        ]"#,
     ] {
         let mut chooser = Canned {
             answers: vec![Ok(malformed.into())],

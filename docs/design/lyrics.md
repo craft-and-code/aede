@@ -103,6 +103,8 @@ An unreadable LRCLIB search response is a failure unless the batch has usable
 words from another retrieval step. This also applies when a response is an array
 with an unreadable record among the entries considered for selection. In the
 version chooser it fails the request so the client can retry the search.
+Negative durations and conflicting records that claim the same LRCLIB ID are
+unreadable results. Identical repeated records still collapse to one choice.
 
 The service field name does not establish synchronization: the shared parser must retain actual timestamped cues. Alternate answers with cues beyond the measured duration plus two seconds are refused. Timed empty clearing cues remain meaningful. Provider text is bounded to 256 KiB. Fallback sidecars carry a `[by:Aède via …]` attribution header, ignored by the normal parser.
 
@@ -121,6 +123,13 @@ duration is known, Aède tries the direct LRCLIB lookup and the public cache.
 A valid synchronized direct answer can be saved without an LRCLIB version ID. An explicit selection by ID still requires the corresponding compatible record.
 
 Exact track selection supports both legacy JSON and SQLite catalogues; only the latter uses the indexed reader, without an implicit migration. An explicit chooser request with no eligible local target fails before provider access. Existing embedded words or an occupied sidecar destination cause a local refusal rather than a `missing` provider result. Ordinary batches retain their skip behavior. The version search checks the audio source again before returning choices or a provider result, including after a MusicBrainz duration lookup.
+
+A lyrics-only request reads the structural catalogue independently of retained
+enrichment claims and audio analyses. If regular audio files with different
+extensions share a basename in one folder, they share the same LRC destination.
+A batch skips these files, and an exact selection refuses the request before
+provider access. This check also sees neighbouring files outside the selected
+catalogue slice.
 
 The same HTTP client, identifying User-Agent and sequential throttle serve every stage. HTTP 429 or exhausted 503 backoff stops the pass rather than switching providers to evade it. An unavailable optional cache preserves a valid plain answer. For very large libraries, LRCLIB's published database remains preferable to repeated public requests.
 
