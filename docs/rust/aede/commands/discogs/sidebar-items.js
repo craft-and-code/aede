@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"fn":["has_wikipedia_biography","refresh","refresh_online","run"],"struct":["UnavailableLabels"]};
+window.SIDEBAR_ITEMS = {"fn":["discogs_link","has_wikipedia_biography","refresh","refresh_online","rejected_profile","run"],"struct":["UnavailableLabels"]};

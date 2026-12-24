@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"fn":["artist_origin","asked_about","browse_key_is_readable","countries","country_of","find","musicbrainz_artist_claim","musicbrainz_artist_claims","normalize_browse_key","without_code"],"struct":["Place"]};
+window.SIDEBAR_ITEMS = {"fn":["artist_claim_is_trusted","artist_origin","asked_about","browse_key_is_readable","countries","country_of","find","musicbrainz_artist_claim","musicbrainz_artist_claims","normalize_browse_key","same_artist_identity","without_code"],"struct":["Place"]};

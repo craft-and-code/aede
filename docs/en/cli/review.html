@@ -16,7 +16,7 @@
 <p>Cards and decision messages display imported names, facts, paths and URLs literally, without executing terminal controls. List pagination is validated even when no claim needs review.</p>
 <p>MusicBrainz album links use the retained release-group identity. If a lookup has no group and explicitly retains its edition ID instead, the link opens that edition. The local ID on a review card comes from the same namespace as the proposed ID. A filter made entirely of punctuation matches that literal spelling.</p>
 <p>AcoustID proposals link to the MusicBrainz recording ID retained from the lookup. An AcoustID track-page identifier is not retained by this source record and is not inferred.</p>
-<p>Reading the list takes no writer lock. Interactive review and direct decisions keep the lock while saving choices.</p>
+<p>Review reads the structural catalogue and retained sources independently of the audio conclusions store. Reading the list takes no writer lock. Interactive review and direct decisions keep the lock while saving choices.</p>
 <h2 id="syntax-and-arguments">Syntax and arguments<a class="heading-link" href="#syntax-and-arguments" aria-label="Syntax and arguments">#</a></h2>
 <pre><code class="language-text">aede review [name] [--interactive] | aede review --accept=&lt;ID&gt; | --reject=&lt;ID&gt; | --undo=&lt;ID&gt;
 </code></pre>

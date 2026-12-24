@@ -142,58 +142,60 @@
 <a href=#142 id=142 data-nosnippet>142</a>        <span class="kw">for </span>artist <span class="kw">in </span><span class="kw-2">&amp;</span>catalog.artists {
 <a href=#143 id=143 data-nosnippet>143</a>            <span class="kw">let </span>country = claims
 <a href=#144 id=144 data-nosnippet>144</a>                .get(<span class="kw-2">&amp;</span>artist.id)
-<a href=#145 id=145 data-nosnippet>145</a>                .filter(|record| sources.is_trusted(<span class="kw-2">&amp;</span>catalog, record))
-<a href=#146 id=146 data-nosnippet>146</a>                .and_then(|record| {
-<a href=#147 id=147 data-nosnippet>147</a>                    <span class="kw">let </span>Facts::Artist(facts) = <span class="kw-2">&amp;</span>record.facts <span class="kw">else </span>{
-<a href=#148 id=148 data-nosnippet>148</a>                        <span class="kw">return </span><span class="prelude-val">None</span>;
-<a href=#149 id=149 data-nosnippet>149</a>                    };
-<a href=#150 id=150 data-nosnippet>150</a>                    <span class="kw">crate</span>::places::browse_key(facts)
-<a href=#151 id=151 data-nosnippet>151</a>                });
-<a href=#152 id=152 data-nosnippet>152</a>            groups.entry(country).or_default().push(artist.id);
-<a href=#153 id=153 data-nosnippet>153</a>        }
-<a href=#154 id=154 data-nosnippet>154</a>        <span class="prelude-val">Ok</span>(groups)
-<a href=#155 id=155 data-nosnippet>155</a>    }
-<a href=#156 id=156 data-nosnippet>156</a>
-<a href=#157 id=157 data-nosnippet>157</a>    <span class="doccomment">/// All genre choices available to principal artists, independent of the visible page.
-<a href=#158 id=158 data-nosnippet>158</a>    </span><span class="kw">pub fn </span>artist_genres(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; <span class="prelude-ty">Result</span>&lt;Vec&lt;String&gt;, StoreError&gt; {
-<a href=#159 id=159 data-nosnippet>159</a>        <span class="self">self</span>.genre_names(<span class="bool-val">true</span>)
-<a href=#160 id=160 data-nosnippet>160</a>    }
-<a href=#161 id=161 data-nosnippet>161</a>
-<a href=#162 id=162 data-nosnippet>162</a>    <span class="doccomment">/// All genre choices supplied by artists credited on editions, including compilation guests.
-<a href=#163 id=163 data-nosnippet>163</a>    </span><span class="kw">pub fn </span>album_genres(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; <span class="prelude-ty">Result</span>&lt;Vec&lt;String&gt;, StoreError&gt; {
-<a href=#164 id=164 data-nosnippet>164</a>        <span class="self">self</span>.genre_names(<span class="bool-val">false</span>)
-<a href=#165 id=165 data-nosnippet>165</a>    }
-<a href=#166 id=166 data-nosnippet>166</a>
-<a href=#167 id=167 data-nosnippet>167</a>    <span class="doccomment">/// Choices for track queries: a genre belongs to the track or its release.
-<a href=#168 id=168 data-nosnippet>168</a>    </span><span class="kw">pub fn </span>track_genres(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; <span class="prelude-ty">Result</span>&lt;Vec&lt;String&gt;, StoreError&gt; {
-<a href=#169 id=169 data-nosnippet>169</a>        <span class="kw">let </span><span class="kw-2">mut </span>statement = <span class="self">self</span>.sql.prepare(
-<a href=#170 id=170 data-nosnippet>170</a>            <span class="string">"SELECT DISTINCT g.name FROM catalog_genre_link link
-<a href=#171 id=171 data-nosnippet>171</a>             JOIN catalog_genre g ON g.kind='genre' AND g.ordinal=link.genre_id
-<a href=#172 id=172 data-nosnippet>172</a>             WHERE link.kind='genre_link' AND (
-<a href=#173 id=173 data-nosnippet>173</a>                 (link.entity_kind='track' AND link.entity_id IN (
-<a href=#174 id=174 data-nosnippet>174</a>                     SELECT ordinal FROM catalog_track WHERE kind='track'
-<a href=#175 id=175 data-nosnippet>175</a>                 ))
-<a href=#176 id=176 data-nosnippet>176</a>                 OR (link.entity_kind='release' AND link.entity_id IN (
-<a href=#177 id=177 data-nosnippet>177</a>                     SELECT release_id FROM catalog_track
-<a href=#178 id=178 data-nosnippet>178</a>                     WHERE kind='track' AND release_id IS NOT NULL
-<a href=#179 id=179 data-nosnippet>179</a>                 ))
-<a href=#180 id=180 data-nosnippet>180</a>             )
-<a href=#181 id=181 data-nosnippet>181</a>             ORDER BY g.name"</span>,
-<a href=#182 id=182 data-nosnippet>182</a>        )<span class="question-mark">?</span>;
-<a href=#183 id=183 data-nosnippet>183</a>        <span class="prelude-val">Ok</span>(statement
-<a href=#184 id=184 data-nosnippet>184</a>            .query_map([], |row| row.get(<span class="number">0</span>))<span class="question-mark">?
-<a href=#185 id=185 data-nosnippet>185</a>            </span>.collect::&lt;<span class="prelude-ty">Result</span>&lt;<span class="kw">_</span>, <span class="kw">_</span>&gt;&gt;()<span class="question-mark">?</span>)
-<a href=#186 id=186 data-nosnippet>186</a>    }
-<a href=#187 id=187 data-nosnippet>187</a>
-<a href=#188 id=188 data-nosnippet>188</a>    <span class="kw">fn </span>genre_names(<span class="kw-2">&amp;</span><span class="self">self</span>, principal: bool) -&gt; <span class="prelude-ty">Result</span>&lt;Vec&lt;String&gt;, StoreError&gt; {
-<a href=#189 id=189 data-nosnippet>189</a>        <span class="kw">let </span><span class="kw-2">mut </span>statement = <span class="self">self</span>.sql.prepare(
-<a href=#190 id=190 data-nosnippet>190</a>            <span class="string">"SELECT DISTINCT g.name AS name FROM catalog_genre g
-<a href=#191 id=191 data-nosnippet>191</a>             WHERE g.kind='genre' AND EXISTS (SELECT 1 FROM browse_artist_genre edge
-<a href=#192 id=192 data-nosnippet>192</a>                 WHERE edge.genre=g.ordinal AND (NOT ?1 OR edge.artist IN (SELECT id FROM browse_principal_artist)))
-<a href=#193 id=193 data-nosnippet>193</a>             ORDER BY name"</span>,
-<a href=#194 id=194 data-nosnippet>194</a>        )<span class="question-mark">?</span>;
-<a href=#195 id=195 data-nosnippet>195</a>        <span class="prelude-val">Ok</span>(statement
-<a href=#196 id=196 data-nosnippet>196</a>            .query_map([principal], |row| row.get(<span class="number">0</span>))<span class="question-mark">?
-<a href=#197 id=197 data-nosnippet>197</a>            </span>.collect::&lt;<span class="prelude-ty">Result</span>&lt;<span class="kw">_</span>, <span class="kw">_</span>&gt;&gt;()<span class="question-mark">?</span>)
-<a href=#198 id=198 data-nosnippet>198</a>    }
-<a href=#199 id=199 data-nosnippet>199</a>}</code></pre></div></section></main></body></html>
+<a href=#145 id=145 data-nosnippet>145</a>                .filter(|record| {
+<a href=#146 id=146 data-nosnippet>146</a>                    <span class="kw">crate</span>::places::artist_claim_is_trusted(<span class="kw-2">&amp;</span>catalog, sources, artist, record)
+<a href=#147 id=147 data-nosnippet>147</a>                })
+<a href=#148 id=148 data-nosnippet>148</a>                .and_then(|record| {
+<a href=#149 id=149 data-nosnippet>149</a>                    <span class="kw">let </span>Facts::Artist(facts) = <span class="kw-2">&amp;</span>record.facts <span class="kw">else </span>{
+<a href=#150 id=150 data-nosnippet>150</a>                        <span class="kw">return </span><span class="prelude-val">None</span>;
+<a href=#151 id=151 data-nosnippet>151</a>                    };
+<a href=#152 id=152 data-nosnippet>152</a>                    <span class="kw">crate</span>::places::browse_key(facts)
+<a href=#153 id=153 data-nosnippet>153</a>                });
+<a href=#154 id=154 data-nosnippet>154</a>            groups.entry(country).or_default().push(artist.id);
+<a href=#155 id=155 data-nosnippet>155</a>        }
+<a href=#156 id=156 data-nosnippet>156</a>        <span class="prelude-val">Ok</span>(groups)
+<a href=#157 id=157 data-nosnippet>157</a>    }
+<a href=#158 id=158 data-nosnippet>158</a>
+<a href=#159 id=159 data-nosnippet>159</a>    <span class="doccomment">/// All genre choices available to principal artists, independent of the visible page.
+<a href=#160 id=160 data-nosnippet>160</a>    </span><span class="kw">pub fn </span>artist_genres(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; <span class="prelude-ty">Result</span>&lt;Vec&lt;String&gt;, StoreError&gt; {
+<a href=#161 id=161 data-nosnippet>161</a>        <span class="self">self</span>.genre_names(<span class="bool-val">true</span>)
+<a href=#162 id=162 data-nosnippet>162</a>    }
+<a href=#163 id=163 data-nosnippet>163</a>
+<a href=#164 id=164 data-nosnippet>164</a>    <span class="doccomment">/// All genre choices supplied by artists credited on editions, including compilation guests.
+<a href=#165 id=165 data-nosnippet>165</a>    </span><span class="kw">pub fn </span>album_genres(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; <span class="prelude-ty">Result</span>&lt;Vec&lt;String&gt;, StoreError&gt; {
+<a href=#166 id=166 data-nosnippet>166</a>        <span class="self">self</span>.genre_names(<span class="bool-val">false</span>)
+<a href=#167 id=167 data-nosnippet>167</a>    }
+<a href=#168 id=168 data-nosnippet>168</a>
+<a href=#169 id=169 data-nosnippet>169</a>    <span class="doccomment">/// Choices for track queries: a genre belongs to the track or its release.
+<a href=#170 id=170 data-nosnippet>170</a>    </span><span class="kw">pub fn </span>track_genres(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; <span class="prelude-ty">Result</span>&lt;Vec&lt;String&gt;, StoreError&gt; {
+<a href=#171 id=171 data-nosnippet>171</a>        <span class="kw">let </span><span class="kw-2">mut </span>statement = <span class="self">self</span>.sql.prepare(
+<a href=#172 id=172 data-nosnippet>172</a>            <span class="string">"SELECT DISTINCT g.name FROM catalog_genre_link link
+<a href=#173 id=173 data-nosnippet>173</a>             JOIN catalog_genre g ON g.kind='genre' AND g.ordinal=link.genre_id
+<a href=#174 id=174 data-nosnippet>174</a>             WHERE link.kind='genre_link' AND (
+<a href=#175 id=175 data-nosnippet>175</a>                 (link.entity_kind='track' AND link.entity_id IN (
+<a href=#176 id=176 data-nosnippet>176</a>                     SELECT ordinal FROM catalog_track WHERE kind='track'
+<a href=#177 id=177 data-nosnippet>177</a>                 ))
+<a href=#178 id=178 data-nosnippet>178</a>                 OR (link.entity_kind='release' AND link.entity_id IN (
+<a href=#179 id=179 data-nosnippet>179</a>                     SELECT release_id FROM catalog_track
+<a href=#180 id=180 data-nosnippet>180</a>                     WHERE kind='track' AND release_id IS NOT NULL
+<a href=#181 id=181 data-nosnippet>181</a>                 ))
+<a href=#182 id=182 data-nosnippet>182</a>             )
+<a href=#183 id=183 data-nosnippet>183</a>             ORDER BY g.name"</span>,
+<a href=#184 id=184 data-nosnippet>184</a>        )<span class="question-mark">?</span>;
+<a href=#185 id=185 data-nosnippet>185</a>        <span class="prelude-val">Ok</span>(statement
+<a href=#186 id=186 data-nosnippet>186</a>            .query_map([], |row| row.get(<span class="number">0</span>))<span class="question-mark">?
+<a href=#187 id=187 data-nosnippet>187</a>            </span>.collect::&lt;<span class="prelude-ty">Result</span>&lt;<span class="kw">_</span>, <span class="kw">_</span>&gt;&gt;()<span class="question-mark">?</span>)
+<a href=#188 id=188 data-nosnippet>188</a>    }
+<a href=#189 id=189 data-nosnippet>189</a>
+<a href=#190 id=190 data-nosnippet>190</a>    <span class="kw">fn </span>genre_names(<span class="kw-2">&amp;</span><span class="self">self</span>, principal: bool) -&gt; <span class="prelude-ty">Result</span>&lt;Vec&lt;String&gt;, StoreError&gt; {
+<a href=#191 id=191 data-nosnippet>191</a>        <span class="kw">let </span><span class="kw-2">mut </span>statement = <span class="self">self</span>.sql.prepare(
+<a href=#192 id=192 data-nosnippet>192</a>            <span class="string">"SELECT DISTINCT g.name AS name FROM catalog_genre g
+<a href=#193 id=193 data-nosnippet>193</a>             WHERE g.kind='genre' AND EXISTS (SELECT 1 FROM browse_artist_genre edge
+<a href=#194 id=194 data-nosnippet>194</a>                 WHERE edge.genre=g.ordinal AND (NOT ?1 OR edge.artist IN (SELECT id FROM browse_principal_artist)))
+<a href=#195 id=195 data-nosnippet>195</a>             ORDER BY name"</span>,
+<a href=#196 id=196 data-nosnippet>196</a>        )<span class="question-mark">?</span>;
+<a href=#197 id=197 data-nosnippet>197</a>        <span class="prelude-val">Ok</span>(statement
+<a href=#198 id=198 data-nosnippet>198</a>            .query_map([principal], |row| row.get(<span class="number">0</span>))<span class="question-mark">?
+<a href=#199 id=199 data-nosnippet>199</a>            </span>.collect::&lt;<span class="prelude-ty">Result</span>&lt;<span class="kw">_</span>, <span class="kw">_</span>&gt;&gt;()<span class="question-mark">?</span>)
+<a href=#200 id=200 data-nosnippet>200</a>    }
+<a href=#201 id=201 data-nosnippet>201</a>}</code></pre></div></section></main></body></html>

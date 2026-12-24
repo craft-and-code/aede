@@ -18,6 +18,7 @@
 <p>Un album studio manquant déjà mis de côté compte encore parmi les titres correspondants. Remettre ce même album de côté par son UUID conserve la décision existante. Une identité MusicBrainz d’artiste refusée ne peut pas fournir une discographie via une ancienne référence du catalogue qui désigne la même identité.</p>
 <p><code>--remove</code> exige <code>--forget</code> ; <code>--list</code> et <code>--forget</code> ne peuvent pas être combinés. <code>--limit</code>, <code>--offset</code> et <code>--all</code> s’appliquent au rapport normal des albums manquants et sont refusés lors de la consultation ou modification des décisions de mise de côté.</p>
 <p>La CLI liste, retire et applique uniquement les décisions du propriétaire <code>local</code>, y compris dans l’indication d’albums manquants des pages artiste. Les choix d’un autre compte restent privés et ne masquent aucun album dans ce rapport. Une sauvegarde complète de l’opérateur conserve toujours les données personnelles de tous les propriétaires.</p>
+<p>Les décisions enregistrées peuvent être listées avant le premier scan. Le nom des artistes provient du catalogue et des discographies disponibles. Le rapport des albums manquants et la liste des décisions sont indépendants des résultats d’analyse audio.</p>
 <h2 id="syntaxe-et-arguments">Syntaxe et arguments<a class="heading-link" href="#syntaxe-et-arguments" aria-label="Syntaxe et arguments">#</a></h2>
 <pre><code class="language-text">aede missing [name…]
 </code></pre>

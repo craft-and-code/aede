@@ -16,7 +16,7 @@
 <p>Les cartes et messages de décision affichent noms, faits, chemins et adresses importés littéralement, sans exécuter de caractères de contrôle du terminal. La pagination est vérifiée même si aucune proposition n’attend une décision.</p>
 <p>Les liens d’album MusicBrainz utilisent l’identité du groupe de parutions conservée. Si une réponse sans groupe garde explicitement son identifiant d’édition, le lien ouvre cette édition. La carte compare la proposition à l’identifiant local de la même catégorie. Un filtre composé uniquement de signes de ponctuation recherche ces signes littéralement.</p>
 <p>Les propositions AcoustID ouvrent l’identifiant d’interprétation MusicBrainz conservé lors de la recherche. Aucun identifiant de page de piste AcoustID n’est déduit : cet identifiant n’est pas conservé dans cette preuve.</p>
-<p>Lire la liste ne prend aucun verrou d’écriture. La revue interactive et les décisions directes conservent ce verrou pendant l’enregistrement des choix.</p>
+<p>La revue lit le catalogue structurel et les sources conservées indépendamment du fichier de résultats d’analyse audio. Lire la liste ne prend aucun verrou d’écriture. La revue interactive et les décisions directes conservent ce verrou pendant l’enregistrement des choix.</p>
 <h2 id="syntaxe-et-arguments">Syntaxe et arguments<a class="heading-link" href="#syntaxe-et-arguments" aria-label="Syntaxe et arguments">#</a></h2>
 <pre><code class="language-text">aede review [name] [--interactive] | aede review --accept=&lt;ID&gt; | --reject=&lt;ID&gt; | --undo=&lt;ID&gt;
 </code></pre>

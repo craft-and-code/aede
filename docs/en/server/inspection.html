@@ -63,6 +63,7 @@
 <h2 id="get-apiv1countries">GET /api/v1/countries<a class="heading-link" href="#get-apiv1countries" aria-label="GET /api/v1/countries">#</a></h2>
 <p>Use <code>q</code> to filter by country or area name, ISO code or Aède-derived initials. An ISO code can match several areas, including an entry named only by that code. <code>offset</code> and <code>limit</code> apply to the artist-count/name ordering.</p>
 <p>Areas that share a name and carry different ISO codes have separate rows. A name-only claim remains in a separate row when several codes share its name. Statistics qualify homonymous areas with their code where available.</p>
+<p>A rejection on the current artist reference also excludes origins held under an older reference to the same MusicBrainz identity. Artist details and origin filters follow that decision. The corresponding retained activity is also omitted from the artist detail.</p>
 <pre><code class="language-sh">curl --get &#x27;http://127.0.0.1:8787/api/v1/countries&#x27; --data-urlencode &#x27;q=France&#x27;
 </code></pre>
 <p>The page adds <code>source,matched_by,coverage</code>. Items contain <code>name,iso_code,derived_initials,artists,tracks,duration_ms,bytes</code>. <code>iso_code</code> is an official code when available; <code>derived_initials</code> is a navigation aid, not an official country code. A place can be a region. Facts come from stored MusicBrainz data, not pressing-country tags or a new lookup. <code>matched_by</code> is <code>exact</code>, <code>partial</code> or null when unfiltered.</p>

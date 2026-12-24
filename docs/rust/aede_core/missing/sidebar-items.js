@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"fn":["absent","absent_for","discography_claim_is_trusted","has_browsed_discography"],"struct":["Absent"]};
+window.SIDEBAR_ITEMS = {"fn":["absent","absent_for","discographies","has_browsed_discography"],"struct":["Absent"]};

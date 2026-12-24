@@ -262,145 +262,154 @@
 <a href=#262 id=262 data-nosnippet>262</a>
 <a href=#263 id=263 data-nosnippet>263</a><span class="kw">fn </span>artist_in_scope(
 <a href=#264 id=264 data-nosnippet>264</a>    catalog: <span class="kw-2">&amp;</span>Catalog,
-<a href=#265 id=265 data-nosnippet>265</a>    selected: <span class="kw-2">&amp;</span>BTreeMap&lt;Id, <span class="kw-2">&amp;</span>SourceRecord&gt;,
-<a href=#266 id=266 data-nosnippet>266</a>    record: <span class="kw-2">&amp;</span>SourceRecord,
-<a href=#267 id=267 data-nosnippet>267</a>    wanted: <span class="kw-2">&amp;</span>[String],
-<a href=#268 id=268 data-nosnippet>268</a>    scope: <span class="kw-2">&amp;</span><span class="kw">super</span>::fetch::Scope,
-<a href=#269 id=269 data-nosnippet>269</a>) -&gt; bool {
-<a href=#270 id=270 data-nosnippet>270</a>    <span class="kw">let </span>entity = record.entity();
-<a href=#271 id=271 data-nosnippet>271</a>    <span class="kw">let </span>artist = entity.resolve(catalog).and_then(|id| catalog.artist(id));
-<a href=#272 id=272 data-nosnippet>272</a>    <span class="kw">if let </span><span class="prelude-val">Some</span>(artist) = artist {
-<a href=#273 id=273 data-nosnippet>273</a>        <span class="comment">// Use the canonical key for the folder restriction but keep the
-<a href=#274 id=274 data-nosnippet>274</a>        // original reference for its provider data and review.
-<a href=#275 id=275 data-nosnippet>275</a>        </span>selected
-<a href=#276 id=276 data-nosnippet>276</a>            .get(<span class="kw-2">&amp;</span>artist.id)
-<a href=#277 id=277 data-nosnippet>277</a>            .is_some_and(|claim| std::ptr::eq(<span class="kw-2">*</span>claim, record))
-<a href=#278 id=278 data-nosnippet>278</a>            &amp;&amp; scope.has_artist(<span class="kw-2">&amp;</span>artist.key)
-<a href=#279 id=279 data-nosnippet>279</a>            &amp;&amp; <span class="kw">super</span>::fetch::reaches(wanted, <span class="kw-2">&amp;</span>[<span class="kw-2">&amp;</span>artist.name, <span class="kw-2">&amp;</span>artist.key, <span class="kw-2">&amp;</span>entity.key])
-<a href=#280 id=280 data-nosnippet>280</a>    } <span class="kw">else </span>{
-<a href=#281 id=281 data-nosnippet>281</a>        scope.has_artist(<span class="kw-2">&amp;</span>entity.key) &amp;&amp; <span class="kw">super</span>::fetch::reaches(wanted, <span class="kw-2">&amp;</span>[<span class="kw-2">&amp;</span>entity.key])
-<a href=#282 id=282 data-nosnippet>282</a>    }
-<a href=#283 id=283 data-nosnippet>283</a>}
-<a href=#284 id=284 data-nosnippet>284</a>
-<a href=#285 id=285 data-nosnippet>285</a><span class="doccomment">/// Who to ask about: artists and labels MusicBrainz gave a Wikidata link for.
-<a href=#286 id=286 data-nosnippet>286</a>///
-<a href=#287 id=287 data-nosnippet>287</a>/// Reads the layer rather than the catalog, because the link is the input and
-<a href=#288 id=288 data-nosnippet>288</a>/// the catalog does not hold it. An artist whose record has already been
-<a href=#289 id=289 data-nosnippet>289</a>/// fetched is skipped unless `again`, for the reason `fetch` skips them: a
-<a href=#290 id=290 data-nosnippet>290</a>/// second run should cost what changed.
-<a href=#291 id=291 data-nosnippet>291</a></span><span class="kw">fn </span>targets(
-<a href=#292 id=292 data-nosnippet>292</a>    held: <span class="kw-2">&amp;</span>sources::Sources,
-<a href=#293 id=293 data-nosnippet>293</a>    wanted: <span class="kw-2">&amp;</span>[String],
-<a href=#294 id=294 data-nosnippet>294</a>    scope: <span class="kw-2">&amp;</span><span class="kw">super</span>::fetch::Scope,
-<a href=#295 id=295 data-nosnippet>295</a>    again: bool,
-<a href=#296 id=296 data-nosnippet>296</a>    catalog: <span class="prelude-ty">Option</span>&lt;<span class="kw-2">&amp;</span>aede_core::model::Catalog&gt;,
-<a href=#297 id=297 data-nosnippet>297</a>    langs: <span class="kw-2">&amp;</span>[String],
-<a href=#298 id=298 data-nosnippet>298</a>) -&gt; Vec&lt;Target&gt; {
-<a href=#299 id=299 data-nosnippet>299</a>    <span class="kw">let </span><span class="kw-2">mut </span>targets = Vec::new();
-<a href=#300 id=300 data-nosnippet>300</a>    <span class="kw">let </span>empty = aede_core::model::Catalog::default();
-<a href=#301 id=301 data-nosnippet>301</a>    <span class="kw">let </span>catalog = catalog.unwrap_or(<span class="kw-2">&amp;</span>empty);
-<a href=#302 id=302 data-nosnippet>302</a>    <span class="kw">let </span>selected = aede_core::places::musicbrainz_artist_claims(catalog, held);
-<a href=#303 id=303 data-nosnippet>303</a>    <span class="kw">for </span>record <span class="kw">in </span><span class="kw-2">&amp;</span>held.records {
-<a href=#304 id=304 data-nosnippet>304</a>        <span class="kw">if </span>record.source != sources::MUSICBRAINZ || !held.is_trusted(catalog, record) {
-<a href=#305 id=305 data-nosnippet>305</a>            <span class="kw">continue</span>;
-<a href=#306 id=306 data-nosnippet>306</a>        }
-<a href=#307 id=307 data-nosnippet>307</a>        <span class="kw">let </span>entity = record.entity();
-<a href=#308 id=308 data-nosnippet>308</a>        <span class="kw">let </span>wikidata = <span class="kw">match </span><span class="kw-2">&amp;</span>record.facts {
-<a href=#309 id=309 data-nosnippet>309</a>            Facts::Artist(artist) <span class="kw">if </span>artist_in_scope(catalog, <span class="kw-2">&amp;</span>selected, record, wanted, scope) =&gt; {
-<a href=#310 id=310 data-nosnippet>310</a>                artist.wikidata.as_deref()
-<a href=#311 id=311 data-nosnippet>311</a>            }
-<a href=#312 id=312 data-nosnippet>312</a>            Facts::Label(label)
-<a href=#313 id=313 data-nosnippet>313</a>                <span class="kw">if </span>scope.has_label(<span class="kw-2">&amp;</span>record.key)
-<a href=#314 id=314 data-nosnippet>314</a>                    &amp;&amp; <span class="kw">super</span>::fetch::reaches(wanted, <span class="kw-2">&amp;</span>[<span class="kw-2">&amp;</span>record.key]) =&gt;
+<a href=#265 id=265 data-nosnippet>265</a>    held: <span class="kw-2">&amp;</span>sources::Sources,
+<a href=#266 id=266 data-nosnippet>266</a>    selected: <span class="kw-2">&amp;</span>BTreeMap&lt;Id, <span class="kw-2">&amp;</span>SourceRecord&gt;,
+<a href=#267 id=267 data-nosnippet>267</a>    record: <span class="kw-2">&amp;</span>SourceRecord,
+<a href=#268 id=268 data-nosnippet>268</a>    wanted: <span class="kw-2">&amp;</span>[String],
+<a href=#269 id=269 data-nosnippet>269</a>    scope: <span class="kw-2">&amp;</span><span class="kw">super</span>::fetch::Scope,
+<a href=#270 id=270 data-nosnippet>270</a>) -&gt; bool {
+<a href=#271 id=271 data-nosnippet>271</a>    <span class="kw">let </span>entity = record.entity();
+<a href=#272 id=272 data-nosnippet>272</a>    <span class="kw">let </span>artist = entity.resolve(catalog).and_then(|id| catalog.artist(id));
+<a href=#273 id=273 data-nosnippet>273</a>    <span class="kw">if let </span><span class="prelude-val">Some</span>(artist) = artist {
+<a href=#274 id=274 data-nosnippet>274</a>        <span class="comment">// Use the canonical key for the folder restriction but keep the
+<a href=#275 id=275 data-nosnippet>275</a>        // original reference for its provider data and review.
+<a href=#276 id=276 data-nosnippet>276</a>        </span>selected
+<a href=#277 id=277 data-nosnippet>277</a>            .get(<span class="kw-2">&amp;</span>artist.id)
+<a href=#278 id=278 data-nosnippet>278</a>            .is_some_and(|claim| std::ptr::eq(<span class="kw-2">*</span>claim, record))
+<a href=#279 id=279 data-nosnippet>279</a>            &amp;&amp; aede_core::places::artist_claim_is_trusted(catalog, held, artist, record)
+<a href=#280 id=280 data-nosnippet>280</a>            &amp;&amp; scope.has_artist(<span class="kw-2">&amp;</span>artist.key)
+<a href=#281 id=281 data-nosnippet>281</a>            &amp;&amp; <span class="kw">super</span>::fetch::reaches(wanted, <span class="kw-2">&amp;</span>[<span class="kw-2">&amp;</span>artist.name, <span class="kw-2">&amp;</span>artist.key, <span class="kw-2">&amp;</span>entity.key])
+<a href=#282 id=282 data-nosnippet>282</a>    } <span class="kw">else </span>{
+<a href=#283 id=283 data-nosnippet>283</a>        held.is_trusted(catalog, record)
+<a href=#284 id=284 data-nosnippet>284</a>            &amp;&amp; scope.has_artist(<span class="kw-2">&amp;</span>entity.key)
+<a href=#285 id=285 data-nosnippet>285</a>            &amp;&amp; <span class="kw">super</span>::fetch::reaches(wanted, <span class="kw-2">&amp;</span>[<span class="kw-2">&amp;</span>entity.key])
+<a href=#286 id=286 data-nosnippet>286</a>    }
+<a href=#287 id=287 data-nosnippet>287</a>}
+<a href=#288 id=288 data-nosnippet>288</a>
+<a href=#289 id=289 data-nosnippet>289</a><span class="doccomment">/// Who to ask about: artists and labels MusicBrainz gave a Wikidata link for.
+<a href=#290 id=290 data-nosnippet>290</a>///
+<a href=#291 id=291 data-nosnippet>291</a>/// Reads the layer rather than the catalog, because the link is the input and
+<a href=#292 id=292 data-nosnippet>292</a>/// the catalog does not hold it. An artist whose record has already been
+<a href=#293 id=293 data-nosnippet>293</a>/// fetched is skipped unless `again`, for the reason `fetch` skips them: a
+<a href=#294 id=294 data-nosnippet>294</a>/// second run should cost what changed.
+<a href=#295 id=295 data-nosnippet>295</a></span><span class="kw">fn </span>targets(
+<a href=#296 id=296 data-nosnippet>296</a>    held: <span class="kw-2">&amp;</span>sources::Sources,
+<a href=#297 id=297 data-nosnippet>297</a>    wanted: <span class="kw-2">&amp;</span>[String],
+<a href=#298 id=298 data-nosnippet>298</a>    scope: <span class="kw-2">&amp;</span><span class="kw">super</span>::fetch::Scope,
+<a href=#299 id=299 data-nosnippet>299</a>    again: bool,
+<a href=#300 id=300 data-nosnippet>300</a>    catalog: <span class="prelude-ty">Option</span>&lt;<span class="kw-2">&amp;</span>aede_core::model::Catalog&gt;,
+<a href=#301 id=301 data-nosnippet>301</a>    langs: <span class="kw-2">&amp;</span>[String],
+<a href=#302 id=302 data-nosnippet>302</a>) -&gt; Vec&lt;Target&gt; {
+<a href=#303 id=303 data-nosnippet>303</a>    <span class="kw">let </span><span class="kw-2">mut </span>targets = Vec::new();
+<a href=#304 id=304 data-nosnippet>304</a>    <span class="kw">let </span>empty = aede_core::model::Catalog::default();
+<a href=#305 id=305 data-nosnippet>305</a>    <span class="kw">let </span>catalog = catalog.unwrap_or(<span class="kw-2">&amp;</span>empty);
+<a href=#306 id=306 data-nosnippet>306</a>    <span class="kw">let </span>selected = aede_core::places::musicbrainz_artist_claims(catalog, held);
+<a href=#307 id=307 data-nosnippet>307</a>    <span class="kw">for </span>record <span class="kw">in </span><span class="kw-2">&amp;</span>held.records {
+<a href=#308 id=308 data-nosnippet>308</a>        <span class="kw">if </span>record.source != sources::MUSICBRAINZ {
+<a href=#309 id=309 data-nosnippet>309</a>            <span class="kw">continue</span>;
+<a href=#310 id=310 data-nosnippet>310</a>        }
+<a href=#311 id=311 data-nosnippet>311</a>        <span class="kw">let </span>entity = record.entity();
+<a href=#312 id=312 data-nosnippet>312</a>        <span class="kw">let </span>wikidata = <span class="kw">match </span><span class="kw-2">&amp;</span>record.facts {
+<a href=#313 id=313 data-nosnippet>313</a>            Facts::Artist(artist)
+<a href=#314 id=314 data-nosnippet>314</a>                <span class="kw">if </span>artist_in_scope(catalog, held, <span class="kw-2">&amp;</span>selected, record, wanted, scope) =&gt;
 <a href=#315 id=315 data-nosnippet>315</a>            {
-<a href=#316 id=316 data-nosnippet>316</a>                label.wikidata.as_deref()
+<a href=#316 id=316 data-nosnippet>316</a>                artist.wikidata.as_deref()
 <a href=#317 id=317 data-nosnippet>317</a>            }
-<a href=#318 id=318 data-nosnippet>318</a>            <span class="kw">_ </span>=&gt; <span class="prelude-val">None</span>,
-<a href=#319 id=319 data-nosnippet>319</a>        };
-<a href=#320 id=320 data-nosnippet>320</a>        <span class="kw">let </span><span class="prelude-val">Some</span>(id) = wikidata.and_then(wikipedia::entity_id) <span class="kw">else </span>{
-<a href=#321 id=321 data-nosnippet>321</a>            <span class="kw">continue</span>;
-<a href=#322 id=322 data-nosnippet>322</a>        };
-<a href=#323 id=323 data-nosnippet>323</a>        <span class="kw">let </span>rejected = |reference: <span class="kw-2">&amp;</span>EntityRef| {
-<a href=#324 id=324 data-nosnippet>324</a>            held.review_for_identity(reference, wikipedia::SOURCE, <span class="prelude-val">Some</span>(<span class="kw-2">&amp;</span>id))
-<a href=#325 id=325 data-nosnippet>325</a>                .is_some_and(|review| review.decision == sources::ReviewDecision::Rejected)
+<a href=#318 id=318 data-nosnippet>318</a>            Facts::Label(label)
+<a href=#319 id=319 data-nosnippet>319</a>                <span class="kw">if </span>held.is_trusted(catalog, record)
+<a href=#320 id=320 data-nosnippet>320</a>                    &amp;&amp; scope.has_label(<span class="kw-2">&amp;</span>record.key)
+<a href=#321 id=321 data-nosnippet>321</a>                    &amp;&amp; <span class="kw">super</span>::fetch::reaches(wanted, <span class="kw-2">&amp;</span>[<span class="kw-2">&amp;</span>record.key]) =&gt;
+<a href=#322 id=322 data-nosnippet>322</a>            {
+<a href=#323 id=323 data-nosnippet>323</a>                label.wikidata.as_deref()
+<a href=#324 id=324 data-nosnippet>324</a>            }
+<a href=#325 id=325 data-nosnippet>325</a>            <span class="kw">_ </span>=&gt; <span class="prelude-val">None</span>,
 <a href=#326 id=326 data-nosnippet>326</a>        };
-<a href=#327 id=327 data-nosnippet>327</a>        <span class="kw">if </span>!again
-<a href=#328 id=328 data-nosnippet>328</a>            &amp;&amp; (rejected(<span class="kw-2">&amp;</span>entity)
-<a href=#329 id=329 data-nosnippet>329</a>                || (entity.kind == EntityKind::Artist
-<a href=#330 id=330 data-nosnippet>330</a>                    &amp;&amp; entity
-<a href=#331 id=331 data-nosnippet>331</a>                        .resolve(catalog)
-<a href=#332 id=332 data-nosnippet>332</a>                        .and_then(|id| EntityRef::of(catalog, EntityKind::Artist, id))
-<a href=#333 id=333 data-nosnippet>333</a>                        .filter(|local| local != <span class="kw-2">&amp;</span>entity)
-<a href=#334 id=334 data-nosnippet>334</a>                        .is_some_and(|local| rejected(<span class="kw-2">&amp;</span>local))))
-<a href=#335 id=335 data-nosnippet>335</a>        {
-<a href=#336 id=336 data-nosnippet>336</a>            <span class="kw">continue</span>;
-<a href=#337 id=337 data-nosnippet>337</a>        }
-<a href=#338 id=338 data-nosnippet>338</a>        <span class="kw">if </span>!again
-<a href=#339 id=339 data-nosnippet>339</a>            &amp;&amp; held.get(<span class="kw-2">&amp;</span>entity, wikipedia::SOURCE).is_some_and(|cached| {
-<a href=#340 id=340 data-nosnippet>340</a>                <span class="kw">if </span>cached.source_id.as_deref() != <span class="prelude-val">Some</span>(id.as_str())
-<a href=#341 id=341 data-nosnippet>341</a>                    || !held.is_trusted(catalog, cached)
-<a href=#342 id=342 data-nosnippet>342</a>                {
-<a href=#343 id=343 data-nosnippet>343</a>                    <span class="kw">return </span><span class="bool-val">false</span>;
-<a href=#344 id=344 data-nosnippet>344</a>                }
-<a href=#345 id=345 data-nosnippet>345</a>                <span class="kw">let </span>(summary, completed) = <span class="kw">match </span><span class="kw-2">&amp;</span>cached.facts {
-<a href=#346 id=346 data-nosnippet>346</a>                    Facts::Artist(facts) =&gt; (<span class="kw-2">&amp;</span>facts.summary, <span class="kw-2">&amp;</span>facts.summary_languages),
-<a href=#347 id=347 data-nosnippet>347</a>                    Facts::Label(facts) =&gt; (<span class="kw-2">&amp;</span>facts.summary, <span class="kw-2">&amp;</span>facts.summary_languages),
-<a href=#348 id=348 data-nosnippet>348</a>                    <span class="kw">_ </span>=&gt; <span class="kw">return </span><span class="bool-val">false</span>,
-<a href=#349 id=349 data-nosnippet>349</a>                };
-<a href=#350 id=350 data-nosnippet>350</a>                <span class="comment">// A preferred-language legacy extract is already sufficient. An English
-<a href=#351 id=351 data-nosnippet>351</a>                // fallback or empty answer is complete only for its recorded preference.
-<a href=#352 id=352 data-nosnippet>352</a>                </span>completed == langs
-<a href=#353 id=353 data-nosnippet>353</a>                    || summary
-<a href=#354 id=354 data-nosnippet>354</a>                        .as_ref()
-<a href=#355 id=355 data-nosnippet>355</a>                        .is_some_and(|prose| <span class="prelude-val">Some</span>(<span class="kw-2">&amp;</span>prose.lang) == langs.first())
-<a href=#356 id=356 data-nosnippet>356</a>            })
-<a href=#357 id=357 data-nosnippet>357</a>        {
-<a href=#358 id=358 data-nosnippet>358</a>            <span class="kw">continue</span>;
-<a href=#359 id=359 data-nosnippet>359</a>        }
-<a href=#360 id=360 data-nosnippet>360</a>        targets.push(Target {
-<a href=#361 id=361 data-nosnippet>361</a>            name: entity.key.clone(),
-<a href=#362 id=362 data-nosnippet>362</a>            entity,
-<a href=#363 id=363 data-nosnippet>363</a>            id,
-<a href=#364 id=364 data-nosnippet>364</a>        });
-<a href=#365 id=365 data-nosnippet>365</a>    }
-<a href=#366 id=366 data-nosnippet>366</a>    targets
-<a href=#367 id=367 data-nosnippet>367</a>}
-<a href=#368 id=368 data-nosnippet>368</a>
-<a href=#369 id=369 data-nosnippet>369</a><span class="doccomment">/// The languages to look for an article in, best first.
-<a href=#370 id=370 data-nosnippet>370</a>///
-<a href=#371 id=371 data-nosnippet>371</a>/// Taken from the environment rather than from an option: a French reader
-<a href=#372 id=372 data-nosnippet>372</a>/// wants the French article, and asking them to say so on every run is a way
-<a href=#373 id=373 data-nosnippet>373</a>/// of making sure they get the English one. `fr_FR.UTF-8`, `fr-CA` and `fr`
-<a href=#374 id=374 data-nosnippet>374</a>/// all select French. Unknown locale shapes fall back to English.
-<a href=#375 id=375 data-nosnippet>375</a>///
-<a href=#376 id=376 data-nosnippet>376</a>/// English is always last, because for a great many artists it is the only
-<a href=#377 id=377 data-nosnippet>377</a>/// article there is — and it is only *last*, so it never displaces a reader's
-<a href=#378 id=378 data-nosnippet>378</a>/// own language when both exist.
-<a href=#379 id=379 data-nosnippet>379</a></span><span class="kw">pub fn </span>preferred_langs(locale: <span class="prelude-ty">Option</span>&lt;<span class="kw-2">&amp;</span>str&gt;) -&gt; Vec&lt;String&gt; {
-<a href=#380 id=380 data-nosnippet>380</a>    <span class="kw">let </span><span class="kw-2">mut </span>langs: Vec&lt;String&gt; = Vec::new();
-<a href=#381 id=381 data-nosnippet>381</a>    <span class="kw">if let </span><span class="prelude-val">Some</span>(code) = locale
-<a href=#382 id=382 data-nosnippet>382</a>        .map(|l| {
-<a href=#383 id=383 data-nosnippet>383</a>            l.split([<span class="string">'_'</span>, <span class="string">'-'</span>, <span class="string">'.'</span>, <span class="string">'@'</span>])
-<a href=#384 id=384 data-nosnippet>384</a>                .next()
-<a href=#385 id=385 data-nosnippet>385</a>                .unwrap_or(<span class="string">""</span>)
-<a href=#386 id=386 data-nosnippet>386</a>                .to_lowercase()
-<a href=#387 id=387 data-nosnippet>387</a>        })
-<a href=#388 id=388 data-nosnippet>388</a>        .filter(|c| c.len() == <span class="number">2 </span>&amp;&amp; c.bytes().all(|b| b.is_ascii_lowercase()))
-<a href=#389 id=389 data-nosnippet>389</a>    {
-<a href=#390 id=390 data-nosnippet>390</a>        langs.push(code);
-<a href=#391 id=391 data-nosnippet>391</a>    }
-<a href=#392 id=392 data-nosnippet>392</a>    <span class="kw">for </span>fallback <span class="kw">in </span>wikipedia::FALLBACK_LANGS {
-<a href=#393 id=393 data-nosnippet>393</a>        <span class="kw">if </span>!langs.iter().any(|l| l == fallback) {
-<a href=#394 id=394 data-nosnippet>394</a>            langs.push(fallback.to_string());
-<a href=#395 id=395 data-nosnippet>395</a>        }
-<a href=#396 id=396 data-nosnippet>396</a>    }
-<a href=#397 id=397 data-nosnippet>397</a>    langs
-<a href=#398 id=398 data-nosnippet>398</a>}
-<a href=#399 id=399 data-nosnippet>399</a>
-<a href=#400 id=400 data-nosnippet>400</a><span class="attr">#[cfg(test)]
-<a href=#401 id=401 data-nosnippet>401</a>#[path = <span class="string">"summaries_tests.rs"</span>]
-<a href=#402 id=402 data-nosnippet>402</a></span><span class="kw">mod </span>tests;
-<a href=#403 id=403 data-nosnippet>403</a>
-<a href=#404 id=404 data-nosnippet>404</a><span class="attr">#[cfg(test)]
-<a href=#405 id=405 data-nosnippet>405</a>#[path = <span class="string">"summary_language_tests.rs"</span>]
-<a href=#406 id=406 data-nosnippet>406</a></span><span class="kw">mod </span>language_tests;</code></pre></div></section></main></body></html>
+<a href=#327 id=327 data-nosnippet>327</a>        <span class="kw">let </span><span class="prelude-val">Some</span>(id) = wikidata.and_then(wikipedia::entity_id) <span class="kw">else </span>{
+<a href=#328 id=328 data-nosnippet>328</a>            <span class="kw">continue</span>;
+<a href=#329 id=329 data-nosnippet>329</a>        };
+<a href=#330 id=330 data-nosnippet>330</a>        <span class="kw">let </span>rejected = |reference: <span class="kw-2">&amp;</span>EntityRef| {
+<a href=#331 id=331 data-nosnippet>331</a>            held.review_for_identity(reference, wikipedia::SOURCE, <span class="prelude-val">Some</span>(<span class="kw-2">&amp;</span>id))
+<a href=#332 id=332 data-nosnippet>332</a>                .is_some_and(|review| review.decision == sources::ReviewDecision::Rejected)
+<a href=#333 id=333 data-nosnippet>333</a>        };
+<a href=#334 id=334 data-nosnippet>334</a>        <span class="kw">let </span>current = (entity.kind == EntityKind::Artist)
+<a href=#335 id=335 data-nosnippet>335</a>            .then(|| entity.resolve(catalog))
+<a href=#336 id=336 data-nosnippet>336</a>            .flatten()
+<a href=#337 id=337 data-nosnippet>337</a>            .and_then(|id| EntityRef::of(catalog, EntityKind::Artist, id))
+<a href=#338 id=338 data-nosnippet>338</a>            .filter(|local| local != <span class="kw-2">&amp;</span>entity);
+<a href=#339 id=339 data-nosnippet>339</a>        <span class="kw">if </span>!again &amp;&amp; (rejected(<span class="kw-2">&amp;</span>entity) || current.as_ref().is_some_and(rejected)) {
+<a href=#340 id=340 data-nosnippet>340</a>            <span class="kw">continue</span>;
+<a href=#341 id=341 data-nosnippet>341</a>        }
+<a href=#342 id=342 data-nosnippet>342</a>        <span class="comment">// The current biography is what detail views open. A legacy MusicBrainz
+<a href=#343 id=343 data-nosnippet>343</a>        // bridge should update that row if it already exists.
+<a href=#344 id=344 data-nosnippet>344</a>        </span><span class="kw">let </span>entity = current
+<a href=#345 id=345 data-nosnippet>345</a>            .filter(|local| held.get(local, wikipedia::SOURCE).is_some())
+<a href=#346 id=346 data-nosnippet>346</a>            .unwrap_or(entity);
+<a href=#347 id=347 data-nosnippet>347</a>        <span class="kw">if </span>!again
+<a href=#348 id=348 data-nosnippet>348</a>            &amp;&amp; held.get(<span class="kw-2">&amp;</span>entity, wikipedia::SOURCE).is_some_and(|cached| {
+<a href=#349 id=349 data-nosnippet>349</a>                <span class="kw">if </span>cached.source_id.as_deref() != <span class="prelude-val">Some</span>(id.as_str())
+<a href=#350 id=350 data-nosnippet>350</a>                    || !held.is_trusted(catalog, cached)
+<a href=#351 id=351 data-nosnippet>351</a>                {
+<a href=#352 id=352 data-nosnippet>352</a>                    <span class="kw">return </span><span class="bool-val">false</span>;
+<a href=#353 id=353 data-nosnippet>353</a>                }
+<a href=#354 id=354 data-nosnippet>354</a>                <span class="kw">let </span>(summary, completed) = <span class="kw">match </span><span class="kw-2">&amp;</span>cached.facts {
+<a href=#355 id=355 data-nosnippet>355</a>                    Facts::Artist(facts) =&gt; (<span class="kw-2">&amp;</span>facts.summary, <span class="kw-2">&amp;</span>facts.summary_languages),
+<a href=#356 id=356 data-nosnippet>356</a>                    Facts::Label(facts) =&gt; (<span class="kw-2">&amp;</span>facts.summary, <span class="kw-2">&amp;</span>facts.summary_languages),
+<a href=#357 id=357 data-nosnippet>357</a>                    <span class="kw">_ </span>=&gt; <span class="kw">return </span><span class="bool-val">false</span>,
+<a href=#358 id=358 data-nosnippet>358</a>                };
+<a href=#359 id=359 data-nosnippet>359</a>                <span class="comment">// A preferred-language legacy extract is already sufficient. An English
+<a href=#360 id=360 data-nosnippet>360</a>                // fallback or empty answer is complete only for its recorded preference.
+<a href=#361 id=361 data-nosnippet>361</a>                </span>completed == langs
+<a href=#362 id=362 data-nosnippet>362</a>                    || summary
+<a href=#363 id=363 data-nosnippet>363</a>                        .as_ref()
+<a href=#364 id=364 data-nosnippet>364</a>                        .is_some_and(|prose| <span class="prelude-val">Some</span>(<span class="kw-2">&amp;</span>prose.lang) == langs.first())
+<a href=#365 id=365 data-nosnippet>365</a>            })
+<a href=#366 id=366 data-nosnippet>366</a>        {
+<a href=#367 id=367 data-nosnippet>367</a>            <span class="kw">continue</span>;
+<a href=#368 id=368 data-nosnippet>368</a>        }
+<a href=#369 id=369 data-nosnippet>369</a>        targets.push(Target {
+<a href=#370 id=370 data-nosnippet>370</a>            name: entity.key.clone(),
+<a href=#371 id=371 data-nosnippet>371</a>            entity,
+<a href=#372 id=372 data-nosnippet>372</a>            id,
+<a href=#373 id=373 data-nosnippet>373</a>        });
+<a href=#374 id=374 data-nosnippet>374</a>    }
+<a href=#375 id=375 data-nosnippet>375</a>    targets
+<a href=#376 id=376 data-nosnippet>376</a>}
+<a href=#377 id=377 data-nosnippet>377</a>
+<a href=#378 id=378 data-nosnippet>378</a><span class="doccomment">/// The languages to look for an article in, best first.
+<a href=#379 id=379 data-nosnippet>379</a>///
+<a href=#380 id=380 data-nosnippet>380</a>/// Taken from the environment rather than from an option: a French reader
+<a href=#381 id=381 data-nosnippet>381</a>/// wants the French article, and asking them to say so on every run is a way
+<a href=#382 id=382 data-nosnippet>382</a>/// of making sure they get the English one. `fr_FR.UTF-8`, `fr-CA` and `fr`
+<a href=#383 id=383 data-nosnippet>383</a>/// all select French. Unknown locale shapes fall back to English.
+<a href=#384 id=384 data-nosnippet>384</a>///
+<a href=#385 id=385 data-nosnippet>385</a>/// English is always last, because for a great many artists it is the only
+<a href=#386 id=386 data-nosnippet>386</a>/// article there is — and it is only *last*, so it never displaces a reader's
+<a href=#387 id=387 data-nosnippet>387</a>/// own language when both exist.
+<a href=#388 id=388 data-nosnippet>388</a></span><span class="kw">pub fn </span>preferred_langs(locale: <span class="prelude-ty">Option</span>&lt;<span class="kw-2">&amp;</span>str&gt;) -&gt; Vec&lt;String&gt; {
+<a href=#389 id=389 data-nosnippet>389</a>    <span class="kw">let </span><span class="kw-2">mut </span>langs: Vec&lt;String&gt; = Vec::new();
+<a href=#390 id=390 data-nosnippet>390</a>    <span class="kw">if let </span><span class="prelude-val">Some</span>(code) = locale
+<a href=#391 id=391 data-nosnippet>391</a>        .map(|l| {
+<a href=#392 id=392 data-nosnippet>392</a>            l.split([<span class="string">'_'</span>, <span class="string">'-'</span>, <span class="string">'.'</span>, <span class="string">'@'</span>])
+<a href=#393 id=393 data-nosnippet>393</a>                .next()
+<a href=#394 id=394 data-nosnippet>394</a>                .unwrap_or(<span class="string">""</span>)
+<a href=#395 id=395 data-nosnippet>395</a>                .to_lowercase()
+<a href=#396 id=396 data-nosnippet>396</a>        })
+<a href=#397 id=397 data-nosnippet>397</a>        .filter(|c| c.len() == <span class="number">2 </span>&amp;&amp; c.bytes().all(|b| b.is_ascii_lowercase()))
+<a href=#398 id=398 data-nosnippet>398</a>    {
+<a href=#399 id=399 data-nosnippet>399</a>        langs.push(code);
+<a href=#400 id=400 data-nosnippet>400</a>    }
+<a href=#401 id=401 data-nosnippet>401</a>    <span class="kw">for </span>fallback <span class="kw">in </span>wikipedia::FALLBACK_LANGS {
+<a href=#402 id=402 data-nosnippet>402</a>        <span class="kw">if </span>!langs.iter().any(|l| l == fallback) {
+<a href=#403 id=403 data-nosnippet>403</a>            langs.push(fallback.to_string());
+<a href=#404 id=404 data-nosnippet>404</a>        }
+<a href=#405 id=405 data-nosnippet>405</a>    }
+<a href=#406 id=406 data-nosnippet>406</a>    langs
+<a href=#407 id=407 data-nosnippet>407</a>}
+<a href=#408 id=408 data-nosnippet>408</a>
+<a href=#409 id=409 data-nosnippet>409</a><span class="attr">#[cfg(test)]
+<a href=#410 id=410 data-nosnippet>410</a>#[path = <span class="string">"summaries_tests.rs"</span>]
+<a href=#411 id=411 data-nosnippet>411</a></span><span class="kw">mod </span>tests;
+<a href=#412 id=412 data-nosnippet>412</a>
+<a href=#413 id=413 data-nosnippet>413</a><span class="attr">#[cfg(test)]
+<a href=#414 id=414 data-nosnippet>414</a>#[path = <span class="string">"summary_language_tests.rs"</span>]
+<a href=#415 id=415 data-nosnippet>415</a></span><span class="kw">mod </span>language_tests;</code></pre></div></section></main></body></html>

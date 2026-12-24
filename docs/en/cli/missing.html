@@ -18,6 +18,7 @@
 <p>A missing studio album already set aside still counts when checking for matching titles. Setting aside that same album by UUID again leaves its existing decision intact. A rejected MusicBrainz artist identity cannot supply a discography through a former catalogue reference that resolves to the same identity.</p>
 <p><code>--remove</code> requires <code>--forget</code>; <code>--list</code> and <code>--forget</code> cannot be combined. <code>--limit</code>, <code>--offset</code> and <code>--all</code> apply to the normal missing-album report and are refused when listing or changing set-aside decisions.</p>
 <p>The CLI lists, removes and applies only the <code>local</code> owner&#x27;s set-aside decisions, including the missing-album hint on artist pages. Another account&#x27;s choices remain private and do not hide albums from this report. A complete operator backup still preserves every owner&#x27;s personal data.</p>
+<p>Saved decisions can be listed before the first scan. Their artist names come from available catalogue and discography evidence. Missing-album reports and decision listings do not need audio-analysis results.</p>
 <h2 id="syntax-and-arguments">Syntax and arguments<a class="heading-link" href="#syntax-and-arguments" aria-label="Syntax and arguments">#</a></h2>
 <pre><code class="language-text">aede missing [name…]
 </code></pre>

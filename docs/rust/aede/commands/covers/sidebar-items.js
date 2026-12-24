@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"constant":["ARTWORK_SOURCE","DEFAULT_SIZE"],"fn":["download","download_others","has_embedded_art","missing_extras","reasons","run","skipped","store","store_artwork","survey","targets","waiting"],"struct":["Extra","Survey","Target"]};
+window.SIDEBAR_ITEMS = {"constant":["ARTWORK_SOURCE","DEFAULT_SIZE"],"enum":["FrontFailure"],"fn":["download","download_others","has_embedded_art","missing_extras","reasons","run","skipped","store","store_artwork","survey","targets","waiting"],"struct":["Extra","Survey","Target"]};
