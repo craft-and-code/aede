@@ -110,6 +110,8 @@ Utilisez `q` pour filtrer par nom de pays ou de zone, code ISO ou initiales dér
 
 Les zones qui partagent un nom et portent des codes ISO différents ont chacune leur ligne. Une origine qui indique seulement le nom garde une ligne distincte si plusieurs codes partagent ce nom. Les statistiques distinguent les zones homonymes avec leur code lorsqu’il est connu.
 
+Un refus enregistré sur la référence actuelle de l’artiste écarte aussi les origines conservées sous une ancienne référence à la même identité MusicBrainz. La fiche de l’artiste et les filtres par origine suivent cette règle. L’activité issue de cette même source n’apparaît plus sur la fiche.
+
 ```sh
 curl --get 'http://127.0.0.1:8787/api/v1/countries' --data-urlencode 'q=France'
 ```

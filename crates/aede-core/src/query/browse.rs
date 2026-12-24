@@ -295,7 +295,11 @@ impl Claims {
     pub(super) fn new(catalog: &Catalog, sources: &Sources) -> Self {
         let origins = crate::places::musicbrainz_artist_claims(catalog, sources)
             .into_iter()
-            .filter(|(_, record)| sources.is_trusted(catalog, record))
+            .filter(|(id, record)| {
+                catalog.artist(*id).is_some_and(|artist| {
+                    crate::places::artist_claim_is_trusted(catalog, sources, artist, record)
+                })
+            })
             .filter_map(|(id, record)| match &record.facts {
                 Facts::Artist(facts) => Some((id, crate::places::browse_key(facts))),
                 _ => None,

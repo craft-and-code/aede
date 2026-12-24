@@ -482,17 +482,18 @@ pub(super) fn artist_origin(
     requested: &EntityRef,
     sources: &Sources,
 ) -> ArtistOrigin {
-    artist_origin_from_record(
-        catalog,
-        sources,
-        aede_core::places::musicbrainz_artist_claim(catalog, sources, requested),
-    )
+    let claim = || {
+        let artist = catalog.artist(requested.resolve(catalog)?)?;
+        let record = aede_core::places::musicbrainz_artist_claim(catalog, sources, requested)?;
+        Some((artist, record))
+    };
+    artist_origin_from_record(catalog, sources, claim())
 }
 
 pub(super) fn artist_origin_from_record(
     catalog: &Catalog,
     sources: &Sources,
-    record: Option<&aede_core::sources::SourceRecord>,
+    claim: Option<(&aede_core::model::Artist, &aede_core::sources::SourceRecord)>,
 ) -> ArtistOrigin {
     let mut origin = ArtistOrigin {
         status: "unknown",
@@ -503,10 +504,10 @@ pub(super) fn artist_origin_from_record(
         ),
         attribution: None,
     };
-    let Some(record) = record else {
+    let Some((artist, record)) = claim else {
         return origin;
     };
-    let trusted = sources.is_trusted(catalog, record);
+    let trusted = aede_core::places::artist_claim_is_trusted(catalog, sources, artist, record);
     origin.attribution = Some(OriginAttribution {
         source: record.source.clone(),
         source_id: record.source_id.clone(),
@@ -548,17 +549,18 @@ pub(super) fn artist_activity(
     requested: &EntityRef,
     sources: &Sources,
 ) -> Option<serde_json::Value> {
-    let record = aede_core::places::musicbrainz_artist_claim(catalog, sources, requested);
-    artist_activity_from_record(catalog, sources, record)
+    let artist = catalog.artist(requested.resolve(catalog)?)?;
+    let record = aede_core::places::musicbrainz_artist_claim(catalog, sources, requested)?;
+    artist_activity_from_record(catalog, sources, artist, record)
 }
 
 pub(super) fn artist_activity_from_record(
     catalog: &Catalog,
     sources: &Sources,
-    record: Option<&aede_core::sources::SourceRecord>,
+    artist: &aede_core::model::Artist,
+    record: &aede_core::sources::SourceRecord,
 ) -> Option<serde_json::Value> {
-    let record = record?;
-    if !sources.is_trusted(catalog, record) {
+    if !aede_core::places::artist_claim_is_trusted(catalog, sources, artist, record) {
         return None;
     }
     let Facts::Artist(facts) = &record.facts else {

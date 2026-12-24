@@ -110,6 +110,8 @@ Use `q` to filter by country or area name, ISO code or Aède-derived initials. A
 
 Areas that share a name and carry different ISO codes have separate rows. A name-only claim remains in a separate row when several codes share its name. Statistics qualify homonymous areas with their code where available.
 
+A rejection on the current artist reference also excludes origins held under an older reference to the same MusicBrainz identity. Artist details and origin filters follow that decision. The corresponding retained activity is also omitted from the artist detail.
+
 ```sh
 curl --get 'http://127.0.0.1:8787/api/v1/countries' --data-urlencode 'q=France'
 ```

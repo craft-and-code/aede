@@ -142,7 +142,9 @@ impl Reader {
         for artist in &catalog.artists {
             let country = claims
                 .get(&artist.id)
-                .filter(|record| sources.is_trusted(&catalog, record))
+                .filter(|record| {
+                    crate::places::artist_claim_is_trusted(&catalog, sources, artist, record)
+                })
                 .and_then(|record| {
                     let Facts::Artist(facts) = &record.facts else {
                         return None;

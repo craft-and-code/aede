@@ -10,6 +10,8 @@ Si l’origine se résume à un code ISO, la liste affiche ce code comme nom. Le
 
 Une zone enregistrée dont le nom contient uniquement de la ponctuation reste sélectionnable par sa graphie exacte.
 
+Un code pays nouvellement récupéré peut remplacer une zone absente s’il contient deux lettres ASCII. Un refus enregistré sur la référence actuelle de l’artiste masque aussi l’origine portée par une ancienne référence à la même identité MusicBrainz.
+
 Cette commande de liste n’accepte pas de nom d’entité en argument. Ouvrir une entité via sa commande de détail, pas en ajoutant son nom à la liste. L’ordre est déterministe. Si disponible, --offset compte les lignes sautées depuis zéro, --limit est positif, --all est incompatible avec --limit. CSV/JSON exportent le résultat filtré/paginé, pas automatiquement toute la bibliothèque. Ajouter --all si disponible pour tout exporter. La liste reste en lecture seule.
 
 ## Syntaxe et arguments

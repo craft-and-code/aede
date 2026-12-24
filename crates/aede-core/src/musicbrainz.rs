@@ -407,6 +407,7 @@ fn artist_facts(row: &Json) -> Option<ArtistFacts> {
         return None;
     }
     let life = row.get("life-span");
+    let country_code = field(row, "country");
     Some(ArtistFacts {
         lookup_mbid: None,
         relationships_complete: false,
@@ -415,11 +416,13 @@ fn artist_facts(row: &Json) -> Option<ArtistFacts> {
         // somebody types. Preferring one and discarding the other threw away
         // a fact the source had stated — and it was the short one, which is
         // the half a reader reaches for.
-        area: row
-            .get("area")
-            .and_then(|a| field(a, "name"))
-            .or_else(|| field(row, "country")),
-        country_code: field(row, "country"),
+        area: row.get("area").and_then(|a| field(a, "name")).or_else(|| {
+            country_code
+                .as_ref()
+                .filter(|code| crate::places::is_country_code(code.trim()))
+                .cloned()
+        }),
+        country_code,
         began: life.and_then(|l| field(l, "begin")),
         // An artist that has not ended has no end date, and a `life-span` may
         // carry `ended: false` with no `end`.

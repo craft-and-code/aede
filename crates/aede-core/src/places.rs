@@ -60,7 +60,7 @@ use std::cmp::Reverse;
 
 use crate::model::{Artist, Catalog, EntityKind, Id, TitleMatch};
 use crate::musicbrainz::same_id;
-use crate::sources::{ArtistFacts, Facts, MUSICBRAINZ, SourceRecord, Sources};
+use crate::sources::{self, ArtistFacts, Facts, MUSICBRAINZ, SourceRecord, Sources};
 use crate::text;
 use crate::user::{EntityRef, ReferenceIndex};
 
@@ -73,7 +73,7 @@ use crate::user::{EntityRef, ReferenceIndex};
 pub fn country_of(catalog: &Catalog, held: &Sources, artist: Id) -> Option<String> {
     let entity = EntityRef::of(catalog, EntityKind::Artist, artist)?;
     let record = musicbrainz_artist_claim(catalog, held, &entity)?;
-    said_about(catalog, held, record).0
+    said_about(catalog, held, artist, record).0
 }
 
 /// Normalize a country facet key or a previously saved selection.
@@ -94,7 +94,7 @@ pub fn browse_key_is_readable(value: &str) -> bool {
     value.len() <= 256 && !value.chars().any(char::is_control)
 }
 
-fn is_country_code(value: &str) -> bool {
+pub(crate) fn is_country_code(value: &str) -> bool {
     value.len() == 2 && value.bytes().all(|byte| byte.is_ascii_alphabetic())
 }
 
@@ -219,13 +219,66 @@ pub(crate) fn musicbrainz_artist_claims_with<'a>(
         .collect()
 }
 
+/// Whether retained artist claims share an identifier or a verified redirect.
+pub fn same_artist_identity(current: &SourceRecord, cached: &SourceRecord) -> bool {
+    let (Some(current_id), Some(cached_id)) =
+        (current.source_id.as_deref(), cached.source_id.as_deref())
+    else {
+        return false;
+    };
+    same_id(current_id, cached_id)
+        || current
+            .musicbrainz_lookup_alias()
+            .is_some_and(|alias| same_id(alias, cached_id))
+        || cached
+            .musicbrainz_lookup_alias()
+            .is_some_and(|alias| same_id(alias, current_id))
+}
+
+/// Check a MusicBrainz artist claim against its own review and any rejection
+/// for the same identity at the artist's current catalogue key.
+pub fn artist_claim_is_trusted(
+    catalog: &Catalog,
+    held: &Sources,
+    artist: &Artist,
+    record: &SourceRecord,
+) -> bool {
+    if record.source != MUSICBRAINZ || !held.is_trusted(catalog, record) {
+        return false;
+    }
+    if record.key == artist.key {
+        return true;
+    }
+    let current = EntityRef::new(EntityKind::Artist, &artist.key);
+    let rejected =
+        |review: &sources::SourceReview| review.decision == sources::ReviewDecision::Rejected;
+    let exact_rejection = [
+        record.source_id.as_deref(),
+        record.musicbrainz_lookup_alias(),
+    ]
+    .into_iter()
+    .flatten()
+    .any(|id| {
+        held.review_for_identity(&current, MUSICBRAINZ, Some(id))
+            .is_some_and(rejected)
+    });
+    !exact_rejection
+        && !held.get(&current, MUSICBRAINZ).is_some_and(|claim| {
+            same_artist_identity(claim, record) && held.review_for(claim).is_some_and(rejected)
+        })
+}
+
 /// The country and its code, as the layer holds them for one artist.
 fn said_about(
     catalog: &Catalog,
     held: &Sources,
+    artist: Id,
     record: &SourceRecord,
 ) -> (Option<String>, Option<String>) {
-    if !held.is_trusted(catalog, record) {
+    if !catalog
+        .artist(artist)
+        .is_some_and(|artist| artist_claim_is_trusted(catalog, held, artist, record))
+    {
         return (None, None);
     }
     match &record.facts {
@@ -308,7 +361,7 @@ impl Place {
 pub fn countries(catalog: &Catalog, held: &Sources) -> Vec<Place> {
     let mut by_name: BTreeMap<String, Vec<_>> = BTreeMap::new();
     for (id, record) in musicbrainz_artist_claims(catalog, held) {
-        let (Some(name), code) = said_about(catalog, held, record) else {
+        let (Some(name), code) = said_about(catalog, held, id, record) else {
             continue;
         };
         by_name.entry(name).or_default().push((id, code));

@@ -406,6 +406,22 @@ fn a_missing_area_falls_back_to_the_country_code() {
 }
 
 #[test]
+fn an_unusable_country_code_cannot_supply_a_missing_area() {
+    let response = parse(
+        r#"{"artists":[{"id":"one","score":90,"name":"Example","country":"DEU"},
+            {"id":"two","score":90,"name":"Other","country":"DEU","area":{"name":"Berlin"}}]}"#,
+    );
+    let found = artists(&response);
+    assert_eq!(found.len(), 2);
+    assert_eq!(found[0].facts.country_code.as_deref(), Some("DEU"));
+    assert_eq!(crate::places::artist_origin(&found[0].facts), (None, None));
+    assert_eq!(
+        crate::places::artist_origin(&found[1].facts),
+        (Some("Berlin"), None)
+    );
+}
+
+#[test]
 fn an_entry_without_an_identifier_is_skipped() {
     // The identifier is what makes a second fetch an update. A record
     // without one would duplicate itself on every run.

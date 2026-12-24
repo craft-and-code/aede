@@ -1841,6 +1841,82 @@ fn indexed_legacy_artist_evidence_requires_a_unique_uuid_beyond_the_page() {
 }
 
 #[test]
+fn a_current_artist_refusal_hides_the_same_legacy_origin_in_details_and_filters() {
+    use aede_core::sources::{ArtistFacts, Confidence, MUSICBRAINZ, SourceReview};
+
+    let fixture = crate::accounts_test_support::Fixture::new();
+    let state = &fixture.0;
+    let mut catalog = state.catalog.blocking_read().as_ref().unwrap().clone();
+    let id = "abcdefab-cdef-4abc-8def-abcdefabcdef";
+    let unrelated = "11111111-2222-4333-8444-555555555555";
+    catalog.artists[0].mbid = Some(id.into());
+    let requested = EntityRef::of(&catalog, EntityKind::Artist, 0).unwrap();
+    {
+        let _lock = StoreLock::acquire(&state.data_dir).unwrap();
+        store::save_catalog_only(&catalog, &store::catalog_path(&state.data_dir)).unwrap();
+        assert!(store::sqlite::migrate(&state.data_dir).unwrap());
+    }
+    let reader = store::sqlite::browse::Reader::open(&store::catalog_path(&state.data_dir))
+        .unwrap()
+        .unwrap();
+    let indexed = reader.artists(0, 1).unwrap().catalog;
+    let mut held = Sources::default();
+    held.set(SourceRecord {
+        key: format!("mbid:{id}"),
+        source: MUSICBRAINZ.into(),
+        source_id: Some(id.into()),
+        fetched_at: 1,
+        confidence: Confidence::Identified,
+        facts: Facts::Artist(ArtistFacts {
+            area: Some("Australia".into()),
+            country_code: Some("AU".into()),
+            active: Some(true),
+            ..Default::default()
+        }),
+    });
+    let rule = json!({
+        "view":"countries", "countries":["AU"], "mode":"none", "query":"",
+        "years":[0,9999], "alphabet":[0,26], "includeUnknownYear":true
+    });
+    let query = aede_core::query::parse(&format!("browse-v1:{rule}")).unwrap();
+    let data = aede_core::user::UserData::default();
+    for (rejected, known) in [(unrelated, true), (id, false)] {
+        held.set_review(SourceReview {
+            entity: requested.clone(),
+            source: MUSICBRAINZ.into(),
+            source_id: Some(rejected.to_ascii_uppercase()),
+            decision: ReviewDecision::Rejected,
+            reviewed_at: 2,
+        });
+        assert_eq!(
+            aede_core::places::country_of(&catalog, &held, 0).as_deref(),
+            known.then_some("Australia")
+        );
+        assert_eq!(
+            aede_core::places::countries(&catalog, &held).len(),
+            usize::from(known)
+        );
+        let context = aede_core::query::Context::new(&catalog, &data, "alice").with_sources(&held);
+        assert_eq!(aede_core::query::run(&query, &context).is_empty(), !known);
+        let claims = reader.artist_musicbrainz_claims(&indexed, &held).unwrap();
+        let row = artist_row_with_claim(
+            &indexed,
+            &held,
+            &state.data_dir,
+            indexed.artist(0).unwrap(),
+            claims.get(&0).copied(),
+            Some(&reader),
+        )
+        .unwrap();
+        assert_eq!(row["country"].as_str(), known.then_some("AU"));
+        assert_eq!(row["origin"]["attribution"]["trusted"], known);
+        assert_eq!(row["activity"]["active"].as_bool(), known.then_some(true));
+        let groups = reader.origin_groups(&held).unwrap();
+        assert_eq!(groups.get(&known.then(|| "AU".to_owned())), Some(&vec![0]));
+    }
+}
+
+#[test]
 fn album_presentation_retains_distinct_source_formats_without_filling_unknown_precision() {
     let state = sample_state();
     let mut catalog = state.catalog.blocking_read().clone().unwrap();

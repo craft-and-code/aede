@@ -1,11 +1,14 @@
 //! Missing studio albums are derived from trusted discographies, never catalog entities.
-use crate::model::{Artist, Catalog, EntityKind, Id};
-use crate::musicbrainz::{id_key, same_id};
-use crate::sources::{self, Facts, KnownRelease, SourceRecord};
-use crate::text;
-use crate::user::EntityRef;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
+
+use crate::model::{Catalog, Id};
+use crate::musicbrainz::{id_key, same_id};
+use crate::places::same_artist_identity;
+use crate::sources::{self, Facts, KnownRelease, SourceRecord};
+use crate::text;
+
+pub use crate::places::artist_claim_is_trusted as discography_claim_is_trusted;
 
 /// One record credited to an artist that this catalog does not hold.
 pub struct Absent<'a> {
@@ -27,7 +30,7 @@ pub struct Absent<'a> {
 }
 
 /// The selected complete MusicBrainz snapshot for each eligible artist.
-pub(crate) fn discographies<'a>(
+pub fn discographies<'a>(
     catalog: &Catalog,
     held: &'a sources::Sources,
     in_scope: impl Fn(Id) -> bool,
@@ -90,56 +93,6 @@ pub(crate) fn discographies<'a>(
         .into_iter()
         .map(|(id, (_, record))| (id, record))
         .collect()
-}
-
-fn same_artist_identity(current: &SourceRecord, cached: &SourceRecord) -> bool {
-    let (Some(current_id), Some(cached_id)) =
-        (current.source_id.as_deref(), cached.source_id.as_deref())
-    else {
-        return false;
-    };
-    same_id(current_id, cached_id)
-        || current
-            .musicbrainz_lookup_alias()
-            .is_some_and(|alias| same_id(alias, cached_id))
-        || cached
-            .musicbrainz_lookup_alias()
-            .is_some_and(|alias| same_id(alias, current_id))
-}
-
-/// A MusicBrainz artist claim can supply a discography unless that identity
-/// was rejected at the artist's current catalogue key.
-pub fn discography_claim_is_trusted(
-    catalog: &Catalog,
-    held: &sources::Sources,
-    artist: &Artist,
-    record: &SourceRecord,
-) -> bool {
-    if record.source != sources::MUSICBRAINZ || !held.is_trusted(catalog, record) {
-        return false;
-    }
-    if record.key == artist.key {
-        return true;
-    }
-    let current = EntityRef::new(EntityKind::Artist, &artist.key);
-    let rejected =
-        |review: &sources::SourceReview| review.decision == sources::ReviewDecision::Rejected;
-    let exact_rejection = [
-        record.source_id.as_deref(),
-        record.musicbrainz_lookup_alias(),
-    ]
-    .into_iter()
-    .flatten()
-    .any(|id| {
-        held.review_for_identity(&current, sources::MUSICBRAINZ, Some(id))
-            .is_some_and(rejected)
-    });
-    !exact_rejection
-        && !held
-            .get(&current, sources::MUSICBRAINZ)
-            .is_some_and(|claim| {
-                same_artist_identity(claim, record) && held.review_for(claim).is_some_and(rejected)
-            })
 }
 
 /// Whether any principal album artist has a usable complete discography.

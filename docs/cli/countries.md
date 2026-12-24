@@ -10,6 +10,8 @@ An origin with only an ISO code appears under that code. Areas with the same nam
 
 A stored area name that contains only punctuation remains selectable by its exact spelling.
 
+A newly fetched country code can supply a missing area only when it contains two ASCII letters. A rejection on the current artist reference also hides the origin carried by an older reference to that same MusicBrainz identity.
+
 This plural command takes no positional entity name. Use the singular/detail command to open one item rather than appending a name to the list. The displayed order is deterministic. Where pagination is offered, --offset counts skipped rows from zero, --limit must be positive and --all cannot be combined with --limit. CSV/JSON exports contain the filtered, paged result shown, not automatically the whole library. Add --all when supported for a complete export. The listing is read-only.
 
 ## Syntax and arguments

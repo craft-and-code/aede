@@ -565,14 +565,20 @@ fn artist_row_with_claim(
     reader: Option<&store::sqlite::browse::Reader>,
 ) -> Result<Value, ApiError> {
     let entity = EntityRef::of(catalog, EntityKind::Artist, artist.id).ok_or_else(unavailable)?;
-    let origin = crate::catalog_commands::artist_origin_from_record(catalog, sources, claim);
+    let origin = crate::catalog_commands::artist_origin_from_record(
+        catalog,
+        sources,
+        claim.map(|record| (artist, record)),
+    );
     let country = origin.country_code.clone().or_else(|| {
         origin
             .area
             .as_deref()
             .and_then(aede_core::places::normalize_browse_key)
     });
-    let activity = crate::catalog_commands::artist_activity_from_record(catalog, sources, claim);
+    let activity = claim.and_then(|record| {
+        crate::catalog_commands::artist_activity_from_record(catalog, sources, artist, record)
+    });
     let display = crate::catalogue_evidence::artist_display(artist, &entity, sources);
     let releases = related_releases(catalog, artist.id);
     let principal_release_count = releases
