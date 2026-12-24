@@ -185,6 +185,10 @@ pub fn front_variants(response: &Json, size: Size) -> Vec<Front> {
     let Some((image, preferred)) = front_image(response, size) else {
         return Vec::new();
     };
+    variants(image, preferred)
+}
+
+fn variants(image: &Json, preferred: Front) -> Vec<Front> {
     let mut variants = vec![preferred];
     for size in [
         Size::Original,
@@ -432,15 +436,43 @@ pub fn positions(kinds: &[Kind]) -> Vec<(usize, usize)> {
 /// [`crate::scan::cover_in`] asks the question the scanner itself asks, at the
 /// moment of writing, which is the only moment that can answer it.
 pub fn write_beside(folder: &std::path::Path, bytes: &[u8]) -> Result<std::path::PathBuf, String> {
+    write_beside_checked(folder, bytes).map_err(ImageWriteError::into_message)
+}
+
+/// Distinguish unusable provider bytes from a failed local publication.
+#[derive(Debug)]
+pub enum ImageWriteError {
+    /// The bytes did not decode as a supported image.
+    InvalidImage(String),
+    /// The local destination could not receive the image.
+    Publication(String),
+}
+
+impl ImageWriteError {
+    fn into_message(self) -> String {
+        match self {
+            Self::InvalidImage(message) | Self::Publication(message) => message,
+        }
+    }
+}
+
+/// Publish a front image while preserving the reason for a failed transfer.
+pub fn write_beside_checked(
+    folder: &std::path::Path,
+    bytes: &[u8],
+) -> Result<std::path::PathBuf, ImageWriteError> {
     if let Some(already) = crate::scan::cover_in(folder) {
-        return Err(format!(
+        return Err(ImageWriteError::Publication(format!(
             "{} is already the cover of this folder",
             already.display()
-        ));
+        )));
     }
-    match write_image(folder, Kind::Front, (0, 1), bytes)? {
+    match write_image_checked(folder, Kind::Front, (0, 1), bytes)? {
         Written::New(path) => Ok(path),
-        Written::Already(path) => Err(format!("{} already exists", path.display())),
+        Written::Already(path) => Err(ImageWriteError::Publication(format!(
+            "{} already exists",
+            path.display()
+        ))),
     }
 }
 
@@ -531,17 +563,28 @@ pub fn write_image(
     where_: (usize, usize),
     bytes: &[u8],
 ) -> Result<Written, String> {
+    write_image_checked(folder, kind, where_, bytes).map_err(ImageWriteError::into_message)
+}
+
+fn write_image_checked(
+    folder: &std::path::Path,
+    kind: Kind,
+    where_: (usize, usize),
+    bytes: &[u8],
+) -> Result<Written, ImageWriteError> {
     let Some(format) = image_kind(bytes) else {
-        return Err(format!(
+        return Err(ImageWriteError::InvalidImage(format!(
             "what came back is not a JPEG or a PNG ({} bytes), so nothing was written",
             bytes.len()
-        ));
+        )));
     };
-    crate::image::validate(bytes, format)
-        .map_err(|error| format!("{error}, so nothing was written"))?;
+    crate::image::validate(bytes, format).map_err(|error| {
+        ImageWriteError::InvalidImage(format!("{error}, so nothing was written"))
+    })?;
     let (index, of) = where_;
     if !folder.exists() {
-        std::fs::create_dir_all(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
+        std::fs::create_dir_all(folder)
+            .map_err(|e| ImageWriteError::Publication(format!("{}: {e}", folder.display())))?;
     }
     let path = folder.join(image_name(kind, format, index, of));
     if let Some(existing) = existing_image(folder, kind, where_) {
@@ -554,7 +597,7 @@ pub fn write_image(
     match write_new_image_file(&path, bytes) {
         Ok(true) => Ok(Written::New(path)),
         Ok(false) => Ok(Written::Already(path)),
-        Err(error) => Err(error),
+        Err(error) => Err(ImageWriteError::Publication(error)),
     }
 }
 
@@ -564,10 +607,25 @@ pub fn write_image(
 /// are what `--images` is for. Ordered front first and then as the archive
 /// lists them, so a booklet's pages keep the order somebody scanned them in.
 pub fn images(response: &Json, size: Size) -> Vec<(Kind, Front)> {
+    listed_images(response, size)
+        .into_iter()
+        .map(|(kind, _, preferred)| (kind, preferred))
+        .collect()
+}
+
+/// Every archive image and its distinct sizes, preserving each image's position.
+pub fn images_with_variants(response: &Json, size: Size) -> Vec<(Kind, Vec<Front>)> {
+    listed_images(response, size)
+        .into_iter()
+        .map(|(kind, image, preferred)| (kind, variants(image, preferred)))
+        .collect()
+}
+
+fn listed_images(response: &Json, size: Size) -> Vec<(Kind, &Json, Front)> {
     let Some(rows) = response.get("images").and_then(Json::as_arr) else {
         return Vec::new();
     };
-    let mut out: Vec<(Kind, Front)> = Vec::new();
+    let mut out = Vec::new();
     for row in rows {
         let kind = match is_front(row) {
             true => Kind::Front,
@@ -584,10 +642,10 @@ pub fn images(response: &Json, size: Size) -> Vec<(Kind, Front)> {
                 .unwrap_or(Kind::Other),
         };
         if let Some(found) = at_size(row, size) {
-            out.push((kind, found));
+            out.push((kind, row, found));
         }
     }
-    out.sort_by_key(|(kind, _)| u8::from(*kind != Kind::Front));
+    out.sort_by_key(|(kind, _, _)| u8::from(*kind != Kind::Front));
     out
 }
 

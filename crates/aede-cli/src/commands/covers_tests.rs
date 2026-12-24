@@ -881,10 +881,15 @@ fn a_missing_cached_cover_address_reopens_its_index_without_losing_valid_evidenc
 }
 
 #[test]
-fn a_missing_thumbnail_uses_another_size_of_the_same_front() {
+fn a_missing_or_invalid_thumbnail_uses_another_size_of_the_same_front() {
     let thumbnail = "https://coverartarchive.org/x/1-1200.jpg";
     let original = "https://coverartarchive.org/x/1.jpg";
-    for cached in [false, true] {
+    for (cached, failure) in [
+        (false, Err(Refusal::Missing)),
+        (true, Err(Refusal::Missing)),
+        (false, Ok(b"unreadable image".to_vec())),
+        (true, Ok(b"unreadable image".to_vec())),
+    ] {
         let dir = sandbox(if cached {
             "cached_thumbnail"
         } else {
@@ -897,10 +902,7 @@ fn a_missing_thumbnail_uses_another_size_of_the_same_front() {
         if cached {
             store(&mut layer, &target, Some(thumbnail.into()));
         }
-        let mut transport = Canned::new(
-            vec![Ok(INDEX.into())],
-            vec![Err(Refusal::Missing), Ok(JPEG.to_vec())],
-        );
+        let mut transport = Canned::new(vec![Ok(INDEX.into())], vec![failure, Ok(JPEG.to_vec())]);
         run(
             &catalog,
             &mut transport,
@@ -1254,7 +1256,8 @@ fn a_cover_created_during_transfer_counts_as_already_present() {
                 &[],
                 "https://coverartarchive.org/x/1.jpg",
                 folder.to_str().unwrap()
-            ),
+            )
+            .map_err(FrontFailure::into_refusal),
             expected
         );
         assert_eq!(std::fs::read(&existing).unwrap(), JPEG);
@@ -1850,6 +1853,46 @@ fn a_partial_artwork_download_resumes_only_its_missing_images() {
 }
 
 #[test]
+fn a_missing_booklet_thumbnail_uses_the_original_for_that_page() {
+    let dir = sandbox("booklet_thumbnail_fallback");
+    let catalog = library(&dir, false, Some("cover.jpg"));
+    let folder = coverart::extras_in(std::path::Path::new(&catalog.releases[0].folder));
+    let mut layer = Sources::default();
+    let mut transport = Canned::new(
+        vec![Ok(INDEX_ALL.into())],
+        vec![
+            Ok(JPEG.to_vec()),
+            Err(Refusal::Missing),
+            Ok(JPEG.to_vec()),
+            Ok(JPEG.to_vec()),
+        ],
+    );
+    run(
+        &catalog,
+        &mut transport,
+        &[],
+        &mut layer,
+        &sources::sources_path(&dir),
+        &asked(DEFAULT_SIZE, true, false),
+    )
+    .unwrap();
+    assert_eq!(
+        &transport.asked[1..],
+        [
+            "https://x/2-1200.jpg",
+            "https://x/3-1200.jpg",
+            "https://x/3.jpg",
+            "https://x/4-1200.jpg",
+        ]
+    );
+    assert_eq!(std::fs::read(folder.join("booklet-01.jpg")).unwrap(), JPEG);
+    assert_eq!(std::fs::read(folder.join("booklet-02.jpg")).unwrap(), JPEG);
+    let entity = EntityRef::of(&catalog, EntityKind::Release, 0).unwrap();
+    assert!(layer.get(&entity, ARTWORK_SOURCE).is_some());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn a_failed_artwork_page_does_not_delay_the_other_pages_until_the_retry() {
     let dir = sandbox("failed_booklet_page");
     let catalog = library(&dir, false, Some("cover.jpg"));
@@ -1857,7 +1900,12 @@ fn a_failed_artwork_page_does_not_delay_the_other_pages_until_the_retry() {
     let path = sources::sources_path(&dir);
     let mut first = Canned::new(
         vec![Ok(INDEX_ALL.into())],
-        vec![Ok(JPEG.to_vec()), Err(Refusal::Missing), Ok(JPEG.to_vec())],
+        vec![
+            Ok(JPEG.to_vec()),
+            Err(Refusal::Missing),
+            Err(Refusal::Missing),
+            Ok(JPEG.to_vec()),
+        ],
     );
     run(
         &catalog,

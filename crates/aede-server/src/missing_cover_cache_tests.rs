@@ -369,6 +369,25 @@ fn missing_covers_cache_validated_images_and_refuse_invalid_targets_without_touc
     assert!(obtain(&fixture.0.data_dir, other, &mut archive).is_err());
     assert!(cached(&fixture.0.data_dir, other).unwrap().is_none());
 }
+#[test]
+fn a_readable_alternate_cache_image_survives_an_unreadable_preferred_file() {
+    const PNG: &[u8] = include_bytes!("../../aede-core/tests/fixtures/images/rgba.png");
+    let fixture = Fixture::new();
+    let data = &fixture.0.data_dir;
+    let target = folder(data, GROUP).unwrap();
+    std::fs::create_dir_all(&target).unwrap();
+    let broken = target.join("cover.jpg");
+    let valid = target.join("cover.png");
+    std::fs::write(&broken, b"incomplete archive image").unwrap();
+    assert!(cached(data, GROUP).is_err());
+    std::fs::write(&valid, PNG).unwrap();
+
+    let cover = CoverService::default().fetch(data, GROUP).unwrap().unwrap();
+    assert_eq!(cover.bytes, PNG);
+    assert_eq!(std::fs::read(broken).unwrap(), b"incomplete archive image");
+    assert_eq!(std::fs::read(valid).unwrap(), PNG);
+}
+
 #[cfg(unix)]
 #[test]
 fn missing_cover_cache_rejects_symlinked_directories_and_files() {

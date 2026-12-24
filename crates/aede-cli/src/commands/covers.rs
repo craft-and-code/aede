@@ -187,8 +187,9 @@ pub fn run(
         print!("\r  asking: {}/{}", done + 1, total);
         let _ = std::io::Write::flush(&mut std::io::stdout());
 
-        // A working saved address needs no index. A missing image can be
-        // looked up again when we still know the edition or release group.
+        // A working saved address needs no index. A missing or unreadable image
+        // can be looked up again when we still know the edition or release group.
+        let mut unavailable = Refusal::Missing;
         if target.known {
             match download(transport, backoff, &target.url, &target.folder) {
                 Ok(new) => {
@@ -196,12 +197,17 @@ pub fn run(
                     done += 1;
                     continue;
                 }
-                Err(Refusal::Missing) if target.index_after_miss.is_some() => {}
-                Err(why) if why.must_stop() => return Err(why.into()),
-                Err(why) if defer(&mut pending, target, retried, &why) => {
-                    continue;
+                Err(FrontFailure::Unavailable(error)) if target.index_after_miss.is_some() => {
+                    unavailable = error;
                 }
-                Err(why) => {
+                Err(failure) => {
+                    let why = failure.into_refusal();
+                    if why.must_stop() {
+                        return Err(why.into());
+                    }
+                    if defer(&mut pending, target, retried, &why) {
+                        continue;
+                    }
                     failed += 1;
                     done += 1;
                     super::fetch::report_failed(&target.title, &why);
@@ -314,11 +320,17 @@ pub fn run(
             .filter(|front| !target.known || front.url != target.url)
             .find_map(
                 |front| match download(transport, backoff, &front.url, &target.folder) {
-                    Err(Refusal::Missing) => None,
-                    result => Some(result.map(|new| (new, front.url))),
+                    Err(FrontFailure::Unavailable(error)) => {
+                        if error != Refusal::Missing {
+                            unavailable = error;
+                        }
+                        None
+                    }
+                    Err(FrontFailure::Other(error)) => Some(Err(error)),
+                    Ok(new) => Some(Ok((new, front.url))),
                 },
             )
-            .unwrap_or(Err(Refusal::Missing));
+            .unwrap_or(Err(unavailable));
 
         match result {
             Ok((new, url)) => {
@@ -360,12 +372,25 @@ pub fn run(
 }
 
 /// Downloads a missing front; `false` means the disk already has one.
+enum FrontFailure {
+    Unavailable(Refusal),
+    Other(Refusal),
+}
+
+impl FrontFailure {
+    fn into_refusal(self) -> Refusal {
+        match self {
+            Self::Unavailable(error) | Self::Other(error) => error,
+        }
+    }
+}
+
 fn download(
     transport: &mut dyn Ask,
     backoff: &[std::time::Duration],
     url: &str,
     folder: &str,
-) -> Result<bool, Refusal> {
+) -> Result<bool, FrontFailure> {
     // A completed download may be newer than the catalog used by this pass.
     // Share the writer's cover lookup so every accepted filename is reused.
     let folder = std::path::Path::new(folder);
@@ -376,23 +401,30 @@ fn download(
         Err(why) if !why.must_stop() && aede_core::scan::cover_in(folder).is_some() => {
             return Ok(false);
         }
-        result => result?,
+        Err(Refusal::Missing) => return Err(FrontFailure::Unavailable(Refusal::Missing)),
+        Err(error) => return Err(FrontFailure::Other(error)),
+        Ok(bytes) => bytes,
     };
     // Both guards — a recognised image header, and nothing overwritten — live
     // in one place, shared with `aede artwork`. Written twice they would
     // eventually differ, and the difference would only show as a corrupt file
     // in somebody's library.
-    match coverart::write_beside(folder, &bytes) {
+    match coverart::write_beside_checked(folder, &bytes) {
         Ok(_) => Ok(true),
         Err(_) if aede_core::scan::cover_in(folder).is_some() => Ok(false),
-        Err(error) => Err(Refusal::Failed(error)),
+        Err(coverart::ImageWriteError::InvalidImage(error)) => {
+            Err(FrontFailure::Unavailable(Refusal::Failed(error)))
+        }
+        Err(coverart::ImageWriteError::Publication(error)) => {
+            Err(FrontFailure::Other(Refusal::Failed(error)))
+        }
     }
 }
 
 struct Extra {
     kind: coverart::Kind,
     position: (usize, usize),
-    url: String,
+    variants: Vec<coverart::Front>,
 }
 
 fn missing_extras(
@@ -400,18 +432,18 @@ fn missing_extras(
     size: Size,
     folder: &std::path::Path,
 ) -> Vec<Extra> {
-    let rest: Vec<_> = coverart::images(index, size)
+    let rest: Vec<_> = coverart::images_with_variants(index, size)
         .into_iter()
         .filter(|(kind, _)| *kind != coverart::Kind::Front)
         .collect();
     let kinds: Vec<_> = rest.iter().map(|(kind, _)| *kind).collect();
     rest.into_iter()
         .zip(coverart::positions(&kinds))
-        .filter_map(|((kind, image), position)| {
+        .filter_map(|((kind, variants), position)| {
             (!coverart::exists_image(folder, kind, position)).then_some(Extra {
                 kind,
                 position,
-                url: image.url,
+                variants,
             })
         })
         .collect()
@@ -430,10 +462,20 @@ fn download_others(
         if coverart::exists_image(folder, image.kind, image.position) {
             continue;
         }
-        let output = ask_bytes(transport, &image.url, backoff).and_then(|bytes| {
-            coverart::write_image(folder, image.kind, image.position, &bytes)
-                .map_err(Refusal::Failed)
-        });
+        let output = image
+            .variants
+            .iter()
+            .find_map(
+                |variant| match ask_bytes(transport, &variant.url, backoff) {
+                    Err(Refusal::Missing) => None,
+                    result => Some(result),
+                },
+            )
+            .unwrap_or(Err(Refusal::Missing))
+            .and_then(|bytes| {
+                coverart::write_image(folder, image.kind, image.position, &bytes)
+                    .map_err(Refusal::Failed)
+            });
         match output {
             Ok(coverart::Written::New(_)) => *written += 1,
             Ok(coverart::Written::Already(_)) => {}

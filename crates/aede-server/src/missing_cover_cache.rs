@@ -25,19 +25,29 @@ fn folder(data: &Path, group: &str) -> Result<PathBuf, String> {
 }
 pub(super) fn cached(data: &Path, group: &str) -> Result<Option<RenderedImage>, String> {
     let folder = folder(data, group)?;
+    let mut failure = None;
     for extension in ["jpg", "png"] {
         let path = folder.join(format!("cover.{extension}"));
         match std::fs::symlink_metadata(&path) {
-            Ok(_) => {
-                return read_image(Source { path, folder }, Some(512))
-                    .map(Some)
-                    .map_err(|_| "invalid cached archive image".into());
-            }
+            Ok(_) => match read_image(
+                Source {
+                    path,
+                    folder: folder.clone(),
+                },
+                Some(512),
+            ) {
+                Ok(image) => return Ok(Some(image)),
+                Err(_) => {
+                    failure.get_or_insert("invalid cached archive image");
+                }
+            },
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(_) => return Err("unreadable cached archive image".into()),
+            Err(_) => {
+                failure.get_or_insert("unreadable cached archive image");
+            }
         }
     }
-    Ok(None)
+    failure.map_or(Ok(None), |message| Err(message.into()))
 }
 trait Archive {
     fn direct_front(&mut self, _group: &str, _size: Size) -> Result<Option<Vec<u8>>, String> {
