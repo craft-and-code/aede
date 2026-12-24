@@ -10,6 +10,8 @@ If a recording or edition is waiting, copy the printed `fetch --credits --credit
 
 A completed MusicBrainz recording-credit answer is reused across all local placements of that canonical recording, including a folder-scoped fetch through another edition. Review status remains independent: held or rejected evidence is not made trusted by cache reuse, and `fetch --credits --full` explicitly asks again. Missing or incomplete answers remain eligible. Edition lookups stay separate.
 
+Recording coverage recognizes the exact tagged UUID and aliases confirmed by the completed lookup. Accepting a source claim for a different recording makes its evidence available for navigation while the local ID still requires a lookup.
+
 ## Syntax and arguments
 
 ```text

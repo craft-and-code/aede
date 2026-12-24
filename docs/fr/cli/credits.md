@@ -10,6 +10,8 @@ Pour un enregistrement ou une édition en attente, copier la commande `fetch --c
 
 Une réponse MusicBrainz terminée pour les crédits d’un enregistrement est réutilisée pour toutes ses présences locales, y compris lors d’une récupération limitée au dossier d’une autre édition. La décision de revue reste indépendante : une preuve en attente ou rejetée ne devient pas fiable par réutilisation du cache, et `fetch --credits --full` redemande explicitement. Une réponse absente ou incomplète reste récupérable. Les interrogations d’édition restent distinctes.
 
+La couverture d’enregistrement reconnaît le UUID exact du tag et les alias confirmés par la recherche terminée. Accepter une preuve liée à un autre enregistrement la rend visible dans la navigation, tandis que l’UUID local reste à interroger.
+
 ## Syntaxe et arguments
 
 ```text

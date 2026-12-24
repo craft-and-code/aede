@@ -16,6 +16,8 @@ Si un instantané manuel d’édition conservé porte déjà un MBID d’éditio
 
 Les nouveaux crédits directs d’enregistrement conservent son MBID lorsqu’il est connu. Changer ou retirer cet identifiant ne transfère pas ces crédits à la nouvelle interprétation du fichier : les preuves restent enregistrées et un autre crédit direct est refusé tant que l’identité capturée diffère. Les crédits d’œuvre sur la même observation gardent leur portée indépendante. Les anciens instantanés ou crédits locaux sans identifiant capturé restent attachés au chemin ; une lecture n’infère ni ne migre une identité antérieure.
 
+Un changement de casse d’un UUID d’enregistrement valide préserve les crédits manuels, leurs exclusions et la détection des doublons.
+
 --exclude ID retire cette assertion de navigation/recherche tout en conservant sa preuve ; les crédits lus dans les tags ne peuvent pas être exclus. --undo ID restaure une exclusion. Ces actions refusent les champs de nouveau crédit et la portée positionnelle. Pour corriger : exclure la source précise, puis ajouter la correction attribuée. Les décisions passent par rules ; les tags restent intacts.
 
 Les exclusions, leur annulation et les notes personnelles d’un crédit reconnaissent les variantes majuscules/minuscules d’un UUID de relation MusicBrainz valide. Le fournisseur, le rôle et les identités musicales aux deux extrémités doivent toujours correspondre. Les autres fournisseurs et anciens identifiants de relation qui ne sont pas des UUID gardent leur comparaison littérale ; les sélecteurs enregistrés restent inchangés.

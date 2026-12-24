@@ -14,6 +14,8 @@ Une œuvre connue uniquement par les sources affiche aussi les mêmes enregistre
 
 Un crédit de composition reste visible comme preuve sourcée sans ajouter l’enregistrement qui porte l’observation. Si un ancien catalogue contient plusieurs lignes pour l’identifiant sélectionné, la CLI peut ouvrir une fiche à partir des sources fiables lorsqu’elles couvrent tous les enregistrements de ces lignes. Sinon, elle invite à relancer un scan, même si le titre recherché ne correspondait qu’à un seul doublon.
 
+Supprimer le dernier crédit manuel de composition retire la fiche d’œuvre si ce crédit en était la seule preuve. Une relation partie-d’œuvre indépendante peut toujours alimenter la fiche.
+
 Continue propose des commandes copiables vers les entités voisines. Ces pages n’ont ni CSV/JSON/M3U, pagination ou --output dans la CLI actuelle ; query/export fournissent sélections/graphe structurés.
 
 ## Syntaxe et arguments

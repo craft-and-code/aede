@@ -328,9 +328,9 @@ fn recording_rows<'a>(
                 recording_credits: 0,
                 work_credits: 0,
             };
-            if local_id.is_none() {
+            let Some(local_id) = local_id else {
                 return coverage;
-            }
+            };
             for &track_id in &recording.track_ids {
                 let Some(entity) = EntityRef::of(catalog, EntityKind::Track, track_id) else {
                     continue;
@@ -341,11 +341,12 @@ fn recording_rows<'a>(
                 let Facts::Track(facts) = &record.facts else {
                     continue;
                 };
-                if !facts.relationships_complete
-                    || record.musicbrainz_recording_identity().is_none()
-                {
+                let Some(answered_id) = record
+                    .musicbrainz_recording_identity()
+                    .filter(|_| facts.relationships_complete)
+                else {
                     continue;
-                }
+                };
                 let review = reviews
                     .get(&(
                         record.key.as_str(),
@@ -353,10 +354,19 @@ fn recording_rows<'a>(
                         source_id_key(&record.source, record.review_source_id()),
                     ))
                     .copied();
-                if !trusted_with_identity(record, local_id, review) {
+                if !trusted_with_identity(record, Some(local_id), review) {
                     if coverage.status == CreditStatus::Waiting {
                         coverage.status = CreditStatus::Untrusted;
                     }
+                    continue;
+                }
+                // Accepting an attachment does not turn it into a completed
+                // lookup of a different local ID. Fetch reuses only these IDs.
+                if !crate::musicbrainz::same_id(answered_id, local_id)
+                    && !record
+                        .musicbrainz_lookup_alias()
+                        .is_some_and(|alias| crate::musicbrainz::same_id(alias, local_id))
+                {
                     continue;
                 }
                 let work_credits = facts.works.iter().map(|work| work.credits.len()).sum();

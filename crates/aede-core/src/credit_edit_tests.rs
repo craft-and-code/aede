@@ -776,6 +776,101 @@ fn removing_the_last_manual_credit_releases_only_its_obsolete_scope() {
 }
 
 #[test]
+fn recording_uuid_casing_preserves_manual_credits_and_prevents_duplicate_additions() {
+    let lower = "abcdefab-cdef-4abc-8def-abcdefabcdef";
+    let upper = lower.to_ascii_uppercase();
+    for legacy in [false, true] {
+        let (mut catalog, _) = correction_fixture();
+        catalog.recordings[0].mbid = Some(upper.clone());
+        let scope = format!("recording:{lower}");
+        let mut held = sources::Sources::default();
+        add(
+            &catalog, &mut held, &scope, "Producer", "", "producer", None,
+        )
+        .unwrap();
+        if legacy {
+            let seed = RelationRef {
+                source: EntityRef::new(EntityKind::Artist, "manual:producer"),
+                kind: "credit:producer".into(),
+                target: EntityRef::new(EntityKind::Recording, upper.clone()),
+                provenance: MANUAL.into(),
+                source_id: None,
+            };
+            let Facts::Track(facts) = &mut held.records[0].facts else {
+                panic!("manual track record");
+            };
+            facts.credits[0].relation_id = Some(format!("manual:{}", seed.id()));
+        }
+        let edge = graph::edges(&catalog, &held)
+            .into_iter()
+            .find(|edge| edge.reference.provenance == MANUAL)
+            .unwrap();
+        exclude(&catalog, &mut held, &edge.reference.id(), true).unwrap();
+
+        catalog.recordings[0].mbid = Some(lower.into());
+        assert!(held.credit_links(&catalog)[0].excluded);
+        add(&catalog, &mut held, &scope, "Mixer", "", "mixer", None).unwrap();
+        let duplicate = add(
+            &catalog, &mut held, &scope, "Producer", "", "producer", None,
+        );
+        assert!(duplicate.unwrap_err().contains("already present"));
+        let links = held.credit_links(&catalog);
+        assert_eq!(links.len(), 2);
+        assert!(
+            links
+                .iter()
+                .any(|link| link.credit.role == "mixer" && link.trusted)
+        );
+        let producer = graph::edges(&catalog, &held)
+            .into_iter()
+            .find(|edge| edge.reference.kind == "credit:producer")
+            .unwrap();
+        exclude(&catalog, &mut held, &producer.reference.id(), false).unwrap();
+        assert!(held.credit_links(&catalog).iter().all(|link| link.trusted));
+    }
+}
+
+#[test]
+fn removing_the_only_manual_work_credit_does_not_leave_an_empty_work_page() {
+    let (mut catalog, _) = correction_fixture();
+    let work = "abcdefab-cdef-4abc-8def-abcdefabcdef";
+    catalog.works.push(crate::model::Work {
+        id: 0,
+        mbid: work.into(),
+        title: "Composition".into(),
+        recording_ids: vec![0],
+        ..Default::default()
+    });
+    let mut held = sources::Sources::default();
+    let id = add(
+        &catalog,
+        &mut held,
+        &format!("work:{work}"),
+        "Composer",
+        "",
+        "composer",
+        None,
+    )
+    .unwrap();
+    catalog.works.clear();
+    assert_eq!(held.find_sourced_works(&catalog, work).len(), 1);
+    let mut with_parent = held.clone();
+    let Facts::Track(facts) = &mut with_parent.records[0].facts else {
+        panic!("manual track record");
+    };
+    facts.works[0].parents.push(sources::WorkParentLink {
+        mbid: "22222222-2222-4222-8222-222222222222".into(),
+        title: "Parent work".into(),
+        ..Default::default()
+    });
+    remove(&catalog, &mut held, &id).unwrap();
+    assert!(held.find_sourced_works(&catalog, work).is_empty());
+    remove(&catalog, &mut with_parent, &id).unwrap();
+    assert_eq!(with_parent.find_sourced_works(&catalog, work).len(), 1);
+    assert_eq!(with_parent.work_parent_links(&catalog).len(), 1);
+}
+
+#[test]
 fn edition_uuid_variants_require_a_single_local_edition() {
     let mbid = "abcdefab-cdef-4abc-8def-abcdefabcdef";
     let upper = mbid.to_ascii_uppercase();

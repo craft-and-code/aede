@@ -1850,6 +1850,12 @@ impl Sources {
                     facts
                         .works
                         .iter()
+                        .filter(move |work| {
+                            // A credit-only shell can outlast the last credit.
+                            recording_work_asserted(&record.source, work)
+                                || !work.credits.is_empty()
+                                || !work.parents.is_empty()
+                        })
                         .cloned()
                         .map(move |work| SourcedWorkLink {
                             recording_id,
@@ -1943,7 +1949,7 @@ impl Sources {
                     catalog
                         .recording(recording_id)
                         .and_then(|recording| recording.mbid.as_deref())
-                        == Some(held)
+                        .is_some_and(|current| crate::musicbrainz::same_id(current, held))
                 });
             for credit in facts.credits.iter().filter(|_| direct_scope_matches) {
                 links.push(SourcedCreditLink {

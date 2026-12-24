@@ -20,6 +20,8 @@ If a former disc-folder reference still identifies the edition unambiguously, ad
 
 New direct recording credits retain the recording MBID when it is known. Changing or removing that identifier does not transfer those credits to the file's new performance: the original evidence remains stored, and another direct credit is refused while the captured identity differs. Composition credits on the same observation stay independent. Older or local-only snapshots without a captured recording ID keep their path attachment; reading does not infer or migrate an earlier identity.
 
+Changing only the letter case of a valid recording UUID preserves manual credits, their exclusions and duplicate detection.
+
 --exclude ID removes the chosen sourced assertion from navigation/search while retaining its evidence; tag-read credits cannot be excluded. --undo ID restores an existing exclusion. Direct exclusions/restorations refuse new-credit fields and positional scope. Correct one source credit by excluding it, then adding your attributed correction. These decisions travel with rules; audio tags never change.
 
 Exclusions, undo and personal credit notes recognize uppercase/lowercase variants of a valid MusicBrainz relationship UUID. The provider, role and musical endpoints must still match. Other providers and legacy non-UUID relationship IDs retain literal comparison, and stored selectors remain unchanged.

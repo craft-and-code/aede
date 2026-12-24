@@ -339,15 +339,18 @@ fn a_legacy_recording_fact_without_source_id_keeps_its_identity_and_explicit_dec
                 "the retained recording fact remains an identity even without a source ID"
             );
             let row = recordings(&catalog, &loaded)[0];
+            let completed = trusted && claimed == canonical;
             assert_eq!(
                 row.status,
-                if trusted {
+                if completed {
                     CreditStatus::Credited
+                } else if trusted {
+                    CreditStatus::Waiting
                 } else {
                     CreditStatus::Untrusted
                 }
             );
-            assert_eq!(row.recording_credits, usize::from(trusted));
+            assert_eq!(row.recording_credits, usize::from(completed));
             assert_eq!(
                 loaded
                     .credit_links(&catalog)
@@ -357,6 +360,51 @@ fn a_legacy_recording_fact_without_source_id_keeps_its_identity_and_explicit_dec
                 usize::from(trusted)
             );
         }
+    }
+}
+
+#[test]
+fn recording_coverage_completes_an_exact_or_verified_lookup_independently_of_acceptance() {
+    let local = "abcdefab-cdef-4abc-8def-abcdefabcdef";
+    let canonical = "22222222-2222-4222-8222-222222222222";
+    let mut catalog = catalog();
+    catalog.recordings[0].mbid = Some(local.into());
+    for (answer, captured, status) in [
+        (local.to_ascii_uppercase(), None, CreditStatus::Credited),
+        (canonical.into(), None, CreditStatus::Waiting),
+        (
+            canonical.into(),
+            Some(local.to_ascii_uppercase()),
+            CreditStatus::Credited,
+        ),
+    ] {
+        let mut record = source(
+            "/music/first.flac",
+            TrackFacts {
+                recording: Some(answer.clone()),
+                relationships_for: captured,
+                relationships_complete: true,
+                credits: vec![credit()],
+                ..Default::default()
+            },
+        );
+        record.source_id = Some(answer.clone());
+        let mut held = Sources::default();
+        held.set_review(SourceReview {
+            entity: record.entity(),
+            source: MUSICBRAINZ.into(),
+            source_id: Some(answer),
+            decision: ReviewDecision::Accepted,
+            reviewed_at: 2,
+        });
+        held.set(record);
+        assert!(held.credit_links(&catalog)[0].trusted);
+        let coverage = recording(&catalog, &held, 0).unwrap();
+        assert_eq!(coverage.status, status);
+        assert_eq!(
+            coverage.recording_credits,
+            usize::from(status == CreditStatus::Credited)
+        );
     }
 }
 

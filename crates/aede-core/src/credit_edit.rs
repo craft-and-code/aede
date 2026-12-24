@@ -57,11 +57,12 @@ pub fn add(
     }
     let scope = resolve_scope(catalog, held, token)?;
     let (target, entity) = match &scope {
-        Scope::Recording(id) => (
-            EntityRef::of(catalog, EntityKind::Recording, *id)
-                .ok_or("recording has no stable reference")?,
-            representative_track(catalog, *id)?,
-        ),
+        Scope::Recording(id) => {
+            let mut reference = EntityRef::of(catalog, EntityKind::Recording, *id)
+                .ok_or("recording has no stable reference")?;
+            reference.key = crate::musicbrainz::id_key(&reference.key).into_owned();
+            (reference, representative_track(catalog, *id)?)
+        }
         Scope::Work {
             recording_id, mbid, ..
         } => (
@@ -148,18 +149,18 @@ pub fn add(
                 .and_then(|recording| recording.mbid.clone());
             // One observation can also carry work credits, whose scope is
             // independent. Only its direct credits capture this performance.
-            if !facts.credits.is_empty()
-                && facts
-                    .recording
-                    .as_ref()
-                    .is_some_and(|held| recording_mbid.as_ref() != Some(held))
-            {
+            if facts.credits.is_empty() || facts.recording.is_none() {
+                facts.recording = recording_mbid;
+            } else if facts.recording.as_deref().is_some_and(|held| {
+                !recording_mbid
+                    .as_deref()
+                    .is_some_and(|current| crate::musicbrainz::same_id(held, current))
+            }) {
                 return Err(
                     "manual credits belong to a different recording; refusing to retarget them"
                         .into(),
                 );
             }
-            facts.recording = recording_mbid;
             &mut facts.credits
         }
         (Scope::Work { mbid, title, .. }, Facts::Track(facts)) => {
@@ -372,20 +373,33 @@ fn already_attached(
     } else {
         Vec::new()
     };
-    // Older manual work seeds retained the supplied UUID spelling.
-    if let Scope::Work { mbid, .. } = scope {
-        let mut old_seed = seed.clone();
-        for record in held.records.iter().filter(|record| record.source == MANUAL) {
-            if let Facts::Track(facts) = &record.facts {
+    // Older recording and work seeds retained the UUID's original spelling.
+    let mut previous_seed = seed.clone();
+    for record in held.records.iter().filter(|record| record.source == MANUAL) {
+        let Facts::Track(facts) = &record.facts else {
+            continue;
+        };
+        match scope {
+            Scope::Recording(_) => {
+                if let Some(recording) = &facts.recording
+                    && recording != &seed.target.key
+                    && crate::musicbrainz::same_id(recording, &seed.target.key)
+                {
+                    previous_seed.target.key.clone_from(recording);
+                    legacy_ids.push(format!("manual:{}", previous_seed.id()));
+                }
+            }
+            Scope::Work { mbid, .. } => {
                 for work in facts
                     .works
                     .iter()
                     .filter(|work| crate::musicbrainz::same_id(&work.mbid, mbid))
                 {
-                    old_seed.target.key.clone_from(&work.mbid);
-                    legacy_ids.push(format!("manual:{}", old_seed.id()));
+                    previous_seed.target.key.clone_from(&work.mbid);
+                    legacy_ids.push(format!("manual:{}", previous_seed.id()));
                 }
             }
+            Scope::Edition(_) => break,
         }
     }
     legacy_ids.sort_unstable();
