@@ -1619,7 +1619,17 @@ impl Sources {
         let Some(identity) = self.get(&record.entity(), MUSICBRAINZ) else {
             return false;
         };
-        if !self.is_trusted(catalog, identity) {
+        self.contradicts_linked_identity_with(catalog, record, identity)
+    }
+
+    /// Check a provider record against a MusicBrainz claim already selected for the entity.
+    pub fn contradicts_linked_identity_with(
+        &self,
+        catalog: &crate::model::Catalog,
+        record: &SourceRecord,
+        identity: &SourceRecord,
+    ) -> bool {
+        if identity.source != MUSICBRAINZ || !self.is_trusted(catalog, identity) {
             return false;
         }
         let expected = match (record.source.as_str(), &identity.facts) {

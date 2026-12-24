@@ -28,8 +28,7 @@ pub(super) fn complete(
             };
             (record.source == sources::MUSICBRAINZ
                 && musicbrainz::valid_id(id)
-                && held.is_trusted(catalog, record)
-                && artist_in_scope(catalog, &selected, record, asked.names, asked.scope)
+                && artist_in_scope(catalog, held, &selected, record, asked.names, asked.scope)
                 && needs_link)
                 .then(|| (index, id.to_string(), record.key.clone()))
         })

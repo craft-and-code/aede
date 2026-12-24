@@ -619,11 +619,31 @@ fn biography_notice(
     let reviewed_provider = record.source == aede_core::wikipedia::SOURCE
         || (record.source == aede_core::discogs::SOURCE
             && matches!(&record.facts, Facts::Label(_)));
-    if !reviewed_provider || held.is_trusted(catalog, record) {
+    if !reviewed_provider {
         return None;
     }
     let review = held.review_for(record).map(|review| review.decision);
-    let status = if review.is_none() && held.contradicts_linked_identity(catalog, record) {
+    let legacy_mismatch = review.is_none()
+        && record.source == aede_core::wikipedia::SOURCE
+        && matches!(record.facts, Facts::Artist(_))
+        && aede_core::places::musicbrainz_artist_claim(catalog, held, &record.entity())
+            .filter(|claim| claim.key != record.key)
+            .is_some_and(|claim| {
+                claim
+                    .entity()
+                    .resolve(catalog)
+                    .and_then(|id| catalog.artist(id))
+                    .is_some_and(|artist| {
+                        aede_core::places::artist_claim_is_trusted(catalog, held, artist, claim)
+                    })
+                    && held.contradicts_linked_identity_with(catalog, record, claim)
+            });
+    if !legacy_mismatch && held.is_trusted(catalog, record) {
+        return None;
+    }
+    let status = if legacy_mismatch
+        || (review.is_none() && held.contradicts_linked_identity(catalog, record))
+    {
         "linked identity changed".to_owned()
     } else {
         super::source_status(record.confidence, review, false)

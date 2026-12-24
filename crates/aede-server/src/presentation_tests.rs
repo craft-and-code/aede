@@ -1765,6 +1765,47 @@ fn legacy_artist_biography_keeps_its_credit_and_respects_the_current_identity() 
 }
 
 #[test]
+fn a_former_musicbrainz_bridge_can_invalidate_the_current_wikipedia_biography() {
+    use aede_core::sources::{
+        ArtistFacts, Confidence, MUSICBRAINZ, ReviewDecision, SourceRecord, SourceReview,
+    };
+    let state = sample_state();
+    let mut catalog = state.catalog.blocking_read().as_ref().unwrap().clone();
+    let mbid = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    catalog.artists[0].mbid = Some(mbid.into());
+    let artist = &catalog.artists[0];
+    let mut wiki = legacy_artist_biography(mbid);
+    wiki.key = artist.key.clone();
+    let mut held = Sources::default();
+    held.set(wiki.clone());
+    let row = |held: &Sources| artist_row(&catalog, held, &state.data_dir, artist).unwrap();
+    assert!(row(&held)["biography_credit"].is_object());
+    held.set(SourceRecord {
+        key: format!("mbid:{mbid}"),
+        source: MUSICBRAINZ.into(),
+        source_id: Some(mbid.into()),
+        fetched_at: 2,
+        confidence: Confidence::Identified,
+        facts: Facts::Artist(ArtistFacts {
+            wikidata: Some("https://www.wikidata.org/wiki/Q222".into()),
+            ..Default::default()
+        }),
+    });
+    assert_eq!(row(&held)["biography"], "");
+    assert!(row(&held)["biography_credit"].is_null());
+
+    held.set_review(SourceReview {
+        entity: wiki.entity(),
+        source: wiki.source,
+        source_id: wiki.source_id,
+        decision: ReviewDecision::Accepted,
+        reviewed_at: 3,
+    });
+    assert_eq!(row(&held)["biography"], "Retained artist biography.");
+    assert!(row(&held)["biography_credit"].is_object());
+}
+
+#[test]
 fn indexed_legacy_artist_evidence_requires_a_unique_uuid_beyond_the_page() {
     use aede_core::sources::{ArtistFacts, Confidence, MUSICBRAINZ, SourceRecord};
 

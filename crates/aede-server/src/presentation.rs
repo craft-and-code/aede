@@ -481,9 +481,18 @@ fn artist_biography<'a>(
         Facts::Artist(facts) => facts.summary.as_ref(),
         _ => None,
     };
+    let current_identity = musicbrainz_claim.filter(|record| {
+        aede_core::places::artist_claim_is_trusted(catalog, sources, artist, record)
+    });
     let current = sources
         .about(entity)
         .filter(|record| sources.is_trusted(catalog, record))
+        .filter(|record| {
+            sources.review_for(record).is_some()
+                || !current_identity.is_some_and(|identity| {
+                    sources.contradicts_linked_identity_with(catalog, record, identity)
+                })
+        })
         .find_map(summary);
     if current.is_some() || sources.get(entity, wikipedia::SOURCE).is_some() {
         return Ok(current);
@@ -496,7 +505,6 @@ fn artist_biography<'a>(
     else {
         return Ok(None);
     };
-    let current_identity = musicbrainz_claim.filter(|record| sources.is_trusted(catalog, record));
     if current_identity.is_some_and(|record| {
         record.source_id.as_deref().is_some_and(|id| {
             !musicbrainz::same_id(id, mbid)

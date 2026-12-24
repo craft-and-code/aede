@@ -1317,7 +1317,7 @@ fn source_lists_mark_biographies_without_exposing_unattributed_extracts() {
 
 #[test]
 fn rejected_pending_or_obsolete_artist_biographies_keep_only_their_notice() {
-    let catalog = catalog_with("Jazz", "Columbia");
+    let mut catalog = catalog_with("Jazz", "Columbia");
     let artist = artist_of(&catalog);
     let prose = sources::Prose {
         text: "Stored artist biography".into(),
@@ -1375,6 +1375,22 @@ fn rejected_pending_or_obsolete_artist_biographies_keep_only_their_notice() {
             .unwrap()
             .contains("linked identity changed")
     );
+
+    let id = "11111111-1111-4111-8111-111111111111";
+    let local = artist.resolve(&catalog).unwrap();
+    catalog.artists[local as usize].mbid = Some(id.into());
+    held.records
+        .iter_mut()
+        .find(|row| row.source == sources::MUSICBRAINZ)
+        .unwrap()
+        .key = format!("mbid:{id}");
+    assert!(
+        biography_notice(&catalog, &held, &record, &prose)
+            .unwrap()
+            .contains("linked identity changed")
+    );
+    held.set_review(review(sources::ReviewDecision::Accepted));
+    assert!(biography_notice(&catalog, &held, &record, &prose).is_none());
 }
 
 #[test]

@@ -262,6 +262,7 @@ pub fn waiting(
 
 fn artist_in_scope(
     catalog: &Catalog,
+    held: &sources::Sources,
     selected: &BTreeMap<Id, &SourceRecord>,
     record: &SourceRecord,
     wanted: &[String],
@@ -275,10 +276,13 @@ fn artist_in_scope(
         selected
             .get(&artist.id)
             .is_some_and(|claim| std::ptr::eq(*claim, record))
+            && aede_core::places::artist_claim_is_trusted(catalog, held, artist, record)
             && scope.has_artist(&artist.key)
             && super::fetch::reaches(wanted, &[&artist.name, &artist.key, &entity.key])
     } else {
-        scope.has_artist(&entity.key) && super::fetch::reaches(wanted, &[&entity.key])
+        held.is_trusted(catalog, record)
+            && scope.has_artist(&entity.key)
+            && super::fetch::reaches(wanted, &[&entity.key])
     }
 }
 
@@ -301,16 +305,19 @@ fn targets(
     let catalog = catalog.unwrap_or(&empty);
     let selected = aede_core::places::musicbrainz_artist_claims(catalog, held);
     for record in &held.records {
-        if record.source != sources::MUSICBRAINZ || !held.is_trusted(catalog, record) {
+        if record.source != sources::MUSICBRAINZ {
             continue;
         }
         let entity = record.entity();
         let wikidata = match &record.facts {
-            Facts::Artist(artist) if artist_in_scope(catalog, &selected, record, wanted, scope) => {
+            Facts::Artist(artist)
+                if artist_in_scope(catalog, held, &selected, record, wanted, scope) =>
+            {
                 artist.wikidata.as_deref()
             }
             Facts::Label(label)
-                if scope.has_label(&record.key)
+                if held.is_trusted(catalog, record)
+                    && scope.has_label(&record.key)
                     && super::fetch::reaches(wanted, &[&record.key]) =>
             {
                 label.wikidata.as_deref()
@@ -324,17 +331,19 @@ fn targets(
             held.review_for_identity(reference, wikipedia::SOURCE, Some(&id))
                 .is_some_and(|review| review.decision == sources::ReviewDecision::Rejected)
         };
-        if !again
-            && (rejected(&entity)
-                || (entity.kind == EntityKind::Artist
-                    && entity
-                        .resolve(catalog)
-                        .and_then(|id| EntityRef::of(catalog, EntityKind::Artist, id))
-                        .filter(|local| local != &entity)
-                        .is_some_and(|local| rejected(&local))))
-        {
+        let current = (entity.kind == EntityKind::Artist)
+            .then(|| entity.resolve(catalog))
+            .flatten()
+            .and_then(|id| EntityRef::of(catalog, EntityKind::Artist, id))
+            .filter(|local| local != &entity);
+        if !again && (rejected(&entity) || current.as_ref().is_some_and(rejected)) {
             continue;
         }
+        // The current biography is what detail views open. A legacy MusicBrainz
+        // bridge should update that row if it already exists.
+        let entity = current
+            .filter(|local| held.get(local, wikipedia::SOURCE).is_some())
+            .unwrap_or(entity);
         if !again
             && held.get(&entity, wikipedia::SOURCE).is_some_and(|cached| {
                 if cached.source_id.as_deref() != Some(id.as_str())

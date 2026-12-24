@@ -852,6 +852,53 @@ fn pending_rejected_and_previewed_artist_link_lookups_do_not_contact_services() 
 }
 
 #[test]
+fn a_current_artist_refusal_stops_link_and_biography_lookup_through_a_former_key() {
+    let id = "11111111-1111-4111-8111-111111111111";
+    let current = entity();
+    let catalog = Catalog {
+        artists: vec![aede_core::model::Artist {
+            key: current.key.clone(),
+            mbid: Some(id.into()),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let dir = sandbox("rejected_former_artist_bridge");
+    let path = sources::sources_path(&dir);
+    for wikidata in [None, Some("https://www.wikidata.org/wiki/Q11649")] {
+        let mut layer = held(wikidata);
+        layer.records[0].key = format!("mbid:{id}");
+        layer.records[0].source_id = Some(id.into());
+        layer.set_review(sources::SourceReview {
+            entity: current.clone(),
+            source: sources::MUSICBRAINZ.into(),
+            source_id: Some(id.into()),
+            decision: sources::ReviewDecision::Rejected,
+            reviewed_at: 2,
+        });
+        let before = layer.clone();
+        let mut transport = Canned {
+            answers: Vec::new(),
+            asked: Vec::new(),
+        };
+        run(
+            &mut transport,
+            &[],
+            &["en".into()],
+            &mut layer,
+            &path,
+            &asked(false),
+            Some(&catalog),
+        )
+        .unwrap();
+        assert!(transport.asked.is_empty());
+        assert_eq!(layer, before);
+        assert!(!path.exists());
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn artist_link_failures_preserve_claims_and_a_confirmed_absence_is_not_retried() {
     let dir = sandbox("artist_link_retry");
     let path = sources::sources_path(&dir);

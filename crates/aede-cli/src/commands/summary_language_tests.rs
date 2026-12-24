@@ -257,6 +257,50 @@ fn an_old_artist_key_cannot_trigger_another_summary_or_bypass_a_current_rejectio
 }
 
 #[test]
+fn a_legacy_artist_bridge_updates_and_reuses_the_current_biography() {
+    let id = "11111111-1111-4111-8111-111111111111";
+    let current = entity(EntityKind::Artist);
+    let catalog = Catalog {
+        artists: vec![aede_core::model::Artist {
+            key: current.key.clone(),
+            name: "Language fixture".into(),
+            mbid: Some(id.into()),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let mut held = initial(EntityKind::Artist, Some("en"));
+    held.records[0].key = format!("mbid:{id}");
+    let former = held.records[0].entity();
+    let scope = &super::super::fetch::EVERYTHING;
+    assert!(targets(&held, &[], scope, false, Some(&catalog), &["en".into()]).is_empty());
+
+    let dir = super::super::canonical(&std::env::temp_dir()).join(format!(
+        "aede_summary_current_biography_{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = sources::sources_path(&dir);
+    let langs = ["fr".into(), "en".into()];
+    let mut responses = transport(&[ENTITY, FRENCH]);
+    run(
+        &mut responses,
+        &[],
+        &langs,
+        &mut held,
+        &path,
+        &super::tests::asked(false),
+        Some(&catalog),
+    )
+    .unwrap();
+    assert_eq!(responses.requested.len(), 2);
+    assert_eq!(summary(&held, EntityKind::Artist).unwrap().lang, "fr");
+    assert!(held.get(&former, wikipedia::SOURCE).is_none());
+    assert!(targets(&held, &[], scope, false, Some(&catalog), &langs).is_empty());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn an_unreviewed_biography_does_not_complete_an_exact_lookup() {
     let langs = ["fr".into(), "en".into()];
     for kind in [EntityKind::Artist, EntityKind::Label] {
