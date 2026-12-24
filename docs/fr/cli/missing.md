@@ -20,6 +20,8 @@ Un album studio manquant déjà mis de côté compte encore parmi les titres cor
 
 La CLI liste, retire et applique uniquement les décisions du propriétaire `local`, y compris dans l’indication d’albums manquants des pages artiste. Les choix d’un autre compte restent privés et ne masquent aucun album dans ce rapport. Une sauvegarde complète de l’opérateur conserve toujours les données personnelles de tous les propriétaires.
 
+Les décisions enregistrées peuvent être listées avant le premier scan. Le nom des artistes provient du catalogue et des discographies disponibles. Le rapport des albums manquants et la liste des décisions sont indépendants des résultats d’analyse audio.
+
 ## Syntaxe et arguments
 
 ```text

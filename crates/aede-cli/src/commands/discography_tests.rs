@@ -183,9 +183,56 @@ fn a_discography_browses_the_preferred_artist_claim_once() {
     held.set(legacy);
 
     assert_eq!(waiting(&catalog, &held), 0);
+    let alias = [format!("mbid:{id}")];
+    for wanted in [&[][..], &alias[..]] {
+        assert!(
+            targets(
+                &catalog,
+                &held,
+                wanted,
+                &super::super::fetch::EVERYTHING,
+                false
+            )
+            .is_empty()
+        );
+        let full = targets(
+            &catalog,
+            &held,
+            wanted,
+            &super::super::fetch::EVERYTHING,
+            true,
+        );
+        assert_eq!(full.len(), 1);
+        assert_eq!(full[0].entity.key, catalog.artists[0].key);
+    }
+}
+
+#[test]
+fn a_completed_discography_under_a_verified_former_claim_is_reused() {
+    let mut catalog = shelf();
+    let mut held = held();
+    let canonical = held.records[0].source_id.clone().unwrap();
+    let old = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    catalog.artists[0].mbid = Some(old.into());
+
+    let mut legacy = held.records[0].clone();
+    legacy.key = format!("mbid:{old}");
+    legacy.source_id = Some(old.into());
+    let Facts::Artist(facts) = &mut legacy.facts else {
+        panic!("legacy artist facts");
+    };
+    facts.discography_fetched_at = Some(20);
+    let Facts::Artist(facts) = &mut held.records[0].facts else {
+        panic!("current artist facts");
+    };
+    facts.lookup_mbid = Some(old.into());
+    held.set(legacy);
+
+    assert!(aede_core::missing::has_browsed_discography(&catalog, &held));
+    assert_eq!(waiting(&catalog, &held), 0);
     let full = targets(&catalog, &held, &[], &super::super::fetch::EVERYTHING, true);
     assert_eq!(full.len(), 1);
-    assert_eq!(full[0].entity.key, catalog.artists[0].key);
+    assert_eq!(full[0].mbid, canonical);
 }
 
 #[test]
@@ -1466,6 +1513,32 @@ fn putting_an_album_back_requires_one_group_when_titles_are_ambiguous() {
     assert_eq!(
         aede_core::user::load(&path).unwrap().unwrap().set_aside,
         user.set_aside
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn saved_missing_decisions_can_be_listed_before_scanning_or_with_unreadable_analyses() {
+    let dir = sandbox("list_aside_without_analyses");
+    let user_path = aede_core::user::user_path(&dir);
+    aede_core::user::save(&put_aside(), &user_path).unwrap();
+    let before = std::fs::read(&user_path).unwrap();
+    let arguments = crate::args::Args::parse([
+        "missing".into(),
+        "--list".into(),
+        format!("--data={}", dir.display()),
+        "00000000-0000-4000-8000-000000000002".into(),
+    ]);
+    assert!(missing(&arguments).is_ok());
+
+    aede_core::store::save_catalog_only(&shelf(), &aede_core::store::catalog_path(&dir)).unwrap();
+    let analyses_path = aede_core::conclusions::conclusions_path(&dir);
+    std::fs::write(&analyses_path, b"{ unreadable analyses").unwrap();
+    assert!(missing(&arguments).is_ok());
+    assert_eq!(std::fs::read(&user_path).unwrap(), before);
+    assert_eq!(
+        std::fs::read(analyses_path).unwrap(),
+        b"{ unreadable analyses"
     );
     std::fs::remove_dir_all(dir).unwrap();
 }

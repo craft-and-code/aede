@@ -20,6 +20,8 @@ A missing studio album already set aside still counts when checking for matching
 
 The CLI lists, removes and applies only the `local` owner's set-aside decisions, including the missing-album hint on artist pages. Another account's choices remain private and do not hide albums from this report. A complete operator backup still preserves every owner's personal data.
 
+Saved decisions can be listed before the first scan. Their artist names come from available catalogue and discography evidence. Missing-album reports and decision listings do not need audio-analysis results.
+
 ## Syntax and arguments
 
 ```text

@@ -258,8 +258,9 @@ fn targets(
         .filter_map(|release| release.album_artist_id)
         .collect();
     let mut selected = BTreeMap::new();
+    let mut matched_artists = BTreeSet::new();
     for record in &held.records {
-        let Facts::Artist(facts) = &record.facts else {
+        let Facts::Artist(_) = &record.facts else {
             continue;
         };
         if record.source != sources::MUSICBRAINZ {
@@ -280,10 +281,11 @@ fn targets(
         else {
             continue;
         };
-        if !super::fetch::reaches(wanted, &[&artist.name, &artist.key, &record.key])
-            || !aede_core::missing::discography_claim_is_trusted(catalog, held, artist, record)
-        {
+        if !aede_core::missing::discography_claim_is_trusted(catalog, held, artist, record) {
             continue;
+        }
+        if super::fetch::reaches(wanted, &[&artist.name, &artist.key, &record.key]) {
+            matched_artists.insert(artist.id);
         }
         // Write back to the chosen claim so its original scope and review survive.
         // Choose before filtering cached answers so an old alias cannot reopen a
@@ -302,12 +304,24 @@ fn targets(
                 name: artist.name.clone(),
                 mbid: mbid.to_owned(),
             };
-            selected.insert(artist.id, (priority, target, facts.discography_is_cached()));
+            selected.insert(artist.id, (priority, target, record));
         }
     }
+    let cached = if again || matched_artists.is_empty() {
+        BTreeMap::new()
+    } else {
+        aede_core::missing::discographies(catalog, held, |id| matched_artists.contains(&id))
+    };
     selected
-        .into_values()
-        .filter_map(|(_, target, cached)| (again || !cached).then_some(target))
+        .into_iter()
+        .filter(|(id, _)| matched_artists.contains(id))
+        .filter_map(|(id, (_, target, selected))| {
+            let complete = cached.get(&id).is_some_and(|cached| {
+                selected.key == cached.key
+                    || aede_core::places::same_artist_identity(selected, cached)
+            });
+            (!complete).then_some(target)
+        })
         .collect()
 }
 
@@ -357,17 +371,21 @@ pub fn missing(args: &crate::args::Args) -> Res {
     if args.has("remove") {
         return restore_aside(args, &mut user, &user_path);
     }
+    if args.has("list") {
+        let directory = super::data_dir(args);
+        let catalog =
+            aede_core::store::load_catalog_only(&aede_core::store::catalog_path(&directory))?
+                .unwrap_or_default();
+        let held = super::sources_held(args)?;
+        return listed(&catalog, &held, &user, &super::fetch::names_given(args));
+    }
 
-    let catalog = super::load(args)?;
+    let catalog = super::load_catalog(args, aede_core::store::load_catalog_only)?;
     let held = super::sources_held(args)?;
     if args.has("forget") {
         return set_aside(args, &catalog, &held, &mut user, &user_path);
     }
     let wanted = super::fetch::names_given(args);
-
-    if args.has("list") {
-        return listed(&catalog, &held, &user, &wanted);
-    }
 
     // "Hold nothing back", the same word as on every other listing, and here
     // it lifts everything this report holds back at once: the row limit, the
