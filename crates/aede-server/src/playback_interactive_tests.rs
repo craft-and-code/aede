@@ -1186,7 +1186,12 @@ fn abandoned_or_invalid_seek_keeps_the_last_consumed_resume_cursor() {
             drop(socket);
             let mut saved = None;
             for _ in 0..120 {
-                let data = private_data(&fixture);
+                let data = {
+                    // Closing the socket can still leave a history write in progress.
+                    let _read =
+                        playback_read_lock(&fixture.0.data_dir, Duration::from_secs(3)).unwrap();
+                    private_data(&fixture)
+                };
                 if data.plays.len() == if confirm { 2 } else { 1 } {
                     saved = data.playback_state(&alice, profile).cloned();
                     break;
