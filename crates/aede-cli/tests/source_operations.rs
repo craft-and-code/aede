@@ -753,6 +753,68 @@ fn rules_import_checks_both_destinations_before_writing_either() {
 }
 
 #[test]
+fn source_review_works_with_unreadable_audio_conclusions() {
+    for sqlite in [false, true] {
+        let library = Library::new("source-review-without-conclusions", false);
+        if sqlite {
+            assert!(store::sqlite::migrate(&library.data).unwrap());
+        }
+        let catalogue = store::load_catalog_only(&store::catalog_path(&library.data))
+            .unwrap()
+            .unwrap();
+        let source_path = sources::sources_path(&library.data);
+        let mut held = sources::load_all(&source_path).unwrap().unwrap();
+        held.records[0].confidence = sources::Confidence::Matched(75);
+        let item = held.review_items(&catalogue).pop().unwrap();
+        sources::save(&held, &source_path).unwrap();
+        let conclusions = aede_core::conclusions::conclusions_path(&library.data);
+        let invalid = b"{ unreadable audio conclusions";
+        std::fs::write(&conclusions, invalid).unwrap();
+
+        let listed = library.run(&["review"]);
+        assert!(listed.status.success(), "{listed:?}");
+        assert!(String::from_utf8_lossy(&listed.stdout).contains(&item.id));
+        let rejected = library.run(&["review", "--reject", &item.id]);
+        assert!(rejected.status.success(), "{rejected:?}");
+        let held = sources::load_all(&source_path).unwrap().unwrap();
+        assert_eq!(held.reviews.len(), 1);
+        assert_eq!(held.reviews[0].decision, ReviewDecision::Rejected);
+        assert_eq!(std::fs::read(conclusions).unwrap(), invalid);
+    }
+}
+
+#[test]
+fn rules_import_reports_manual_records_and_decisions_separately() {
+    let library = Library::new("rules-import-counts", false);
+    let source_path = sources::sources_path(&library.data);
+    let mut incoming = sources::load_all(&source_path).unwrap().unwrap();
+    let record = &incoming.records[0];
+    incoming.reviews.push(SourceReview {
+        entity: record.entity(),
+        source: record.source.clone(),
+        source_id: record.source_id.clone(),
+        decision: ReviewDecision::Rejected,
+        reviewed_at: 20,
+    });
+    incoming.records[0].source = "manual".into();
+    let rules = aede_core::portable_rules::to_json(&user::UserData::default(), &incoming);
+    let path = library.directory.join("rules.json");
+    std::fs::write(&path, rules.to_string_pretty()).unwrap();
+
+    let result = library.run(&["rules", "--import", path.to_str().unwrap()]);
+    assert!(result.status.success(), "{result:?}");
+    let stdout = String::from_utf8_lossy(&result.stdout);
+    assert!(
+        stdout.contains("1 manual source record imported"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("1 source decision imported"), "{stdout}");
+    let saved = sources::load_all(&source_path).unwrap().unwrap();
+    assert_eq!(saved.reviews, incoming.reviews);
+    assert!(saved.records.contains(&incoming.records[0]));
+}
+
+#[test]
 fn a_rules_bundle_cannot_import_nonportable_data() {
     let library = Library::new("rules-scope", false);
     let rule_path = library.directory.join("rules.json");

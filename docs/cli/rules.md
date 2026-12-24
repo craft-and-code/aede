@@ -6,7 +6,7 @@ This is deliberately different from backup: listening history, ordinary entity n
 
 Artist filing and set-aside release dates must be unsigned integers when supplied. Set-aside release identifiers and titles, and both artist spellings in a filing rule, must be text when supplied. Missing or null fields retain their legacy behavior.
 
---export writes to standard output or --output FILE. --import FILE merges the supported aede-rules document and reports added, updated, kept, imported collections (new or replaced definitions) and imported source decisions. Export/import are mutually exclusive; --output without export is refused. Keep an ordinary backup before importing decisions you may want to reverse individually.
+--export writes to standard output or --output FILE. --import FILE merges the supported aede-rules document and reports added, updated, kept and imported collections (new or replaced definitions). It counts imported manual source records separately from review decisions and credit exclusions. Export/import are mutually exclusive; --output without export is refused. Keep an ordinary backup before importing decisions you may want to reverse individually.
 
 Collection imports apply eligible renames by stable ID before matching remaining rows by name. Within one owner's collections, a rename can take a name that another accepted rename frees. A name still held by another collection stays reserved. The same rules apply to collection rows in `notes --import`.
 

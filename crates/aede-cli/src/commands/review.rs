@@ -11,16 +11,16 @@ use aede_core::model::{Catalog, EntityKind};
 use aede_core::sources::{
     self, Facts, ReviewDecision, ReviewItem, ReviewReason, SourceRecord, Sources,
 };
-use aede_core::text::SearchText;
+use aede_core::{store, text::SearchText};
 
-use super::{Res, announce_window, data_dir, load};
+use super::{Res, announce_window, data_dir, load_catalog};
 use crate::args::Args;
 use crate::ui::{self, Table};
 
 const DEFAULT_LIMIT: usize = 50;
 
 pub fn review(args: &Args) -> Res {
-    let catalog = load(args)?;
+    let catalog = load_catalog(args, store::load_catalog_only)?;
     let path = sources::sources_path(&data_dir(args));
     let mut held = if args.has("accept")
         || args.has("reject")

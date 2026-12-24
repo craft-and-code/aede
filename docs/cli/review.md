@@ -16,7 +16,7 @@ MusicBrainz album links use the retained release-group identity. If a lookup has
 
 AcoustID proposals link to the MusicBrainz recording ID retained from the lookup. An AcoustID track-page identifier is not retained by this source record and is not inferred.
 
-Reading the list takes no writer lock. Interactive review and direct decisions keep the lock while saving choices.
+Review reads the structural catalogue and retained sources independently of the audio conclusions store. Reading the list takes no writer lock. Interactive review and direct decisions keep the lock while saving choices.
 
 ## Syntax and arguments
 

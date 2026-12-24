@@ -368,7 +368,10 @@ fn import_sources(
     let (added, updated, decisions) = portable_rules::merge_sources(&mut evidence, incoming);
     if apply {
         confirm(state, access)?;
-        sources::save(&evidence, &sources::sources_path(&state.data_dir)).map_err(|_| storage())?;
+        if added + updated + decisions != 0 {
+            sources::save(&evidence, &sources::sources_path(&state.data_dir))
+                .map_err(|_| storage())?;
+        }
     }
     Ok(value!({"records":count,"added":added,"updated":updated,"decisions":decisions}))
 }

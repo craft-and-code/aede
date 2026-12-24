@@ -1151,7 +1151,29 @@ fn documents_require_admin_and_preview_consent_before_merging_sources() {
         assert_eq!(request(address, "documents", &admin, apply.clone()).0, 409);
         apply["revision"] = preview["revision"].clone();
         apply["document_revision"] = preview["document_revision"].clone();
-        assert_eq!(request(address, "documents", &admin, apply.clone()).0, 200);
+        let (status, applied, _) = request(address, "documents", &admin, apply);
+        assert_eq!(status, 200, "{applied}");
+        assert_eq!(applied["summary"]["added"], 0);
+        assert_eq!(applied["summary"]["updated"], 0);
+        assert_eq!(applied["summary"]["decisions"], 0);
+        let source_path = sources::sources_path(&fixture.0.data_dir);
+        assert!(!source_path.exists());
+
+        let evidence = standalone_document_sources();
+        let document = sources::to_json(&evidence).to_string_compact();
+        let mut apply = value!({"kind":"sources","document":document});
+        let (status, preview, _) = request(address, "documents", &admin, apply.clone());
+        assert_eq!(status, 200, "{preview}");
+        apply["apply"] = value!(true);
+        apply["revision"] = preview["revision"].clone();
+        apply["document_revision"] = preview["document_revision"].clone();
+        let (status, applied, _) = request(address, "documents", &admin, apply.clone());
+        assert_eq!(status, 200, "{applied}");
+        assert_eq!(applied["summary"]["added"], 1);
+        assert_eq!(
+            sources::load_all(&source_path).unwrap().unwrap().records,
+            evidence.records
+        );
         assert_eq!(request(address, "documents", &admin, apply).0, 409);
         server.abort();
     });

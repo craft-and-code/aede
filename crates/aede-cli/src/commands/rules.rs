@@ -36,16 +36,16 @@ pub fn rules(args: &Args) -> Res {
         let report = user::merge(&mut personal, incoming_user);
         let (added, updated, decisions) =
             aede_core::portable_rules::merge_sources(&mut evidence, incoming_sources);
-        let source_changes = added + updated + decisions;
         aede_core::portable_rules::save(&directory, &personal, &evidence)?;
         println!(
-            "{} {} added, {} updated, {} kept, {}, {} source decisions imported",
+            "{} {} added, {} updated, {} kept, {}, {} imported, {} imported",
             ui::green("→"),
             report.added,
             report.updated,
             report.kept,
             ui::plural(report.collections, "collection"),
-            source_changes
+            ui::plural(added + updated, "manual source record"),
+            ui::plural(decisions, "source decision")
         );
         return Ok(());
     }

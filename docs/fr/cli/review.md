@@ -16,7 +16,7 @@ Les liens d’album MusicBrainz utilisent l’identité du groupe de parutions c
 
 Les propositions AcoustID ouvrent l’identifiant d’interprétation MusicBrainz conservé lors de la recherche. Aucun identifiant de page de piste AcoustID n’est déduit : cet identifiant n’est pas conservé dans cette preuve.
 
-Lire la liste ne prend aucun verrou d’écriture. La revue interactive et les décisions directes conservent ce verrou pendant l’enregistrement des choix.
+La revue lit le catalogue structurel et les sources conservées indépendamment du fichier de résultats d’analyse audio. Lire la liste ne prend aucun verrou d’écriture. La revue interactive et les décisions directes conservent ce verrou pendant l’enregistrement des choix.
 
 ## Syntaxe et arguments
 
