@@ -100,6 +100,8 @@ A preferred Wikipedia page without usable prose allows the next linked language 
 
 Biography acquisition uses a single MusicBrainz claim for a resolved artist, including while completing a Wikidata link. The current record takes priority over an old reference. A Wikipedia rejection on the current reference also applies to the same Wikidata ID stored under an old key, both for ordinary fetches and for the presented biography.
 
+A current MusicBrainz rejection is checked before either biography acquisition stage follows a former reference. If that reference supplies the trusted Wikidata link and a current-key Wikipedia row exists, refresh and language-cache checks use that Wikipedia row. The CLI and native artist card check the selected trusted former link before showing a conflicting current-key biography without an explicit decision.
+
 An unusable artist Wikidata link remains eligible for ordinary detailed link completion. An unusable link returned by the detailed MusicBrainz lookup preserves the retained artist claim and decision. A genuine absence of a relationship remains complete.
 
 Cover Art Archive admission also validates present `front`/`approved` booleans and string-valued `types` arrays from its [documented index](https://musicbrainz.org/doc/Cover_Art_Archive/API). Malformed classification cannot erase a retained front, become a cached absence or start an image transfer. Optional absent classification, empty arrays and unknown future type names remain admissible. CLI and server artwork use the same validator and retain ordinary retries.
@@ -109,6 +111,8 @@ Image size selection agrees with that admission: requested size, original, then 
 An archive front type uses the same whitespace and case handling in cover selection and in the image inventory. A cached front image address that returns HTTP 404 reopens the current index when its edition/group identity is known. A malformed index preserves the old evidence. A valid replacement address remains retryable after a failed transfer, with the original edition/group scope. Publication rechecks both supported extensions for the exact artwork position after validating the received bytes.
 
 After a missing front URL, the CLI tries the other sizes of the same selected image and avoids repeating the failed cached URL in the refreshed index. A transient failure to reach a newly selected front gets one deferred retry. A local cover that appears during transfer is counted as already present.
+
+An unreadable front raster follows the same CLI recovery path as a missing address, while local publication failures still stop that transfer. An extra image whose requested address returns 404 tries the remaining sizes of that image at the same artwork position. The missing-album artwork cache can read a valid PNG when its JPEG is unreadable, preserving both cache entries.
 
 Cover lookup also uses the catalog's group link and a sole trusted MusicBrainz answer attached to a former disc folder. Unknown archive categories do not hide a recognized booklet or back cover. Failed extra downloads leave the later positions eligible, and a valid index that reveals missing files reopens the completion before repairing them. The missing-album artwork cache tries the original after a thumbnail fails validation, and shares the same UUID identity for images and absence receipts.
 
@@ -129,6 +133,8 @@ Discography browsing advances by the number of rows received. A supplied reply o
 Artist discography refreshes retain the observation date of the separately fetched artist details. Release categorization compares each discography's own receipt date when available. Owned release-group matches recognize catalogue group links and valid UUID case variants. A current album answer with no type leaves trusted group evidence available. Conflicting or unsupported explicit types still project as unknown.
 
 Discography acquisition applies the folder to principal releases and resolves retained artist keys before matching the artist name. It selects one trusted claim per local artist, preferring the current catalogue key before checking cached completion. Album categories and missing albums select the same completed MusicBrainz snapshot. A current empty answer retires group types supplied only through a legacy artist alias.
+
+A name matching a former artist reference still selects the preferred claim for acquisition. Ordinary discography fetching reuses a completed answer under a former reference for the same verified identity, including an empty answer. The CLI can list saved missing-album decisions before a scan and reads structural catalogue data independently of audio conclusions.
 
 Putting an album back with `missing --forget --remove` requires one saved group. Ambiguous titles list the matching group identifiers without changing any decisions. An exact MusicBrainz release-group UUID selects that group's local decision.
 
@@ -202,6 +208,8 @@ Discogs acquisition checks the retained MusicBrainz label's authority again afte
 
 Discogs link completion can repair an unusable retained link for a verified label. An unusable new URL leaves the stored claim and review intact. The exact label name check preserves punctuation-only names. A fresh unreviewed Discogs profile cannot suppress explicit retrieval or supply the persisted linked names for a newly identified profile. A markup-only answer preserves existing readable prose.
 
+Passive MusicBrainz label IDs come from selected local edition evidence; detached answers cannot identify a same-name label in another catalogue. Ordinary Discogs profile retrieval honors an exact rejection before transfer, including when link completion reveals the rejected ID and when the prior profile is expired or absent. A self-reference uses the name already validated in the main profile response.
+
 Discogs profile, linked-name and label-image lookups compare the full unsigned identifier. A label preview prefers the first primary image with an admissible URL and falls back to another listed image when needed. A malformed image list is reported as unavailable.
 
 MusicBrainz discography pages require a valid UUID for every returned release group. A failed refresh preserves the earlier discography. An empty `missing` report describes the fetched discographies, including for a filtered search. Lyrics retrieval with a usable duration can find timed words after a direct answer containing only in-range clearing cues and retains those cues when no alternative is found.
@@ -236,6 +244,12 @@ Unfilled template rows also create no new observations. Confirmed empty answers 
 
 Stored source documents and CLI imports of sources and rules refuse repeated JSON keys. Importable CLI source exports retain profiles awaiting refresh, matching the API's source export. The source review API reads the structural catalogue independently of stored audio conclusions, including when it reloads from disk to validate a decision.
 
+The CLI review uses the same structural catalogue read for listing and recording decisions. Applying an unfilled source template through the API preserves the source store, including its initial absence. The CLI rule import reports manual source records separately from review and exclusion decisions.
+
+Recording credit coverage requires the local UUID or a verified lookup alias even if a different recording claim has been accepted for navigation. Direct manual recording credits and their exclusions survive UUID casing changes, with duplicate detection for existing IDs. Empty manual work-credit containers contribute no work page unless they also carry an independent parent relationship.
+
+Lyrics acquisition refuses a shared LRC destination before making requests, including when a neighbouring audio file with the same basename lies outside the catalogue selection. Lyrics-only batch and exact requests read the structural catalogue without the unrelated source and conclusions stores. Considered LRCLIB search rows must carry nonnegative durations, and a repeated version ID cannot describe conflicting records.
+
 Incomplete-credit diagnostics direct readers to `aede credits` before requesting another lookup: trusting an external recording claim does not create a usable local acquisition selector. Country listings and empty country filters keep untrusted MusicBrainz artist attachments separate from trusted answers without an area, including alongside usable origins. Pending proposals and retained rejections point to `aede review --all`; they cannot establish a provider absence. Machine exports and origin selection retain their existing trust boundary.
 
 Country and area lookups keep code-only observations, separate homonymous areas with conflicting country codes, and omit initials that would select a different row. Artist details, live country facets and saved browse rules normalize retained origin keys consistently, including blank codes, whitespace and two-letter code case. The normalization is read-only and accepts previously saved key spellings.
@@ -243,6 +257,8 @@ Country and area lookups keep code-only observations, separate homonymous areas 
 The CLI country selector preserves the full literal spelling of an area made only of punctuation, keeping displayed names selectable without a shared empty key.
 
 Country facet keys also follow the input bounds of both live and saved filters. An unreadable code can fall back to a usable area. An artist without a usable key appears under the selectable unknown origin.
+
+A fresh MusicBrainz reply can substitute a country code for a missing area only when the code has the expected two-letter shape. Origin details, country listings and live or saved filters share the discography rule for a rejection at the artist's current key. An older reference to the same MusicBrainz identity cannot restore the rejected origin, even without a current source snapshot.
 
 Provider/tool filters require a nonblank `--source` value before delegation or writer-lock acquisition. Omitting the option selects every source; nonblank provider names remain literal and unrelated empty text-field values can still clear content.
 

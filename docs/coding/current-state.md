@@ -1,5 +1,7 @@
 # Aède — Current state
 
+M1 verification (2026-12-24). The complete `tools/check.sh` gate passes offline on Apple Silicon macOS with Rust 1.100.1, local loopback fixtures and required FFmpeg conversion coverage. The workspace passes 5,598 tests and four doctests, with nine ignored cases. The patched Vorbis suite passes six tests separately. Formatting, strict Clippy, terminal regressions, the MCP smoke test, the bilingual site and Rustdoc checks, and the optimized build pass. The macOS linker reports a compact-unwind warning for the debug server test binary. See [the M1 safeguards](m1-review.md).
+
 M1 verification (2026-12-23). The locked offline workspace passes 5,555 tests and four doctests, with nine ignored cases, on Apple Silicon macOS with Rust 1.100.1 and required FFmpeg conversion coverage. The patched Vorbis suite passes six tests separately. The label-logo and edition-timing regressions both pass with offline fixtures. The macOS linker reports a compact-unwind warning for the debug server test binary. See [the M1 audit coverage](m1-coverage.md).
 
 M0 verification (2026-12-23). The locked offline workspace passes 5,553 tests and four doctests, with nine ignored cases, on Apple Silicon macOS with Rust 1.100.1 and required FFmpeg conversion coverage. The patched Vorbis suite passes six tests separately. The macOS linker reports a compact-unwind warning for the debug server test binary. See [the M0 catalogue, diagnosis and storage review](m0-review.md).
