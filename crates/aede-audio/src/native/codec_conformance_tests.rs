@@ -3,6 +3,28 @@ use super::tests::{Scratch, fixture};
 use super::*;
 
 #[test]
+fn ape24_alternating_peaks_decode_without_overflow_or_lost_bits() {
+    let path = fixture("alternating24.ape");
+    let mut decoder = Decoder::open(&path).unwrap().unwrap();
+    assert_eq!(decoder.info().bits, Some(24));
+    assert_eq!(decoder.info().channels, 1);
+    assert_eq!(decoder.info().sample_rate, 96_000);
+    let mut count = 0;
+    while let Some(pcm) = decoder.next_chunk_f64_admitted(|| Ok(())).unwrap() {
+        for sample in pcm {
+            let code = if count & 1 == 0 {
+                7_800_001
+            } else {
+                -7_800_001
+            };
+            assert_eq!(sample, f64::from(code) / 8_388_608.0, "sample {count}");
+            count += 1;
+        }
+    }
+    assert_eq!(count, 2_048);
+}
+
+#[test]
 fn stereo_ape32_preserves_low_bits_across_a_wide_channel_difference() {
     let path = fixture("stereo32-wide.ape");
     let mut decoder = Decoder::open(&path).unwrap().unwrap();
@@ -23,17 +45,17 @@ fn stereo_ape32_preserves_low_bits_across_a_wide_channel_difference() {
 }
 
 #[test]
-fn stereo_ape32_rejects_a_bad_frame_crc_before_publishing_samples() {
-    let dir = Scratch::new("stereo32-crc");
-    let mut data = fs::read(fixture("stereo32-wide.ape")).unwrap();
-    // The single seek entry points to the frame's stored CRC.
-    let start = u32::from_le_bytes(data[76..80].try_into().unwrap()) as usize;
-    data[start] ^= 1;
-    let mut decoder = Decoder::open(&dir.write("damaged.ape", &data))
-        .unwrap()
-        .unwrap();
-    assert!(decoder.next_chunk().is_err());
-    assert!(decoder.next_chunk().is_err());
+fn ape24_and_stereo_ape32_reject_bad_frame_crc_before_publishing_samples() {
+    let dir = Scratch::new("ape-crc");
+    for name in ["alternating24.ape", "stereo32-wide.ape"] {
+        let mut data = fs::read(fixture(name)).unwrap();
+        // Both single-frame fixtures store their first seek entry at byte 76.
+        let start = u32::from_le_bytes(data[76..80].try_into().unwrap()) as usize;
+        data[start] ^= 1;
+        let mut decoder = Decoder::open(&dir.write(name, &data)).unwrap().unwrap();
+        assert!(decoder.next_chunk().is_err(), "{name}");
+        assert!(decoder.next_chunk().is_err(), "{name}");
+    }
 }
 
 #[test]

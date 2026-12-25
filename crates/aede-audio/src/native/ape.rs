@@ -84,12 +84,13 @@ impl Decoder {
             ..
         } = metadata;
         file.seek(SeekFrom::Start(0))?;
-        // Stereo PCM32 can need 33 bits for the channel difference. The Rust
-        // decoder can reject a valid frame at its CRC check on such signals.
+        // The Rust predictor can overflow on valid PCM24 peaks in checked builds.
+        // Stereo PCM32 differences can need 33 bits and cause false CRC failures.
         let wide_stereo = info.channels == 2 && metadata.bits == 32;
         let inner = if version < 3990
             || metadata.flags & (512 | 2048 | 4096) != 0
             || info.channels > 2
+            || metadata.bits == 24
             || wide_stereo
         {
             Backend::Sdk(sdk::Codec::open(
