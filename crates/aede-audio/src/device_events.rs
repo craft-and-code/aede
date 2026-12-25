@@ -98,6 +98,22 @@ pub fn prepare_pcm_clock_with_warmup(
     device: &cpal::Device,
     rate: u32,
 ) -> Result<PcmClockWarmup, String> {
+    prepare_pcm_clock_for_stream(device, rate, true)
+}
+
+/// The minimal player can negotiate automatically only where it can start
+/// without emitting a device-specific warmup sequence.
+#[cfg(feature = "output")]
+pub(crate) fn prepare_automatic_pcm_clock(device: &cpal::Device, rate: u32) -> Result<(), String> {
+    prepare_pcm_clock_for_stream(device, rate, false).map(|_| ())
+}
+
+#[cfg(any(feature = "dop-output", feature = "integer-output"))]
+fn prepare_pcm_clock_for_stream(
+    device: &cpal::Device,
+    rate: u32,
+    can_warm_up: bool,
+) -> Result<PcmClockWarmup, String> {
     #[cfg(target_os = "macos")]
     {
         use cpal::traits::DeviceTrait;
@@ -105,11 +121,11 @@ pub fn prepare_pcm_clock_with_warmup(
         let uid = id
             .strip_prefix("coreaudio:")
             .ok_or("invalid CoreAudio device identity")?;
-        crate::native_output::coreaudio::prepare_pcm_clock(uid, rate)
+        crate::native_output::coreaudio::prepare_pcm_clock(uid, rate, can_warm_up)
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = (device, rate);
+        let _ = (device, rate, can_warm_up);
         Ok(PcmClockWarmup::None)
     }
 }

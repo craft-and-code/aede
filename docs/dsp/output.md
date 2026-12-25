@@ -17,6 +17,12 @@ AEDE_AUDIO_BACKEND=ffplay aede play /path/to/song.flac
 
 Direct ALSA has software simulation and synthetic Linux-configuration API checks; native Linux compilation, linking, runtime and digital-capture acceptance remain unverified. Those checks must succeed on the target platform before its hardware output can be advertised as validated.
 
+## Shared single-file preview
+
+In automatic PCM mode the shared player tries the decoded source rate first. If the device cannot open it, playback can use the default device rate and resample. An explicit profile rate remains mandatory. Clients can read both rates in Hz with `MinimalPlayer::pcm_rates()`. Stopping or replacing playback cancels any pending retry.
+
+When seeking, the player prepares a replacement queue before switching streams. The wait is bounded by the configured buffer duration and can end early for a short remaining passage. A paused track remains paused.
+
 ## Read the stage report
 
 Look for the playback policy, device/backend and format, source/output rate and channels, normalization source and gain, normalization/tone reserves, and any required conversion. Without-effects reports adaptations and any precision-reducing integer conversion rather than claiming strict output. Strict reports source preservation separately from unmeasured physical capture. A disabled stage differs from an unavailable one. Dynamic gain reduction remains unavailable without a limiter; the CLI does not invent a limiter meter from the hard guard.

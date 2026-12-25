@@ -193,3 +193,13 @@ fn integer_pcm_preserves_device_listening_controls_while_dop_still_requires_unit
     }
     assert!(admit_controls(true, None, Some(2)).is_err());
 }
+
+#[cfg(feature = "device-events")]
+#[test]
+fn the_unprimed_preview_keeps_the_current_duet_clock_on_warmup_transitions() {
+    for (from, to) in [(48_000., 96_000), (96_000., 44_100), (96_000., 48_000)] {
+        assert!(admit_unprimed_duet_clock(from, to).is_err());
+    }
+    assert!(admit_unprimed_duet_clock(96_000., 96_000).is_ok());
+    assert!(admit_unprimed_duet_clock(44_100., 48_000).is_ok());
+}

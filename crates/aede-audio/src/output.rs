@@ -10,6 +10,7 @@ use std::{
     },
     time::{Duration, Instant},
 };
+mod clock;
 mod filter_updates;
 mod render;
 mod worker;
@@ -199,48 +200,69 @@ impl MinimalPlayer {
             .default_output_device()
             .ok_or("No audio output device found.")?;
         let render = profile.as_ref().map(|(p, _)| p.render).unwrap_or_default();
-        let config = crate::device_events::pcm_configuration_for_source(
-            &device,
-            decoder.channels as u16,
+        let (rate, converter, producer, signals, stream) = clock::open_pcm_clock(
+            source_rate,
             render.output_rate,
-            render.output_rate.is_some(),
-        )?;
-        let rate = config.sample_rate();
-        let channels = config.channels();
-        if !(8_000..=384_000).contains(&rate) {
-            return Err("Unsupported device sample rate.".into());
-        }
-        current()?;
-        let converter = if let Some((profile, source_gain)) = &profile {
-            worker::Converter::profiled(
-                &decoder,
-                rate,
-                channels,
-                profile.clone(),
-                *source_gain,
-                gain.volume(),
-            )?
-        } else {
-            worker::Converter::new(&decoder, rate, channels, gain.volume())?
-        };
-        // The existing half-second Phémios budget, expressed in complete frames.
-        let (producer, consumer) =
-            crate::queue::pcm_queue::<f64>(channels as usize, render.buffer_frames(rate)?, false)
+            |requested, required| {
+                crate::device_events::pcm_configuration_for_source(
+                    &device,
+                    decoder.channels as u16,
+                    requested,
+                    required,
+                )
+            },
+            current,
+            |config| {
+                let rate = config.sample_rate();
+                let channels = config.channels();
+                if !(8_000..=384_000).contains(&rate) {
+                    return Err("Unsupported device sample rate.".into());
+                }
+                current()?;
+                let converter = if let Some((profile, source_gain)) = &profile {
+                    worker::Converter::profiled(
+                        &decoder,
+                        rate,
+                        channels,
+                        profile.clone(),
+                        *source_gain,
+                        gain.volume(),
+                    )?
+                } else {
+                    worker::Converter::new(&decoder, rate, channels, gain.volume())?
+                };
+                // The existing half-second Phémios budget, expressed in complete frames.
+                let (producer, consumer) = crate::queue::pcm_queue::<f64>(
+                    channels as usize,
+                    render.buffer_frames(rate)?,
+                    false,
+                )
                 .map_err(|e| e.to_string())?;
+                let consumer = consumer
+                    .with_reserve_frames(render.prefill_frames(rate)?)
+                    .map_err(str::to_owned)?;
+                current()?;
+                let signals = Arc::new(Signals {
+                    effects: Mutex::new(filter_updates::FilterUpdates::new(
+                        converter.dsp_channels(),
+                    )),
+                    ..Signals::at_source_frame(seek.target_frames)
+                });
+                signals
+                    .processed
+                    .store(profile.is_some() || channels > 2, Ordering::Release);
+                if render.output_rate.is_some() {
+                    crate::device_events::prepare_pcm_clock(&device, rate)?;
+                } else {
+                    crate::device_events::prepare_automatic_pcm_clock(&device, rate)?;
+                }
+                current()?;
+                let stream =
+                    render::build(&device, config, consumer, signals.clone(), gain.clone())?;
+                Ok((rate, converter, producer, signals, stream))
+            },
+        )?;
         let observer = producer.observer();
-        let consumer = consumer
-            .with_reserve_frames(render.prefill_frames(rate)?)
-            .map_err(str::to_owned)?;
-        current()?;
-        let signals = Arc::new(Signals {
-            effects: Mutex::new(filter_updates::FilterUpdates::new(converter.dsp_channels())),
-            ..Signals::at_source_frame(seek.target_frames)
-        });
-        signals
-            .processed
-            .store(profile.is_some() || channels > 2, Ordering::Release);
-        let stream = render::build(&device, config, consumer, signals.clone(), gain.clone())?;
-        current()?;
         let owned = signals.clone();
         let worker_gain = gain.clone();
         let worker = std::thread::Builder::new()
@@ -413,6 +435,11 @@ impl MinimalPlayer {
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .clone()
+    }
+    /// Decoded source PCM and opened stream rates in Hz, respectively.
+    /// For DSD converted to PCM, the first value is the listening PCM rate.
+    pub fn pcm_rates(&self) -> (u32, u32) {
+        (self.source_rate, self.rate)
     }
     /// Control-thread queue counters without touching the real-time callback.
     pub fn output_health(&self) -> crate::integrity::OutputHealth {
