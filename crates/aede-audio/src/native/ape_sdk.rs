@@ -1,4 +1,4 @@
-//! Owned SDK boundary for legacy frames; callbacks retain the opened file view.
+//! Owned SDK boundary for APE frames; callbacks retain the opened file view.
 use super::super::io::{Abi, Reader};
 use super::{Error, Info, Result, Source};
 use std::{ffi::c_void, ptr::NonNull};
@@ -49,7 +49,7 @@ impl Codec {
         // SAFETY: the SDK borrows this stable ABI until close and writes only
         // this Properties value. Its C++ boundary catches every exception.
         let raw = unsafe { aede_ape_open(reader.abi.as_mut(), &mut actual) };
-        let handle = NonNull::new(raw).ok_or_else(|| Error("legacy APE SDK open failed".into()))?;
+        let handle = NonNull::new(raw).ok_or_else(|| Error("APE SDK open failed".into()))?;
         let codec = Self { handle, reader };
         codec.reader.checked()?;
         if actual.rate != info.sample_rate
@@ -62,14 +62,14 @@ impl Codec {
             || u64::try_from(actual.frames).ok() != info.frames
         {
             return Err(Error(
-                "legacy APE properties disagree with protected header".into(),
+                "APE properties disagree with protected header".into(),
             ));
         }
         Ok(codec)
     }
     pub fn frame(&mut self, start: u64, frames: u32, bytes: usize) -> Result<Vec<u8>> {
         if bytes > 32 * 1024 * 1024 {
-            return Err(Error("legacy APE PCM exceeds frame budget".into()));
+            return Err(Error("APE PCM exceeds frame budget".into()));
         }
         let mut pcm = vec![0; bytes];
         // SAFETY: the exclusively owned handle has a protected integer format.
@@ -86,7 +86,7 @@ impl Codec {
         };
         self.reader.checked()?;
         if usize::try_from(count).ok() != Some(bytes) {
-            return Err(Error("legacy APE frame is damaged or incomplete".into()));
+            return Err(Error("APE frame is damaged or incomplete".into()));
         }
         Ok(pcm)
     }

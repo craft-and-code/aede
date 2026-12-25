@@ -29,7 +29,7 @@ pub(super) struct Decoder {
 }
 enum Backend {
     Current(Box<ape_decoder::ApeDecoder<BufReader<Source>>>),
-    Legacy(sdk::Codec),
+    Sdk(sdk::Codec),
 }
 fn word(bytes: &[u8], at: usize) -> Result<u32> {
     Ok(u32::from_le_bytes(
@@ -84,40 +84,46 @@ impl Decoder {
             ..
         } = metadata;
         file.seek(SeekFrom::Start(0))?;
-        let inner =
-            if version < 3990 || metadata.flags & (512 | 2048 | 4096) != 0 || info.channels > 2 {
-                Backend::Legacy(sdk::Codec::open(
-                    file,
-                    info,
-                    metadata.bits,
-                    version,
-                    blocks,
-                    last,
-                    count,
-                )?)
-            } else {
-                let current = ape_decoder::ApeDecoder::new(BufReader::with_capacity(65536, file))
-                    .map_err(|e| Error(e.to_string()))?;
-                if current.info().is_big_endian
-                    || current.info().is_floating_point
-                    || current.info().is_signed_8bit
-                {
-                    return Err(Error(
-                        "APE requires ordinary little-endian integer PCM".into(),
-                    ));
-                }
-                if current.info().sample_rate != info.sample_rate
-                    || current.info().channels as usize != info.channels
-                    || Some(u32::from(current.info().bits_per_sample)) != info.bits
-                    || Some(current.info().total_samples) != info.frames
-                    || current.total_frames() != count
-                {
-                    return Err(Error(
-                        "APE properties disagree with protected header".into(),
-                    ));
-                }
-                Backend::Current(Box::new(current))
-            };
+        // Stereo PCM32 can need 33 bits for the channel difference. The Rust
+        // decoder can reject a valid frame at its CRC check on such signals.
+        let wide_stereo = info.channels == 2 && metadata.bits == 32;
+        let inner = if version < 3990
+            || metadata.flags & (512 | 2048 | 4096) != 0
+            || info.channels > 2
+            || wide_stereo
+        {
+            Backend::Sdk(sdk::Codec::open(
+                file,
+                info,
+                metadata.bits,
+                version,
+                blocks,
+                last,
+                count,
+            )?)
+        } else {
+            let current = ape_decoder::ApeDecoder::new(BufReader::with_capacity(65536, file))
+                .map_err(|e| Error(e.to_string()))?;
+            if current.info().is_big_endian
+                || current.info().is_floating_point
+                || current.info().is_signed_8bit
+            {
+                return Err(Error(
+                    "APE requires ordinary little-endian integer PCM".into(),
+                ));
+            }
+            if current.info().sample_rate != info.sample_rate
+                || current.info().channels as usize != info.channels
+                || Some(u32::from(current.info().bits_per_sample)) != info.bits
+                || Some(current.info().total_samples) != info.frames
+                || current.total_frames() != count
+            {
+                return Err(Error(
+                    "APE properties disagree with protected header".into(),
+                ));
+            }
+            Backend::Current(Box::new(current))
+        };
         Ok(Self {
             inner,
             info,
@@ -145,7 +151,7 @@ impl Decoder {
             Backend::Current(decoder) => decoder
                 .decode_frame(self.index)
                 .map_err(|e| Error(e.to_string()))?,
-            Backend::Legacy(decoder) => decoder.frame(
+            Backend::Sdk(decoder) => decoder.frame(
                 u64::from(self.index) * u64::from(self.blocks),
                 frames,
                 frames as usize * self.info.channels * width,
