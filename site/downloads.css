@@ -15,11 +15,12 @@
   display: grid;
   place-items: center;
   inline-size: 2.75rem;
-  border: 1px solid var(--download-border);
+  border: 1px solid var(--download-accent);
+  border-inline-start-color: var(--download-border);
   border-start-end-radius: var(--download-radius);
   border-end-end-radius: var(--download-radius);
-  background: var(--download-panel);
-  color: var(--download-text);
+  background: var(--download-accent);
+  color: var(--download-on-accent);
   cursor: pointer;
   list-style: none;
 }
@@ -28,7 +29,11 @@
 }
 .download-options > summary:is(:hover, :focus-visible),
 .download-options[open] > summary {
-  color: var(--download-accent);
+  background: var(--download-hover);
+}
+.download-options > summary:focus-visible {
+  outline: 2px solid var(--download-accent);
+  outline-offset: 2px;
 }
 .download-chevron {
   inline-size: 7px;
@@ -60,6 +65,7 @@
   font-size: 14px;
 }
 .download-menu a:is(:hover, :focus-visible) {
+  background: var(--download-border);
   color: var(--download-accent);
 }
 .download-menu small {
