@@ -135,6 +135,22 @@ fn external_credits_merge_musicbrainz_uuid_casing_and_keep_the_latest_evidence()
     assert_eq!(rows[0]["artist_mbid"].as_str(), Some(upper.as_str()));
     assert_eq!(rows[0]["work"]["mbid"].as_str(), Some(upper.as_str()));
     assert_eq!(project("manual").len(), 2);
+
+    // Equal timestamps must choose the same original spelling in either order.
+    let tied = |order: [usize; 2]| {
+        credits::external_rows(
+            &catalog,
+            &held,
+            EntityKind::Track,
+            Some(0),
+            order.into_iter().map(|index| {
+                let (credit, work, _) = &observations[index];
+                (credit, sources::MUSICBRAINZ, 5, Some(work))
+            }),
+        )
+    };
+    assert_eq!(tied([0, 1]), rows);
+    assert_eq!(tied([1, 0]), rows);
 }
 
 #[test]

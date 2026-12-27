@@ -122,7 +122,8 @@ pub(super) fn external_rows<'a>(
             Entry::Occupied(mut entry) => {
                 let (previous_time, previous_row) = entry.get();
                 if fetched_at > *previous_time
-                    || (fetched_at == *previous_time && row.to_string() < previous_row.to_string())
+                    || (fetched_at == *previous_time
+                        && row.to_string().cmp(&previous_row.to_string()).is_lt())
                 {
                     entry.insert((fetched_at, row));
                 }
