@@ -89,6 +89,7 @@ metadata, never lyrics or line timestamps.
 When matching a recording by its edition position, a missing or zero local
 disc number means disc one, as in the catalog's disc counts. Positive disc
 positions keep their exact meaning.
+An edition answer must identify the selected release-track ID or disc/track position once. A recording filter cannot make contradictory rows for that same placement unambiguous. The independent recording-length lookup remains available when the edition supplies no usable timing.
 
 LRCLIB’s [direct endpoint](https://lrclib.net/docs) accepts a duration from 1 to 3600 seconds. Aède sends whole seconds, so the final fractional second below 3601 seconds remains eligible for a direct lookup. Longer recordings still use the compatible search and public-cache paths.
 
@@ -110,6 +111,8 @@ The service field name does not establish synchronization: the shared parser mus
 
 Direct LRCLIB answers also check their supplied performer/title/duration against the selected track, including plain and instrumental answers. A partial or contradictory supplied signature fails the request; legacy bodies with none of those fields retain the identity of the exact request. Direct synchronized cues must fit the measured track duration plus two seconds. The batch and exact-track chooser keep looking for timed words when the direct answer has no in-range timed text, including when it contains only clearing cues. If no alternative supplies timed words, Aède retains any usable plain lyrics or in-range clearing cues from the direct answer. A lookup that ends without usable text or valid cues creates no sidecar and can be retried.
 
+An LRCLIB answer marked instrumental must contain no lyric words in either field. Metadata and empty clearing cues are allowed. Both fields can supply timed words that fit the recording. A timeline outside the allowed duration or containing only clearing cues leaves the other field eligible. Plain fallback text can come from either field when its content has no timings.
+
 The exact-track administrative job first searches LRCLIB for compatible timed
 versions. Versions with identical chronological cues are deduplicated even when
 their LRC formatting differs or repeated timestamps are grouped on one line.
@@ -127,11 +130,13 @@ Exact track selection supports both legacy JSON and SQLite catalogues; only the 
 A lyrics-only request reads the structural catalogue independently of retained
 enrichment claims and audio analyses. If regular audio files with different
 extensions share a basename in one folder, they share the same LRC destination.
+A difference in basename casing also counts when the directory resolves the spellings to the same name.
 A batch skips these files, and an exact selection refuses the request before
 provider access. This check also sees neighbouring files outside the selected
-catalogue slice.
+catalogue slice. A fresh directory check before publication catches an audio
+file with the same basename that appeared during the provider request.
 
-The same HTTP client, identifying User-Agent and sequential throttle serve every stage. HTTP 429 or exhausted 503 backoff stops the pass rather than switching providers to evade it. An unavailable optional cache preserves a valid plain answer. For very large libraries, LRCLIB's published database remains preferable to repeated public requests.
+The same HTTP client, identifying User-Agent and sequential throttle serve every stage. HTTP 429 or exhausted 503 backoff stops the pass rather than switching providers to evade it. An unavailable optional cache or a cache response that exceeds the sidecar budget after attribution preserves a valid plain answer. For very large libraries, LRCLIB's published database remains preferable to repeated public requests.
 
 This improves new downloads. Existing tags and sidecars are never overwritten, including already downloaded plain words. No reading/playback action starts provider enrichment. Lyrics are a separate copyrighted work; public API availability does not change the rights in the text.
 
@@ -160,7 +165,7 @@ about the rights.
 **A track that already has words is never asked about.** Embedded words are
 read from the catalog's tags. Sidecar presence is checked on disk at both the
 remembered path and the usual `.lrc` destination, so deleting a sidecar permits
-a new fetch before a rescan. The same adjacent spelling rules as local playback find uppercase and mixed-case `.lrc` files even before a rescan. Publication rechecks those names before writing the lowercase destination. The header says how many were left out for each reason, because
+a new fetch before a rescan. The same adjacent spelling rules as local playback find uppercase and mixed-case `.lrc` files even before a rescan. Aède rechecks those names before looking up each queued track, before offering exact-track choices and before writing the lowercase destination. An occupied spelling still blocks download when its entry is unreadable or is a directory. The header says how many were left out for each reason, because
 a filter the reader cannot see is a trap. There is deliberately no `--replace`:
 overwriting a lyrics file somebody wrote or corrected is not something this
 should be able to do by accident, which is the refusal `--covers` already makes
@@ -168,7 +173,7 @@ about artwork.
 
 Presence uses the same parser as display. Metadata-only LRC tags do not hide a missing lyric from acquisition. A genuinely timestamped answer is preferred, including the validated fallbacks above; otherwise readable plain lyrics are used. Metadata-only answers with neither form create no sidecar and no negative cache. Timed empty cues remain meaningful clearing instructions. This does not authorize replacing an existing local sidecar, even if that file contains only headers.
 
-All retrieval modes, including ordinary batches with known duration, require the current regular audio file to match the captured catalogue size and modification time, with subsecond precision when available. The same guard runs before the provider lookup and immediately before publication. A changed, removed or non-regular file receives no sidecar for its earlier recording and remains a reported failure until rescanned. This is metadata identity evidence, not a content hash or protection against a concurrent replacement after the final check.
+All retrieval modes, including ordinary batches with known duration, require the current regular audio file to match the captured catalogue size and modification time, with subsecond precision when available. The lookup also compares the file snapshot from before the request with the current one before using the result and publishing a sidecar. This comparison includes file identity and status-change time on Unix. A changed, removed or non-regular file receives no sidecar for its earlier recording and remains a reported failure until rescanned. This is metadata identity evidence, not a content hash or protection against a concurrent replacement after the final check.
 
 **Each answer is written as a `.lrc` beside its track**, which is the file every
 player already looks for and the one the walk already picks up. It is

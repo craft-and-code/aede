@@ -338,7 +338,7 @@ pub fn preferred_sidecar<'a>(
 pub fn find_local_sidecar(audio: &Path) -> Result<Option<PathBuf>, ReadError> {
     // Probe only names an LRC could have, even in a very large album directory.
     // Keep lowercase priority and use the scanner's path order for other cases.
-    let mut occupied_lowercase = None;
+    let mut occupied = None;
     for extension in [
         super::EXTENSION,
         "LRC",
@@ -354,13 +354,13 @@ pub fn find_local_sidecar(audio: &Path) -> Result<Option<PathBuf>, ReadError> {
             Ok(metadata) if regular(&metadata) => return Ok(Some(path)),
             // Preserve a blocker for diagnostics and no-replace writers when
             // no readable spelling exists, without hiding a regular alternate.
-            Ok(_) if extension == super::EXTENSION => occupied_lowercase = Some(path),
+            Ok(_) if occupied.is_none() => occupied = Some(path),
             Ok(_) => {}
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(_) => return Err(ReadError::SidecarUnavailable),
         }
     }
-    Ok(occupied_lowercase)
+    Ok(occupied)
 }
 
 /// Read complete lyrics for a local audio path without catalog evidence.

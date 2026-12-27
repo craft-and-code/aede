@@ -36,16 +36,16 @@ impl Ask for Canned {
     }
 }
 
-struct ChangedSource {
+struct DuringLookup<F> {
     transport: Canned,
-    replace: Option<std::path::PathBuf>,
+    change: Option<F>,
 }
 
-impl Ask for ChangedSource {
+impl<F: FnOnce()> Ask for DuringLookup<F> {
     fn get_json(&mut self, url: &str) -> Result<Json, Refusal> {
         let answer = self.transport.get_json(url)?;
-        if let Some(path) = self.replace.take() {
-            std::fs::write(path, b"a different recording has replaced this file").unwrap();
+        if let Some(change) = self.change.take() {
+            change();
         }
         Ok(answer)
     }
@@ -156,6 +156,25 @@ fn a_shared_basename_refuses_batch_and_exact_lyrics_before_lookup() {
     std::fs::remove_file(other).unwrap();
     let (targets, _) = survey(&catalog, &[], &super::super::fetch::EVERYTHING, false);
     assert_eq!(targets.len(), 1);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn case_variant_basenames_share_a_lyrics_destination_only_when_the_volume_aliases_them() {
+    let dir = scratch("case_variant_lyrics_destination")
+        .canonicalize()
+        .unwrap();
+    let file = track(&dir, "Song", &[]);
+    let catalog = shelf(&dir, vec![file]);
+    std::fs::write(dir.join("song.wav"), b"Different recording").unwrap();
+    let aliases = dir.join("Song.wav").is_file();
+    let shared = shared_audio_stems(&dir).unwrap();
+    assert_eq!(shared.contains(std::ffi::OsStr::new("Song")), aliases);
+    assert_eq!(shared.contains(std::ffi::OsStr::new("song")), aliases);
+    let (targets, skipped) = survey(&catalog, &[], &super::super::fetch::EVERYTHING, false);
+    assert_eq!(skipped.shared_destination, usize::from(aliases));
+    assert_eq!(targets.len(), usize::from(!aliases));
+    assert!(!dir.join("Song.lrc").exists());
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -484,6 +503,33 @@ fn batch_lyrics_cannot_publish_direct_timings_beyond_the_current_track() {
 }
 
 #[test]
+fn a_queued_track_is_skipped_when_a_sidecar_appears_during_the_batch() {
+    let dir = scratch("sidecar_added_before_queued_request");
+    let catalog = shelf(
+        &dir,
+        vec![track(&dir, "First", &[]), track(&dir, "Second", &[])],
+    );
+    let (targets, _) = survey(&catalog, &[], &super::super::fetch::EVERYTHING, false);
+    assert_eq!(targets.len(), 2);
+    let late_sidecar = targets[1].sidecar.with_extension("LRC");
+    let mut transport = DuringLookup {
+        transport: Canned {
+            answers: vec![Ok(r#"{"instrumental":false,"plainLyrics":null,"syncedLyrics":"[00:03]Synthetic timed line"}"#.into())],
+            asked: vec![],
+        },
+        change: Some(|| std::fs::write(&late_sidecar, "Local words").unwrap()),
+    };
+    run(&args(), &catalog, &mut transport, &[], &asked_for(&[])).unwrap();
+    assert_eq!(transport.transport.asked, [targets[0].url.as_str()]);
+    assert_eq!(
+        std::fs::read_to_string(&late_sidecar).unwrap(),
+        "Local words"
+    );
+    assert!(targets[0].sidecar.is_file());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn direct_lyrics_cannot_accept_another_title_performer_or_duration() {
     let dir = scratch("direct_signature");
     let mut file = track(&dir, "Song", &[]);
@@ -767,12 +813,19 @@ fn batch_lyrics_refuse_sources_changed_before_or_during_the_request() {
         if before_request {
             std::fs::write(&path, b"a different recording has replaced this file").unwrap();
         }
-        let mut transport = ChangedSource {
+        let changed_path = path.clone();
+        let mut transport = DuringLookup {
             transport: Canned {
                 answers: vec![Ok(CRAZY.into())],
                 asked: vec![],
             },
-            replace: (!before_request).then(|| path.clone()),
+            change: (!before_request).then_some(move || {
+                std::fs::write(
+                    changed_path,
+                    b"a different recording has replaced this file",
+                )
+                .unwrap();
+            }),
         };
         run(&args(), &catalog, &mut transport, &[], &asked_for(&[])).unwrap();
         assert!(
@@ -813,18 +866,115 @@ fn a_replaced_audio_file_cannot_receive_version_choices_for_its_previous_recordi
         {"id":1,"artistName":"Ozzy Osbourne","trackName":"Song","duration":296,"instrumental":false,"plainLyrics":null,"syncedLyrics":"[00:02]First version"},
         {"id":2,"artistName":"Ozzy Osbourne","trackName":"Song","duration":296,"instrumental":false,"plainLyrics":null,"syncedLyrics":"[00:03]Second version"}
     ]"#;
-    let mut transport = ChangedSource {
+    let path = dir.join("Song.flac");
+    let mut transport = DuringLookup {
         transport: Canned {
             answers: vec![Ok(response.into())],
             asked: vec![],
         },
-        replace: Some(dir.join("Song.flac")),
+        change: Some(move || {
+            std::fs::write(path, b"a different recording has replaced this file").unwrap();
+        }),
     };
     let error = run(&query, &catalog, &mut transport, &[], &asked).unwrap_err();
     assert!(error.to_string().contains("audio source changed"));
     assert_eq!(transport.transport.asked.len(), 1);
     assert!(!dir.join("Song.lrc").exists());
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+#[cfg(unix)]
+fn a_replacement_with_the_same_length_and_modification_time_gets_no_sidecar() {
+    let dir = scratch("same_metadata_replacement");
+    let file = track(&dir, "Song", &[]);
+    let path = PathBuf::from(&file.path);
+    let sidecar = aede_core::lyrics::sidecar_of(&path);
+    let before = std::fs::metadata(&path).unwrap();
+    let expected = PlaybackSource::from_metadata(&before).unwrap();
+    let catalog = shelf(&dir, vec![file]);
+    let audio = vec![b'x'; before.len() as usize];
+    let mut transport = DuringLookup {
+        transport: Canned {
+            answers: vec![Ok(CRAZY.into())],
+            asked: vec![],
+        },
+        change: Some(move || {
+            std::fs::rename(&path, path.with_extension("original")).unwrap();
+            std::fs::write(&path, audio).unwrap();
+            std::fs::File::options()
+                .write(true)
+                .open(&path)
+                .unwrap()
+                .set_times(std::fs::FileTimes::new().set_modified(before.modified().unwrap()))
+                .unwrap();
+            let after = std::fs::metadata(&path).unwrap();
+            assert!(expected.matches_metadata(&after));
+            assert!(!aede_core::scan::same_file_snapshot(&before, &after));
+        }),
+    };
+    run(&args(), &catalog, &mut transport, &[], &asked_for(&[])).unwrap();
+    assert_eq!(transport.transport.asked.len(), 1);
+    assert!(
+        !sidecar.exists(),
+        "lyrics would belong to the replaced recording"
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_same_basename_audio_file_added_during_lookup_blocks_publication() {
+    use super::super::fetch::Scope;
+
+    for exact in [false, true] {
+        let dir = scratch(&format!("shared_while_fetching_{exact}"))
+            .canonicalize()
+            .unwrap();
+        let file = track(&dir, "Song", &[]);
+        let paths = [file.path.clone()];
+        let catalog = shelf(&dir, vec![file]);
+        let scope = Scope::of(&catalog, &paths).unwrap();
+        let mut asked = asked_for(&[]);
+        asked.scope = &scope;
+        let arguments = if exact {
+            Args::parse([
+                "fetch".into(),
+                "--lyrics".into(),
+                "--lyrics-choice=0".into(),
+            ])
+        } else {
+            args()
+        };
+        let response = if exact {
+            r#"[{"id":1,"artistName":"Ozzy Osbourne","trackName":"Song","duration":296,"instrumental":false,"plainLyrics":null,"syncedLyrics":"[00:02]Synthetic line"}]"#
+        } else {
+            CRAZY
+        };
+        let other = dir.join("Song.wav");
+        let added = other.clone();
+        let mut transport = DuringLookup {
+            transport: Canned {
+                answers: vec![Ok(response.into())],
+                asked: vec![],
+            },
+            change: Some(move || std::fs::write(added, b"Another recording").unwrap()),
+        };
+        let result = run(&arguments, &catalog, &mut transport, &[], &asked);
+        if exact {
+            assert!(
+                result
+                    .unwrap_err()
+                    .to_string()
+                    .contains("share the lyrics destination")
+            );
+        } else {
+            result.unwrap();
+        }
+        assert_eq!(transport.transport.asked.len(), 1);
+        assert!(!dir.join("Song.lrc").exists());
+        assert_eq!(std::fs::read(other).unwrap(), b"Another recording");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }
 
 #[test]
@@ -880,6 +1030,25 @@ fn publication_preserves_a_new_adjacent_sidecar_with_different_extension_casing(
     assert!(error.contains("was left alone"), "{error}");
     assert_eq!(std::fs::read_to_string(&existing).unwrap(), original);
     assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn an_occupied_mixed_case_lyrics_path_prevents_fetch_and_publication() {
+    let dir = scratch("mixed_case_sidecar_blocker");
+    let catalog = shelf(&dir, vec![track(&dir, "Song", &[])]);
+    let blocker = dir.join("Song.LrC");
+    let destination = dir.join("Song.lrc");
+    std::fs::create_dir(&blocker).unwrap();
+    let mut transport = Canned {
+        answers: vec![Ok(CRAZY.into())],
+        asked: vec![],
+    };
+    run(&args(), &catalog, &mut transport, &[], &asked_for(&[])).unwrap();
+    assert!(transport.asked.is_empty());
+    assert!(write_beside(&destination, "[00:03]Synthetic line").is_err());
+    assert!(blocker.is_dir());
+    assert!(!destination.is_file());
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -1271,12 +1440,20 @@ fn synchronized_alternatives_win_before_plain_text_is_saved() {
     assert_eq!(transport.asked.len(), 2);
 
     let misaligned = r#"{"id":20,"artistName":"Artist","trackName":"Song","albumName":"Album","duration":120,"instrumental":false,"plainLyrics":"Plain fallback","syncedLyrics":"[03:10]Wrong timeline"}"#;
+    let at_input_limit = format!(
+        "[00:02]{}\n",
+        "x".repeat(aede_core::lyrics::MAX_INPUT_BYTES - 8)
+    );
+    let mut better_at_limit = Json::obj();
+    better_at_limit.set("provider", "kugou".into());
+    better_at_limit.set("lyrics", at_input_limit.into());
     for (fallback, expected) in [
         (
             Ok(better.into()),
             "[by:Aède via Better Lyrics / Kugou]\n[00:02]Second source",
         ),
         (Err(Refusal::Missing), "Plain fallback"),
+        (Ok(better_at_limit.to_string_compact()), "Plain fallback"),
     ] {
         let mut transport = Canned {
             answers: vec![Ok("[]".into()), Ok(misaligned.into()), fallback],

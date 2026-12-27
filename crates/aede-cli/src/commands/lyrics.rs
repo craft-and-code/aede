@@ -65,6 +65,7 @@ use aede_core::musicbrainz;
 use aede_core::user::PlaybackSource;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
+use std::fs::Metadata;
 use std::path::{Path, PathBuf};
 
 use crate::args::Args;
@@ -248,48 +249,51 @@ pub fn run(
         print!("\r  asking: {}/{}", done + 1, total);
         let _ = std::io::Write::flush(&mut std::io::stdout());
 
-        let fetched = if let Err(why) = current_source(target) {
-            Err(Refusal::Failed(why))
-        } else if let Some(hint) = &target.hint {
-            let resolved = duration(transport, target, hint, backoff);
-            resolved.and_then(|duration| {
-                current_source(target).map_err(Refusal::Failed)?;
-                let version =
-                    version_lookup(transport, target, duration, choice.unwrap_or(0), backoff)?;
-                current_source(target).map_err(Refusal::Failed)?;
-                Ok(version)
-            })
-        } else {
-            lookup(transport, target, backoff).map(Version::Found)
-        };
+        let fetched = (|| -> Result<_, Refusal> {
+            let before = current_source(target).map_err(Refusal::Failed)?;
+            ensure_sidecar_vacant(&target.sidecar).map_err(Refusal::Failed)?;
+            let answer = if let Some(hint) = &target.hint {
+                duration(transport, target, hint, backoff).and_then(|duration| {
+                    ensure_current_source(target, &before).map_err(Refusal::Failed)?;
+                    version_lookup(transport, target, duration, choice.unwrap_or(0), backoff)
+                })
+            } else {
+                lookup(transport, target, backoff).map(Version::Found)
+            };
+            if !answer.as_ref().is_err_and(Refusal::must_stop) {
+                ensure_current_source(target, &before).map_err(Refusal::Failed)?;
+            }
+            answer.map(|version| (version, before))
+        })();
         match fetched {
-            Ok(Version::Options(versions)) => {
+            Ok((Version::Options(versions), _)) => {
                 if choice.is_some() {
+                    ensure_sidecar_vacant(&target.sidecar)?;
                     result("choose", &versions);
                     offered_versions = true;
                 } else {
                     println!("\n  {}", version_choices(&target.title, versions.len()));
                 }
             }
-            Ok(Version::Found(Found::Words(words))) => match current_source(target)
-                .and_then(|()| write_beside(&target.sidecar, &words.text))
-            {
-                Ok(()) => {
-                    written += 1;
-                    if words.synced {
-                        timed += 1;
+            Ok((Version::Found(Found::Words(words)), before)) => {
+                match publish_lyrics(target, &before, &words.text) {
+                    Ok(()) => {
+                        written += 1;
+                        if words.synced {
+                            timed += 1;
+                        }
+                    }
+                    Err(why) => {
+                        if choice.is_some() {
+                            return Err(why.into());
+                        }
+                        failed += 1;
+                        super::fetch::report_failed(&target.title, &why);
                     }
                 }
-                Err(why) => {
-                    if choice.is_some() {
-                        return Err(why.into());
-                    }
-                    failed += 1;
-                    super::fetch::report_failed(&target.title, &why);
-                }
-            },
-            Ok(Version::Found(Found::Instrumental)) => instrumental += 1,
-            Ok(Version::Found(Found::Nothing)) => none += 1,
+            }
+            Ok((Version::Found(Found::Instrumental), _)) => instrumental += 1,
+            Ok((Version::Found(Found::Nothing), _)) => none += 1,
             // A track the service does not know is the ordinary case, not a
             // failure: it answers 404, and a library of any size holds plenty
             // it has never seen.
@@ -381,14 +385,23 @@ pub fn run(
 /// would rather have been told there was another way.
 const BULK: usize = 500;
 
-/// Writes a lyrics file beside its track, and never over one.
-///
-/// The check is here rather than only in [`survey`] because the two are
-/// separated by a network: a `.lrc` that appeared while the run was working —
-/// a second copy of the program, a file dropped in by hand — must not be
-/// overwritten by an answer that was asked for before it existed. The same
-/// reasoning as the cover art pass, and the same refusal.
-fn write_beside(path: &std::path::Path, text: &str) -> Result<(), String> {
+fn publish_lyrics(target: &Target, before: &Metadata, text: &str) -> Result<(), String> {
+    let (folder, stem) = target
+        .path
+        .parent()
+        .zip(target.path.file_stem())
+        .ok_or("could not identify the lyrics destination")?;
+    if shared_audio_stems(folder)
+        .map_err(|why| format!("could not check {}: {why}", target.sidecar.display()))?
+        .contains(stem)
+    {
+        return Err("several audio files share the lyrics destination".into());
+    }
+    ensure_current_source(target, before)?;
+    write_beside(&target.sidecar, text)
+}
+
+fn ensure_sidecar_vacant(path: &Path) -> Result<(), String> {
     if let Some(existing) = find_local_sidecar(path)
         .map_err(|why| format!("could not check {}: {why}", path.display()))?
     {
@@ -397,6 +410,12 @@ fn write_beside(path: &std::path::Path, text: &str) -> Result<(), String> {
             existing.display()
         ));
     }
+    Ok(())
+}
+
+/// Writes beside the track without replacing a sidecar added during lookup.
+fn write_beside(path: &Path, text: &str) -> Result<(), String> {
+    ensure_sidecar_vacant(path)?;
     // A trailing newline, because this is a text file somebody will open in an
     // editor and every other text file on their disk has one.
     let text = match text.ends_with('\n') {
@@ -563,17 +582,52 @@ fn survey(
 
 /// Inspect the directory even for an indexed single-track catalogue read.
 fn shared_audio_stems(folder: &Path) -> std::io::Result<BTreeSet<OsString>> {
-    let mut seen = BTreeSet::new();
-    let mut shared = BTreeSet::new();
+    let mut by_spelling = BTreeMap::<String, Vec<PathBuf>>::new();
     for entry in std::fs::read_dir(folder)? {
         let entry = entry?;
         let name = PathBuf::from(entry.file_name());
         if aede_core::tags::is_audio_path(&name)
             && entry.file_type()?.is_file()
             && let Some(stem) = name.file_stem()
-            && !seen.insert(stem.to_os_string())
         {
-            shared.insert(stem.to_os_string());
+            by_spelling
+                .entry(stem.to_string_lossy().to_lowercase())
+                .or_default()
+                .push(name);
+        }
+    }
+
+    let mut shared = BTreeSet::new();
+    for names in by_spelling.values().filter(|names| names.len() > 1) {
+        for (index, name) in names.iter().enumerate() {
+            let Some(stem) = name.file_stem() else {
+                continue;
+            };
+            for other in &names[..index] {
+                let Some((other_stem, other_extension)) = other.file_stem().zip(other.extension())
+                else {
+                    continue;
+                };
+                if stem == other_stem {
+                    shared.insert(stem.to_os_string());
+                    continue;
+                }
+                // Ask the actual volume whether this spelling reaches the other
+                // audio file, without creating an LRC or assuming OS-wide casing.
+                let alias = name.with_extension(other_extension);
+                if names.contains(&alias) {
+                    continue;
+                }
+                match std::fs::symlink_metadata(folder.join(alias)) {
+                    Ok(metadata) if metadata.is_file() => {
+                        shared.insert(stem.to_os_string());
+                        shared.insert(other_stem.to_os_string());
+                    }
+                    Ok(_) => {}
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(error) => return Err(error),
+                }
+            }
         }
     }
     Ok(shared)
@@ -586,11 +640,20 @@ fn version_choices(title: &str, count: usize) -> String {
     )
 }
 
-fn current_source(target: &Target) -> Result<(), String> {
+const SOURCE_CHANGED: &str = "audio source changed; rescan before retrieving lyrics";
+
+fn current_source(target: &Target) -> Result<Metadata, String> {
     std::fs::symlink_metadata(&target.path)
-        .is_ok_and(|metadata| target.source.matches_metadata(&metadata))
+        .ok()
+        .filter(|metadata| target.source.matches_metadata(metadata))
+        .ok_or_else(|| SOURCE_CHANGED.into())
+}
+
+fn ensure_current_source(target: &Target, before: &Metadata) -> Result<(), String> {
+    let after = current_source(target)?;
+    aede_core::scan::same_file_snapshot(before, &after)
         .then_some(())
-        .ok_or_else(|| "audio source changed; rescan before retrieving lyrics".into())
+        .ok_or_else(|| SOURCE_CHANGED.into())
 }
 
 fn duration(
@@ -599,7 +662,7 @@ fn duration(
     hint: &DurationHint,
     backoff: &[std::time::Duration],
 ) -> Result<u64, Refusal> {
-    current_source(target).map_err(Refusal::Failed)?;
+    let before = current_source(target).map_err(Refusal::Failed)?;
     if target.duration_ms > 0 {
         return Ok(target.duration_ms);
     }
@@ -608,7 +671,7 @@ fn duration(
         .and_then(|tags| tags.properties.duration_ms)
         .filter(|ms| *ms >= 1000)
     {
-        current_source(target).map_err(Refusal::Failed)?;
+        ensure_current_source(target, &before).map_err(Refusal::Failed)?;
         return Ok(ms);
     }
     let mut service = |url: &str| match ask_with_backoff(transport, url, backoff) {
@@ -748,11 +811,10 @@ fn version_lookup(
     };
     match ask_with_backoff(transport, &query.better_url(), backoff) {
         Ok(value) => {
-            if let Some(words) = read_better(&value, &query) {
-                return Ok(Version::Found(Found::Words(attributed(
-                    words,
-                    "Better Lyrics / Kugou",
-                )?)));
+            if let Some(words) = read_better(&value, &query)
+                .and_then(|words| attributed(words, "Better Lyrics / Kugou").ok())
+            {
+                return Ok(Version::Found(Found::Words(words)));
             }
         }
         Err(error) if error.must_stop() => return Err(error),

@@ -26,6 +26,25 @@ fn malformed_success_bodies_are_not_reported_as_a_normal_lyrics_miss() {
 }
 
 #[test]
+fn checked_instrumental_answers_cannot_also_contain_lyric_words() {
+    for (field, text) in [
+        ("plainLyrics", "Plain words"),
+        ("syncedLyrics", "[00:01]Timed words"),
+        ("plainLyrics", "[00:01]Timed words in the other field"),
+    ] {
+        let mut answer =
+            parse(r#"{"instrumental":true,"plainLyrics":null,"syncedLyrics":null}"#).unwrap();
+        answer.set(field, text.into());
+        assert!(read_checked(&answer).is_err(), "{field}: {text}");
+    }
+
+    let clearing =
+        parse(r#"{"instrumental":true,"plainLyrics":"[ar:Fixture]","syncedLyrics":"[00:02]"}"#)
+            .unwrap();
+    assert_eq!(read_checked(&clearing), Ok(Found::Instrumental));
+}
+
+#[test]
 fn metadata_only_lyrics_do_not_hide_plain_words_or_become_a_words_answer() {
     for body in [
         r#"{"instrumental":false,"plainLyrics":null,"syncedLyrics":"[ar:Fixture]\n[ti:Title]\n[by:Editor]\n[offset:10]"}"#,

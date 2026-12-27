@@ -61,6 +61,60 @@ fn clearing_only_timings_do_not_hide_readable_plain_lyrics() {
 }
 
 #[test]
+fn direct_answers_keep_plain_text_in_the_synced_field_when_other_cues_cannot_be_used() {
+    let query = Query {
+        artist: "Artist",
+        title: "Song",
+        album: "Album",
+        duration_ms: 120_000,
+    };
+    for cues in ["[03:00]Too late", "[00:03]"] {
+        let mut answer = json(
+            r#"{"artistName":"Artist","trackName":"Song","duration":120,"instrumental":false,
+                 "plainLyrics":null,"syncedLyrics":"Readable plain words"}"#,
+        );
+        answer.set("plainLyrics", cues.into());
+        assert_eq!(
+            read_direct(&answer, &query),
+            Ok(Found::Words(Words {
+                text: "Readable plain words".into(),
+                synced: false,
+            }))
+        );
+    }
+}
+
+#[test]
+fn usable_timed_words_in_either_field_survive_clearings_and_an_out_of_range_timeline() {
+    let query = Query {
+        artist: "Artist",
+        title: "Song",
+        album: "Album",
+        duration_ms: 120_000,
+    };
+    let expected = Words {
+        text: "[00:04]Synthetic timed line".into(),
+        synced: true,
+    };
+    for rejected in ["[03:00]Too late", "[00:01]\n[00:02]"] {
+        let mut answer = json(
+            r#"{"id":24,"artistName":"Artist","trackName":"Song","albumName":"Album","duration":120,"instrumental":false,"plainLyrics":null,"syncedLyrics":null}"#,
+        );
+        answer.set("syncedLyrics", rejected.into());
+        answer.set("plainLyrics", expected.text.clone().into());
+        assert_eq!(
+            read_direct(&answer, &query),
+            Ok(Found::Words(expected.clone()))
+        );
+        assert_eq!(read_candidate(&answer, &query).unwrap().words, expected);
+        assert_eq!(
+            read_search(&Json::Arr(vec![answer]), &query),
+            Some(expected.clone())
+        );
+    }
+}
+
+#[test]
 fn identical_search_rows_may_repeat_without_an_ambiguous_version_identifier() {
     let row = json(
         r#"{"id":7,"artistName":"Artist","trackName":"Song","duration":120,"instrumental":false,"plainLyrics":null,"syncedLyrics":"[00:01]Synthetic line"}"#,

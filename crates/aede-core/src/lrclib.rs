@@ -144,12 +144,23 @@ pub fn read_checked(value: &Json) -> Result<Found, String> {
 }
 
 pub(crate) fn validate_answer(value: &Json) -> Result<(), String> {
-    if value.field_optional_bool("instrumental").is_none() {
-        return Err("LRCLIB returned no valid instrumental flag".to_string());
-    }
+    let instrumental = value
+        .field_optional_bool("instrumental")
+        .ok_or("LRCLIB returned no valid instrumental flag")?;
     for field in ["plainLyrics", "syncedLyrics"] {
-        if !matches!(value.get(field), Some(Json::Str(_) | Json::Null)) {
-            return Err(format!("LRCLIB returned no valid {field} field"));
+        match value.get(field) {
+            Some(Json::Str(text)) if instrumental => {
+                if text.len() > crate::lyrics::MAX_INPUT_BYTES {
+                    return Err("LRCLIB returned oversized text for an instrumental".into());
+                }
+                let lines = crate::lyrics::parse_complete(text, crate::lyrics::MAX_TEXT_BYTES)
+                    .map_err(|_| "LRCLIB returned unreadable text for an instrumental")?;
+                if lines.iter().any(|line| !line.text.trim().is_empty()) {
+                    return Err("LRCLIB returned lyric words for an instrumental".into());
+                }
+            }
+            Some(Json::Str(_) | Json::Null) => {}
+            _ => return Err(format!("LRCLIB returned no valid {field} field")),
         }
     }
     Ok(())

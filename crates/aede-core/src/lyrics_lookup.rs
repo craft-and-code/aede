@@ -195,7 +195,7 @@ fn matching_duration(candidate: &Json, query: &Query<'_>) -> Option<u64> {
 /// Check direct answers too: supplied signatures must match and cues must fit.
 /// Legacy bodies without signature fields retain their requested-track identity.
 pub fn read_direct(value: &Json, query: &Query<'_>) -> Result<Found, String> {
-    let found = lrclib::read_checked(value)?;
+    lrclib::validate_answer(value)?;
     let duration = if ["artistName", "trackName", "duration"]
         .iter()
         .any(|field| value.get(field).is_some())
@@ -205,30 +205,28 @@ pub fn read_direct(value: &Json, query: &Query<'_>) -> Result<Found, String> {
     } else {
         query.duration_ms
     };
-    let end = if query.duration_ms == 0 {
+    let duration = if query.duration_ms == 0 {
         duration
     } else {
         duration.min(query.duration_ms)
+    };
+    if value.field_bool("instrumental") {
+        return Ok(Found::Instrumental);
     }
-    .saturating_add(2000);
-    match found {
-        Found::Words(words) if words.synced => {
-            let lines = crate::lyrics::parse(&words.text);
-            let fits = lines
-                .iter()
-                .all(|line| line.at_ms.is_none_or(|at| at <= end));
-            if fits && has_timed_words(&lines) {
+
+    let mut plain = None;
+    let mut clearing = None;
+    for words in answer_fields(value) {
+        if !words.synced {
+            plain.get_or_insert(words);
+        } else if let Some(lines) = fitting_timeline(&words, duration) {
+            if has_timed_words(&lines) {
                 return Ok(Found::Words(words));
             }
-            let fallback = if fits {
-                Found::Words(words)
-            } else {
-                Found::Nothing
-            };
-            Ok(plain_words(value).map_or(fallback, Found::Words))
+            clearing.get_or_insert(words);
         }
-        found => Ok(found),
     }
+    Ok(plain.or(clearing).map_or(Found::Nothing, Found::Words))
 }
 
 /// Keep plain lyrics from a matching record when its synchronized text is unusable.
@@ -238,33 +236,46 @@ pub fn read_plain(value: &Json, query: &Query<'_>) -> Option<Words> {
 }
 
 fn plain_words(value: &Json) -> Option<Words> {
-    Words::parse(value.field_str("plainLyrics")?).filter(|words| !words.synced)
+    ["plainLyrics", "syncedLyrics"]
+        .into_iter()
+        .find_map(|field| Words::parse(value.field_str(field)?).filter(|words| !words.synced))
+}
+
+fn answer_fields(value: &Json) -> impl Iterator<Item = Words> + '_ {
+    ["syncedLyrics", "plainLyrics"]
+        .into_iter()
+        .filter_map(|field| Words::parse(value.field_str(field)?))
 }
 
 fn compatible(candidate: &Json, query: &Query<'_>) -> Option<(u64, Words)> {
     let duration_ms = matching_duration(candidate, query)?;
-    let Found::Words(words) = lrclib::read_checked(candidate).ok()? else {
+    lrclib::validate_answer(candidate).ok()?;
+    if candidate.field_bool("instrumental") {
         return None;
-    };
+    }
     let end = if query.duration_ms == 0 {
         duration_ms
     } else {
         query.duration_ms.min(duration_ms)
     };
-    Some((duration_ms, timed(words, end)?))
+    let words = answer_fields(candidate).find_map(|words| timed(words, end))?;
+    Some((duration_ms, words))
 }
 
 fn timed(words: Words, duration_ms: u64) -> Option<Words> {
+    has_timed_words(&fitting_timeline(&words, duration_ms)?).then_some(words)
+}
+
+fn fitting_timeline(words: &Words, duration_ms: u64) -> Option<Vec<crate::lyrics::Line>> {
+    let end = duration_ms.saturating_add(2000);
     if !words.synced {
         return None;
     }
-    let end = duration_ms.saturating_add(2000);
     let lines = crate::lyrics::parse(&words.text);
-    (has_timed_words(&lines)
-        && lines
-            .iter()
-            .all(|line| line.at_ms.is_none_or(|at| at <= end)))
-    .then_some(words)
+    lines
+        .iter()
+        .all(|line| line.at_ms.is_none_or(|at| at <= end))
+        .then_some(lines)
 }
 
 fn has_timed_words(lines: &[crate::lyrics::Line]) -> bool {
