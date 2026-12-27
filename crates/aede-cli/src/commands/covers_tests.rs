@@ -889,6 +889,8 @@ fn a_missing_or_invalid_thumbnail_uses_another_size_of_the_same_front() {
         (true, Err(Refusal::Missing)),
         (false, Ok(b"unreadable image".to_vec())),
         (true, Ok(b"unreadable image".to_vec())),
+        (false, Err(Refusal::UnavailableImage("HTTP 410".into()))),
+        (true, Err(Refusal::UnavailableImage("too large".into()))),
     ] {
         let dir = sandbox(if cached {
             "cached_thumbnail"
@@ -928,6 +930,80 @@ fn a_missing_or_invalid_thumbnail_uses_another_size_of_the_same_front() {
         ));
         std::fs::remove_dir_all(dir).unwrap();
     }
+}
+
+#[test]
+fn an_unusable_booklet_thumbnail_falls_back_to_the_original_at_the_same_position() {
+    let thumb = "https://example.test/booklet-1200.jpg";
+    let original = "https://example.test/booklet.jpg";
+    let index = aede_core::json::parse(&format!(
+        r#"{{"images":[{{"types":["Booklet"],"image":"{original}",
+                          "thumbnails":{{"1200":"{thumb}"}}}}]}}"#
+    ))
+    .unwrap();
+    for thumbnail in [
+        Ok(b"unreadable image".to_vec()),
+        Err(Refusal::UnavailableImage("too large".into())),
+    ] {
+        let dir = sandbox("invalid_booklet_thumbnail");
+        let folder = coverart::extras_in(&dir);
+        let missing = missing_extras(&index, Size::Thumbnail(1200), &folder);
+        let mut transport = Canned::new(vec![], vec![thumbnail, Ok(JPEG.to_vec())]);
+        let mut written = 0;
+        download_others(&mut transport, &[], &missing, &folder, &mut written).unwrap();
+        assert_eq!(transport.asked, [thumb, original]);
+        assert_eq!(written, 1);
+        assert_eq!(std::fs::read(folder.join("booklet.jpg")).unwrap(), JPEG);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
+fn a_second_archive_front_is_used_when_all_addresses_for_the_preferred_front_fail() {
+    let dir = sandbox("alternate_archive_front");
+    let catalog = library(&dir, false, None);
+    let path = sources::sources_path(&dir);
+    let mut held = Sources::default();
+    let target = targets(&catalog, &held).remove(0);
+    let indexed = r#"{"images":[
+        {"front":true,"image":"https://example.test/alternate.jpg",
+         "thumbnails":{"1200":"https://example.test/first-1200.jpg"}},
+        {"front":true,"approved":true,"image":"https://example.test/first.jpg",
+         "thumbnails":{"1200":"https://example.test/first-1200.jpg"}},
+        {"types":["Back"],"image":"https://example.test/back.jpg"}
+    ]}"#;
+    let mut transport = Canned::new(
+        vec![Ok(indexed.into())],
+        vec![
+            Err(Refusal::Missing),
+            Ok(b"unreadable original".to_vec()),
+            Ok(JPEG.to_vec()),
+        ],
+    );
+    run(
+        &catalog,
+        &mut transport,
+        &[],
+        &mut held,
+        &path,
+        &asked(DEFAULT_SIZE, false, false),
+    )
+    .unwrap();
+    assert_eq!(
+        transport.asked,
+        [
+            target.index_url(),
+            "https://example.test/first-1200.jpg",
+            "https://example.test/first.jpg",
+            "https://example.test/alternate.jpg",
+        ]
+    );
+    assert_eq!(std::fs::read(cover_in(&dir)).unwrap(), JPEG);
+    assert!(matches!(
+        &held.get(&target.entity, coverart::SOURCE).unwrap().facts,
+        Facts::Release(facts) if facts.cover_art.as_deref() == Some("https://example.test/alternate.jpg")
+    ));
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]

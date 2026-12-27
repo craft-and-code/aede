@@ -5,6 +5,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 const MAX_PREVIEW_BYTES: usize = 192 * 1024;
+const MAX_IMAGE_SOURCES: usize = 4;
 
 /// Safe failure categories, without provider response bodies or credentials.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -62,44 +63,65 @@ pub fn download_label_image(
             Err(http::Error::Status(404)) => return Ok(None),
             Err(error) => return Err(label_lookup_error(error)),
         };
-    let Some(url) = label_image(&answer, id).map_err(|_| LabelImageError::Unavailable)? else {
-        return Ok(None);
-    };
-    let bytes = client
-        .get_bytes_limited(&url, 1024 * 1024)
-        .map_err(|_| LabelImageError::Unavailable)?;
-    let image =
-        coverart::render_image(&bytes, Some(256)).map_err(|_| LabelImageError::Unavailable)?;
-    if image.bytes.len() > MAX_PREVIEW_BYTES {
-        return Err(LabelImageError::Unavailable);
-    }
-    Ok(Some(image))
+    render_label_image(&answer, id, |url| {
+        client.get_bytes_limited(url, 1024 * 1024)
+    })
 }
 
-fn label_image(answer: &Json, id: u64) -> Result<Option<String>, &'static str> {
+fn render_label_image(
+    answer: &Json,
+    id: u64,
+    mut download: impl FnMut(&str) -> Result<Vec<u8>, http::Error>,
+) -> Result<Option<coverart::RenderedImage>, LabelImageError> {
+    let urls = label_images(answer, id).map_err(|_| LabelImageError::Unavailable)?;
+    if urls.is_empty() {
+        return Ok(None);
+    }
+    for url in urls {
+        let bytes = match download(url) {
+            Ok(bytes) => bytes,
+            Err(http::Error::Status(404 | 410) | http::Error::BodyTooLarge(_)) => continue,
+            Err(_) => return Err(LabelImageError::Unavailable),
+        };
+        if let Ok(image) = coverart::render_image(&bytes, Some(256))
+            && image.bytes.len() <= MAX_PREVIEW_BYTES
+        {
+            return Ok(Some(image));
+        }
+    }
+    Err(LabelImageError::Unavailable)
+}
+
+fn label_images(answer: &Json, id: u64) -> Result<Vec<&str>, &'static str> {
     if label_name(answer, id).is_none() {
         return Err("Discogs returned a different label");
     }
     let images = match answer.get("images") {
-        None | Some(Json::Null) => return Ok(None),
+        None | Some(Json::Null) => return Ok(Vec::new()),
         Some(Json::Arr(images)) => images,
         Some(_) => return Err("Discogs returned an unreadable label image list"),
     };
-    let mut fallback = None;
-    for image in images {
-        let Some(url) = ["uri", "uri150"]
-            .into_iter()
-            .filter_map(|field| image.get(field).and_then(Json::as_str))
-            .find(|url| image_url(url))
-        else {
-            continue;
-        };
-        if image.get("type").and_then(Json::as_str) == Some("primary") {
-            return Ok(Some(url.to_owned()));
+    let mut urls = Vec::new();
+    for primary in [true, false] {
+        let ranked = images.iter().filter(|image| {
+            (image.get("type").and_then(Json::as_str) == Some("primary")) == primary
+        });
+        for image in ranked {
+            for url in ["uri", "uri150"]
+                .into_iter()
+                .filter_map(|field| image.get(field).and_then(Json::as_str))
+                .filter(|url| image_url(url))
+            {
+                if !urls.contains(&url) {
+                    urls.push(url);
+                    if urls.len() == MAX_IMAGE_SOURCES {
+                        return Ok(urls);
+                    }
+                }
+            }
         }
-        fallback.get_or_insert(url);
     }
-    Ok(fallback.map(str::to_owned))
+    Ok(urls)
 }
 
 fn image_url(url: &str) -> bool {

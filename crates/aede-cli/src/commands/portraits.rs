@@ -58,7 +58,7 @@
 
 use std::path::{Path, PathBuf};
 
-use aede_core::coverart::{self, Kind};
+use aede_core::coverart::{self, ImageWriteError, Kind};
 use aede_core::model::Catalog;
 use aede_core::sources::{self, Facts, Picture, SourceRecord};
 use aede_core::user::EntityRef;
@@ -107,14 +107,9 @@ struct Target {
 /// What became of asking about one artist.
 enum Outcome {
     /// A picture was found and is now on disk.
-    Written {
-        source: &'static str,
-        url: String,
-        /// `false` when a file was already there — written by a previous,
-        /// interrupted run, or dropped in by hand — in which case nothing
-        /// was downloaded twice, only recorded.
-        new: bool,
-    },
+    Written { source: &'static str, url: String },
+    /// A local portrait appeared before publication. Its provenance is unknown.
+    Already,
     /// Asked, and nothing was found — everywhere it was still worth asking.
     Nothing {
         wikidata_asked: bool,
@@ -336,11 +331,13 @@ pub fn run(
 
         match attempt(transport, backoff, target, fanarttv_key) {
             Ok(outcome) => {
-                store(held, target, &outcome);
-                sources::save(held, path)?;
-                match outcome {
-                    Outcome::Written { new: true, .. } => written += 1,
-                    Outcome::Written { new: false, .. } => already += 1,
+                if !matches!(&outcome, Outcome::Already) {
+                    store(held, target, &outcome);
+                    sources::save(held, path)?;
+                }
+                match &outcome {
+                    Outcome::Written { .. } => written += 1,
+                    Outcome::Already => already += 1,
                     Outcome::Nothing { .. } => none += 1,
                 }
                 done += 1;
@@ -367,7 +364,7 @@ pub fn run(
             "  {}",
             ui::dim(&format!(
                 "{} already had a picture on disk, placed by hand or by an \
-                 interrupted run — nothing was downloaded twice",
+                 interrupted run — the existing image was kept",
                 ui::plural(already, "artist")
             ))
         );
@@ -416,14 +413,24 @@ fn attempt(
             .as_ref()
             .and_then(|doc| wikipedia::portrait_file(doc, id))
         {
-            let url = wikipedia::commons_file_url(&file, PORTRAIT_WIDTH);
-            let bytes = ask_bytes(transport, &url, backoff)?;
-            let new = write(target, &bytes)?;
-            return Ok(Outcome::Written {
-                source: wikipedia::PORTRAIT_SOURCE,
-                url,
-                new,
-            });
+            let thumbnail = wikipedia::commons_file_url(&file, PORTRAIT_WIDTH);
+            let written = match ask_bytes(transport, &thumbnail, backoff) {
+                Ok(bytes) => match write(target, &bytes) {
+                    Err(ImageWriteError::InvalidImage(_)) => None,
+                    result => Some(result),
+                },
+                Err(Refusal::Missing) => None,
+                Err(why) => return Err(why),
+            };
+            let (written, url) = match written {
+                Some(result) => (result, thumbnail),
+                None => {
+                    let original = wikipedia::commons_original_file_url(&file);
+                    let bytes = ask_bytes(transport, &original, backoff)?;
+                    (write(target, &bytes), original)
+                }
+            };
+            return portrait_outcome(written, wikipedia::PORTRAIT_SOURCE, url);
         }
     }
 
@@ -446,12 +453,7 @@ fn attempt(
         }
         if let Some(url) = doc.as_ref().and_then(fanarttv::portrait_url) {
             let bytes = ask_bytes(transport, &url, backoff)?;
-            let new = write(target, &bytes)?;
-            return Ok(Outcome::Written {
-                source: fanarttv::SOURCE,
-                url,
-                new,
-            });
+            return portrait_outcome(write(target, &bytes), fanarttv::SOURCE, url);
         }
     }
 
@@ -461,18 +463,27 @@ fn attempt(
     })
 }
 
+fn portrait_outcome(
+    written: Result<bool, ImageWriteError>,
+    source: &'static str,
+    url: String,
+) -> Result<Outcome, Refusal> {
+    match written {
+        Ok(true) => Ok(Outcome::Written { source, url }),
+        Ok(false) => Ok(Outcome::Already),
+        Err(why) => Err(Refusal::Failed(why.into_message())),
+    }
+}
+
 /// Writes the picture into the target's folder, unless one is already there.
 ///
 /// The general-purpose writer this program keeps for every image it puts
 /// into somebody's library — see [`coverart::write_image`] — carrying both of
 /// its guards: the bytes are validated, and nothing already there is ever
 /// overwritten. `true` means this call is the one that wrote it.
-fn write(target: &Target, bytes: &[u8]) -> Result<bool, Refusal> {
-    match coverart::write_image(&target.destination, Kind::Artist, (0, 1), bytes) {
-        Ok(coverart::Written::New(_)) => Ok(true),
-        Ok(coverart::Written::Already(_)) => Ok(false),
-        Err(why) => Err(Refusal::Failed(why)),
-    }
+fn write(target: &Target, bytes: &[u8]) -> Result<bool, ImageWriteError> {
+    coverart::write_image_checked(&target.destination, Kind::Artist, (0, 1), bytes)
+        .map(|written| matches!(written, coverart::Written::New(_)))
 }
 
 /// Files what was found, including when that was nothing.
@@ -504,7 +515,8 @@ fn store(held: &mut sources::Sources, target: &Target, outcome: &Outcome) {
         });
     };
     match outcome {
-        Outcome::Written { source, url, .. } => file(source, Some(Picture { url: url.clone() })),
+        Outcome::Written { source, url } => file(source, Some(Picture { url: url.clone() })),
+        Outcome::Already => {}
         Outcome::Nothing {
             wikidata_asked,
             fanarttv_asked,

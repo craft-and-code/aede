@@ -6,6 +6,8 @@ The authenticated owner's response accepts only `offset`, `limit` (1–200) and 
 
 A MusicBrainz artist identity rejected under the current catalogue reference cannot supply suggestions through an older reference to the same identity.
 
+`year` comes from a readable year, month or full release date. An unreadable date leaves `year` null and the album in the report.
+
 `PUT /api/me/v1/missing` accepts `{release_group:"UUID",set_aside:true|false}`, with no query. Engines advertising `missing_decision_batch_v1` also accept `{release_groups:["UUID",...],set_aside:true|false}` for 1–200 distinct UUIDs. Exactly one selector is required. The server verifies that every new decision names a current missing album and checks the owner's remaining capacity. The batch saves atomically under one writer lock. A retry of an already saved decision succeeds even if the group has since left the missing list. The batch response returns `release_groups` and `set_aside`. Both shapes fit the existing 16 KiB request envelope.
 
 A user or administrator can hide current missing studio-album suggestions, or restore decisions; auditors are refused. The shared locked personal writer retains the current owner and preserves corrupt stores. Repeated identical writes are idempotent; at most 4096 decisions per owner are accepted. UUID selection cannot hide a different same-name album. No source record, audio file, tag or catalog release is removed. Source discography refresh and ordinary additions recompute missing status without stale stored missing flags.
@@ -25,3 +27,5 @@ Responses are image/jpeg or image/png with no-store, or 204 when the archive/cac
 If both cache extensions exist, a readable PNG can supply the cover when the JPEG is unreadable. The cache keeps both files untouched. An unreadable entry with no usable alternative still reports an error.
 
 Curated CAA `/release-group/{id}/front-500` acquisition precedes the JSON index fallback. A missing thumbnail or one that fails image validation can use the bounded original front, including when both addresses come from the JSON index. If the selected front has other supported thumbnails, Aède can use one of those when the preferred size and original are unavailable or invalid. A failed transfer or validation without a usable replacement leaves the group eligible for a retry. The saved image and the 24-hour absence receipt both use the same case-insensitive UUID. Legacy HTTP image addresses returned by the archive are upgraded to HTTPS only for the already-allowed archive authorities. Images undergo complete validation before separate cache publication.
+
+HTTP 410 is handled as an unavailable image. Oversized responses and index addresses outside the allowed archive authorities leave other candidate images eligible. If none are usable, these failures do not produce a cached absence. Rate limiting and network failures still stop the current request.

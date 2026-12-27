@@ -478,7 +478,7 @@ fn artist_biography<'a>(
     reader: Option<&store::sqlite::browse::Reader>,
 ) -> Result<Option<&'a Prose>, ApiError> {
     let summary = |record: &'a SourceRecord| match &record.facts {
-        Facts::Artist(facts) => facts.summary.as_ref(),
+        Facts::Artist(facts) => facts.summary.as_ref().filter(|prose| prose.is_usable()),
         _ => None,
     };
     let current_identity = musicbrainz_claim.filter(|record| {

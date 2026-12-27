@@ -49,13 +49,18 @@ pub(super) fn cached(data: &Path, group: &str) -> Result<Option<RenderedImage>, 
     }
     failure.map_or(Ok(None), |message| Err(message.into()))
 }
+enum ImageRequestError {
+    Unusable(String),
+    Request(String),
+}
+type ImageResponse = Result<Option<Vec<u8>>, ImageRequestError>;
+
 trait Archive {
-    fn direct_front(&mut self, _group: &str, _size: Size) -> Result<Option<Vec<u8>>, String> {
+    fn direct_front(&mut self, _group: &str, _size: Size) -> ImageResponse {
         Ok(None)
     }
     fn index(&mut self, group: &str) -> Result<Option<Json>, String>;
-    /// A vanished image can fall back to another size. Other failures stop the request.
-    fn image(&mut self, url: &str) -> Result<Option<Vec<u8>>, String>;
+    fn image(&mut self, url: &str) -> ImageResponse;
 }
 fn archive_image(url: &str) -> bool {
     // Only archive-selected HTTPS media authorities are accepted, never client URLs.
@@ -79,11 +84,14 @@ fn obtain(
     }
     let mut invalid_front = None;
     for size in [Size::Thumbnail(500), Size::Original] {
-        if let Some(bytes) = archive.direct_front(group, size)? {
-            match coverart::render_image(&bytes, Some(512)) {
+        match archive.direct_front(group, size) {
+            Ok(Some(bytes)) => match coverart::render_image(&bytes, Some(512)) {
                 Ok(rendered) => return publish(data, group, &bytes, rendered).map(Some),
                 Err(error) => invalid_front = Some(error),
-            }
+            },
+            Ok(None) => {}
+            Err(ImageRequestError::Unusable(error)) => invalid_front = Some(error),
+            Err(ImageRequestError::Request(error)) => return Err(error),
         }
     }
 
@@ -106,12 +114,24 @@ fn obtain(
         if !attempted.insert(candidate.clone()) {
             continue;
         }
-        if !archive_image(&candidate) {
-            return Err("unsupported archive image authority".into());
-        }
-        let Some(bytes) = archive.image(&candidate)? else {
-            invalid_front = Some("archive index image no longer exists".into());
-            continue;
+        let response = if archive_image(&candidate) {
+            archive.image(&candidate)
+        } else {
+            Err(ImageRequestError::Unusable(
+                "unsupported archive image authority".into(),
+            ))
+        };
+        let bytes = match response {
+            Ok(Some(bytes)) => bytes,
+            Ok(None) => {
+                invalid_front.get_or_insert_with(|| "archive index image no longer exists".into());
+                continue;
+            }
+            Err(ImageRequestError::Unusable(error)) => {
+                invalid_front = Some(error);
+                continue;
+            }
+            Err(ImageRequestError::Request(error)) => return Err(error),
         };
         match coverart::render_image(&bytes, Some(512)) {
             Ok(rendered) => return publish(data, group, &bytes, rendered).map(Some),
@@ -170,8 +190,20 @@ impl Network {
         })
     }
 }
+
+#[cfg(feature = "fetch")]
+fn image_response(response: Result<Vec<u8>, aede_core::http::Error>) -> ImageResponse {
+    use aede_core::http::Error;
+    match response {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(Error::Status(404 | 410)) => Ok(None),
+        Err(error @ Error::BodyTooLarge(_)) => Err(ImageRequestError::Unusable(error.to_string())),
+        Err(error) => Err(ImageRequestError::Request(error.to_string())),
+    }
+}
+
 impl Archive for Network {
-    fn direct_front(&mut self, group: &str, size: Size) -> Result<Option<Vec<u8>>, String> {
+    fn direct_front(&mut self, group: &str, size: Size) -> ImageResponse {
         #[cfg(feature = "fetch")]
         {
             let suffix = match size {
@@ -180,18 +212,18 @@ impl Archive for Network {
             };
             let url = format!("{}{suffix}", coverart::index_url(group));
             match self.client().get_bytes(&url) {
-                Ok(bytes) => Ok(Some(bytes)),
-                Err(aede_core::http::Error::Status(404)) => Ok(None),
                 Err(aede_core::http::Error::Status(500)) if matches!(size, Size::Thumbnail(_)) => {
                     Ok(None)
                 }
-                Err(error) => Err(error.to_string()),
+                response => image_response(response),
             }
         }
         #[cfg(not(feature = "fetch"))]
         {
             let _ = (group, size);
-            Err("archive fetching is disabled in this build".into())
+            Err(ImageRequestError::Request(
+                "archive fetching is disabled in this build".into(),
+            ))
         }
     }
 
@@ -211,23 +243,17 @@ impl Archive for Network {
             Err("archive fetching is disabled in this build".into())
         }
     }
-    fn image(&mut self, url: &str) -> Result<Option<Vec<u8>>, String> {
+    fn image(&mut self, url: &str) -> ImageResponse {
         #[cfg(feature = "fetch")]
         {
-            let client = self
-                .client
-                .as_mut()
-                .ok_or("archive client is unavailable")?;
-            match client.get_bytes(url) {
-                Ok(bytes) => Ok(Some(bytes)),
-                Err(aede_core::http::Error::Status(404)) => Ok(None),
-                Err(error) => Err(error.to_string()),
-            }
+            image_response(self.client().get_bytes(url))
         }
         #[cfg(not(feature = "fetch"))]
         {
             let _ = url;
-            Err("archive fetching is disabled in this build".into())
+            Err(ImageRequestError::Request(
+                "archive fetching is disabled in this build".into(),
+            ))
         }
     }
 }

@@ -179,13 +179,24 @@ pub fn front(response: &Json, size: Size) -> Option<Front> {
     front_image(response, size).map(|(_, front)| front)
 }
 
-/// Distinct download addresses for the selected front, in size preference order.
-/// A failed thumbnail can fall back to another size of the same image.
+/// Distinct download addresses for archive fronts, with approved entries first.
+/// Each front's sizes are tried before moving to the next listed front.
 pub fn front_variants(response: &Json, size: Size) -> Vec<Front> {
-    let Some((image, preferred)) = front_image(response, size) else {
+    let Some(images) = response.get("images").and_then(Json::as_arr) else {
         return Vec::new();
     };
-    variants(image, preferred)
+    let mut fronts: Vec<_> = images
+        .iter()
+        .filter(|image| is_front(image))
+        .filter_map(|image| at_size(image, size).map(|preferred| (image, preferred)))
+        .collect();
+    fronts.sort_by_key(|(image, _)| !image.field_bool("approved"));
+    let mut seen = std::collections::BTreeSet::new();
+    fronts
+        .into_iter()
+        .flat_map(|(image, preferred)| variants(image, preferred))
+        .filter(|front| seen.insert(front.url.clone()))
+        .collect()
 }
 
 fn variants(image: &Json, preferred: Front) -> Vec<Front> {
@@ -449,7 +460,8 @@ pub enum ImageWriteError {
 }
 
 impl ImageWriteError {
-    fn into_message(self) -> String {
+    /// Return the underlying validation or publication message.
+    pub fn into_message(self) -> String {
         match self {
             Self::InvalidImage(message) | Self::Publication(message) => message,
         }
@@ -566,7 +578,8 @@ pub fn write_image(
     write_image_checked(folder, kind, where_, bytes).map_err(ImageWriteError::into_message)
 }
 
-fn write_image_checked(
+/// Publish an image while preserving the distinction between raster and local write errors.
+pub fn write_image_checked(
     folder: &std::path::Path,
     kind: Kind,
     where_: (usize, usize),

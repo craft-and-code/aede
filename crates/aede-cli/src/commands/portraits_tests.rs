@@ -128,7 +128,7 @@ fn downloaded_portraits_are_validated_and_existing_pictures_stay_unchanged() {
     let png = include_bytes!("../../../aede-core/tests/fixtures/images/rgba.png");
     assert!(matches!(
         write(&target, &png[..png.len() - 12]),
-        Err(Refusal::Failed(_))
+        Err(coverart::ImageWriteError::InvalidImage(_))
     ));
     assert!(!target.destination.exists());
     assert!(write(&target, png).expect("valid portrait"));
@@ -953,7 +953,6 @@ fn store_records_a_written_picture_under_the_source_that_found_it() {
         &Outcome::Written {
             source: wikipedia::PORTRAIT_SOURCE,
             url: "https://commons.wikimedia.org/x.jpg".to_string(),
-            new: true,
         },
     );
     let record = layer
@@ -1537,5 +1536,127 @@ fn a_portrait_already_on_disk_is_neither_downloaded_nor_attributed_to_a_provider
             assert_eq!(std::fs::read_dir(&destination).unwrap().count(), 1);
             std::fs::remove_dir_all(dir).unwrap();
         }
+    }
+}
+
+#[test]
+fn a_portrait_added_during_download_does_not_get_a_provider_receipt() {
+    struct ManualImage(std::path::PathBuf);
+    impl Ask for ManualImage {
+        fn get_json(&mut self, _: &str) -> Result<aede_core::json::Json, Refusal> {
+            Ok(aede_core::json::parse(r#"{"entities":{"Q11649":{"claims":{"P18":[{"mainsnak":{"datavalue":{"value":"Provider.png"}}}]}}}}"#).unwrap())
+        }
+
+        fn get_bytes(&mut self, _: &str) -> Result<Vec<u8>, Refusal> {
+            let manual = include_bytes!("../../../aede-core/tests/fixtures/images/baseline.jpg");
+            std::fs::write(&self.0, manual).unwrap();
+            Ok(include_bytes!("../../../aede-core/tests/fixtures/images/rgba.png").to_vec())
+        }
+    }
+
+    let dir = sandbox("manual_during_download");
+    let catalog = one_album(&dir);
+    let mut layer = held(Some("https://www.wikidata.org/wiki/Q11649"));
+    let path = sources::sources_path(&dir);
+    sources::save(&layer, &path).unwrap();
+    let before = std::fs::read(&path).unwrap();
+    let destination = dir.join("music/Miles Davis");
+    std::fs::create_dir_all(&destination).unwrap();
+    let portrait = destination.join("artist.jpg");
+    run(
+        &catalog,
+        &mut ManualImage(portrait.clone()),
+        &[],
+        &mut layer,
+        &path,
+        &dir,
+        None,
+        &portrait_asked(false),
+    )
+    .unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+    assert!(layer.get(&entity(), wikipedia::PORTRAIT_SOURCE).is_none());
+    assert_eq!(
+        std::fs::read(&portrait).unwrap(),
+        include_bytes!("../../../aede-core/tests/fixtures/images/baseline.jpg")
+    );
+    assert!(!destination.join("artist.png").exists());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn commons_portrait_retries_the_original_only_for_an_unusable_thumbnail() {
+    struct Renditions {
+        requested: Vec<String>,
+        thumbnail: Result<Vec<u8>, Refusal>,
+    }
+    impl Ask for Renditions {
+        fn get_json(&mut self, _: &str) -> Result<aede_core::json::Json, Refusal> {
+            Ok(aede_core::json::parse(r#"{"entities":{"Q11649":{"claims":{"P18":[{"mainsnak":{"datavalue":{"value":"Provider.png"}}}]}}}}"#).unwrap())
+        }
+
+        fn get_bytes(&mut self, url: &str) -> Result<Vec<u8>, Refusal> {
+            self.requested.push(url.into());
+            if url.ends_with("?width=800") {
+                return std::mem::replace(&mut self.thumbnail, Err(Refusal::Missing));
+            }
+            Ok(include_bytes!("../../../aede-core/tests/fixtures/images/rgba.png").to_vec())
+        }
+    }
+
+    let original = "https://commons.wikimedia.org/wiki/Special:FilePath/Provider.png";
+    let thumbnail_url = format!("{original}?width=800");
+    for (name, thumbnail, blocked, recovers) in [
+        ("missing", Err(Refusal::Missing), false, true),
+        ("corrupt", Ok(b"unreadable image".to_vec()), false, true),
+        ("throttled", Err(Refusal::RateLimited), false, false),
+        (
+            "publication",
+            Ok(include_bytes!("../../../aede-core/tests/fixtures/images/rgba.png").to_vec()),
+            true,
+            false,
+        ),
+    ] {
+        let dir = sandbox(name);
+        let catalog = one_album(&dir);
+        let mut layer = held(Some("https://www.wikidata.org/wiki/Q11649"));
+        let path = sources::sources_path(&dir);
+        let destination = dir.join("music/Miles Davis/artist.png");
+        if blocked {
+            std::fs::create_dir(&destination).unwrap();
+        }
+        let mut transport = Renditions {
+            requested: Vec::new(),
+            thumbnail,
+        };
+        let result = run(
+            &catalog,
+            &mut transport,
+            &[],
+            &mut layer,
+            &path,
+            &dir,
+            None,
+            &portrait_asked(false),
+        );
+        assert_eq!(result.is_err(), name == "throttled");
+        assert_eq!(transport.requested.first(), Some(&thumbnail_url));
+        assert_eq!(
+            transport.requested.get(1).map(String::as_str),
+            recovers.then_some(original)
+        );
+        assert_eq!(transport.requested.len(), if recovers { 2 } else { 1 });
+        assert_eq!(destination.is_file(), recovers);
+        assert_eq!(destination.is_dir(), blocked);
+        let recorded_url = layer
+            .get(&entity(), wikipedia::PORTRAIT_SOURCE)
+            .and_then(|record| {
+                let Facts::Artist(artist) = &record.facts else {
+                    return None;
+                };
+                artist.portrait.as_ref().map(|picture| picture.url.as_str())
+            });
+        assert_eq!(recorded_url, recovers.then_some(original));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

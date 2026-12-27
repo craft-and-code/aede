@@ -358,10 +358,13 @@ fn targets(
                 };
                 // A preferred-language legacy extract is already sufficient. An English
                 // fallback or empty answer is complete only for its recorded preference.
-                completed == langs
-                    || summary
-                        .as_ref()
-                        .is_some_and(|prose| Some(&prose.lang) == langs.first())
+                match summary {
+                    Some(prose) => {
+                        prose.is_usable()
+                            && (completed == langs || Some(&prose.lang) == langs.first())
+                    }
+                    None => completed == langs,
+                }
             })
         {
             continue;

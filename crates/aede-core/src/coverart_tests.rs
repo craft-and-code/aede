@@ -230,9 +230,10 @@ fn m1_audit_archive_images_with_supported_thumbnails_survive_other_requested_siz
             .collect::<Vec<_>>(),
         [
             "https://example.test/front-500.jpg",
-            "https://example.test/front-250.jpg"
+            "https://example.test/front-250.jpg",
+            "https://example.test/unapproved-original.jpg",
         ],
-        "fallback stays on the approved front and tries each address once"
+        "fallback tries each size of the approved front before the other front"
     );
     for (asked, front_width, booklet_width) in [
         (Size::Original, 500, 1200),

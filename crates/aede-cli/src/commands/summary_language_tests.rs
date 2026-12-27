@@ -378,6 +378,27 @@ fn a_failed_language_refresh_keeps_the_old_attributed_biography_retryable() {
     }
 }
 #[test]
+fn incomplete_legacy_prose_in_the_preferred_language_is_refetched() {
+    let languages = ["fr".into(), "en".into()];
+    for kind in [EntityKind::Artist, EntityKind::Label] {
+        let mut layer = initial(kind, Some("fr"));
+        let mut incomplete = layer.get(&entity(kind), wikipedia::SOURCE).unwrap().clone();
+        let mut prose = summary(&layer, kind).unwrap().clone();
+        prose.url = " ".into();
+        incomplete.facts = facts(kind, None, Some(prose));
+        layer.set(incomplete);
+
+        let mut responses = transport(&[ENTITY, FRENCH]);
+        let dir = exercise(&mut layer, kind, &languages, &mut responses);
+        assert_eq!(responses.requested.len(), 2);
+        let repaired = summary(&layer, kind).unwrap();
+        assert_eq!(repaired.lang, "fr");
+        assert!(repaired.url.starts_with("https://fr.wikipedia.org/wiki/"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
 fn legacy_biographies_already_in_the_preferred_language_need_no_request() {
     for kind in [EntityKind::Artist, EntityKind::Label] {
         let mut layer = initial(kind, Some("fr"));
@@ -482,6 +503,23 @@ fn a_preferred_page_without_prose_can_fall_back_to_an_attributed_biography() {
         let mut retry = transport(&[]);
         exercise(&mut layer, kind, &languages, &mut retry);
         assert!(retry.requested.is_empty());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
+fn a_null_extract_on_a_known_summary_can_fall_back_to_the_next_language() {
+    let languages = ["fr".into(), "en".into()];
+    for kind in [EntityKind::Artist, EntityKind::Label] {
+        let mut layer = initial(kind, None);
+        let mut responses = transport(&[
+            ENTITY,
+            r#"{"lang":"fr","type":"no-extract","extract":null}"#,
+            ENGLISH,
+        ]);
+        let dir = exercise(&mut layer, kind, &languages, &mut responses);
+        assert_eq!(responses.requested.len(), 3);
+        assert_eq!(summary(&layer, kind).unwrap().lang, "en");
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

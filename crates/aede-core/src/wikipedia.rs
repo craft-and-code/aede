@@ -281,8 +281,13 @@ fn validate_image_claim(response: &Json, id: &str, property: &str) -> Result<(),
 /// to a different service to compute a hash Aède has no business working out
 /// itself.
 pub fn commons_file_url(filename: &str, width: u32) -> String {
+    format!("{}?width={width}", commons_original_file_url(filename))
+}
+
+/// Where to download the Commons original without requesting a rendered width.
+pub fn commons_original_file_url(filename: &str) -> String {
     format!(
-        "https://commons.wikimedia.org/wiki/Special:FilePath/{}?width={width}",
+        "https://commons.wikimedia.org/wiki/Special:FilePath/{}",
         encode_title(filename)
     )
 }
@@ -379,7 +384,7 @@ pub fn validate_summary(response: &Json) -> Result<(), &'static str> {
     }
     match response.get("extract") {
         Some(Json::Str(_)) => Ok(()),
-        None if kind.is_some() => Ok(()),
+        None | Some(Json::Null) if kind.is_some() => Ok(()),
         _ => Err("Wikipedia returned no readable summary"),
     }
 }
@@ -484,6 +489,7 @@ fn entity<'a>(response: &'a Json, id: &str) -> Option<&'a Json> {
     };
     (valid_entity_id(key)
         && matches!(value, Json::Obj(_))
+        && value.get("missing").is_none()
         && value
             .get("id")
             .is_none_or(|declared| declared.as_str() == Some(key.as_str())))

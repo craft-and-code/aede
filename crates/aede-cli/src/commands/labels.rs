@@ -18,7 +18,7 @@
 //!
 //! `MUSICBRAINZ_LABELID` can name the label directly. Without that tag, the
 //! pass can refresh a trusted label identity or use the passive capture from a
-//! release. [`known_mbid`] checks that the trusted credits agree before asking
+//! release. [`known_mbids`] checks that the trusted credits agree before asking
 //! an exact **lookup**. Without one unambiguous identifier it uses a **search**
 //! by name, scored and refused below the floor like every other guess in this layer.
 //!
@@ -35,6 +35,7 @@ use aede_core::model::{Catalog, EntityKind};
 use aede_core::sources::{self, Confidence, EditionSources, Facts, LabelFacts, SourceRecord};
 use aede_core::user::EntityRef;
 use aede_core::{clock, musicbrainz, text};
+use std::collections::BTreeMap;
 
 use crate::ui;
 
@@ -271,7 +272,7 @@ fn targets(
     again: bool,
 ) -> Vec<Target> {
     let mut targets = Vec::new();
-    let editions = held.edition_sources(catalog);
+    let passive = known_mbids(catalog, held, &held.edition_sources(catalog));
     for label in &catalog.labels {
         if label.name.trim().is_empty() {
             continue;
@@ -286,15 +287,26 @@ fn targets(
             continue;
         };
         let previous = held.get(&entity, sources::MUSICBRAINZ);
-        if !again && previous.is_some() {
+        let exact = label
+            .mbid
+            .as_deref()
+            .filter(|id| musicbrainz::valid_id(id))
+            .or_else(|| passive.get(&label.key).and_then(Option::as_deref));
+        if !again
+            && previous.is_some_and(|record| {
+                exact.is_none_or(|id| {
+                    (record.matches_source_id(id)
+                        || record
+                            .musicbrainz_lookup_alias()
+                            .is_some_and(|alias| musicbrainz::same_id(alias, id)))
+                        && (record.confidence.is_certain() || held.review_for(record).is_some())
+                })
+            })
+        {
             continue;
         }
-        let lookup = label
-            .mbid
-            .clone()
-            .filter(|id| musicbrainz::valid_id(id))
-            .or_else(|| known_mbid(catalog, held, &editions, &label.key))
-            .map(|id| (id, Confidence::Identified))
+        let lookup = exact
+            .map(|id| (id.to_owned(), Confidence::Identified))
             .or_else(|| {
                 let record = previous.filter(|record| held.is_trusted(catalog, record))?;
                 let id = record
@@ -317,19 +329,18 @@ fn targets(
     targets
 }
 
-/// A label's own identifier, when a release lookup already named it.
+/// A label's own identifier, when its retained release credits agree.
 ///
 /// Every release this catalog has looked up that named *this* label — by its
 /// catalogue name key — must agree on one trusted identifier.
 /// Conflicting label credits may name homonyms, so they require a search and
 /// cannot manufacture identifier certainty from whichever release came first.
-fn known_mbid(
+fn known_mbids(
     catalog: &Catalog,
     held: &sources::Sources,
     editions: &EditionSources<'_>,
-    key: &str,
-) -> Option<String> {
-    let mut ids = editions.iter().filter_map(|(id, record)| {
+) -> BTreeMap<String, Option<String>> {
+    let ids = editions.iter().filter_map(|(id, record)| {
         if record.source != sources::MUSICBRAINZ {
             return None;
         }
@@ -341,28 +352,36 @@ fn known_mbid(
             .label_mbid
             .as_deref()
             .filter(|id| musicbrainz::valid_id(id))?;
-        if name.needle() != key || !held.is_trusted(catalog, record) {
+        if !held.is_trusted(catalog, record) {
             return None;
         }
-        // Label credits describe a pressing. A matching release-group ID does
-        // not let an old answer follow a newly tagged edition at the same path.
-        if facts
-            .edition_mbid
-            .as_deref()
-            .is_some_and(musicbrainz::valid_id)
-            && let Some(local) = catalog
-                .release(id)
-                .and_then(|release| release.mbid.as_deref())
-                .filter(|id| musicbrainz::valid_id(id))
+        // A release group cannot prove that a label credit belongs to the
+        // current pressing, even when the retained edition ID is missing.
+        if let Some(local) = catalog
+            .release(id)
+            .and_then(|release| release.mbid.as_deref())
+            .filter(|id| musicbrainz::valid_id(id))
             && !record.matches_edition(local)
         {
             return None;
         }
-        Some(mbid)
+        Some((name.needle().to_owned(), mbid))
     });
-    let first = ids.next()?;
-    ids.all(|id| id.eq_ignore_ascii_case(first))
-        .then(|| first.to_string())
+    let mut labels: BTreeMap<String, Option<String>> = BTreeMap::new();
+    for (name, mbid) in ids {
+        labels
+            .entry(name)
+            .and_modify(|previous| {
+                if previous
+                    .as_deref()
+                    .is_some_and(|id| !musicbrainz::same_id(id, mbid))
+                {
+                    *previous = None;
+                }
+            })
+            .or_insert_with(|| Some(mbid.to_owned()));
+    }
+    labels
 }
 
 #[cfg(test)]

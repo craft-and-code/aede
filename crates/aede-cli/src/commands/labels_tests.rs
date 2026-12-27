@@ -384,8 +384,11 @@ fn conflicting_passive_label_ids_require_a_search_instead_of_an_arbitrary_exact_
                 .unwrap()
                 .key
         });
-    let known =
-        |held: &Sources| known_mbid(&catalog, held, &held.edition_sources(&catalog), "columbia");
+    let known = |held: &Sources| {
+        known_mbids(&catalog, held, &held.edition_sources(&catalog))
+            .remove("columbia")
+            .flatten()
+    };
     let first = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
     let second = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
     let response = aede_core::json::parse(&format!(
@@ -522,6 +525,43 @@ fn a_retained_label_credit_cannot_follow_a_retagged_edition_in_the_same_group() 
 }
 
 #[test]
+fn a_pressing_without_an_exact_identifier_cannot_identify_a_label_on_a_known_edition() {
+    let edition = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    let group = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+    let label = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
+    let mut catalog = catalog_with_label("Columbia");
+    catalog.releases[0].release_group_mbid = Some(group.into());
+    catalog.releases[0].mbid = Some(edition.into());
+    let release = EntityRef::of(&catalog, EntityKind::Release, 0).unwrap();
+    for (captured, expected) in [
+        (None, None),
+        (Some("legacy"), None),
+        (Some(edition), Some(label)),
+    ] {
+        let mut record = release_record(&release.key, "Columbia", Some(label));
+        record.source_id = Some(group.into());
+        let Facts::Release(facts) = &mut record.facts else {
+            unreachable!();
+        };
+        facts.edition_mbid = captured.map(str::to_owned);
+        let held = Sources {
+            records: vec![record],
+            ..Default::default()
+        };
+        assert!(
+            held.is_trusted(&catalog, &held.records[0]),
+            "the group still agrees"
+        );
+        assert_eq!(
+            targets_over(&catalog, &held, false)[0]
+                .known_mbid
+                .as_deref(),
+            expected
+        );
+    }
+}
+
+#[test]
 fn known_mbid_ignores_a_release_named_but_with_no_identifier() {
     // Passive capture only fills `label_mbid` when the very same `label-info`
     // entry carried one — plenty of releases name a label and nothing else.
@@ -599,6 +639,45 @@ fn a_label_already_answered_is_not_a_target_again() {
         1,
         "--full asks again even with an identifier on file"
     );
+}
+
+#[test]
+fn ordinary_label_lookup_reopens_a_cache_for_a_corrected_exact_uuid() {
+    let alias = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    let canonical = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    let corrected = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+    let mut catalog = catalog_with_label("Columbia");
+    let entity = EntityRef::of(&catalog, EntityKind::Label, 0).unwrap();
+    let record = SourceRecord {
+        key: entity.key,
+        source: sources::MUSICBRAINZ.into(),
+        source_id: Some(canonical.into()),
+        fetched_at: 1,
+        confidence: Confidence::Identified,
+        facts: Facts::Label(LabelFacts {
+            lookup_mbid: Some(alias.into()),
+            ..Default::default()
+        }),
+    };
+    let mut held = Sources {
+        records: vec![record],
+        ..Default::default()
+    };
+    for current in [alias.to_ascii_uppercase(), canonical.into()] {
+        catalog.labels[0].mbid = Some(current);
+        assert!(targets_over(&catalog, &held, false).is_empty());
+    }
+    catalog.labels[0].mbid = Some(corrected.into());
+    let updated = targets_over(&catalog, &held, false);
+    assert_eq!(updated.len(), 1);
+    assert!(updated[0].url().contains(&format!("/label/{corrected}?")));
+
+    catalog.labels[0].mbid = None;
+    let release = EntityRef::of(&catalog, EntityKind::Release, 0).unwrap();
+    held.set(release_record(&release.key, "Columbia", Some(corrected)));
+    let updated = targets_over(&catalog, &held, false);
+    assert_eq!(updated.len(), 1);
+    assert!(updated[0].url().contains(&format!("/label/{corrected}?")));
 }
 
 #[test]

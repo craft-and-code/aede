@@ -188,6 +188,20 @@ fn an_unreadable_entity_identity_cannot_supply_a_biography_or_an_image() {
 }
 
 #[test]
+fn wikidata_missing_items_cannot_confirm_biographies_or_image_absences() {
+    for body in [
+        r#"{"entities":{"Q42":{"id":"Q42","missing":""}}}"#,
+        r#"{"entities":{"Q43":{"id":"Q43","missing":"","sitelinks":{"enwiki":{"title":"Obsolete"}}}}}"#,
+    ] {
+        let response = json(body);
+        assert!(validate_entity(&response, "Q42").is_err());
+        assert!(article(&response, "Q42", &["en"]).is_none());
+        assert!(validate_portrait(&response, "Q42").is_err());
+        assert!(validate_logo(&response, "Q42").is_err());
+    }
+}
+
+#[test]
 fn a_title_becomes_an_address_without_leaving_anything_raw() {
     let url = summary_url(&Article {
         lang: "en".to_string(),
@@ -297,6 +311,13 @@ fn a_page_with_nothing_to_say_says_nothing() {
             "an empty extract is an absence, not a paragraph: {body}"
         );
     }
+}
+
+#[test]
+fn a_null_extract_requires_a_recognized_summary_type() {
+    assert!(validate_summary(&json(r#"{"type":"standard","extract":null}"#)).is_ok());
+    assert!(validate_summary(&json(r#"{"extract":null}"#)).is_err());
+    assert!(validate_summary(&json(r#"{"type":"standard","extract":[]}"#)).is_err());
 }
 
 #[test]

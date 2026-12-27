@@ -401,7 +401,9 @@ fn download(
         Err(why) if !why.must_stop() && aede_core::scan::cover_in(folder).is_some() => {
             return Ok(false);
         }
-        Err(Refusal::Missing) => return Err(FrontFailure::Unavailable(Refusal::Missing)),
+        Err(why @ (Refusal::Missing | Refusal::UnavailableImage(_))) => {
+            return Err(FrontFailure::Unavailable(why));
+        }
         Err(error) => return Err(FrontFailure::Other(error)),
         Ok(bytes) => bytes,
     };
@@ -462,20 +464,32 @@ fn download_others(
         if coverart::exists_image(folder, image.kind, image.position) {
             continue;
         }
+        let mut unavailable = Refusal::Missing;
         let output = image
             .variants
             .iter()
-            .find_map(
-                |variant| match ask_bytes(transport, &variant.url, backoff) {
-                    Err(Refusal::Missing) => None,
-                    result => Some(result),
-                },
-            )
-            .unwrap_or(Err(Refusal::Missing))
-            .and_then(|bytes| {
-                coverart::write_image(folder, image.kind, image.position, &bytes)
-                    .map_err(Refusal::Failed)
-            });
+            .find_map(|variant| {
+                let bytes = match ask_bytes(transport, &variant.url, backoff) {
+                    Ok(bytes) => bytes,
+                    Err(Refusal::Missing) => return None,
+                    Err(error @ Refusal::UnavailableImage(_)) => {
+                        unavailable = error;
+                        return None;
+                    }
+                    Err(error) => return Some(Err(error)),
+                };
+                match coverart::write_image_checked(folder, image.kind, image.position, &bytes) {
+                    Ok(written) => Some(Ok(written)),
+                    Err(coverart::ImageWriteError::Publication(error)) => {
+                        Some(Err(Refusal::Failed(error)))
+                    }
+                    Err(coverart::ImageWriteError::InvalidImage(error)) => {
+                        unavailable = Refusal::Failed(error);
+                        None
+                    }
+                }
+            })
+            .unwrap_or(Err(unavailable));
         match output {
             Ok(coverart::Written::New(_)) => *written += 1,
             Ok(coverart::Written::Already(_)) => {}
