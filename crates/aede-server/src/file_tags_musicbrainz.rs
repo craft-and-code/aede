@@ -40,7 +40,6 @@ async fn lookup(State(state): State<ApiState>, request: Request) -> Result<Json<
     tokio::task::spawn_blocking(move || {
         let _permit = permit;
         auth::confirm_access(&state, &identity)?;
-        let source = format!("https://musicbrainz.org/release/{}", input.release_id);
         let url = format!(
             "https://musicbrainz.org/ws/2/release/{}?inc=recordings+artist-credits+genres&fmt=json",
             input.release_id
@@ -52,20 +51,24 @@ async fn lookup(State(state): State<ApiState>, request: Request) -> Result<Json<
             .map_err(|_| denied("provider busy"))?
             .get_json(&url)
             .map_err(|_| denied("MusicBrainz did not answer"))?;
-        let response: Value = serde_json::from_str(&response.to_string_compact())
-            .map_err(|_| denied("invalid provider data"))?;
         auth::confirm_access(&state, &identity)?;
-        if response["id"]
-            .as_str()
-            .is_none_or(|id| !id.eq_ignore_ascii_case(&input.release_id))
-        {
-            return Err(denied("MusicBrainz returned a different edition"));
-        }
-        Ok(Json(json!({"source":source,"items":proposals(&response)?})))
+        edition_response(&response, &input.release_id).map(Json)
     })
     .await
     .map_err(|_| denied("provider unavailable"))?
 }
+
+fn edition_response(response: &aede_core::json::Json, requested: &str) -> Result<Value, ApiError> {
+    aede_core::musicbrainz::lookup_id(response, requested)
+        .ok_or_else(|| invalid_response("MusicBrainz returned an unreadable edition ID"))?;
+    let response: Value = serde_json::from_str(&response.to_string_compact())
+        .map_err(|_| invalid_response("MusicBrainz returned unreadable edition data"))?;
+    // The requested release page remains the source link after a merge. Existing
+    // clients bind that link to the edition they selected before staging tags.
+    let source = format!("https://musicbrainz.org/release/{requested}");
+    Ok(json!({"source":source,"items":proposals(&response)?}))
+}
+
 pub(super) fn artist(value: &Value) -> Result<String, ApiError> {
     let invalid_credit = || invalid_response("MusicBrainz returned an unreadable artist credit");
     let credits = match value.get("artist-credit") {
@@ -99,7 +102,7 @@ fn field_text<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
         .filter(|text| !text.trim().is_empty())
 }
 
-fn proposal_text<'a>(value: &'a Value, key: &str) -> Result<Option<&'a str>, ApiError> {
+pub(super) fn proposal_text<'a>(value: &'a Value, key: &str) -> Result<Option<&'a str>, ApiError> {
     match value.get(key) {
         None | Some(Value::Null) => Ok(None),
         Some(Value::String(text)) => Ok((!text.trim().is_empty()).then_some(text.as_str())),
@@ -123,7 +126,7 @@ fn proposal_genres(release: &Value) -> Result<Vec<String>, ApiError> {
         .collect()
 }
 
-fn invalid_response(reason: &'static str) -> ApiError {
+pub(super) fn invalid_response(reason: &'static str) -> ApiError {
     error(
         StatusCode::BAD_GATEWAY,
         "file_tags_musicbrainz_response",

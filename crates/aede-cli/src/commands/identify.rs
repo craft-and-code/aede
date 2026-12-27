@@ -45,6 +45,9 @@ fn private_refusal(why: Refusal, secrets: &[String]) -> Refusal {
         Refusal::Unreachable(detail) => {
             Refusal::Unreachable(super::secret_output::redact(detail, secrets))
         }
+        Refusal::UnreadableResponse(detail) => {
+            Refusal::UnreadableResponse(super::secret_output::redact(detail, secrets))
+        }
         Refusal::Failed(detail) => Refusal::Failed(super::secret_output::redact(detail, secrets)),
         other => other,
     }
@@ -145,11 +148,18 @@ pub fn run(
             .map_err(|why| private_refusal(why, &secrets))
         {
             Ok(answer) => answer,
+            Err(why @ Refusal::AuthorizationRejected(_)) => {
+                println!();
+                return Err(format!("AcoustID refused: {why}. Check the configured key.").into());
+            }
             Err(why) if why.must_stop() => return Err(why.into()),
             Err(why) if defer(&mut pending, target, retried, &why) => {
                 continue;
             }
             Err(why) => {
+                if let Refusal::UnreadableResponse(reason) = &why {
+                    invalid_response.get_or_insert_with(|| reason.clone());
+                }
                 failed += 1;
                 done += 1;
                 super::fetch::report_failed(&target.path, &why);
@@ -166,7 +176,7 @@ pub fn run(
                 return Err(format!("AcoustID refused: {refusal}").into());
             }
             Err(acoustid::LookupFailure::Malformed(reason)) => {
-                invalid_response.get_or_insert(reason);
+                invalid_response.get_or_insert_with(|| reason.to_owned());
                 failed += 1;
                 done += 1;
                 super::fetch::report_failed(&target.path, &reason);

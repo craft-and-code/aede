@@ -6,6 +6,20 @@ use crate::tags::RawTags;
 use crate::store_lock::test_support as persistence_test_support;
 
 #[test]
+fn a_blank_retained_fingerprint_is_read_as_unmeasured() {
+    let mut row = Json::obj();
+    row.set("seconds", 180u32.into());
+    for data in ["", " \t\r\n", "\u{a0}"] {
+        row.set("data", data.into());
+        assert!(fingerprint_from_json(Some(&row)).is_none(), "{data:?}");
+    }
+    row.set("data", "AQAA".into());
+    let fingerprint = fingerprint_from_json(Some(&row)).unwrap();
+    assert_eq!(fingerprint.data, "AQAA");
+    assert_eq!(fingerprint.seconds, 180);
+}
+
+#[test]
 fn m0_audit_supplied_graph_references_cannot_become_absence_or_legacy_defaults() {
     fn set_reference(document: &mut Json, table: &str, field: &str, value: Option<Json>) {
         let mut entries = rows(document, table).to_vec();

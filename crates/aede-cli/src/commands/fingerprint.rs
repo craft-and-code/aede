@@ -27,9 +27,10 @@
 //! finds it changed. `sources.json` is for what somebody *else* said, and
 //! nobody said this.
 
-use aede_core::model::{Catalog, Id};
+use aede_core::model::{AudioFile, Catalog, Id};
 use aede_core::{conclusions, fingerprint};
 use aede_server::FINGERPRINT_PROGRESS_PREFIX;
+use std::fs::Metadata;
 
 use super::Res;
 use crate::args::Args;
@@ -129,17 +130,12 @@ pub fn fingerprint(args: &Args) -> Res {
         let result = catalog
             .file(target.id)
             .ok_or_else(|| "missing catalogued file".to_owned())
-            .and_then(|file| fingerprint::of_catalogued(&program, &catalog, file));
+            .and_then(|file| fingerprint::of_catalogued_with_snapshot(&program, &catalog, file));
         match result {
-            Ok(print) => measured.push((target.id, print)),
+            Ok(measurement) => measured.push((target, measurement)),
             Err(why) => {
                 failed += 1;
-                eprintln!(
-                    "\r  {} {}: {}",
-                    ui::red("×"),
-                    ui::literal(&target.path),
-                    ui::literal(&why)
-                );
+                report_failure(target, &why);
             }
         }
         let processed = nth + 1;
@@ -150,6 +146,7 @@ pub fn fingerprint(args: &Args) -> Res {
     println!();
 
     // Keep the graph and its publication marker independent of measurements.
+    let measured = current_measurements(measured, &mut failed);
     let done = measured.len();
     if done > 0 {
         let path = conclusions::conclusions_path(&super::data_dir(args));
@@ -169,6 +166,38 @@ pub fn fingerprint(args: &Args) -> Res {
         return Err(format!("{failed} files could not be fingerprinted").into());
     }
     Ok(())
+}
+
+fn current_measurements(
+    measured: Vec<(&Target, (fingerprint::Fingerprint, Metadata))>,
+    failed: &mut usize,
+) -> Vec<(Id, fingerprint::Fingerprint)> {
+    measured
+        .into_iter()
+        .filter_map(|(target, (fingerprint, before))| {
+            if std::fs::metadata(&target.path).is_ok_and(|after| {
+                after.is_file() && aede_core::scan::same_file_snapshot(&before, &after)
+            }) {
+                Some((target.id, fingerprint))
+            } else {
+                *failed += 1;
+                report_failure(
+                    target,
+                    "file changed before saving its fingerprint; run aede scan",
+                );
+                None
+            }
+        })
+        .collect()
+}
+
+fn report_failure(target: &Target, why: &str) {
+    eprintln!(
+        "\r  {} {}: {}",
+        ui::red("×"),
+        ui::literal(&target.path),
+        ui::literal(why)
+    );
 }
 
 /// `aede fingerprint --list`: what is stored, in full.
@@ -192,9 +221,7 @@ fn listed(catalog: &Catalog, scope: &[String], wanted: &[String]) -> Res {
         if !super::in_scope(&file.path, scope) {
             continue;
         }
-        let title = first(file, "title");
-        let artist = first(file, "artist");
-        if !super::fetch::reaches(wanted, &[title, artist, &file.path]) {
+        if !matches_filename_or_tags(file, wanted) {
             continue;
         }
         let Some(print) = &file.fingerprint else {
@@ -284,9 +311,7 @@ fn survey(catalog: &Catalog, scope: &[String], wanted: &[String], selection: Sel
         // A name reaches a file by what its tags call it — which for the files
         // this command is about is often nothing, so a name given here mostly
         // means "this folder", and the scope is the better tool.
-        let title = first(file, "title");
-        let artist = first(file, "artist");
-        if !super::fetch::reaches(wanted, &[title, artist, &file.path]) {
+        if !matches_filename_or_tags(file, wanted) {
             continue;
         }
         if file.fingerprint.is_some() && selection != Selection::Full {
@@ -311,11 +336,10 @@ fn survey(catalog: &Catalog, scope: &[String], wanted: &[String], selection: Sel
         // does. ARTISTS is the explicit multi-value counterpart of ARTIST;
         // either can name the track without an acoustic lookup.
         if selection == Selection::Unidentified
-            && !title.trim().is_empty()
-            && (!artist.trim().is_empty()
-                || file
-                    .first_tag("artists")
-                    .is_some_and(|name| !name.trim().is_empty()))
+            && file
+                .first_tag("title")
+                .is_some_and(|title| !title.trim().is_empty())
+            && track_artists(file).any(|artist| !artist.trim().is_empty())
         {
             out.named += 1;
             continue;
@@ -328,13 +352,17 @@ fn survey(catalog: &Catalog, scope: &[String], wanted: &[String], selection: Sel
     out
 }
 
-/// The first value of a tag, or the empty string.
-fn first<'a>(file: &'a aede_core::model::AudioFile, key: &str) -> &'a str {
-    file.tags
-        .get(key)
-        .and_then(|values| values.first())
+fn track_artists(file: &AudioFile) -> impl Iterator<Item = &str> {
+    ["artist", "artists"]
+        .into_iter()
+        .filter_map(|key| file.tags.get(key))
+        .flatten()
         .map(String::as_str)
-        .unwrap_or_default()
+}
+
+fn matches_filename_or_tags(file: &AudioFile, wanted: &[String]) -> bool {
+    super::fetch::reaches(wanted, &[file.first_tag("title").unwrap_or(""), &file.path])
+        || track_artists(file).any(|artist| super::fetch::reaches(wanted, &[artist]))
 }
 
 /// Says what was left alone and why, whether or not there is work to do.

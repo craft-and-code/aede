@@ -26,6 +26,11 @@ fn acoustic_candidates_preserve_alternatives_without_picking_an_edition() {
     let failure = matches(&refused).unwrap_err();
     assert_eq!(failure.status, StatusCode::BAD_REQUEST);
     assert_eq!(failure.code, "file_tags_acoustid_refused");
+    for status in [401, 403] {
+        let failure = acoustid_transport_failure(aede_core::http::Error::Status(status));
+        assert_eq!(failure.status, StatusCode::BAD_REQUEST);
+        assert_eq!(failure.code, "file_tags_acoustid_refused");
+    }
 }
 
 #[test]
@@ -84,6 +89,15 @@ fn malformed_acoustic_metadata_is_a_provider_response_failure() {
     let failure = matches(&response).unwrap_err();
     assert_eq!(failure.status, StatusCode::BAD_GATEWAY);
     assert_eq!(failure.code, "file_tags_acoustid_response");
+
+    for transport_failure in [
+        aede_core::http::Error::NotJson("invalid JSON".into()),
+        aede_core::http::Error::BodyTooLarge(32 * 1024 * 1024),
+    ] {
+        let failure = acoustid_transport_failure(transport_failure);
+        assert_eq!(failure.status, StatusCode::BAD_GATEWAY);
+        assert_eq!(failure.code, "file_tags_acoustid_response");
+    }
 }
 
 #[test]
@@ -140,6 +154,31 @@ fn edition_paging_uses_received_count_and_refuses_wrong_or_incomplete_identities
         )
         .is_err()
     );
+}
+
+#[test]
+fn edition_paging_refuses_unreadable_display_metadata_and_blank_titles() {
+    for (field, invalid) in [
+        ("title", json!("  ")),
+        ("date", json!(2001)),
+        ("country", json!(["US"])),
+        ("barcode", json!(false)),
+        ("disambiguation", json!({})),
+        ("media", json!({"format":"CD"})),
+        ("media", json!([null])),
+        ("media", json!([{"format":7}])),
+    ] {
+        let mut row = json!({"id":A,"title":"Edition"});
+        row[field] = invalid.clone();
+        let reply = json!({"release-count":1,"releases":[row]});
+        assert!(editions(&reply, B, 0).is_err(), "{field}: {invalid}");
+    }
+    let reply = json!({"release-count":1,"releases":[
+        {"id":A,"title":"Edition","date":null,"media":[{"format":null},{"format":"CD"}]}
+    ]});
+    let page = editions(&reply, B, 0).unwrap();
+    assert_eq!(page["items"][0]["date"], "");
+    assert_eq!(page["items"][0]["format"], "CD");
 }
 
 #[test]

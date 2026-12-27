@@ -78,6 +78,8 @@ Cette exception explicite aux opérations ordinaires en lecture seule exige une 
 | `/api/admin/v1/file-tags/musicbrainz` | `release_id` d’une édition précise ; renvoie des propositions par disque/piste sans écrire les fichiers. |
 | `/api/admin/v1/file-tags/identify` | `operation:analyze` et une `reference` exacte, ou `operation:editions` avec `recording_id` et `offset` facultatif. Renvoie des correspondances acoustiques liées à la révision réelle du fichier, ou jusqu’à 25 éditions avec `next_offset`. |
 
+Une réponse AcoustID illisible ou trop volumineuse renvoie `502 file_tags_acoustid_response`. Un refus explicite du fournisseur, y compris HTTP 401 ou 403, renvoie `file_tags_acoustid_refused` et invite à vérifier la clé configurée.
+
 Les propositions MusicBrainz reprennent le titre et l’interprète de la piste sur l’édition, puis les données de l’enregistrement si l’un de ces champs manque. L’artiste de l’album garde son propre champ. Une paire numéro/total est proposée seulement si le total est connu. Une position ambiguë ou un identifiant mal formé renvoie `502 file_tags_musicbrainz_response`. Les identifiants d’enregistrement sont rendus sous forme d’UUID minuscules, comme dans les résultats de l’identification acoustique.
 
 Un titre, une date de parution ou une liste de genres fournis sous une forme illisible provoquent la même erreur du fournisseur. Un champ absent peut être omis de la proposition, et le titre de l’enregistrement reste disponible si celui de la piste manque.

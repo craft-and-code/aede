@@ -1,6 +1,33 @@
 use super::*;
 
 #[test]
+fn a_merged_exact_edition_returns_positions_for_the_requested_link() {
+    let requested = "aaaaaaaa-1111-4111-8111-111111111111";
+    let canonical = "bbbbbbbb-2222-4222-8222-222222222222";
+    let mut edition = json!({"id":canonical,"title":"Edition","media":[
+        {"position":1,"tracks":[{"position":1,"title":"Track"}]}
+    ]});
+    for id in [canonical, requested] {
+        edition["id"] = json!(id);
+        let response = aede_core::json::parse(&edition.to_string()).unwrap();
+        let result = edition_response(&response, requested).unwrap();
+        assert_eq!(
+            result["source"],
+            format!("https://musicbrainz.org/release/{requested}")
+        );
+        assert_eq!(result["items"][0]["fields"]["title"], json!(["Track"]));
+    }
+    for invalid in [Value::Null, json!("invalid"), json!(42)] {
+        edition["id"] = invalid;
+        let response = aede_core::json::parse(&edition.to_string()).unwrap();
+        assert_eq!(
+            edition_response(&response, requested).unwrap_err().code,
+            "file_tags_musicbrainz_response"
+        );
+    }
+}
+
+#[test]
 fn provider_proposals_must_fit_the_actual_tag_writer() {
     let edition = |title: &str, genres| {
         json!({"title":title,"genres":genres,"media":[

@@ -68,6 +68,15 @@ pub fn of_catalogued(
     catalog: &crate::model::Catalog,
     file: &crate::model::AudioFile,
 ) -> Result<Fingerprint, String> {
+    of_catalogued_with_snapshot(program, catalog, file).map(|(fingerprint, _)| fingerprint)
+}
+
+/// Retain the checked file metadata so a deferred publication can verify it again.
+pub fn of_catalogued_with_snapshot(
+    program: &std::path::Path,
+    catalog: &crate::model::Catalog,
+    file: &crate::model::AudioFile,
+) -> Result<(Fingerprint, std::fs::Metadata), String> {
     let path = std::path::Path::new(&file.path);
     let resolved = local_file(path)?;
     let before = std::fs::metadata(&resolved).map_err(|error| error.to_string())?;
@@ -84,7 +93,7 @@ pub fn of_catalogued(
     if !matches_snapshot(path) || !matches_snapshot(&resolved) {
         return Err("file changed during fingerprinting; run aede scan before retrying".into());
     }
-    result
+    result.map(|fingerprint| (fingerprint, before))
 }
 
 fn run_fpcalc(program: &std::path::Path, path: &std::path::Path) -> Result<Fingerprint, String> {

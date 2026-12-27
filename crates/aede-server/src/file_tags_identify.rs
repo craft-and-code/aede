@@ -76,7 +76,7 @@ async fn identify(
                 current()?;
                 let seconds = fp.seconds.to_string();
                 let reply = state.tag_musicbrainz.0.lock().map_err(|_| denied("provider busy"))?
-                    .post_form_json(acoustid::WEB_SERVICE, &[("meta", "recordings releasegroups"), ("duration", &seconds), ("fingerprint", &fp.data)], &[("Acoustid-App-Key", &key)]).map_err(|_| error(StatusCode::BAD_GATEWAY,"file_tags_acoustid_unavailable","AcoustID did not answer"))?;
+                    .post_form_json(acoustid::WEB_SERVICE, &[("meta", "recordings releasegroups"), ("duration", &seconds), ("fingerprint", &fp.data)], &[("Acoustid-App-Key", &key)]).map_err(acoustid_transport_failure)?;
                 let matches = matches_for_file(&reply, &path, held)?;
                 let approval = identity.session.as_ref().is_none_or(|p| p.owner != accounts::LOCAL_OWNER);
                 json!({"items":[row],"errors":[],"requires_approval":approval,"identification":{"reference":reference,"revision":held,"matches":matches,"source":"https://acoustid.org/"}})
@@ -93,6 +93,32 @@ async fn identify(
         Ok(Json(response))
     }).await.map_err(|_| denied("acoustic provider unavailable"))?
 }
+
+fn acoustid_transport_failure(failure: aede_core::http::Error) -> ApiError {
+    use aede_core::http::Error;
+    match failure {
+        Error::Status(401 | 403) => acoustid_refused(),
+        Error::NotJson(_) | Error::BodyTooLarge(_) => error(
+            StatusCode::BAD_GATEWAY,
+            "file_tags_acoustid_response",
+            "AcoustID returned an unreadable response",
+        ),
+        _ => error(
+            StatusCode::BAD_GATEWAY,
+            "file_tags_acoustid_unavailable",
+            "AcoustID did not answer",
+        ),
+    }
+}
+
+fn acoustid_refused() -> ApiError {
+    error(
+        StatusCode::BAD_REQUEST,
+        "file_tags_acoustid_refused",
+        "AcoustID refused the lookup. Check the configured key.",
+    )
+}
+
 fn require_revision(path: &Path, expected: &str) -> Result<(), ApiError> {
     if tag_edit::read(path).map_err(denied)?.revision != expected {
         return Err(denied("file changed during acoustic analysis"));
@@ -113,11 +139,7 @@ fn matches_for_file(
 
 fn matches(reply: &aede_core::json::Json) -> Result<Vec<Value>, ApiError> {
     let candidates = acoustid::checked_candidates(reply).map_err(|failure| match failure {
-        acoustid::LookupFailure::Provider(_) => error(
-            StatusCode::BAD_REQUEST,
-            "file_tags_acoustid_refused",
-            "AcoustID refused the lookup. Check the configured key.",
-        ),
+        acoustid::LookupFailure::Provider(_) => acoustid_refused(),
         acoustid::LookupFailure::Malformed(reason) => error(
             StatusCode::BAD_GATEWAY,
             "file_tags_acoustid_response",
@@ -193,28 +215,38 @@ fn editions(reply: &Value, recording: &str, offset: usize) -> Result<Value, ApiE
             if !ids.insert(id.clone()) {
                 return Err(denied("repeated edition identity"));
             }
-            let title = row["title"]
-                .as_str()
-                .filter(|title| !title.is_empty())
-                .ok_or_else(|| denied("missing edition title"))?;
-            let formats = row["media"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|medium| medium["format"].as_str())
-                .take(16)
-                .collect::<Vec<_>>()
-                .join(" / ");
+            let title = musicbrainz::proposal_text(row, "title")?
+                .ok_or_else(|| musicbrainz::invalid_response("MusicBrainz returned no edition title"))?;
+            let media = match row.get("media") {
+                None | Some(Value::Null) => &[][..],
+                Some(media) => media.as_array().map(Vec::as_slice).ok_or_else(|| {
+                    musicbrainz::invalid_response("MusicBrainz returned an unreadable media list")
+                })?,
+            };
+            let mut formats = Vec::new();
+            for medium in media {
+                if !medium.is_object() {
+                    return Err(musicbrainz::invalid_response(
+                        "MusicBrainz returned an unreadable medium",
+                    ));
+                }
+                if let Some(format) = musicbrainz::proposal_text(medium, "format")?
+                    && formats.len() < 16
+                {
+                    formats.push(format);
+                }
+            }
+            let formats = formats.join(" / ");
             let artist = musicbrainz::artist(row)?;
             Ok(json!({
                 "id": id,
                 "title": display_text(title, 512),
                 "artist": display_text(&artist, 1024),
-                "date": display_text(row["date"].as_str().unwrap_or_default(), 32),
-                "country": display_text(row["country"].as_str().unwrap_or_default(), 8),
+                "date": display_text(musicbrainz::proposal_text(row, "date")?.unwrap_or_default(), 32),
+                "country": display_text(musicbrainz::proposal_text(row, "country")?.unwrap_or_default(), 8),
                 "format": display_text(&formats, 512),
-                "description": display_text(row["disambiguation"].as_str().unwrap_or_default(), 512),
-                "barcode": display_text(row["barcode"].as_str().unwrap_or_default(), 128),
+                "description": display_text(musicbrainz::proposal_text(row, "disambiguation")?.unwrap_or_default(), 512),
+                "barcode": display_text(musicbrainz::proposal_text(row, "barcode")?.unwrap_or_default(), 128),
             }))
         })
         .collect::<Result<Vec<_>, ApiError>>()?;

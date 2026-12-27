@@ -160,6 +160,64 @@ fn a_folder_narrows_it_and_a_name_reaches_a_path() {
 }
 
 #[test]
+fn filtering_fingerprints_reaches_each_explicit_track_artist() {
+    let mut catalog = library(&[("Named track", "", 183_000), ("Another track", "", 183_000)]);
+    catalog.files[0].tags.insert(
+        "artists".into(),
+        vec!["First Performer".into(), "Second Performer".into()],
+    );
+    for wanted in ["First Performer", "Second Performer"] {
+        let wanted = [wanted.to_string()];
+        let selected = survey(&catalog, &[], &wanted, Selection::Missing);
+        assert_eq!(selected.targets.len(), 1);
+        assert_eq!(selected.targets[0].id, catalog.files[0].id);
+        assert!(matches_filename_or_tags(&catalog.files[0], &wanted));
+        assert!(!matches_filename_or_tags(&catalog.files[1], &wanted));
+    }
+}
+
+#[test]
+fn fingerprint_publication_keeps_only_measurements_whose_files_still_match() {
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!(
+        "aede-fingerprint-publication-{}-{nonce}",
+        std::process::id()
+    ));
+    std::fs::create_dir(&dir).unwrap();
+    let unchanged = Target {
+        id: 0,
+        path: dir.join("unchanged.flac").to_string_lossy().into_owned(),
+    };
+    let changed = Target {
+        id: 1,
+        path: dir.join("changed.flac").to_string_lossy().into_owned(),
+    };
+    let observe = |target: &Target| {
+        std::fs::write(&target.path, b"recorded file").unwrap();
+        (
+            fingerprint::Fingerprint {
+                data: "AQID".into(),
+                seconds: 40,
+            },
+            std::fs::metadata(&target.path).unwrap(),
+        )
+    };
+    let first = observe(&unchanged);
+    let second = observe(&changed);
+    std::fs::write(&changed.path, b"file replaced after its decoding finished").unwrap();
+    let mut failed = 0;
+    let ready = current_measurements(vec![(&unchanged, first), (&changed, second)], &mut failed);
+    assert_eq!(failed, 1);
+    assert_eq!(ready.len(), 1);
+    assert_eq!(ready[0].0, unchanged.id);
+    assert_eq!(ready[0].1.data, "AQID");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn a_file_that_already_carries_a_recording_id_is_not_decoded_for_one() {
     // The sharpest of the four skips. A file tagged by Picard holds
     // `musicbrainz_recordingid`, which is exactly what an AcoustID lookup

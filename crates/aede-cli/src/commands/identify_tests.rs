@@ -665,30 +665,37 @@ fn malformed_metadata_leaves_that_file_retryable_and_the_batch_continues() {
     let first = EntityRef::of(&catalog, EntityKind::Track, 0).unwrap();
     let second = EntityRef::of(&catalog, EntityKind::Track, 1).unwrap();
 
-    let mut held = sources::Sources::default();
-    let mut transport = Canned {
-        answers: vec![
-            Ok(r#"{"status":"ok","results":{}}"#.into()),
-            Ok(HEARD.into()),
-        ],
-        asked: Vec::new(),
-    };
-    assert!(
-        run(
+    for unreadable in [
+        Ok(r#"{"status":"ok","results":{}}"#.into()),
+        Err(Refusal::UnreadableResponse(
+            "the answer was not readable".into(),
+        )),
+    ] {
+        let mut held = sources::Sources::default();
+        let mut transport = Canned {
+            answers: vec![unreadable, Ok(HEARD.into())],
+            asked: Vec::new(),
+        };
+        let failure = run(
             &catalog,
             &mut transport,
             &[],
             &mut held,
             &path,
-            &asked_for(false, false)
+            &asked_for(false, false),
         )
-        .is_err()
-    );
-    assert_eq!(transport.asked.len(), 2);
-    assert!(held.get(&first, acoustid::SOURCE).is_none());
-    assert!(held.get(&second, acoustid::SOURCE).is_some());
-    assert_eq!(sources::load_all(&path).unwrap().unwrap(), held);
-    assert_eq!(waiting(&catalog, &held), 1);
+        .unwrap_err();
+        assert!(
+            failure
+                .to_string()
+                .contains("AcoustID returned an invalid answer")
+        );
+        assert_eq!(transport.asked.len(), 2);
+        assert!(held.get(&first, acoustid::SOURCE).is_none());
+        assert!(held.get(&second, acoustid::SOURCE).is_some());
+        assert_eq!(sources::load_all(&path).unwrap().unwrap(), held);
+        assert_eq!(waiting(&catalog, &held), 1);
+    }
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -794,27 +801,32 @@ fn a_bad_key_stops_the_run_instead_of_condemning_the_whole_library() {
     // unidentifiable. One wrong key is wrong for every file.
     let dir = sandbox("bad_key");
     let catalog = live_library(&dir);
-    let mut layer = sources::Sources::default();
-    let mut transport = Canned {
-        answers: vec![Ok(
-            r#"{"status":"error","error":{"code":4,"message":"invalid API key"}}"#.to_string(),
-        )],
-        asked: Vec::new(),
-    };
-    let error = run(
-        &catalog,
-        &mut transport,
-        &[],
-        &mut layer,
-        &sources::sources_path(&dir),
-        &asked_for(false, false),
-    )
-    .expect_err("it must stop");
-    assert!(error.to_string().contains("invalid API key"), "{error}");
-    assert!(
-        layer.records.is_empty(),
-        "and nothing is filed against the file on the strength of it"
-    );
+    for (answer, message) in [
+        (
+            Ok(r#"{"status":"error","error":{"code":4,"message":"invalid API key"}}"#.into()),
+            "invalid API key",
+        ),
+        (Err(Refusal::AuthorizationRejected(401)), "401"),
+        (Err(Refusal::AuthorizationRejected(403)), "403"),
+    ] {
+        let mut layer = sources::Sources::default();
+        let mut transport = Canned {
+            answers: vec![answer],
+            asked: Vec::new(),
+        };
+        let error = run(
+            &catalog,
+            &mut transport,
+            &[],
+            &mut layer,
+            &sources::sources_path(&dir),
+            &asked_for(false, false),
+        )
+        .expect_err("it must stop");
+        assert!(error.to_string().contains(message), "{error}");
+        assert_eq!(transport.asked.len(), 1);
+        assert!(layer.records.is_empty());
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -869,6 +881,10 @@ fn transport_reports_mask_credentials_while_preserving_retry_and_failure_classes
         assert_eq!(
             private_refusal(Refusal::Unreachable(message.clone()), &secrets),
             Refusal::Unreachable("backend rejected client=[redacted]: unavailable".into())
+        );
+        assert_eq!(
+            private_refusal(Refusal::UnreadableResponse(message.clone()), &secrets),
+            Refusal::UnreadableResponse("backend rejected client=[redacted]: unavailable".into())
         );
         assert_eq!(
             private_refusal(Refusal::Failed(message), &secrets),

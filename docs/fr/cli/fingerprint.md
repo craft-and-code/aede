@@ -10,9 +10,11 @@ Aède requiert l’outil `fpcalc` de Chromaprint sur la machine qui l’héberge
 
 Aède lance `fpcalc -length 0` sur le fichier entier et conserve l’algorithme Chromaprint par défaut pour AcoustID.
 
-Le fichier doit correspondre au dernier scan et rester stable pendant le calcul. S’il a changé, lancez `aede scan` avant de réessayer. Les empreintes calculées sont enregistrées dans `conclusions.json` sans republier le catalogue.
+Le fichier doit correspondre au dernier scan et rester stable pendant le calcul. Avant de sauvegarder un lot, Aède vérifie de nouveau chaque fichier mesuré et conserve les empreintes des fichiers restés stables. Si un fichier a changé, lancez `aede scan` avant de réessayer. Les empreintes sont enregistrées dans `conclusions.json` sans republier le catalogue.
 
-`--list` affiche les empreintes mémorisées sans verrou d’écriture, y compris pendant une collecte. Cette option est incompatible avec `--full`, `--missing` et `--dry-run`.
+Une empreinte mémorisée composée uniquement de caractères d’espacement est considérée comme manquante à la lecture du catalogue ou des conclusions.
+
+`--list` affiche les empreintes mémorisées sans verrou d’écriture, y compris pendant une collecte. Cette option est incompatible avec `--full`, `--missing` et `--dry-run`. Les filtres par nom s’appliquent au titre, au chemin et à chaque valeur de `ARTIST` ou `ARTISTS`, dans la liste comme pendant le calcul.
 
 ## Syntaxe et arguments
 

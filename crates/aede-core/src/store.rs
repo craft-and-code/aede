@@ -2064,7 +2064,7 @@ pub(crate) fn fingerprint_from_json(
     value: Option<&Json>,
 ) -> Option<crate::fingerprint::Fingerprint> {
     let value = value?;
-    let data = value.field_str("data").filter(|d| !d.is_empty())?;
+    let data = value.field_str("data").filter(|d| !d.trim().is_empty())?;
     let seconds = value.field_u32("seconds").filter(|s| *s > 0)?;
     Some(crate::fingerprint::Fingerprint { data, seconds })
 }
