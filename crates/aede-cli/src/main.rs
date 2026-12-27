@@ -376,6 +376,7 @@ fn mutates_store_with_args(command: &str, args: &args::Args) -> bool {
     }
     match command {
         "roots" => return args.has("remove") || args.has("exclude"),
+        "relation" => return commands::edits_relation(args),
         "sources" => return args.has("import") || args.has("forget"),
         "review" => {
             return ["accept", "reject", "undo", "interactive"]

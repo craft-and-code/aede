@@ -86,6 +86,7 @@ fn scan_previews_and_note_reads_do_not_take_a_writer_lock() {
         vec!["review"],
         vec!["rules"],
         vec!["fingerprint", "--list"],
+        vec!["relation", "edge"],
     ] {
         let args = args::Args::parse(arguments.iter().map(|argument| (*argument).to_string()));
         assert!(
@@ -103,6 +104,9 @@ fn scan_previews_and_note_reads_do_not_take_a_writer_lock() {
         vec!["rules", "--import=rules.json"],
         vec!["rules", "--export"],
         vec!["fingerprint", "--full"],
+        vec!["relation", "edge", "--text=note"],
+        vec!["relation", "edge", "--tag=live"],
+        vec!["relation", "edge", "--remove"],
     ] {
         let args = args::Args::parse(arguments.iter().map(|argument| (*argument).to_string()));
         assert!(

@@ -2,6 +2,8 @@
 
 relation opens the exact edge ID copied from relations and shows its endpoints and provenance. --text writes a personal note; --tag adds comma-separated labels. These annotations live in user.json and never alter the endpoints or the sourced assertion.
 
+Viewing a relationship needs no writer lock. Editing its notes or labels takes the data folder’s writer lock.
+
 Source metadata and personal context are displayed literally, including terminal control characters. Storage and JSON graph exports preserve the original values.
 
 --remove alone removes the whole personal annotation. --tag LABEL --remove removes only those labels. Combining a new note with a removal is refused. If the graph edge has disappeared, its retained annotation ID can still be used for removal, so personal data is not stranded.

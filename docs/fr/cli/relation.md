@@ -2,6 +2,8 @@
 
 relation ouvre l’identifiant exact copié dans relations et montre extrémités et provenance. --text écrit une note personnelle ; --tag ajoute des étiquettes séparées par virgules. Ces annotations restent dans user.json et ne changent ni extrémités ni assertion de source.
 
+La consultation d’une relation ne prend pas de verrou d’écriture. La modification de ses notes ou de ses étiquettes prend le verrou du dossier de données.
+
 Les métadonnées de source et le contexte personnel sont affichés littéralement, y compris les caractères de contrôle du terminal. Le stockage et les exports JSON du graphe conservent les valeurs originales.
 
 --remove seul retire toute l’annotation. --tag ÉTIQUETTE --remove retire seulement ces étiquettes. Mélanger nouvelle note et retrait est refusé. Si le lien a disparu, l’identifiant de son annotation conservée reste utilisable pour la supprimer.

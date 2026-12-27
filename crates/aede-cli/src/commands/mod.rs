@@ -94,6 +94,7 @@ pub use play::play;
 pub use playlist::playlist;
 pub use presets::presets;
 pub use recording::show_recording;
+pub(crate) use relation::edits_relation;
 pub use relation::{relation, relations};
 pub use release_group::show_release_group;
 pub use reset::reset;

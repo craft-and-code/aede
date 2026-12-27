@@ -95,6 +95,11 @@ pub fn relations(args: &Args) -> Res {
     Ok(())
 }
 
+/// Only annotation edits need delegation and a data-folder writer lock.
+pub(crate) fn edits_relation(args: &Args) -> bool {
+    args.has("text") || args.has("tag") || args.has("remove")
+}
+
 /// Shows or changes one relationship annotation.
 pub fn relation(args: &Args) -> Res {
     let selector = args.positionals.join(" ").trim().to_ascii_lowercase();
@@ -128,7 +133,7 @@ pub fn relation(args: &Args) -> Res {
         Err(error) => return Err(error.into()),
     };
 
-    let changes = args.has("text") || args.has("tag") || args.has("remove");
+    let changes = edits_relation(args);
     if changes {
         change_annotation(args, &catalog, &edge, &mut data)?;
         user::save(&data, &path)?;
