@@ -106,30 +106,6 @@ h2 { font-size: clamp(3.1rem, 6vw, 6rem); margin-block: .69rem 1.11rem; }
   text-decoration: none;
 }
 .button:hover { background: var(--chalk); }
-.button.button-impact {
-  position: relative;
-  isolation: isolate;
-  background: transparent;
-  box-shadow: none;
-}
-.button-impact::before, .button-impact::after {
-  content: "";
-  position: absolute;
-  inset: -1px;
-  pointer-events: none;
-}
-.button-impact::before {
-  z-index: -1;
-  background: var(--acid);
-  border: 1px solid var(--black);
-}
-.button-impact::after {
-  z-index: -2;
-  background: var(--red);
-  transform: translate(.24rem, .24rem);
-}
-.button-impact:hover::after { background: #ff7849; }
-.button-impact:focus-visible { outline-color: var(--acid); }
 .download-control {
   --download-panel: var(--coal);
   --download-text: var(--chalk);
@@ -140,14 +116,31 @@ h2 { font-size: clamp(3.1rem, 6vw, 6rem); margin-block: .69rem 1.11rem; }
   --download-border: var(--rule);
   --download-shadow: var(--black);
   --download-radius: 0;
-  box-shadow: .24rem .24rem 0 var(--red);
+  isolation: isolate;
   scroll-margin-block-start: 1rem;
 }
-.download-control .button-impact::after { display: none; }
+.download-control:has(.download-options[open]) { z-index: 1; }
+.download-control::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: var(--red);
+  transform: translate(.24rem, .24rem);
+  pointer-events: none;
+}
+.download-control:has(.download-main:hover, summary:hover)::after { background: #ff7849; }
+.download-control .download-main { box-shadow: none; }
+.download-control .download-main:hover { background: var(--download-hover); }
+.download-control .download-main:focus-visible { outline-color: var(--acid); }
+.download-control .download-options > summary { inline-size: 2rem; }
+.download-control .download-menu a { text-decoration: none; }
 .footer-row .download-menu { inset-block: auto calc(100% + 6px); }
 
 @media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
-  .button-impact:hover::after { animation: sticker-jolt 380ms ease-out both; }
+  .download-control:has(.download-main:hover, summary:hover)::after {
+    animation: sticker-jolt 380ms ease-out both;
+  }
   .terminal-jump:hover .terminal-jump-arrow { animation: terminal-arrow-drop 1.45s ease-in-out infinite; }
 }
 @keyframes sticker-jolt {
