@@ -326,13 +326,9 @@ fn artist_links(catalog: &Catalog, sources: &Sources, id: Id, links: &mut Links)
         catalog.releases_as_album_artist(id),
         "discography",
     );
-    let memberships = super::super::music_links::memberships(catalog, sources, id);
-    for row in memberships["items"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .take(GROUP_LIMIT)
-    {
+    let memberships =
+        super::super::music_links::memberships_limited(catalog, sources, id, GROUP_LIMIT, true);
+    for row in memberships["items"].as_array().into_iter().flatten() {
         let reference = row["reference"]
             .as_str()
             .or_else(|| row["contributor"]["reference"].as_str());

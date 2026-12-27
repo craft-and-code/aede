@@ -2126,6 +2126,32 @@ fn http_429_is_preserved_as_a_stop_signal() {
     );
 }
 
+#[cfg(feature = "fetch")]
+#[test]
+fn unreadable_json_and_over_limit_bodies_keep_their_response_failure_class() {
+    use aede_core::http::Error;
+    for error in [
+        Error::NotJson("invalid JSON".into()),
+        Error::BodyTooLarge(1),
+    ] {
+        assert!(matches!(
+            http_refusal(error),
+            Refusal::UnreadableResponse(_)
+        ));
+    }
+}
+
+#[cfg(feature = "fetch")]
+#[test]
+fn http_authorization_refusals_keep_their_status() {
+    for status in [401, 403] {
+        assert_eq!(
+            http_refusal(aede_core::http::Error::Status(status)),
+            Refusal::AuthorizationRejected(status)
+        );
+    }
+}
+
 #[test]
 fn http_429_is_not_retried_as_a_transient_503() {
     let mut calls = 0;

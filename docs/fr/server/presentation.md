@@ -19,6 +19,12 @@ Les pages d’albums exposent `release_category`. Les tags locaux restent priori
 
 Les catégories d’albums et la liste des albums manquants utilisent la même discographie MusicBrainz. Une réponse complète associée à la clé actuelle de l’artiste prime sur celle associée à un ancien alias, y compris lorsqu’elle est vide.
 
+Une mise à jour sans type peut rendre caduc le type précédemment fourni par la même source. Une pochette plus récente ou un autre fournisseur qui ne renseigne aucun type laisse les types des sources indépendantes disponibles.
+
+Un tag de type composé uniquement de séparateurs laisse les données en cache disponibles. Pour chaque fournisseur, la réponse rattachée à l’édition actuelle prime sur celles issues des anciens dossiers de disques. En l’absence de réponse actuelle, une seule ancienne réponse peut fournir le type. Plusieurs anciennes réponses laissent cette source indéterminée.
+
+Un `Album` dont le qualificatif est un type non pris en charge comme `DJ-mix` est classé `unknown` si aucun sous-type pris en charge ne s’applique.
+
 - `GET /api/v1/artwork` : paramètres `ref`, `kind` (`cover`, `portrait`, `banner`, `background`, `spectrum`) et éventuellement `size` de 1 à 2048. Les chemins sont résolus sur le serveur ; aucun chemin libre ni URL externe n’est accepté. Les vérifications de fichiers ouverts et les miniatures reprennent le lecteur d’images Subsonic, sans modifier les originaux. Les images natives et Subsonic partagent quatre places de transfert distinctes des quatre places audio. Un transfert natif conserve son permis pendant le rendu puis jusqu’à la libération du corps de réponse, même après l’annulation de la requête si le travailleur tourne encore.
 - `GET /api/me/v1/annotations` : annotations paginées du compte connecté, uniquement pour les références présentes. L’édition reste sur la route singulière existante.
 - `POST /api/me/v1/m3u` : objet `release` et `name`, création d’une liste privée et d’un M3U dans le dossier de données du serveur. `GET /api/me/v1/m3u` liste les résumés privés ; `GET /api/me/v1/m3u/{id}` prépare le téléchargement complet. Les répétitions sont conservées, les références manquantes et les chemins avec saut de ligne provoquent une erreur. Les chemins du M3U sont ceux du serveur ; la portabilité vers un lecteur relève du moteur de copie.

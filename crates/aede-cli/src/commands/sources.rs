@@ -22,7 +22,7 @@ use aede_core::sources::{self, Facts, LabelFacts, SourceRecord, Sources, Verdict
 use aede_core::user::EntityRef;
 use std::collections::BTreeMap;
 
-use super::{Res, data_dir, load};
+use super::{Res, data_dir, load_catalog};
 use crate::args::Args;
 use crate::ui::{self, Align, Table};
 
@@ -73,7 +73,7 @@ pub fn sources(args: &Args) -> Res {
         return forget(args, &path);
     }
 
-    let held = sources::load(&path)?.unwrap_or_default();
+    let held = sources::load_all(&path)?.unwrap_or_default();
     let only = args.value("source");
     if only.is_none()
         && held.records.is_empty()
@@ -226,8 +226,14 @@ fn list(held: &Sources, catalog: &Catalog, only: Option<&str>) -> Res {
         let mut table = Table::new(&["Entity", "Source", "Confidence", "Says", "Where"])
             .limit(0, 42)
             .limit(3, 46);
+        let now = aede_core::clock::now_seconds();
         for record in &rows {
             let entity = record.entity();
+            let description = if record.discogs_profile_needs_refresh(now) {
+                ui::dim("profile awaiting refresh")
+            } else {
+                ui::literal(&says(&record.facts))
+            };
             table.push(vec![
                 ui::literal(&format!("{} {}", entity.kind.as_str(), entity.key)),
                 ui::literal(&record.source),
@@ -236,7 +242,7 @@ fn list(held: &Sources, catalog: &Catalog, only: Option<&str>) -> Res {
                     held.review_for(record).map(|review| review.decision),
                     held.is_trusted(catalog, record),
                 ),
-                ui::literal(&says(&record.facts)),
+                description,
                 if entity.resolve(catalog).is_some() {
                     "in the catalog"
                 } else {
@@ -266,12 +272,20 @@ fn list(held: &Sources, catalog: &Catalog, only: Option<&str>) -> Res {
     }
     if !exclusions.is_empty() {
         println!("{}", ui::section("Credit exclusions"));
-        let mut table = Table::new(&["Artist", "Role", "Target", "Source", "Relationship ID"])
-            .limit(0, 36)
-            .limit(2, 42);
+        let mut table = Table::new(&[
+            "ID",
+            "Artist",
+            "Role",
+            "Target",
+            "Source",
+            "Relationship ID",
+        ])
+        .limit(1, 36)
+        .limit(3, 42);
         for exclusion in exclusions {
             let relation = &exclusion.relation;
             table.push(vec![
+                relation.id(),
                 ui::literal(&relation.source.to_token()),
                 ui::literal(&relation.kind),
                 ui::literal(&relation.target.to_token()),
@@ -365,8 +379,12 @@ fn says(facts: &Facts) -> String {
             }
             // The detail card prints the prose with its complete credit. This
             // short table cannot return an extract without that attribution.
-            if a.summary.is_some() {
-                parts.push("has a biography".to_string());
+            if let Some(prose) = &a.summary {
+                parts.push(if prose.is_usable() {
+                    "has a biography".to_string()
+                } else {
+                    "has an incomplete biography".to_string()
+                });
             }
         }
         Facts::Release(r) => {
@@ -408,8 +426,12 @@ fn says(facts: &Facts) -> String {
             if let Some(url) = discogs {
                 parts.push(url.clone());
             }
-            if summary.is_some() {
-                parts.push("has a profile".to_string());
+            if let Some(prose) = summary {
+                parts.push(if prose.is_usable() {
+                    "has a profile".to_string()
+                } else {
+                    "has an incomplete profile".to_string()
+                });
             }
             if let Some(logo) = logo {
                 parts.push(format!("logo: {}", logo.url));
@@ -492,7 +514,7 @@ fn export(args: &Args, path: &std::path::Path) -> Res {
 /// `aede sources --template --output=x.json "Kind of Blue"` writes that album
 /// alone rather than a skeleton of the whole library.
 fn template(args: &Args) -> Res {
-    let catalog = load(args)?;
+    let catalog = load_catalog(args, aede_core::store::load_catalog_only)?;
     let source = args.value("source").unwrap_or(sources::MUSICBRAINZ);
     let wanted = &args.positionals;
     let out = aede_core::portable_rules::source_template(&catalog, source, wanted);
@@ -684,6 +706,14 @@ pub fn panel_for_held(
             _ => None,
         };
         if let Some(prose) = prose {
+            if !prose.is_usable() {
+                let notice = format!(
+                    "{} biography retained with missing text or attribution",
+                    record.source
+                );
+                println!("  {}", ui::dim(&ui::literal(&notice)));
+                continue;
+            }
             if let Some(notice) = biography_notice(catalog, held, record, prose) {
                 println!("  {}", ui::dim(&ui::literal(&notice)));
                 continue;

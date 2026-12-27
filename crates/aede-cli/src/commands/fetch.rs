@@ -59,6 +59,8 @@ pub enum Refusal {
     RateLimited,
     /// HTTP 429: stop immediately rather than applying the transient 503 retry.
     TooManyRequests,
+    /// HTTP 401 or 403, where a pass can distinguish authorization from other failures.
+    AuthorizationRejected(u16),
     /// The service answered, and the answer was that it has nothing.
     ///
     /// **Not a failure**, and kept apart from one for that reason. A library of
@@ -75,6 +77,10 @@ pub enum Refusal {
     /// it exactly one more try, at the end of the list, before treating it
     /// the same as any other failure.
     Unreachable(String),
+    /// The provider answered, but the body could not be decoded as bounded JSON.
+    UnreadableResponse(String),
+    /// An image address is gone or its body exceeded the transfer limit.
+    UnavailableImage(String),
     /// Anything else, already worded for a reader.
     Failed(String),
 }
@@ -91,11 +97,16 @@ impl std::fmt::Display for Refusal {
                 f,
                 "the service refused further requests (HTTP 429); completed work is safe, try later"
             ),
+            Refusal::AuthorizationRejected(status) => write!(f, "the service answered {status}"),
             Refusal::Missing => write!(f, "the service has nothing for this"),
             Refusal::Unreachable(detail) => {
                 write!(f, "could not reach the service: {}", ui::literal(detail))
             }
-            Refusal::Failed(detail) => write!(f, "{}", ui::literal(detail)),
+            Refusal::UnavailableImage(detail)
+            | Refusal::UnreadableResponse(detail)
+            | Refusal::Failed(detail) => {
+                write!(f, "{}", ui::literal(detail))
+            }
         }
     }
 }
@@ -150,11 +161,16 @@ struct Http {
 
 #[cfg(feature = "fetch")]
 fn http_refusal(error: aede_core::http::Error) -> Refusal {
+    use aede_core::http::Error;
     match error {
-        aede_core::http::Error::RateLimited => Refusal::RateLimited,
-        aede_core::http::Error::Status(429) => Refusal::TooManyRequests,
-        aede_core::http::Error::Status(404) => Refusal::Missing,
-        aede_core::http::Error::Network(detail) => Refusal::Unreachable(detail),
+        Error::RateLimited => Refusal::RateLimited,
+        Error::Status(429) => Refusal::TooManyRequests,
+        Error::Status(status @ (401 | 403)) => Refusal::AuthorizationRejected(status),
+        Error::Status(404) => Refusal::Missing,
+        Error::Network(detail) => Refusal::Unreachable(detail),
+        unreadable @ (Error::NotJson(_) | Error::BodyTooLarge(_)) => {
+            Refusal::UnreadableResponse(unreadable.to_string())
+        }
         other => Refusal::Failed(other.to_string()),
     }
 }
@@ -170,7 +186,13 @@ impl Ask for Http {
     }
 
     fn get_bytes(&mut self, url: &str) -> Result<Vec<u8>, Refusal> {
-        self.general.get_bytes(url).map_err(http_refusal)
+        use aede_core::http::Error;
+        self.general.get_bytes(url).map_err(|error| match error {
+            unavailable @ (Error::Status(410) | Error::BodyTooLarge(_)) => {
+                Refusal::UnavailableImage(unavailable.to_string())
+            }
+            other => http_refusal(other),
+        })
     }
 }
 
@@ -1330,26 +1352,12 @@ fn edition_credits(
                     if let Some(previous_record) = held.get(previous_entity, sources::MUSICBRAINZ)
                         && let Facts::Release(previous) = &previous_record.facts
                     {
-                        // A credit refresh must not reattribute an earlier group's
-                        // or edition's artwork to a different MusicBrainz identity.
-                        if previous_record
-                            .source_id
-                            .as_deref()
-                            .is_some_and(|id| id.eq_ignore_ascii_case(&candidate.mbid))
-                            && matches!(
-                                previous_record.musicbrainz_release_identity(),
-                                Some(sources::MusicBrainzReleaseIdentity::Edition(_))
-                            ) == (facts.edition_mbid.as_deref() == Some(candidate.mbid.as_str()))
-                            && (previous.edition_mbid.is_none()
-                                || previous_record.matches_edition(mbid)
-                                || facts
-                                    .edition_mbid
-                                    .as_deref()
-                                    .is_some_and(|id| previous_record.matches_edition(id)))
-                        {
-                            facts.cover_art =
-                                facts.cover_art.or_else(|| previous.cover_art.clone());
-                        }
+                        super::releases::retain_cover(
+                            previous_record,
+                            &candidate.mbid,
+                            Some(mbid),
+                            &mut facts,
+                        );
                         if facts.edition_lookup_mbid.is_none()
                             && facts
                                 .edition_mbid

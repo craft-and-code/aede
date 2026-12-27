@@ -129,8 +129,8 @@ impl Catalog {
         )
     }
 
-    /// Valid edition-group evidence for comparisons, including canonical-only references.
-    pub(crate) fn valid_release_group_mbid<'a>(&'a self, release: &'a Release) -> Option<&'a str> {
+    /// Valid local release-group UUID from the tag or the catalogue group link.
+    pub fn valid_release_group_mbid<'a>(&'a self, release: &'a Release) -> Option<&'a str> {
         self.release_group_ids(release)
             .map(str::trim)
             .find(|id| crate::musicbrainz::valid_id(id))

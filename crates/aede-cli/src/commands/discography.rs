@@ -545,7 +545,7 @@ fn left_out(rows: &[Absent], everything: bool) {
 /// Empty when the discography that named it has since been forgotten: the row
 /// is still shown, because a decision the reader took must not disappear
 /// because a fetch was undone.
-fn whose(catalog: &Catalog, held: &sources::Sources, release_group: &str) -> String {
+fn whose(catalog: &Catalog, held: &sources::Sources, release_group: &str) -> Vec<String> {
     let mut artists = std::collections::BTreeSet::new();
     for record in &held.records {
         if record.source != sources::MUSICBRAINZ {
@@ -573,7 +573,7 @@ fn whose(catalog: &Catalog, held: &sources::Sources, release_group: &str) -> Str
                 .unwrap_or_else(|| record.key.clone()),
         );
     }
-    artists.into_iter().collect::<Vec<_>>().join(", ")
+    artists.into_iter().collect()
 }
 
 fn matches_decision(wanted: &[String], group: &str, names: &[&str]) -> bool {
@@ -733,9 +733,13 @@ fn aside_rows<'a>(
     user.set_aside
         .iter()
         .filter(|aside| aside.owner == aede_core::user::LOCAL_USER)
-        .map(|aside| (aside, whose(catalog, held, &aside.release_group)))
-        .filter(|(aside, artist)| {
-            matches_decision(wanted, &aside.release_group, &[&aside.title, artist])
+        .filter_map(|aside| {
+            let artists = whose(catalog, held, &aside.release_group);
+            let candidates: Vec<_> = std::iter::once(aside.title.as_str())
+                .chain(artists.iter().map(String::as_str))
+                .collect();
+            matches_decision(wanted, &aside.release_group, &candidates)
+                .then(|| (aside, artists.join(", ")))
         })
         .collect()
 }

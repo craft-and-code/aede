@@ -584,7 +584,11 @@ fn label_biography(
             let Facts::Label(facts) = &record.facts else {
                 return None;
             };
-            facts.summary.as_ref().map(|prose| (record, prose))
+            facts
+                .summary
+                .as_ref()
+                .filter(|prose| prose.is_usable())
+                .map(|prose| (record, prose))
         })
         .min_by_key(|(record, _)| record.source != aede_core::wikipedia::SOURCE)?;
     Some(
@@ -665,7 +669,9 @@ async fn detail(
         let memberships = sources
             .as_ref()
             .filter(|_| kind == EntityKind::Artist)
-            .map(|sources| music_links::memberships_limited(catalog, sources, id, relation_limit));
+            .map(|sources| {
+                music_links::memberships_limited(catalog, sources, id, relation_limit, false)
+            });
         let credit_contributions =
             sources
                 .as_ref()

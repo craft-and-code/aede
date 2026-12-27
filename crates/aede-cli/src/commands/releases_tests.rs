@@ -49,6 +49,59 @@ fn only(catalog: &Catalog) -> Target {
 }
 
 #[test]
+fn an_album_group_from_the_catalogue_selects_and_reuses_an_exact_lookup() {
+    let group = "11111111-1111-4111-8111-111111111111";
+    let edition = "22222222-2222-4222-8222-222222222222";
+    let mut catalog = library(
+        "Example Album",
+        "Example Band",
+        &[("musicbrainz_releasegroupid", group)],
+    );
+    assert!(catalog.releases[0].release_group_id.is_some());
+    let entity = EntityRef::of(&catalog, EntityKind::Release, 0).unwrap();
+    let mut cached = Sources::default();
+    for raw in [None, Some("unreadable group")] {
+        catalog.releases[0].release_group_mbid = raw.map(str::to_owned);
+        let target = only(&catalog);
+        assert!(target.url().contains(&format!("/release-group/{group}?")));
+        let answer = parse(&format!(r#"{{"id":"{group}","title":"Example Album"}}"#)).unwrap();
+        let (candidate, confidence) = target.read(&answer).unwrap();
+        cached.set(SourceRecord {
+            key: entity.key.clone(),
+            source: sources::MUSICBRAINZ.into(),
+            source_id: Some(candidate.mbid),
+            fetched_at: 1,
+            confidence,
+            facts: Facts::Release(candidate.facts),
+        });
+        assert!(
+            targets(
+                &catalog,
+                &cached,
+                &[],
+                &crate::commands::fetch::EVERYTHING,
+                false
+            )
+            .is_empty()
+        );
+        let forced = targets(
+            &catalog,
+            &cached,
+            &[],
+            &crate::commands::fetch::EVERYTHING,
+            true,
+        );
+        assert_eq!(forced[0].url(), target.url());
+    }
+    catalog.releases[0].mbid = Some(edition.into());
+    assert!(
+        only(&catalog)
+            .url()
+            .contains(&format!("/release/{edition}?"))
+    );
+}
+
+#[test]
 fn malformed_local_identifiers_never_become_exact_album_lookups() {
     let group = "11111111-1111-4111-8111-111111111111";
     for invalid in [" ", "not-an-mbid", "../recording?query=other"] {
@@ -202,6 +255,74 @@ fn redirected_release_group_lookups_preserve_identity_and_review_after_reload() 
             std::fs::remove_file(path).unwrap();
         }
     }
+}
+
+#[test]
+fn ordinary_edition_refresh_preserves_a_retained_cover_only_in_the_same_scope() {
+    let edition = "abcdefab-cdef-4abc-8def-abcdefabcdef";
+    let other_edition = "33333333-3333-4333-8333-333333333333";
+    let group = "fedcbafe-dcba-4fed-8cba-fedcbafedcba";
+    let other_group = "44444444-4444-4444-8444-444444444444";
+    let cover = "https://example.test/retained-cover.jpg";
+    let catalog = library(
+        "Example Album",
+        "Example Band",
+        &[("musicbrainz_albumid", edition)],
+    );
+    let target = only(&catalog);
+    let path = std::env::temp_dir().join(format!(
+        "aede-ordinary-retained-cover-{}.json",
+        std::process::id()
+    ));
+    for (prior_group, prior_edition, retain) in [
+        (group.to_uppercase(), Some(edition.to_uppercase()), true),
+        (group.to_string(), None, true),
+        (group.to_string(), Some(other_edition.to_string()), false),
+        (other_group.to_string(), Some(edition.to_string()), false),
+    ] {
+        let mut held = sources::Sources::default();
+        held.set(SourceRecord {
+            key: target.entity.key.clone(),
+            source: sources::MUSICBRAINZ.into(),
+            source_id: Some(prior_group),
+            fetched_at: 1,
+            confidence: sources::Confidence::Identified,
+            facts: Facts::Release(sources::ReleaseFacts {
+                edition_mbid: prior_edition,
+                cover_art: Some(cover.into()),
+                ..Default::default()
+            }),
+        });
+        let mut transport = Canned {
+            answers: vec![
+                parse(&format!(
+                    r#"{{"id":"{edition}","release-group":{{"id":"{group}"}},"relations":[]}}"#
+                ))
+                .unwrap(),
+            ],
+            asked: Vec::new(),
+        };
+        assert_eq!(
+            run(
+                &mut transport,
+                &[],
+                std::slice::from_ref(&target),
+                &mut held,
+                &path,
+                0,
+                1
+            )
+            .unwrap(),
+            (1, 0, 0)
+        );
+        let reloaded = sources::load_all(&path).unwrap().unwrap();
+        let record = reloaded.get(&target.entity, sources::MUSICBRAINZ).unwrap();
+        assert!(matches!(
+            &record.facts,
+            Facts::Release(facts) if facts.cover_art.as_deref() == retain.then_some(cover)
+        ));
+    }
+    std::fs::remove_file(path).unwrap();
 }
 
 #[test]

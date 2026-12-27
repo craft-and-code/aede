@@ -88,6 +88,46 @@ fn m1_audit_source_only_relation_links_keep_case_equivalent_edition_roles() {
 }
 
 #[test]
+fn artist_relations_count_only_navigable_memberships_in_the_preview() {
+    let catalog = fixture::library();
+    let local = EntityRef::of(&catalog, EntityKind::Artist, 0).unwrap();
+    let mut held = fixture::membership(&catalog, PERSON);
+    let sources::Facts::Artist(facts) = &mut held.records[0].facts else {
+        unreachable!();
+    };
+    let member = facts.members[0].clone();
+    facts.members.extend((0..120).map(|i| sources::Membership {
+        mbid: format!("legacy-member-{i}"),
+        name: format!("Earlier Member {i:03}"),
+        ..member.clone()
+    }));
+    let page = project(&catalog, &held, &local).unwrap();
+    let rows = page["items"].as_array().unwrap();
+    assert!(rows.iter().any(|row| {
+        row["reason"] == "members" && row["reference"] == format!("artist:mbid:{PERSON}")
+    }));
+    assert_eq!(page["truncated"], false);
+
+    let sources::Facts::Artist(facts) = &mut held.records[0].facts else {
+        unreachable!();
+    };
+    facts
+        .members
+        .extend((0..GROUP_LIMIT).map(|i| sources::Membership {
+            mbid: format!("aaaaaaaa-1111-4111-8111-{i:012x}"),
+            name: format!("Another Member {i:03}"),
+            ..member.clone()
+        }));
+    let page = project(&catalog, &held, &local).unwrap();
+    let rows = page["items"].as_array().unwrap();
+    assert_eq!(
+        rows.iter().filter(|row| row["reason"] == "members").count(),
+        GROUP_LIMIT
+    );
+    assert_eq!(page["truncated"], true);
+}
+
+#[test]
 fn m1_audit_membership_reverse_links_share_uuid_identity_without_folding_legacy_ids() {
     let catalog = fixture::library();
     let upper = PERSON.to_ascii_uppercase();
@@ -219,7 +259,8 @@ fn a_membership_can_be_read_from_a_musicians_local_page() {
         assert_eq!(links[0]["reference"], band.to_token());
     }
 
-    let detail = crate::catalog_commands::music_links::memberships(&catalog, &held, 1);
+    let detail =
+        crate::catalog_commands::music_links::memberships_limited(&catalog, &held, 1, 100, false);
     assert_eq!(detail["total"], 1);
     assert_eq!(detail["items"][0]["reference"], band.to_token());
 
@@ -250,9 +291,55 @@ fn a_membership_can_be_read_from_a_musicians_local_page() {
     };
     facts.members.push(reciprocal);
     held.set(person_observation);
-    let detail = crate::catalog_commands::music_links::memberships(&catalog, &held, 1);
+    let detail =
+        crate::catalog_commands::music_links::memberships_limited(&catalog, &held, 1, 100, false);
     assert_eq!(detail["total"], 1);
     assert_eq!(detail["items"][0]["credited_as"], "The Band");
+}
+
+#[test]
+fn matching_membership_periods_keep_independent_attribution_in_each_direction() {
+    let mut catalog = fixture::library();
+    catalog.artists.push(aede_core::model::Artist {
+        id: 1,
+        key: "local person".into(),
+        name: "Source Person".into(),
+        mbid: Some(PERSON.into()),
+        ..Default::default()
+    });
+    let mut held = fixture::membership(&catalog, PERSON);
+    let mut other = held.records[0].clone();
+    other.source = "another catalogue".into();
+    let mut reciprocal = other.clone();
+    reciprocal.key = catalog.artists[1].key.clone();
+    let sources::Facts::Artist(facts) = &mut reciprocal.facts else {
+        panic!("membership fixture");
+    };
+    facts.members[0].side = sources::Side::Group;
+    facts.members[0].mbid = catalog.artists[0].mbid.clone().unwrap();
+    facts.members[0].name = catalog.artists[0].name.clone();
+    held.set(other);
+    held.set(reciprocal);
+
+    for _ in 0..2 {
+        for id in [0, 1] {
+            let detail = crate::catalog_commands::music_links::memberships_limited(
+                &catalog, &held, id, 100, true,
+            );
+            assert_eq!(detail["total"], 2, "{detail}");
+            let providers: BTreeSet<_> = detail["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|row| row["source"].as_str().unwrap())
+                .collect();
+            assert_eq!(
+                providers,
+                BTreeSet::from(["another catalogue", sources::MUSICBRAINZ])
+            );
+        }
+        held.records.reverse();
+    }
 }
 
 #[test]

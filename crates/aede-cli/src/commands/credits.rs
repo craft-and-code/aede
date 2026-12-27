@@ -8,10 +8,11 @@ use aede_core::credit_coverage::{
 use aede_core::json::Json;
 use aede_core::model::{Catalog, EntityKind, Id, Release};
 use aede_core::musicbrainz::same_id;
+use aede_core::store;
 use aede_core::text::SearchText;
 use aede_core::user::EntityRef;
 
-use super::{Res, announce_window, load, navigation::shell_arg, sources_held};
+use super::{Res, announce_window, load_catalog, navigation::shell_arg, sources_held};
 use crate::args::{Args, Window};
 use crate::ui::{self, Align, Table};
 
@@ -123,7 +124,7 @@ fn matching_albums<'a>(
 
 /// Summarize the whole catalog, or inspect separate scopes in matching albums.
 pub fn show_credits(args: &Args) -> Res {
-    let catalog = load(args)?;
+    let catalog = load_catalog(args, store::load_catalog_only)?;
     let sources = sources_held(args)?;
     let coverage = credit_coverage::recordings(&catalog, &sources);
     let editions = credit_coverage::editions(&catalog, &sources);

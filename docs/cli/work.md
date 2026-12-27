@@ -12,6 +12,8 @@ When local tags and trusted source claims name the same work ID, its recording l
 
 A source-only work also shows the same trusted recordings under any of its stored titles, including translations supplied for different recordings.
 
+The CLI and API choose the same display title for the work, its parents and movements. A unique nonblank local title comes first, then a readable title from trusted direct evidence, then a trusted parent relationship. The work ID supplies the label when no readable title is available.
+
 A composition credit remains visible as source evidence without adding the recording that carries the observation. If a legacy catalog contains duplicate rows for the selected work ID, the CLI can open a source-backed page when trusted performance links cover every local recording on those rows. Otherwise it asks for a fresh scan, even if a title matched only one of the duplicate rows.
 
 Removing the last manual composition credit removes a source-only work page if that credit was its only evidence. Independent part-of-work links can still supply the page.

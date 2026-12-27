@@ -4,6 +4,56 @@ use crate::test_support::{start_server, test_runtime};
 use aede_core::sources::{ArtistFacts, Confidence, Facts, KnownRelease, SourceRecord, Sources};
 
 #[test]
+fn missing_albums_share_readable_years_with_the_cli() {
+    let fixture = Fixture::new();
+    let mut catalog = fixture.0.catalog.blocking_read().clone().unwrap();
+    let artist = &mut catalog.artists[0];
+    artist.mbid = Some("artist-id".into());
+    for (date, year) in [
+        (Some("2001"), Some("2001")),
+        (Some("2001-02"), Some("2001")),
+        (Some("2000-02-29"), Some("2000")),
+        (None, None),
+        (Some("2001-13"), None),
+        (Some("2001-02-29"), None),
+        (Some("0000"), None),
+        (Some("20012"), None),
+        (Some("20"), None),
+        (Some("avant 2001"), None),
+    ] {
+        let known = KnownRelease {
+            mbid: "12345678-1234-1234-1234-123456789abc".into(),
+            title: "Missing edition".into(),
+            first_released: date.map(str::to_owned),
+            primary_type: Some("Album".into()),
+            secondary_types: vec![],
+        };
+        assert_eq!(known.year(), year, "{date:?}");
+        let sources = Sources {
+            records: vec![SourceRecord {
+                key: catalog.artists[0].key.clone(),
+                source: aede_core::sources::MUSICBRAINZ.into(),
+                source_id: Some("artist-id".into()),
+                fetched_at: 1,
+                confidence: Confidence::Identified,
+                facts: Facts::Artist(ArtistFacts {
+                    discography: vec![known],
+                    ..Default::default()
+                }),
+            }],
+            ..Default::default()
+        };
+        let page = rows(&catalog, &sources, &UserData::default(), "local", false).unwrap();
+        assert_eq!(page.len(), 1, "an unreadable date does not hide the album");
+        assert_eq!(
+            page[0]["year"],
+            json!(year.map(|year| year.parse::<u32>().unwrap())),
+            "{date:?}"
+        );
+    }
+}
+
+#[test]
 fn m2_transitions_audit_missing_decisions_share_uuid_identity_without_rewriting_retained_rows() {
     let runtime = test_runtime();
     let fixture = Fixture::new();

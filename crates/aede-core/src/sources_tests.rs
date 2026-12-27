@@ -2180,6 +2180,92 @@ fn memberships_keep_external_identity_and_link_a_local_other_endpoint() {
 }
 
 #[test]
+fn a_current_artist_refusal_disables_legacy_membership_and_credit_navigation() {
+    let alias = "aaaaaaaa-1111-4111-8111-111111111111";
+    let canonical = "bbbbbbbb-2222-4222-8222-222222222222";
+    let unrelated = "cccccccc-3333-4333-8333-333333333333";
+    let catalog = crate::model::Catalog {
+        artists: vec![crate::model::Artist {
+            id: 0,
+            key: "local band".into(),
+            name: "Local Band".into(),
+            mbid: Some(alias.into()),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let current = EntityRef::of(&catalog, EntityKind::Artist, 0).unwrap();
+    let legacy = SourceRecord {
+        key: format!("mbid:{alias}"),
+        source: MUSICBRAINZ.into(),
+        source_id: Some(canonical.into()),
+        fetched_at: 1,
+        confidence: Confidence::Matched(90),
+        facts: Facts::Artist(ArtistFacts {
+            lookup_mbid: Some(alias.into()),
+            members: vec![Membership {
+                relation_id: None,
+                role_id: None,
+                direction: None,
+                mbid: unrelated.into(),
+                name: "A Member".into(),
+                credited_as: None,
+                side: Side::Player,
+                kind: "member of band".into(),
+                attributes: vec![],
+                began: None,
+                ended: None,
+                over: Some(false),
+            }],
+            ..Default::default()
+        }),
+    };
+    for (rejected, applies) in [(unrelated, false), (alias, true), (canonical, true)] {
+        let held = Sources {
+            records: vec![legacy.clone()],
+            reviews: vec![
+                SourceReview {
+                    entity: legacy.entity(),
+                    source: MUSICBRAINZ.into(),
+                    source_id: Some(canonical.into()),
+                    decision: ReviewDecision::Accepted,
+                    reviewed_at: 2,
+                },
+                SourceReview {
+                    entity: current.clone(),
+                    source: MUSICBRAINZ.into(),
+                    source_id: Some(rejected.to_ascii_uppercase()),
+                    decision: ReviewDecision::Rejected,
+                    reviewed_at: 3,
+                },
+            ],
+            ..Default::default()
+        };
+        let artists = crate::credit_artists::CreditArtists::new(&catalog, &held);
+        assert_eq!(
+            artists.exact(alias),
+            Some(0),
+            "the local tag stays readable"
+        );
+        assert_eq!(artists.exact(canonical), (!applies).then_some(0));
+        let edges = crate::graph::edges(&catalog, &held);
+        let edge = edges
+            .iter()
+            .find(|edge| edge.reference.kind == "membership:member of band")
+            .expect("retained membership evidence");
+        assert_eq!(edge.trusted, !applies);
+        assert_eq!(
+            edge.review,
+            Some(if applies {
+                ReviewDecision::Rejected
+            } else {
+                ReviewDecision::Accepted
+            })
+        );
+    }
+}
+
+#[test]
 fn only_a_confirmed_musicbrainz_label_record_is_an_identity_link() {
     let catalog = crate::model::tests::example_catalog();
     let label = &catalog.labels[0];
@@ -3578,6 +3664,35 @@ fn malformed_membership_dates_do_not_put_musicians_on_an_album() {
 }
 
 #[test]
+fn a_known_membership_boundary_can_exclude_a_year_when_the_other_date_is_unreadable() {
+    let no_readable_start = played(
+        "Earlier member",
+        Some("unreadable"),
+        Some("1979"),
+        Some(true),
+    );
+    assert_eq!(no_readable_start.covers(1985), Some(false));
+    assert_eq!(no_readable_start.covers(1970), None);
+
+    let no_readable_end = played(
+        "Later member",
+        Some("1997"),
+        Some("unreadable"),
+        Some(false),
+    );
+    assert_eq!(no_readable_end.covers(1985), Some(false));
+    assert_eq!(no_readable_end.covers(2000), None);
+
+    let facts = ArtistFacts {
+        members: vec![no_readable_start, no_readable_end],
+        ..Default::default()
+    };
+    let (placed, undated) = facts.line_up_in(1985);
+    assert!(placed.is_empty());
+    assert_eq!(undated, 0);
+}
+
+#[test]
 fn the_line_up_of_a_year_counts_who_it_cannot_place() {
     // The cross that makes the dates worth fetching — and the filter is
     // counted rather than applied in silence, because a reader who knows
@@ -4018,6 +4133,35 @@ fn complete_credit_snapshots_refuse_unreadable_relationship_collections() {
             }
         }
     }
+}
+
+#[test]
+fn unreadable_musicbrainz_edition_scope_is_refused_before_reclassifying_the_answer() {
+    let document = |scope: &str| {
+        crate::json::parse(&format!(
+            r#"{{"format_version":2,"records":[{{"entity":"release:example",
+                 "source":"musicbrainz","source_id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+                 "confidence":"identified","facts":{{"relationships_complete":true,
+                 "credits":[]{scope}}}}}]}}"#
+        ))
+        .unwrap()
+    };
+    for field in ["edition_mbid", "edition_lookup_mbid", "lookup_mbid"] {
+        for invalid in ["7", "[]", "false", "{}"] {
+            let input = document(&format!(",\"{field}\":{invalid}"));
+            assert!(from_json(&input).is_err(), "{field}={invalid}");
+        }
+        assert!(from_json(&document(&format!(",\"{field}\":null"))).is_ok());
+    }
+    let original = from_json(&document(
+        r#","edition_mbid":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","edition_lookup_mbid":"legacy-selector""#,
+    ))
+    .unwrap();
+    assert!(matches!(
+        original.records[0].musicbrainz_release_identity(),
+        Some(MusicBrainzReleaseIdentity::Edition(_))
+    ));
+    assert_eq!(from_json(&to_json(&original)).unwrap(), original);
 }
 
 #[test]

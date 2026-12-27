@@ -1,7 +1,7 @@
 //! Explicit, reversible corrections to individual sourced credits.
-use super::{Res, data_dir, load};
+use super::{Res, data_dir, load_catalog};
 use crate::{args::Args, ui};
-use aede_core::{credit_edit, sources};
+use aede_core::{credit_edit, sources, store};
 
 pub fn credit(args: &Args) -> Res {
     let adding = args.has("add");
@@ -13,7 +13,7 @@ pub fn credit(args: &Args) -> Res {
             "choose one: --add <scope>, --exclude=<credit ID>, or --undo=<credit ID>".into(),
         );
     }
-    let catalog = load(args)?;
+    let catalog = load_catalog(args, store::load_catalog_only)?;
     let path = sources::sources_path(&data_dir(args));
     let mut held = sources::load_all(&path)?.unwrap_or_default();
     if let Some(selector) = excluding.or(undoing) {

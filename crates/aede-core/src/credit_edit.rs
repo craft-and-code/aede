@@ -249,7 +249,32 @@ pub fn exclude(
     selector: &str,
     excluded: bool,
 ) -> Result<(), String> {
-    let edge = graph::select(&graph::edges(catalog, held), selector)?;
+    let edges = graph::edges(catalog, held);
+    let selector = selector.trim().to_ascii_lowercase();
+    // A provider can drop a credit while its saved exclusion remains active.
+    // Only the full stored ID can select an exclusion outside the current graph.
+    let edge = match graph::select(&edges, &selector) {
+        Err(error)
+            if !excluded
+                && selector.len() == 16
+                && !edges.iter().any(|edge| edge.reference.id() == selector) =>
+        {
+            let mut matching = held.credit_exclusions.iter().filter(|decision| {
+                let relation = &decision.relation;
+                relation.kind.starts_with("credit:")
+                    && relation.provenance != "tags"
+                    && relation.id() == selector
+            });
+            let decision = matching.next().ok_or(error)?;
+            if matching.next().is_some() {
+                return Err(format!("credit exclusion ID \"{selector}\" is ambiguous"));
+            }
+            let reference = decision.relation.clone();
+            held.restore_credit(&reference);
+            return Ok(());
+        }
+        result => result?,
+    };
     if !edge.reference.kind.starts_with("credit:") || edge.reference.provenance == "tags" {
         return Err("only a sourced credit can be excluded; tags remain the local record".into());
     }

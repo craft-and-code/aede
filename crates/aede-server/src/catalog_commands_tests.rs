@@ -1494,6 +1494,19 @@ fn label_biographies_prefer_localized_wikipedia_over_discogs_and_keep_the_origin
     assert_eq!(selected["source"], "wikipedia");
     assert_eq!(selected["lang"], "fr");
     assert_eq!(selected["licence"], "Fixture attribution");
+    let mut invalid = sources.clone();
+    let wikipedia = invalid
+        .records
+        .iter_mut()
+        .find(|record| record.source == "wikipedia")
+        .unwrap();
+    let Facts::Label(facts) = &mut wikipedia.facts else {
+        panic!("label facts");
+    };
+    facts.summary.as_mut().unwrap().text = " ".into();
+    let fallback = label_biography(catalog, &reference, &invalid).unwrap();
+    assert_eq!(fallback["source"], "discogs");
+
     sources.set_review(SourceReview {
         entity: reference.clone(),
         source: "wikipedia".into(),

@@ -1395,18 +1395,18 @@ fn a_set_aside_row_names_the_artist_it_belongs_to() {
     let catalog = shelf();
     assert_eq!(
         whose(&catalog, &layer, "00000000-0000-4000-8000-000000000002"),
-        "Miles Davis"
+        vec!["Miles Davis".to_owned()]
     );
 
     // And a decision whose discography has since been forgotten still shows:
     // an undone fetch must not erase a choice the reader made.
-    assert_eq!(
+    assert!(
         whose(
             &catalog,
             &Sources::default(),
             "00000000-0000-4000-8000-000000000002"
-        ),
-        ""
+        )
+        .is_empty()
     );
     let user = aede_core::user::UserData {
         set_aside: vec![aede_core::user::SetAside {
@@ -1757,6 +1757,13 @@ fn m1_strict_audit_joint_album_set_aside_listing_reaches_every_credited_artist()
             "the one global decision must remain discoverable for {artist}"
         );
         assert_eq!(rows[0].0.title, "Joint Album");
+    }
+    for separator in [",", "Artist Second"] {
+        let rows = aside_rows(&catalog, &held, &user, &[separator.into()]);
+        assert!(
+            rows.is_empty(),
+            "the filter matched a display join: {separator}"
+        );
     }
     assert_eq!(sources::to_json(&held), source_before);
 }

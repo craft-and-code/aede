@@ -36,7 +36,7 @@ use aede_core::{clock, musicbrainz};
 
 use super::fetch::{Ask, Refusal, ask_with_backoff, queue, worth_deferring};
 
-/// An album to ask about, and what the tags already know about it.
+/// An album to ask about, and what the catalogue already knows about it.
 pub struct Target {
     entity: EntityRef,
     prior: Option<EntityRef>,
@@ -46,12 +46,12 @@ pub struct Target {
     artist: Option<String>,
     /// `MUSICBRAINZ_ALBUMID`: this precise edition.
     edition: Option<String>,
-    /// `MUSICBRAINZ_RELEASEGROUPID`: the album every edition shares.
+    /// The group every edition shares, from a tag or the catalogue link.
     group: Option<String>,
 }
 
 impl Target {
-    /// Where to ask, which is decided entirely by what the tags carry.
+    /// How to query the identifiers available for this album.
     fn url(&self) -> String {
         match (&self.edition, &self.group) {
             (Some(edition), _) => format!(
@@ -150,6 +150,43 @@ pub(super) fn edition_lookup(
     Some(candidate)
 }
 
+/// Keep an earlier cover only when the new answer still describes its exact scope.
+pub(super) fn retain_cover(
+    previous: &SourceRecord,
+    canonical: &str,
+    queried_edition: Option<&str>,
+    facts: &mut sources::ReleaseFacts,
+) {
+    let Facts::Release(retained) = &previous.facts else {
+        return;
+    };
+    let Some(identity) = previous.musicbrainz_release_identity() else {
+        return;
+    };
+    let edition_only = facts
+        .edition_mbid
+        .as_deref()
+        .is_some_and(|id| musicbrainz::same_id(id, canonical));
+    let same_identity = match identity {
+        MusicBrainzReleaseIdentity::Edition(id) => {
+            edition_only && musicbrainz::same_id(id, canonical)
+        }
+        MusicBrainzReleaseIdentity::ReleaseGroup(id) => {
+            !edition_only && musicbrainz::same_id(id, canonical)
+        }
+    };
+    if facts.cover_art.is_none()
+        && same_identity
+        && (retained.edition_mbid.is_none()
+            || [queried_edition, facts.edition_mbid.as_deref()]
+                .into_iter()
+                .flatten()
+                .any(|id| previous.matches_edition(id)))
+    {
+        facts.cover_art = retained.cover_art.clone();
+    }
+}
+
 /// An exact tag can supersede an earlier name proposal or lookup scope.
 fn lookup_is_cached(record: &SourceRecord, edition: Option<&str>, group: Option<&str>) -> bool {
     match (edition, group) {
@@ -206,10 +243,7 @@ pub fn targets(
             .mbid
             .as_deref()
             .filter(|id| musicbrainz::valid_id(id));
-        let group = release
-            .release_group_mbid
-            .as_deref()
-            .filter(|id| musicbrainz::valid_id(id));
+        let group = catalog.valid_release_group_mbid(release);
         let previous = answers.get(release.id, sources::MUSICBRAINZ);
         if !again && previous.is_some_and(|record| lookup_is_cached(record, edition, group)) {
             continue;
@@ -310,24 +344,29 @@ pub fn run(
                     })
                     .map(str::to_string);
                 if let Some(previous) = held.get(previous_entity, sources::MUSICBRAINZ)
-                    && super::fetch::lookup_continues(previous, &candidate.mbid, queried_group)
                     && let Facts::Release(facts) = &previous.facts
                 {
-                    candidate.facts.lookup_mbid = candidate
-                        .facts
-                        .lookup_mbid
-                        .or_else(|| facts.lookup_mbid.clone());
-                }
-                if let Some(previous) = held.get(previous_entity, sources::MUSICBRAINZ)
-                    && let Facts::Release(facts) = &previous.facts
-                    && candidate.facts.edition_lookup_mbid.is_none()
-                    && candidate
-                        .facts
-                        .edition_mbid
-                        .as_deref()
-                        .is_some_and(|id| previous.matches_edition(id))
-                {
-                    candidate.facts.edition_lookup_mbid = facts.edition_lookup_mbid.clone();
+                    retain_cover(
+                        previous,
+                        &candidate.mbid,
+                        target.edition.as_deref(),
+                        &mut candidate.facts,
+                    );
+                    if super::fetch::lookup_continues(previous, &candidate.mbid, queried_group) {
+                        candidate.facts.lookup_mbid = candidate
+                            .facts
+                            .lookup_mbid
+                            .or_else(|| facts.lookup_mbid.clone());
+                    }
+                    if candidate.facts.edition_lookup_mbid.is_none()
+                        && candidate
+                            .facts
+                            .edition_mbid
+                            .as_deref()
+                            .is_some_and(|id| previous.matches_edition(id))
+                    {
+                        candidate.facts.edition_lookup_mbid = facts.edition_lookup_mbid.clone();
+                    }
                 }
                 held.set(SourceRecord {
                     key: target.entity.key.clone(),

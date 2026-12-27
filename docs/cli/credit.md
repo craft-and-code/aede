@@ -26,6 +26,8 @@ Changing only the letter case of a valid recording UUID preserves manual credits
 
 Exclusions, undo and personal credit notes recognize uppercase/lowercase variants of a valid MusicBrainz relationship UUID. The provider, role and musical endpoints must still match. Other providers and legacy non-UUID relationship IDs retain literal comparison, and stored selectors remain unchanged.
 
+If a credit has disappeared from the current graph, use the full ID from the `Credit exclusions` table in `aede sources --list` to undo the saved exclusion. Use the `ID` column. The provider's `Relationship ID` is separate.
+
 ## Syntax and arguments
 
 ```text

@@ -12,6 +12,8 @@ Normally it lists absent studio albums and leaves singles, live records, compila
 
 --forget TITLE sets one missing release aside without erasing what MusicBrainz said. --list shows those personal decisions. --forget --remove TITLE puts it back. A group shared by several artists is one set-aside choice, and its listing can be found through each artist named in the retained discographies. Different equally matching groups are refused so no wrong album is hidden. This comparison uses MusicBrainz discographies; --source is refused rather than silently ignored.
 
+The saved list matches the album title and each credited artist name separately. Punctuation used to display the list of artists supplies no search match.
+
 Use a MusicBrainz release-group UUID with `--forget`, `--list` or `--forget --remove` to select one group directly. If several groups match a title during a change, the command prints their identifiers and leaves the decisions in place. Removing a decision only needs the saved personal data, so it also works when the catalog or cached discography is unavailable.
 
 A missing studio album already set aside still counts when checking for matching titles. Setting aside that same album by UUID again leaves its existing decision intact. A rejected MusicBrainz artist identity cannot supply a discography through a former catalogue reference that resolves to the same identity.

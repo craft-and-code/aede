@@ -52,7 +52,7 @@ pub fn id_key(id: &str) -> Cow<'_, str> {
 
 /// Canonical identity from an exact identifier lookup, including a merged UUID.
 /// Callers must have queried that entity endpoint, never a name-search result.
-pub(crate) fn lookup_id<'a>(response: &'a Json, queried: &str) -> Option<&'a str> {
+pub fn lookup_id<'a>(response: &'a Json, queried: &str) -> Option<&'a str> {
     if !valid_id(queried) {
         return None;
     }
@@ -79,7 +79,12 @@ pub fn edition_track_length(
     position: Option<u32>,
 ) -> Option<u64> {
     lookup_id(response, edition)?;
-    let mut lengths = response
+    let has_id = |row: &Json, expected: &str| {
+        row.get("id")
+            .and_then(Json::as_str)
+            .is_some_and(|id| same_id(id, expected))
+    };
+    let mut matches = response
         .get("media")?
         .as_arr()?
         .iter()
@@ -92,26 +97,23 @@ pub fn edition_track_length(
                 .map(move |track| (medium, track))
         })
         .filter(|(medium, track)| {
-            let has_id = |row: &Json, expected: &str| {
-                row.get("id")
-                    .and_then(Json::as_str)
-                    .is_some_and(|id| same_id(id, expected))
-            };
             if let Some(placement) = placement {
-                return has_id(track, placement)
-                    && recording.is_none_or(|id| {
-                        track.get("recording").is_some_and(|row| has_id(row, id))
-                    });
+                return has_id(track, placement);
             }
             medium.field_u32("position") == Some(disc.max(1))
-                && position.is_some()
-                && track.field_u32("position") == position
-                && recording
-                    .is_some_and(|id| track.get("recording").is_some_and(|row| has_id(row, id)))
-        })
-        .map(|(_, track)| track.field_u64("length").filter(|length| *length >= 1000));
-    let length = lengths.next()?;
-    lengths.next().is_none().then_some(length).flatten()
+                && position
+                    .is_some_and(|number| number > 0 && track.field_u32("position") == Some(number))
+        });
+    let (_, track) = matches.next()?;
+    // The recording checks the selected placement. It cannot resolve duplicate
+    // rows that claim that placement with conflicting recordings.
+    if matches.next().is_some()
+        || (placement.is_none() && recording.is_none())
+        || recording.is_some_and(|id| !track.get("recording").is_some_and(|row| has_id(row, id)))
+    {
+        return None;
+    }
+    track.field_u64("length").filter(|length| *length >= 1000)
 }
 
 /// The gap the service requires between two requests, with a small margin.

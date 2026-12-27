@@ -1,16 +1,17 @@
 //! The `work` command: a composition and the recordings that realize it.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use aede_core::musicbrainz::{id_key, same_id};
-use aede_core::{model::EntityKind, sources, text};
+use aede_core::{model::EntityKind, sources, store, text};
 
-use super::{Res, data_dir, load, navigation::Navigation};
+use super::{Res, data_dir, load_catalog, navigation::Navigation};
 use crate::args::Args;
 use crate::ui::{self, Table};
 
 pub fn show_work(args: &Args) -> Res {
-    let catalog = load(args)?;
+    let catalog = load_catalog(args, store::load_catalog_only)?;
     let query = args.positionals.join(" ");
     if query.trim().is_empty() {
         return Err("give a work title or MusicBrainz ID".into());
@@ -22,7 +23,7 @@ pub fn show_work(args: &Args) -> Res {
     let mut sourced = held.find_sourced_works(&catalog, &query);
     sourced.retain(|work| !found.iter().any(|local| same_id(&local.mbid, &work.mbid)));
     let wanted = text::normalize(&query);
-    let mut parent_only: BTreeMap<String, (String, String)> = BTreeMap::new();
+    let mut parent_only = BTreeMap::<String, String>::new();
     for link in family.iter().filter(|link| link.trusted) {
         let title_matches = if wanted.is_empty() {
             link.parent.title.trim() == query.trim()
@@ -30,29 +31,26 @@ pub fn show_work(args: &Args) -> Res {
             text::normalize(&link.parent.title).contains(&wanted)
         };
         if same_id(&link.parent.mbid, &query) || title_matches {
-            let (mbid, title) = parent_only
+            let mbid = parent_only
                 .entry(id_key(&link.parent.mbid).into_owned())
-                .or_insert_with(|| (link.parent.mbid.clone(), String::new()));
+                .or_insert_with(|| link.parent.mbid.clone());
             if link.parent.mbid < *mbid {
                 mbid.clone_from(&link.parent.mbid);
             }
-            if title.is_empty() && !link.parent.title.is_empty() {
-                *title = link.parent.title.clone();
-            }
         }
     }
-    parent_only.retain(|_, (mbid, _)| {
+    parent_only.retain(|_, mbid| {
         !found.iter().any(|work| same_id(&work.mbid, mbid))
             && !sourced.iter().any(|work| same_id(&work.mbid, mbid))
     });
     let exact = |id: &str| same_id(id, &query);
     if found.iter().any(|work| exact(&work.mbid))
         || sourced.iter().any(|work| exact(&work.mbid))
-        || parent_only.values().any(|(mbid, _)| exact(mbid))
+        || parent_only.values().any(|mbid| exact(mbid))
     {
         found.retain(|work| exact(&work.mbid));
         sourced.retain(|work| exact(&work.mbid));
-        parent_only.retain(|_, (mbid, _)| exact(mbid));
+        parent_only.retain(|_, mbid| exact(mbid));
     }
     let local_count = found
         .iter()
@@ -72,7 +70,7 @@ pub fn show_work(args: &Args) -> Res {
         .first()
         .map(|work| work.mbid.clone())
         .or_else(|| sourced.first().map(|work| work.mbid.clone()))
-        .or_else(|| parent.as_ref().map(|(mbid, _)| mbid.clone()))
+        .or_else(|| parent.clone())
         .ok_or("work identity could not be resolved")?;
     if found.is_empty() || !same_id(&selected_id, &query) {
         // A provider spelling (including a parent title) selects an identity.
@@ -106,22 +104,24 @@ pub fn show_work(args: &Args) -> Res {
         found.clear();
     }
 
+    let observed = held.observed_work_links(&catalog);
+    let titles = sources::work_titles(&catalog, &observed, |_| true);
+    let title = title_or_id(&titles, &selected_id);
     if let Some(work) = found.first() {
-        println!("{}", ui::section(&ui::literal(&work.title)));
+        println!("{}", ui::section(&ui::literal(title)));
         println!(
             "  {}",
             ui::dim(&ui::literal(&format!("MusicBrainz work: {}", work.mbid)))
         );
-        let work_links = held.observed_work_links(&catalog);
-        let recording_ids = recordings_of_work(work, &work_links);
+        let recording_ids = recordings_of_work(work, &observed);
         print_recordings(&catalog, &recording_ids);
         let mut navigation = Navigation::default();
         for &recording_id in &recording_ids {
             navigation.entity(&catalog, "Recording", EntityKind::Recording, recording_id);
         }
-        print_family(&family, &work.mbid, &mut navigation);
-        for link in work_links
-            .into_iter()
+        print_family(&family, &titles, &work.mbid, &mut navigation);
+        for link in observed
+            .iter()
             .filter(|link| same_id(&link.work.mbid, &work.mbid))
         {
             let confidence = super::source_status(link.confidence, link.review, link.trusted);
@@ -156,11 +156,8 @@ pub fn show_work(args: &Args) -> Res {
         return Ok(());
     }
 
-    if let Some((mbid, title)) = parent.filter(|_| sourced.is_empty()) {
-        println!(
-            "{}",
-            ui::section(&ui::literal(if title.is_empty() { &mbid } else { &title }))
-        );
+    if let Some(mbid) = parent.filter(|_| sourced.is_empty()) {
+        println!("{}", ui::section(&ui::literal(title)));
         println!(
             "  {}",
             ui::dim(&ui::literal(&format!("MusicBrainz work: {mbid}")))
@@ -170,17 +167,12 @@ pub fn show_work(args: &Args) -> Res {
             ui::dim("external part-of-work evidence; local tags are unchanged")
         );
         let mut navigation = Navigation::default();
-        print_family(&family, &mbid, &mut navigation);
+        print_family(&family, &titles, &mbid, &mut navigation);
         navigation.print();
         return Ok(());
     }
 
     let work = &sourced[0];
-    let title = if work.title.is_empty() {
-        "Untitled work"
-    } else {
-        &work.title
-    };
     println!("{}", ui::section(&ui::literal(title)));
     println!(
         "  {}",
@@ -196,10 +188,9 @@ pub fn show_work(args: &Args) -> Res {
     for &recording_id in &recording_ids {
         navigation.entity(&catalog, "Recording", EntityKind::Recording, recording_id);
     }
-    print_family(&family, &work.mbid, &mut navigation);
-    for link in held
-        .observed_work_links(&catalog)
-        .into_iter()
+    print_family(&family, &titles, &work.mbid, &mut navigation);
+    for link in observed
+        .iter()
         .filter(|link| same_id(&link.work.mbid, &work.mbid))
     {
         let attributes = link
@@ -261,11 +252,16 @@ fn recordings_of_work(
         .collect()
 }
 
+fn title_or_id<'a>(titles: &BTreeMap<Cow<'_, str>, &'a str>, mbid: &'a str) -> &'a str {
+    titles.get(id_key(mbid).as_ref()).copied().unwrap_or(mbid)
+}
+
 /// Shows only asserted parent/part identities. A matching title never invents
 /// a work relationship, and a rejected/uncertain source is evidence but not a
 /// navigation target.
 fn print_family(
     family: &[sources::SourcedWorkParentLink],
+    titles: &BTreeMap<Cow<'_, str>, &str>,
     mbid: &str,
     navigation: &mut Navigation,
 ) {
@@ -288,11 +284,7 @@ fn print_family(
         println!("{}", ui::section("Part of"));
         let mut rows = Table::new(&["Work", "Position", "Evidence"]);
         for link in parents {
-            let title = if link.parent.title.is_empty() {
-                &link.parent.mbid
-            } else {
-                &link.parent.title
-            };
+            let title = title_or_id(titles, &link.parent.mbid);
             rows.push(vec![
                 ui::literal(title),
                 ui::literal(&part_position(&link.parent)),
@@ -329,7 +321,9 @@ fn print_family(
             .order
             .unwrap_or(u32::MAX)
             .cmp(&right.parent.order.unwrap_or(u32::MAX))
-            .then_with(|| left.child_title.cmp(&right.child_title))
+            .then_with(|| {
+                title_or_id(titles, &left.child_mbid).cmp(title_or_id(titles, &right.child_mbid))
+            })
             .then_with(|| id_key(&left.child_mbid).cmp(&id_key(&right.child_mbid)))
     });
     if !children.is_empty() {
@@ -337,11 +331,7 @@ fn print_family(
         let mut rows = Table::new(&["Part", "Position", "Evidence"]);
         for link in children {
             rows.push(vec![
-                ui::literal(&if link.child_title.is_empty() {
-                    link.child_mbid.clone()
-                } else {
-                    link.child_title.clone()
-                }),
+                ui::literal(title_or_id(titles, &link.child_mbid)),
                 ui::literal(&part_position(&link.parent)),
                 ui::literal(&format!(
                     "{} · {}",

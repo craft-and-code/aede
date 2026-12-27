@@ -69,7 +69,7 @@ impl<'a> CreditArtists<'a> {
                     || claim
                         .musicbrainz_lookup_alias()
                         .is_some_and(|alias| same_id(alias, held))
-            }) && sources.is_trusted(catalog, claim)
+            }) && crate::places::artist_claim_is_trusted(catalog, sources, artist, claim)
             {
                 index.insert(artist.id, mbid);
                 if let Some(alias) = claim.musicbrainz_lookup_alias() {

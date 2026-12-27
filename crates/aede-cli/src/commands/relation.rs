@@ -4,10 +4,11 @@ use std::collections::BTreeSet;
 
 use aede_core::graph::{self, GraphEdge};
 use aede_core::json::Json;
+use aede_core::store;
 use aede_core::text::SearchText;
 use aede_core::user::{self, LOCAL_USER, RelationAnnotation};
 
-use super::{Res, annotate::has_label, announce_window, data_dir, load, sources_held};
+use super::{Res, annotate::has_label, announce_window, data_dir, load_catalog, sources_held};
 use crate::args::Args;
 use crate::ui::{self, Table};
 
@@ -19,7 +20,7 @@ pub fn relations(args: &Args) -> Res {
         return Err("--output requires --json on relations".into());
     }
     let window = args.window(DEFAULT_LIMIT)?;
-    let catalog = load(args)?;
+    let catalog = load_catalog(args, store::load_catalog_only)?;
     let sources = sources_held(args)?;
     let user = user::load(&user::user_path(&data_dir(args)))?.unwrap_or_default();
     let query = args.positionals.join(" ");
@@ -100,7 +101,7 @@ pub fn relation(args: &Args) -> Res {
     if selector.is_empty() {
         return Err("give the ID printed by aede relations: aede relation <ID>".into());
     }
-    let catalog = load(args)?;
+    let catalog = load_catalog(args, store::load_catalog_only)?;
     let sources = sources_held(args)?;
     let edges = graph::edges(&catalog, &sources);
     let path = user::user_path(&data_dir(args));

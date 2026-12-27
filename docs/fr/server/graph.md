@@ -126,6 +126,10 @@ Les liens vers les œuvres, les œuvres parentes et les mouvements utilisent le 
 
 La capacité `music_relations_v1` accepte une référence exacte `ref` d’artiste, d’édition, de piste, d’enregistrement, d’œuvre, de groupe d’éditions ou de label. La réponse `{reference,title,items,truncated}` donne un aperçu des liens autour de cette fiche. Chaque lien indique le motif `reason`, la référence et le titre de sa cible, le détail, la source éventuelle et les éléments qui étayent le lien. Une collaboration peut citer jusqu’à trois pistes où les deux artistes sont crédités comme interprètes. Un crédit d’œuvre peut renvoyer vers l’œuvre concernée. L’aperçu respecte les règles de visibilité du catalogue. La consultation réutilise les données conservées sans déclencher d’enrichissement.
 
+La limite des liens d’appartenance compte uniquement les lignes qui renvoient vers une fiche. La fiche de l’artiste peut aussi afficher les liens d’appartenance dont l’identifiant conservé ne permet pas d’ouvrir une fiche.
+
+Les mêmes périodes signalées par des fournisseurs différents gardent chacune leur attribution. Les observations réciproques d’un même fournisseur peuvent toujours être regroupées.
+
 La capacité `music_group_pages_v1` ajoute des pages indépendantes de 100 éléments aux groupes de `/api/v1/music`. Indiquez `group=tracks|recordings|works|parents|movements|editions` et la position `offset`. Une position supérieure à zéro exige la `revision` précédente du groupe, une chaîne de 16 caractères hexadécimaux. Chaque groupe renvoie `total,items,offset,limit,revision`. Un groupe modifié produit 409 et peut être rechargé à la position zéro sans révision. La pagination historique des participations d’artiste avec `offset` sans `group` reste distincte.
 
 Les lettres de la révision hexadécimale sont acceptées en minuscules ou en majuscules.

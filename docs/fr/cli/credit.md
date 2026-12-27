@@ -22,6 +22,8 @@ Un changement de casse d’un UUID d’enregistrement valide préserve les créd
 
 Les exclusions, leur annulation et les notes personnelles d’un crédit reconnaissent les variantes majuscules/minuscules d’un UUID de relation MusicBrainz valide. Le fournisseur, le rôle et les identités musicales aux deux extrémités doivent toujours correspondre. Les autres fournisseurs et anciens identifiants de relation qui ne sont pas des UUID gardent leur comparaison littérale ; les sélecteurs enregistrés restent inchangés.
 
+Si un crédit a disparu du graphe, l’identifiant complet affiché dans la colonne `ID` du tableau `Credit exclusions` de `aede sources --list` permet d’annuler l’exclusion enregistrée. La colonne `Relationship ID` contient l’identifiant du fournisseur.
+
 `--artist-id` accepte un UUID d’artiste ou un lien `https://musicbrainz.org/artist/UUID`. Les espaces autour de la saisie et une barre oblique finale du lien sont acceptés ; l’UUID est conservé en minuscules. Une forme invalide ou un lien d’un autre type d’entité est refusé. Ce contrôle hors ligne ne vérifie ni l’identité de la personne ni l’existence de l’identifiant. Omettre l’option si la personne n’est pas identifiée.
 
 ## Syntaxe et arguments

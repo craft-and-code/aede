@@ -6,15 +6,12 @@ use serde_json::{Value, json};
 
 const PREVIEW_LIMIT: usize = 100;
 
-pub(super) fn memberships(catalog: &Catalog, sources: &Sources, artist: Id) -> Value {
-    memberships_limited(catalog, sources, artist, PREVIEW_LIMIT)
-}
-
 pub(super) fn memberships_limited(
     catalog: &Catalog,
     sources: &Sources,
     artist: Id,
     limit: usize,
+    navigable_only: bool,
 ) -> Value {
     let mut rows = BTreeMap::new();
     let mut direct_periods = BTreeSet::new();
@@ -60,10 +57,14 @@ pub(super) fn memberships_limited(
         let contributor =
             (local.is_none() && link.source == sources::MUSICBRAINZ && valid_id(mbid))
                 .then(|| format!("artist:mbid:{mbid}"));
+        if navigable_only && local.is_none() && contributor.is_none() {
+            continue;
+        }
         let mut attributes = row.attributes.clone();
         attributes.sort_unstable();
         attributes.dedup();
         let period = (
+            link.source.clone(),
             side,
             related,
             related.is_none().then(|| id_key(mbid).into_owned()),
@@ -104,6 +105,7 @@ pub(super) fn memberships_limited(
             .then_with(|| field("name"))
             .then_with(|| field("began"))
             .then_with(|| field("artist_mbid"))
+            .then_with(|| field("source"))
     });
     items.truncate(limit);
     json!({"items": items, "total": total})

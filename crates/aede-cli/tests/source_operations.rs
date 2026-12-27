@@ -410,6 +410,70 @@ fn a_source_export_keeps_discogs_evidence_awaiting_refresh() {
 }
 
 #[test]
+fn a_source_template_uses_only_the_structural_catalogue() {
+    for sqlite in [false, true] {
+        let library = Library::new("source-template-without-conclusions", false);
+        if sqlite {
+            assert!(store::sqlite::migrate(&library.data).unwrap());
+        }
+        let conclusions = aede_core::conclusions::conclusions_path(&library.data);
+        let invalid = b"{ unreadable audio conclusions";
+        std::fs::write(&conclusions, invalid).unwrap();
+        let output = library.run(&["sources", "--template", "--source=manual", "Miles Davis"]);
+        assert!(output.status.success(), "{output:?}");
+        let document = json::parse_unique_keys(&String::from_utf8(output.stdout).unwrap()).unwrap();
+        let template = sources::from_json(&document).unwrap();
+        assert_eq!(template.records.len(), 1);
+        assert_eq!(
+            template.records[0].entity().to_token(),
+            "artist:miles davis"
+        );
+        assert_eq!(template.records[0].source, "manual");
+        assert_eq!(std::fs::read(conclusions).unwrap(), invalid);
+    }
+}
+
+#[test]
+fn the_source_inventory_counts_profiles_awaiting_refresh_without_showing_their_facts() {
+    let library = Library::new("retained-label-profile-inventory", false);
+    let path = sources::sources_path(&library.data);
+    let document = json::parse(
+        r#"{"format_version":2,"records":[{
+        "entity":"label:columbia","source":"discogs","source_id":"42","confidence":"identified",
+        "fetched_at":0,"facts":{"discogs":"https://www.discogs.com/label/42",
+        "summary":{"text":"Retained profile text",
+            "url":"https://www.discogs.com/label/42","lang":"und","licence":"CC0"}}
+    }]}"#,
+    )
+    .unwrap();
+    sources::save(&sources::from_json(&document).unwrap(), &path).unwrap();
+    let before = std::fs::read(&path).unwrap();
+
+    let summary = library.run(&["sources"]);
+    assert!(summary.status.success(), "{summary:?}");
+    let summary = String::from_utf8_lossy(&summary.stdout);
+    assert!(
+        summary.contains("discogs") && !summary.contains("nothing has been fetched"),
+        "{summary}"
+    );
+    let listing = library.run(&["sources", "--list", "--source=discogs"]);
+    assert!(listing.status.success(), "{listing:?}");
+    let listing = String::from_utf8_lossy(&listing.stdout);
+    assert!(
+        listing.contains("label columbia") && listing.contains("profile awaiting refresh"),
+        "{listing}"
+    );
+    for stale_fact in [
+        "Retained profile text",
+        "www.discogs.com/label/42",
+        "has a profile",
+    ] {
+        assert!(!listing.contains(stale_fact), "{listing}");
+    }
+    assert_eq!(std::fs::read(path).unwrap(), before);
+}
+
+#[test]
 fn reading_m1_data_creates_no_writer_lock() {
     let library = Library::new("reads", false);
     let before = filesystem::snapshot(&library.data);
@@ -504,6 +568,32 @@ fn decisions_without_cached_records_can_be_exported_and_forgotten() {
 }
 
 #[test]
+fn source_and_rule_imports_refuse_duplicate_exclusion_rows_before_merging() {
+    let library = Library::new("duplicate-credit-exclusion", false);
+    let held = decisions_only(&library);
+    let before_data = filesystem::snapshot(&library.data);
+    let mut document = sources::to_json(&held);
+    let first = document.get("credit_exclusions").unwrap().as_arr().unwrap()[0].clone();
+    let mut second = first.clone();
+    second.set("excluded_at", 99u64.into());
+    document.set("credit_exclusions", json::Json::Arr(vec![first, second]));
+
+    let mut rules = aede_core::portable_rules::to_json(&user::UserData::default(), &held);
+    rules.set("sources", document.clone());
+    for (command, input) in [("sources", document), ("rules", rules)] {
+        let path = library.directory.join(format!("{command}.json"));
+        std::fs::write(&path, input.to_string_pretty()).unwrap();
+        let imported = library.run(&[command, &format!("--import={}", path.display())]);
+        assert!(!imported.status.success(), "{imported:?}");
+        assert!(
+            String::from_utf8_lossy(&imported.stderr).contains("duplicate credit exclusions"),
+            "{imported:?}"
+        );
+        assert_eq!(filesystem::snapshot(&library.data), before_data);
+    }
+}
+
+#[test]
 fn stored_review_decisions_are_visible_and_filterable_without_cached_records() {
     let library = Library::new("decision_listing", false);
     let decisions = decisions_only(&library);
@@ -564,6 +654,70 @@ fn source_inspection_keeps_waiting_claims_readable_before_a_scan() {
         assert!(output.to_ascii_lowercase().contains("waiting"), "{output}");
         assert!(!output.contains("in the catalog"), "{output}");
         assert_eq!(filesystem::snapshot(&library.data), remaining);
+    }
+}
+
+#[test]
+fn relation_and_work_navigation_do_not_open_the_audio_conclusions() {
+    use sources::{Confidence, Facts, SourceRecord, TrackFacts, WorkLink};
+
+    let work = "abcdefab-cdef-4abc-8def-abcdefabcdef";
+    for sqlite in [false, true] {
+        let library = Library::new("graph-without-audio-conclusions", false);
+        if sqlite {
+            let _lock = aede_core::store_lock::StoreLock::acquire(&library.data).unwrap();
+            assert!(store::sqlite::migrate(&library.data).unwrap());
+        }
+        let catalog = store::load_catalog_only(&store::catalog_path(&library.data))
+            .unwrap()
+            .unwrap();
+        let recording = catalog.recording(catalog.tracks[0].recording_id).unwrap();
+        let path = sources::sources_path(&library.data);
+        let mut held = sources::load(&path).unwrap().unwrap();
+        held.set(SourceRecord {
+            key: user::EntityRef::of(&catalog, aede_core::model::EntityKind::Track, 0)
+                .unwrap()
+                .key,
+            source: sources::MUSICBRAINZ.into(),
+            source_id: recording.mbid.clone(),
+            fetched_at: 1,
+            confidence: Confidence::Identified,
+            facts: Facts::Track(TrackFacts {
+                recording: recording.mbid.clone(),
+                works: vec![WorkLink {
+                    mbid: work.into(),
+                    title: "Retained Composition".into(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }),
+        });
+        sources::save(&held, &path).unwrap();
+        let edge = aede_core::graph::edges(&catalog, &held)
+            .into_iter()
+            .find(|edge| edge.target_name == "Retained Composition")
+            .unwrap()
+            .reference
+            .id();
+        std::fs::write(
+            aede_core::conclusions::conclusions_path(&library.data),
+            b"unreadable audio conclusions",
+        )
+        .unwrap();
+        let before = filesystem::snapshot(&library.data);
+        for (arguments, expected) in [
+            (vec!["relations", "--json", "--all"], edge.as_str()),
+            (vec!["relation", edge.as_str()], "Retained Composition"),
+            (vec!["work", work], "Retained Composition"),
+        ] {
+            let output = library.run(&arguments);
+            assert!(
+                output.status.success(),
+                "sqlite={sqlite}: {arguments:?} {output:?}"
+            );
+            assert!(String::from_utf8_lossy(&output.stdout).contains(expected));
+            assert_eq!(filesystem::snapshot(&library.data), before);
+        }
     }
 }
 
@@ -781,6 +935,116 @@ fn source_review_works_with_unreadable_audio_conclusions() {
         assert_eq!(held.reviews[0].decision, ReviewDecision::Rejected);
         assert_eq!(std::fs::read(conclusions).unwrap(), invalid);
     }
+}
+
+#[test]
+fn credit_commands_work_with_unreadable_audio_conclusions() {
+    for sqlite in [false, true] {
+        let library = Library::new("credits-without-conclusions", false);
+        if sqlite {
+            assert!(store::sqlite::migrate(&library.data).unwrap());
+        }
+        let catalog = store::load_catalog_only(&store::catalog_path(&library.data))
+            .unwrap()
+            .unwrap();
+        let token = user::EntityRef::of(
+            &catalog,
+            aede_core::model::EntityKind::Recording,
+            catalog.recordings[0].id,
+        )
+        .unwrap()
+        .to_token();
+        let conclusions = aede_core::conclusions::conclusions_path(&library.data);
+        let invalid = b"{ unreadable audio conclusions";
+        std::fs::write(&conclusions, invalid).unwrap();
+
+        let listed = library.run(&["credits", "--json"]);
+        assert!(listed.status.success(), "{listed:?}");
+        let summary = json::parse(&String::from_utf8_lossy(&listed.stdout)).unwrap();
+        assert_eq!(
+            summary
+                .get("recordings")
+                .and_then(|row| row.get("total"))
+                .and_then(json::Json::as_u64),
+            Some(1)
+        );
+        let added = library.run(&[
+            "credit",
+            "--add",
+            &token,
+            "--artist=Example Player",
+            "--role=producer",
+        ]);
+        assert!(added.status.success(), "{added:?}");
+        let held = sources::load_all(&sources::sources_path(&library.data))
+            .unwrap()
+            .unwrap();
+        assert!(held.credit_links(&catalog).iter().any(|link| {
+            link.source == "manual" && link.credit.artist_name == "Example Player"
+        }));
+        assert_eq!(std::fs::read(conclusions).unwrap(), invalid);
+    }
+}
+
+#[test]
+fn stored_credit_exclusion_can_be_undone_after_its_source_disappears() {
+    let library = Library::new("missing-excluded-credit", false);
+    let catalog = store::load_catalog_only(&store::catalog_path(&library.data))
+        .unwrap()
+        .unwrap();
+    let token = user::EntityRef::of(
+        &catalog,
+        aede_core::model::EntityKind::Recording,
+        catalog.recordings[0].id,
+    )
+    .unwrap()
+    .to_token();
+    let path = sources::sources_path(&library.data);
+    let mut held = sources::load_all(&path).unwrap().unwrap();
+    for artist in ["First Player", "Second Player"] {
+        let id =
+            aede_core::credit_edit::add(&catalog, &mut held, &token, artist, "", "producer", None)
+                .unwrap();
+        aede_core::credit_edit::exclude(&catalog, &mut held, &id, true).unwrap();
+    }
+    let first = held.credit_exclusions[0].relation.id();
+    let second = held.credit_exclusions[1].relation.id();
+    let observations = held.records.clone();
+    held.records.retain(|record| record.source != "manual");
+    sources::save(&held, &path).unwrap();
+
+    let listed = library.run(&["sources", "--list"]);
+    assert!(listed.status.success(), "{listed:?}");
+    assert!(String::from_utf8_lossy(&listed.stdout).contains(&first));
+    assert!(
+        !library
+            .run(&["credit", "--undo", &first[..8]])
+            .status
+            .success()
+    );
+    assert!(
+        !library
+            .run(&["credit", "--exclude", &first])
+            .status
+            .success()
+    );
+    let undone = library.run(&["credit", "--undo", &first.to_ascii_uppercase()]);
+    assert!(undone.status.success(), "{undone:?}");
+    let mut held = sources::load_all(&path).unwrap().unwrap();
+    assert_eq!(held.credit_exclusions.len(), 1);
+    assert_eq!(held.credit_exclusions[0].relation.id(), second);
+    held.records = observations;
+    let links = held.credit_links(&catalog);
+    assert!(
+        links
+            .iter()
+            .any(|link| link.credit.artist_name == "First Player" && !link.excluded)
+    );
+    assert!(
+        links
+            .iter()
+            .any(|link| link.credit.artist_name == "Second Player" && link.excluded)
+    );
 }
 
 #[test]

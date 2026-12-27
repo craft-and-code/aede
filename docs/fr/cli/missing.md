@@ -12,6 +12,8 @@ Normalement, il liste les albums studio absents et laisse de côté singles, con
 
 --forget TITRE met une parution de côté sans effacer la source. --list montre ces décisions. --forget --remove TITRE la remet. Un groupe commun à plusieurs artistes constitue un seul choix de mise de côté ; la décision reste retrouvable par chacun des artistes cités dans les discographies conservées. Des groupes différents également correspondants sont refusés pour éviter de masquer le mauvais album. Cette comparaison utilise les discographies MusicBrainz ; --source est refusé au lieu d’être ignoré silencieusement.
 
+Le filtre de cette liste examine le titre de l’album et chaque nom d’artiste crédité séparément. Les virgules ajoutées pour afficher la liste des artistes sont ignorées par la recherche.
+
 Utilisez un UUID de groupe MusicBrainz avec `--forget`, `--list` ou `--forget --remove` pour sélectionner directement le groupe. Si le titre correspond à plusieurs groupes lors d’une modification, la commande affiche leurs identifiants et conserve les décisions. Le retrait d’une décision repose uniquement sur les données personnelles enregistrées et fonctionne même si le catalogue ou la discographie en cache est indisponible.
 
 Un album studio manquant déjà mis de côté compte encore parmi les titres correspondants. Remettre ce même album de côté par son UUID conserve la décision existante. Une identité MusicBrainz d’artiste refusée ne peut pas fournir une discographie via une ancienne référence du catalogue qui désigne la même identité.

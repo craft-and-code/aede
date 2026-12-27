@@ -1,6 +1,8 @@
 //! Project existing trusted recording/work evidence without creating catalogue artists or credits.
 use super::*;
+use aede_core::musicbrainz;
 use serde_json::{Value, json};
+use std::collections::btree_map::Entry;
 
 #[derive(Serialize)]
 pub(super) struct TrackCredits {
@@ -83,13 +85,12 @@ pub(super) fn external_rows<'a>(
             .credit(credit)
             .or_else(|| {
                 contextual
-                    .get(aede_core::musicbrainz::id_key(&credit.artist_mbid).as_ref())
+                    .get(musicbrainz::id_key(&credit.artist_mbid).as_ref())
                     .copied()
             })
             .and_then(|id| crate::catalog::reference(catalog, EntityKind::Artist, id));
-        let contributor = (reference.is_none()
-            && aede_core::musicbrainz::valid_id(&credit.artist_mbid))
-        .then(|| json!({"reference":format!("artist:mbid:{}", credit.artist_mbid)}));
+        let contributor = (reference.is_none() && musicbrainz::valid_id(&credit.artist_mbid))
+            .then(|| json!({"reference":format!("artist:mbid:{}", credit.artist_mbid)}));
         let row = json!({
             "reference": reference,
             "contributor": contributor,
@@ -110,12 +111,23 @@ pub(super) fn external_rows<'a>(
             "order": credit.order,
             "source": source,
             "work": work.map(|work| json!({"mbid":work.mbid,"title":work.title,
-                "reference":aede_core::musicbrainz::valid_id(&work.mbid).then(|| format!("work:{}",work.mbid))})),
+                "reference":musicbrainz::valid_id(&work.mbid).then(|| format!("work:{}",work.mbid))})),
         });
         // The same work can be observed through several local placements.
         // Collapse identical evidence while preserving distinct sources and wordings.
-        let held = unique.entry(row.to_string()).or_insert((fetched_at, row));
-        held.0 = held.0.max(fetched_at);
+        match unique.entry(external_credit_key(&row, source)) {
+            Entry::Vacant(entry) => {
+                entry.insert((fetched_at, row));
+            }
+            Entry::Occupied(mut entry) => {
+                let (previous_time, previous_row) = entry.get();
+                if fetched_at > *previous_time
+                    || (fetched_at == *previous_time && row.to_string() < previous_row.to_string())
+                {
+                    entry.insert((fetched_at, row));
+                }
+            }
+        }
     }
     let mut rows: Vec<_> = unique
         .into_values()
@@ -139,6 +151,43 @@ pub(super) fn external_rows<'a>(
             ))
     });
     rows
+}
+
+fn external_credit_key(row: &Value, source: &str) -> String {
+    if source != sources::MUSICBRAINZ {
+        return row.to_string();
+    }
+
+    // Compare UUIDs case-insensitively while retaining the selected evidence as supplied.
+    let mut key = row.clone();
+    for field in ["artist_mbid", "role_id", "relation_id"] {
+        normalize_uuid(&mut key[field]);
+    }
+    if let Some(attributes) = key["attributes"].as_array_mut() {
+        for attribute in attributes {
+            normalize_uuid(&mut attribute["id"]);
+        }
+    }
+    if key["contributor"].is_object() {
+        let artist = key["artist_mbid"].as_str().unwrap_or_default();
+        key["contributor"]["reference"] = format!("artist:mbid:{artist}").into();
+    }
+    if key["work"].is_object() {
+        normalize_uuid(&mut key["work"]["mbid"]);
+        if key["work"]["reference"].is_string() {
+            let work = key["work"]["mbid"].as_str().unwrap_or_default();
+            key["work"]["reference"] = format!("work:{work}").into();
+        }
+    }
+    key.to_string()
+}
+
+fn normalize_uuid(value: &mut Value) {
+    if let Some(id) = value.as_str()
+        && let std::borrow::Cow::Owned(lowercase) = musicbrainz::id_key(id)
+    {
+        *value = lowercase.into();
+    }
 }
 
 pub(super) fn for_edition(

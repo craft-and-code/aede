@@ -243,29 +243,41 @@ pub fn artist_claim_is_trusted(
     artist: &Artist,
     record: &SourceRecord,
 ) -> bool {
-    if record.source != MUSICBRAINZ || !held.is_trusted(catalog, record) {
-        return false;
-    }
-    if record.key == artist.key {
-        return true;
+    record.source == MUSICBRAINZ
+        && held.is_trusted(catalog, record)
+        && current_artist_rejection(held, artist, record).is_none()
+}
+
+/// A refusal at the current artist key also applies to the same former identity.
+pub(crate) fn current_artist_rejection<'a>(
+    held: &'a Sources,
+    artist: &Artist,
+    record: &SourceRecord,
+) -> Option<&'a sources::SourceReview> {
+    if record.source != MUSICBRAINZ || record.key == artist.key {
+        return None;
     }
     let current = EntityRef::new(EntityKind::Artist, &artist.key);
     let rejected =
         |review: &sources::SourceReview| review.decision == sources::ReviewDecision::Rejected;
-    let exact_rejection = [
+    [
         record.source_id.as_deref(),
         record.musicbrainz_lookup_alias(),
     ]
     .into_iter()
     .flatten()
-    .any(|id| {
+    .find_map(|id| {
         held.review_for_identity(&current, MUSICBRAINZ, Some(id))
-            .is_some_and(rejected)
-    });
-    !exact_rejection
-        && !held.get(&current, MUSICBRAINZ).is_some_and(|claim| {
-            same_artist_identity(claim, record) && held.review_for(claim).is_some_and(rejected)
-        })
+            .filter(|review| rejected(review))
+    })
+    .or_else(|| {
+        let claim = held.get(&current, MUSICBRAINZ)?;
+        if same_artist_identity(claim, record) {
+            held.review_for(claim).filter(|review| rejected(review))
+        } else {
+            None
+        }
+    })
 }
 
 /// The country and its code, as the layer holds them for one artist.

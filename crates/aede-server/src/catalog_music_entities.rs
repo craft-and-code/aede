@@ -1,7 +1,7 @@
 //! Read-only cards for canonical recordings, works, release groups and sourced people.
 use super::*;
 use aede_core::musicbrainz::{id_key, same_id};
-use aede_core::sources::{SourcedWorkLink, SourcedWorkParentLink};
+use aede_core::sources::{SourcedWorkParentLink, work_titles};
 use serde_json::{Value, json};
 use std::borrow::Cow;
 use std::cmp::Reverse;
@@ -201,56 +201,6 @@ fn work_row(mbid: &str, title: &str) -> Value {
         if title.trim().is_empty() { mbid } else { title },
         String::new(),
     )
-}
-
-fn work_titles<'a>(
-    catalog: &'a Catalog,
-    links: &'a [SourcedWorkLink],
-    accepts: impl Fn(&str) -> bool,
-) -> BTreeMap<Cow<'a, str>, &'a str> {
-    let mut sourced = BTreeMap::new();
-    for link in links.iter().filter(|link| link.trusted) {
-        let direct = std::iter::once((false, &link.work.mbid, &link.work.title));
-        let parents = link
-            .work
-            .parents
-            .iter()
-            .map(|parent| (true, &parent.mbid, &parent.title));
-        for (is_parent, mbid, title) in direct.chain(parents) {
-            if title.trim().is_empty() {
-                continue;
-            }
-            let key = id_key(mbid);
-            if !accepts(key.as_ref()) {
-                continue;
-            }
-            let candidate = (is_parent, Reverse(link.fetched_at), title.as_str());
-            let best = sourced.entry(key).or_insert(candidate);
-            *best = (*best).min(candidate);
-        }
-    }
-    let mut titles: BTreeMap<_, _> = sourced
-        .into_iter()
-        .map(|(id, (_, _, title))| (id, title))
-        .collect();
-    // A duplicated legacy identity cannot choose one local row's wording.
-    let mut local = BTreeMap::<Cow<'a, str>, Option<&'a str>>::new();
-    for work in &catalog.works {
-        let key = id_key(&work.mbid);
-        if !accepts(key.as_ref()) {
-            continue;
-        }
-        local
-            .entry(key)
-            .and_modify(|title| *title = None)
-            .or_insert(Some(work.title.as_str()));
-    }
-    titles.extend(local.into_iter().filter_map(|(id, title)| {
-        title
-            .filter(|title| !title.trim().is_empty())
-            .map(|title| (id, title))
-    }));
-    titles
 }
 
 fn recordings(catalog: &Catalog, ids: impl Iterator<Item = Id>) -> Vec<Value> {

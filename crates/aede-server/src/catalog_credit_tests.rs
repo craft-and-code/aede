@@ -93,6 +93,51 @@ fn external_credits_keep_distinct_direction_and_ended_state() {
 }
 
 #[test]
+fn external_credits_merge_musicbrainz_uuid_casing_and_keep_the_latest_evidence() {
+    let lower = "abcdefab-cdef-4abc-8def-abcdefabcdef";
+    let upper = lower.to_ascii_uppercase();
+    let (catalog, held) = m1_credit_identity_fixture(PERFORMER, lower);
+    let Facts::Track(facts) = &held.records[0].facts else {
+        panic!("track facts")
+    };
+    let observations = [(&upper[..], 5), (lower, 2)].map(|(id, time)| {
+        let mut credit = facts.credits[0].clone();
+        credit.artist_mbid = id.into();
+        credit.role_id = Some(id.into());
+        credit.relation_id = Some(id.into());
+        credit.attributes = vec![aede_core::model::CreditAttribute {
+            id: Some(id.into()),
+            name: "guest".into(),
+            value: None,
+            credited_as: None,
+        }];
+        let work = sources::WorkLink {
+            mbid: id.into(),
+            title: "Composition".into(),
+            ..Default::default()
+        };
+        (credit, work, time)
+    });
+    let project = |source| {
+        credits::external_rows(
+            &catalog,
+            &held,
+            EntityKind::Track,
+            Some(0),
+            observations
+                .iter()
+                .map(|(credit, work, time)| (credit, source, *time, Some(work))),
+        )
+    };
+    let rows = project(sources::MUSICBRAINZ);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["fetched_at"], 5);
+    assert_eq!(rows[0]["artist_mbid"].as_str(), Some(upper.as_str()));
+    assert_eq!(rows[0]["work"]["mbid"].as_str(), Some(upper.as_str()));
+    assert_eq!(project("manual").len(), 2);
+}
+
+#[test]
 fn m1_audit_server_credit_uuid_casing_keeps_exact_artist_roles_and_cards() {
     let lower = "abcdefab-cdef-4abc-8def-abcdefabcdef";
     let (catalog, held) = m1_credit_identity_fixture(&lower.to_ascii_uppercase(), lower);

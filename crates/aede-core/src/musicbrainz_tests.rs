@@ -161,6 +161,36 @@ fn album_classification_is_checked_in_searches_groups_and_folded_edition_answers
 }
 
 #[test]
+fn edition_timing_rejects_repeated_placements_before_checking_the_recording() {
+    let edition = "11111111-1111-4111-8111-111111111111";
+    let placement = "abcdefab-cdef-4abc-8def-abcdefabcdef";
+    let recording = "33333333-3333-4333-8333-333333333333";
+    let other = "44444444-4444-4444-8444-444444444444";
+    for (duplicate_id, duplicate_position, selected_placement) in [
+        (placement.to_uppercase(), 2, Some(placement)),
+        (other.to_string(), 1, None),
+    ] {
+        let response = parse(&format!(
+            r#"{{"id":"{edition}","media":[{{"position":1,"tracks":[
+                {{"id":"{placement}","position":1,"recording":{{"id":"{recording}"}},"length":125000}},
+                {{"id":"{duplicate_id}","position":{duplicate_position},"recording":{{"id":"{other}"}},"length":126000}}
+            ]}}]}}"#
+        ));
+        assert_eq!(
+            edition_track_length(
+                &response,
+                edition,
+                selected_placement,
+                Some(recording),
+                1,
+                Some(1)
+            ),
+            None
+        );
+    }
+}
+
+#[test]
 fn merged_lookup_ids_supply_lyrics_lengths_without_widening_track_scope() {
     let original = "11111111-1111-4111-8111-111111111111";
     let canonical = "22222222-2222-4222-8222-222222222222";

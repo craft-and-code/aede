@@ -12,6 +12,8 @@ Quand les tags locaux et des sources fiables désignent le même identifiant d�
 
 Une œuvre connue uniquement par les sources affiche aussi les mêmes enregistrements fiables sous chacun de ses titres mémorisés, y compris les traductions fournies pour différents enregistrements.
 
+La CLI et l’API choisissent le même titre pour l’œuvre, ses parents et ses mouvements. Un titre local non vide et univoque prime, puis un titre lisible issu d’une preuve directe fiable, puis d’une relation parente fiable. L’identifiant de l’œuvre sert de libellé si aucun titre lisible n’est disponible.
+
 Un crédit de composition reste visible comme preuve sourcée sans ajouter l’enregistrement qui porte l’observation. Si un ancien catalogue contient plusieurs lignes pour l’identifiant sélectionné, la CLI peut ouvrir une fiche à partir des sources fiables lorsqu’elles couvrent tous les enregistrements de ces lignes. Sinon, elle invite à relancer un scan, même si le titre recherché ne correspondait qu’à un seul doublon.
 
 Supprimer le dernier crédit manuel de composition retire la fiche d’œuvre si ce crédit en était la seule preuve. Une relation partie-d’œuvre indépendante peut toujours alimenter la fiche.

@@ -45,7 +45,7 @@ fn rows(
         })
         .map(|row| {
             let artist = EntityRef::of(catalog, EntityKind::Artist, row.artist_id).ok_or_else(unavailable)?;
-            let year = row.known.first_released.as_deref().and_then(|date| date.get(..4)).and_then(|year| year.parse::<u32>().ok());
+            let year = row.known.year().and_then(|year| year.parse::<u32>().ok());
             Ok(json!({"artist":artist.to_token(),"artist_name":row.artist,"release_group":row.known.mbid,"title":row.known.title,"year":year,"set_aside":row.set_aside,"source":"musicbrainz","url":format!("https://musicbrainz.org/release-group/{}",row.known.mbid)}))
         }).collect()
 }

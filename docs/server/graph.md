@@ -132,6 +132,10 @@ A recording or release-group reference that matches several retained local ident
 
 The `music_relations_v1` capability accepts one exact artist, album edition, track, recording, work, release-group or label reference. It returns `{reference,title,items,truncated}`. Each item carries a typed `reason`, its target `reference` and `title`, a short `detail`, nullable `source`, and a bounded `evidence` list. A collaboration carries up to three local tracks on which both artists have a performing credit. A work credit can point back to the work that supports it. Memberships retain periods and attributes from trusted claims. The catalogue and source policy used by the detail routes also applies here. Results are a neighbourhood preview; the largest groups and the visible graph need not include every neighbour. Opening a view performs no enrichment.
 
+The membership limit counts only rows with a navigable destination. The artist detail can also show memberships whose retained identifiers have no destination.
+
+Matching periods reported by different providers retain both attributions. Reciprocal views from the same provider can still collapse to one row.
+
 A contributor identified only through MusicBrainz can follow a trusted membership back to its local band. Direct edition credits link to the exact edition and retain their source and role. The track participation page continues to group editions based on credited tracks.
 
 Label and release-group neighbourhoods use only catalogue relationships and remain readable when the separate source store is unavailable.

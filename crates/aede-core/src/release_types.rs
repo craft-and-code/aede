@@ -109,14 +109,18 @@ fn classify<'a>(
         ("remix", Remix),
         ("demo", Demo),
         ("broadcast", Broadcast),
-        ("album", Album),
         ("other", Other),
     ] {
         if tokens.contains(name) {
             return Some(category);
         }
     }
-    Some(Unknown)
+    // An unsupported qualifier cannot establish that an album is a studio album.
+    Some(if tokens.len() == 1 && tokens.contains("album") {
+        Album
+    } else {
+        Unknown
+    })
 }
 
 pub(crate) fn local_type_tags<'a>(
@@ -156,13 +160,13 @@ pub(crate) fn local_type_tags<'a>(
             .flatten()
             .map(move |value| (value.as_str(), path))
         })
-        .filter(|(value, _)| !value.trim().is_empty())
+        .filter(|(value, _)| type_tokens(value).next().is_some())
 }
 
-type Claims = BTreeMap<Id, (u64, BTreeSet<ReleaseCategory>)>;
-fn claim(claims: &mut Claims, id: Id, fetched: u64, category: Option<ReleaseCategory>) {
+type Claims<K = Id> = BTreeMap<K, (u64, BTreeSet<ReleaseCategory>)>;
+fn claim<K: Ord>(claims: &mut Claims<K>, key: K, fetched: u64, category: Option<ReleaseCategory>) {
     let entry = claims
-        .entry(id)
+        .entry(key)
         .or_insert_with(|| (fetched, BTreeSet::new()));
     if fetched > entry.0 {
         *entry = (fetched, BTreeSet::new());
@@ -171,6 +175,18 @@ fn claim(claims: &mut Claims, id: Id, fetched: u64, category: Option<ReleaseCate
         entry.1.extend(category);
     }
 }
+
+fn latest_typed_claims(sources: Claims<(Id, &str)>) -> Claims {
+    let mut latest = Claims::new();
+    for ((id, _), (fetched, categories)) in sources {
+        // A typeless update supersedes earlier claims from its own source only.
+        for category in categories {
+            claim(&mut latest, id, fetched, Some(category));
+        }
+    }
+    latest
+}
+
 /// Index selected owned edition categories once, using local tags before trusted cached source evidence.
 /// Exact release-group matches may supply a cached artist-discography type. Missing publications,
 /// rejected identities and title-only guesses never become owned catalogue rows.
@@ -198,74 +214,68 @@ pub fn categories_for_releases(
     } else {
         crate::missing::discographies(catalog, sources, |id| artists.contains(&id))
     };
-    for record in &sources.records {
-        if !matches!(&record.facts, Facts::Release(_) | Facts::Artist(_)) {
+    for (id, record) in sources.edition_sources(catalog).iter() {
+        let Facts::Release(facts) = &record.facts else {
+            continue;
+        };
+        if !selected.contains(&id) || !sources.is_trusted(catalog, record) {
             continue;
         }
+        if let Some(category) = classify(
+            facts
+                .primary_type
+                .iter()
+                .map(String::as_str)
+                .chain(facts.secondary_types.iter().map(String::as_str)),
+            false,
+        ) {
+            claim(&mut direct, id, record.fetched_at, Some(category));
+        }
+    }
+    for record in &sources.records {
+        let Facts::Artist(facts) = &record.facts else {
+            continue;
+        };
         let entity = record.entity();
-        match &record.facts {
-            Facts::Release(facts) if entity.kind == EntityKind::Release => {
-                if let Some(id) = entity.resolve(catalog).filter(|id| selected.contains(id)) {
-                    if !sources.is_trusted(catalog, record) {
-                        continue;
-                    }
+        if editions.is_empty() || entity.kind != EntityKind::Artist {
+            continue;
+        }
+        let Some(artist) = entity.resolve(catalog).filter(|id| artists.contains(id)) else {
+            continue;
+        };
+        let trusted = if record.source == MUSICBRAINZ {
+            discographies
+                .get(&artist)
+                .is_some_and(|selected| std::ptr::eq(*selected, record))
+        } else {
+            sources.is_trusted(catalog, record)
+        };
+        if !trusted {
+            continue;
+        }
+        let fetched_at = facts.discography_fetched_at.unwrap_or(record.fetched_at);
+        for known in &facts.discography {
+            let group = id_key(&known.mbid);
+            for release in editions.get(group.as_ref()).into_iter().flatten() {
+                if release.album_artist_id == Some(artist) {
                     claim(
-                        &mut direct,
-                        id,
-                        record.fetched_at,
+                        &mut groups,
+                        (release.id, record.source.as_str()),
+                        fetched_at,
                         classify(
-                            facts
+                            known
                                 .primary_type
                                 .iter()
                                 .map(String::as_str)
-                                .chain(facts.secondary_types.iter().map(String::as_str)),
+                                .chain(known.secondary_types.iter().map(String::as_str)),
                             false,
                         ),
                     );
                 }
             }
-            Facts::Artist(facts) if entity.kind == EntityKind::Artist => {
-                if editions.is_empty() {
-                    continue;
-                }
-                let Some(artist) = entity.resolve(catalog).filter(|id| artists.contains(id)) else {
-                    continue;
-                };
-                let trusted = if record.source == MUSICBRAINZ {
-                    discographies
-                        .get(&artist)
-                        .is_some_and(|selected| std::ptr::eq(*selected, record))
-                } else {
-                    sources.is_trusted(catalog, record)
-                };
-                if !trusted {
-                    continue;
-                }
-                let fetched_at = facts.discography_fetched_at.unwrap_or(record.fetched_at);
-                for known in &facts.discography {
-                    let group = id_key(&known.mbid);
-                    for release in editions.get(group.as_ref()).into_iter().flatten() {
-                        if release.album_artist_id == Some(artist) {
-                            claim(
-                                &mut groups,
-                                release.id,
-                                fetched_at,
-                                classify(
-                                    known
-                                        .primary_type
-                                        .iter()
-                                        .map(String::as_str)
-                                        .chain(known.secondary_types.iter().map(String::as_str)),
-                                    false,
-                                ),
-                            );
-                        }
-                    }
-                }
-            }
-            _ => {}
         }
     }
+    let groups = latest_typed_claims(groups);
     releases
         .into_iter()
         .map(|release| {
@@ -277,9 +287,6 @@ pub fn categories_for_releases(
             } else {
                 direct
                     .get(&release.id)
-                    // A current answer without type fields retires any older
-                    // direct type and leaves independently sourced group types usable.
-                    .filter(|(_, categories)| !categories.is_empty())
                     .or_else(|| groups.get(&release.id))
                     .filter(|(_, categories)| categories.len() == 1)
                     .and_then(|(_, categories)| categories.first().copied())

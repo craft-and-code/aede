@@ -135,6 +135,17 @@ fn m1_audit_source_work_titles_keep_the_same_recording_union_as_the_selected_ide
             );
         }
     }
+    let mut without_title = catalog.clone();
+    without_title
+        .works
+        .iter_mut()
+        .find(|work| work.mbid == WORK)
+        .unwrap()
+        .title = "  ".into();
+    store::save(&without_title, &store::catalog_path(&library.data)).unwrap();
+    assert!(open(WORK, true).contains("Source Spelling"));
+    store::save(&catalog, &store::catalog_path(&library.data)).unwrap();
+
     // Equal source spellings do not join a different composition identity.
     held.set(observation(2, OTHER_WORK));
     sources::save(&held, &sources::sources_path(&library.data)).unwrap();

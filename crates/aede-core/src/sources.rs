@@ -20,6 +20,7 @@ use crate::json::Json;
 use crate::model::{Catalog, CreditAttribute, EntityKind, Id, Release};
 use crate::user::EntityRef;
 use std::borrow::Cow;
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;
@@ -189,6 +190,13 @@ pub struct Prose {
 }
 
 impl Prose {
+    /// Whether a legacy snapshot still has prose and all its attribution fields.
+    pub fn is_usable(&self) -> bool {
+        [&self.text, &self.url, &self.lang, &self.licence]
+            .into_iter()
+            .all(|value| !value.trim().is_empty())
+    }
+
     /// The line that has to appear wherever the text does.
     ///
     /// The **language is named**, and that is not decoration. This text is
@@ -488,63 +496,27 @@ impl Membership {
     /// Whether this membership was running in a given year: `Some(true)`,
     /// `Some(false)`, or `None` where the source's dates cannot say.
     ///
-    /// An absent start cannot establish presence, but a known end rules out
-    /// later years. An unknown end cannot establish presence either unless the
-    /// source explicitly says the membership is ongoing.
+    /// Either readable boundary can rule out a year. Presence requires a
+    /// readable start and either a readable end or an explicitly ongoing
+    /// membership with no end date supplied.
     pub fn covers(&self, year: u32) -> Option<bool> {
-        let Some(began) = self.began.as_deref() else {
-            let stopped = Self::year(self.ended.as_deref()?)?;
-            return (stopped < year).then_some(false);
-        };
-        let started = Self::year(began)?;
-        let stopped = if let Some(ended) = self.ended.as_deref() {
-            let stopped = Self::year(ended)?;
+        let started = self.began.as_deref().and_then(musicbrainz_date_year);
+        let stopped = self.ended.as_deref().and_then(musicbrainz_date_year);
+        if let (Some(began), Some(ended), Some(_), Some(_)) =
+            (&self.began, &self.ended, started, stopped)
+        {
             // Partial dates only contradict one another at their shared precision.
             let precision = began.len().min(ended.len());
             if ended[..precision] < began[..precision] {
                 return None;
             }
-            Some(stopped)
-        } else {
-            None
-        };
-        if started > year {
+        }
+        if started.is_some_and(|start| start > year) || stopped.is_some_and(|stop| stop < year) {
             return Some(false);
         }
-        match (stopped, self.over) {
-            (Some(stopped), _) => Some(stopped >= year),
-            // Still in the band, said so by the source.
-            (None, Some(false)) => Some(true),
-            // Over, with no date for it, or nothing said at all.
-            (None, _) => None,
-        }
-    }
-
-    /// The year of a readable full or partial MusicBrainz date.
-    fn year(date: &str) -> Option<u32> {
-        let digits = date.get(..4)?;
-        if !digits.bytes().all(|byte| byte.is_ascii_digit()) {
-            return None;
-        }
-        let year = digits.parse::<u32>().ok()?;
-        let valid = match date.as_bytes() {
-            [_, _, _, _] => true,
-            [_, _, _, _, b'-', b'0', b'1'..=b'9'] | [_, _, _, _, b'-', b'1', b'0'..=b'2'] => true,
-            [
-                _,
-                _,
-                _,
-                _,
-                b'-',
-                b'0'..=b'9',
-                b'0'..=b'9',
-                b'-',
-                b'0'..=b'9',
-                b'0'..=b'9',
-            ] => date.parse::<jiff::civil::Date>().is_ok(),
-            _ => false,
-        };
-        (valid && year != 0).then_some(year)
+        started?;
+        // An unreadable supplied end cannot establish an ongoing membership.
+        (stopped.is_some() || (self.ended.is_none() && self.over == Some(false))).then_some(true)
     }
 
     /// The years as a reader recognises them: `1968–1979`, `1968–` for a
@@ -565,6 +537,33 @@ impl Membership {
             (None, None) => began.to_string(),
         }
     }
+}
+
+/// The year of a readable full or partial MusicBrainz date.
+fn musicbrainz_date_year(date: &str) -> Option<u32> {
+    let digits = date.get(..4)?;
+    if !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let year = digits.parse::<u32>().ok()?;
+    let valid = match date.as_bytes() {
+        [_, _, _, _] => true,
+        [_, _, _, _, b'-', b'0', b'1'..=b'9'] | [_, _, _, _, b'-', b'1', b'0'..=b'2'] => true,
+        [
+            _,
+            _,
+            _,
+            _,
+            b'-',
+            b'0'..=b'9',
+            b'0'..=b'9',
+            b'-',
+            b'0'..=b'9',
+            b'0'..=b'9',
+        ] => date.parse::<jiff::civil::Date>().is_ok(),
+        _ => false,
+    };
+    (valid && year != 0).then_some(year)
 }
 
 /// One record a source credits to an artist, whether or not you own it.
@@ -643,9 +642,9 @@ impl KnownRelease {
 
     /// The year, for a date that may be a year, a month or a full date.
     pub fn year(&self) -> Option<&str> {
-        self.first_released
-            .as_deref()
-            .and_then(|d| d.get(..4.min(d.len())))
+        let date = self.first_released.as_deref()?;
+        musicbrainz_date_year(date)?;
+        date.get(..4)
     }
 }
 
@@ -1249,6 +1248,13 @@ impl MusicBrainzReleaseIdentity<'_> {
 }
 
 impl SourceRecord {
+    /// A retained Discogs label answer that needs revalidation before displaying its facts.
+    pub fn discogs_profile_needs_refresh(&self, now: u64) -> bool {
+        self.source == crate::discogs::SOURCE
+            && matches!(&self.facts, Facts::Label(_))
+            && !crate::discogs::fresh(self.fetched_at, now)
+    }
+
     /// Whether this record captures the same selector in its provider's namespace.
     pub fn matches_source_id(&self, id: &str) -> bool {
         same_source_id(&self.source, self.source_id.as_deref(), Some(id))
@@ -2223,17 +2229,24 @@ impl Sources {
             let Facts::Artist(facts) = &record.facts else {
                 continue;
             };
-            let Some(artist_id) = record.entity().resolve(catalog) else {
+            let Some(artist) = record
+                .entity()
+                .resolve(catalog)
+                .and_then(|id| catalog.artist(id))
+            else {
                 continue;
             };
-            let review = self.review_for(record).map(|review| review.decision);
-            let trusted = self.is_trusted(catalog, record);
+            let inherited_rejection = crate::places::current_artist_rejection(self, artist, record);
+            let review = inherited_rejection
+                .or_else(|| self.review_for(record))
+                .map(|review| review.decision);
+            let trusted = inherited_rejection.is_none() && self.is_trusted(catalog, record);
             for membership in &facts.members {
                 let related_artist_id = artist_identities
                     .get_or_insert_with(|| crate::credit_artists::CreditArtists::new(catalog, self))
                     .member(&membership.mbid);
                 links.push(SourcedMembershipLink {
-                    artist_id,
+                    artist_id: artist.id,
                     related_artist_id,
                     membership: membership.clone(),
                     source: record.source.clone(),
@@ -2472,6 +2485,61 @@ fn recordings_by_source_key(catalog: &crate::model::Catalog) -> BTreeMap<String,
 
 fn recording_work_asserted(source: &str, work: &WorkLink) -> bool {
     source != "manual" || !work.credit_only
+}
+
+/// Resolve one readable title per selected work identity.
+///
+/// A unique local title wins, then trusted direct evidence, then a title from
+/// a trusted parent relationship. A duplicated local ID cannot choose a title.
+pub fn work_titles<'a>(
+    catalog: &'a Catalog,
+    links: &'a [SourcedWorkLink],
+    accepts: impl Fn(&str) -> bool,
+) -> BTreeMap<Cow<'a, str>, &'a str> {
+    use crate::musicbrainz::id_key;
+
+    let mut sourced = BTreeMap::new();
+    for link in links.iter().filter(|link| link.trusted) {
+        let direct = std::iter::once((false, &link.work.mbid, &link.work.title));
+        let parents = link
+            .work
+            .parents
+            .iter()
+            .map(|parent| (true, &parent.mbid, &parent.title));
+        for (is_parent, mbid, title) in direct.chain(parents) {
+            if title.trim().is_empty() {
+                continue;
+            }
+            let key = id_key(mbid);
+            if !accepts(key.as_ref()) {
+                continue;
+            }
+            let candidate = (is_parent, Reverse(link.fetched_at), title.as_str());
+            let best = sourced.entry(key).or_insert(candidate);
+            *best = (*best).min(candidate);
+        }
+    }
+    let mut titles: BTreeMap<_, _> = sourced
+        .into_iter()
+        .map(|(id, (_, _, title))| (id, title))
+        .collect();
+    let mut local = BTreeMap::<Cow<'a, str>, Option<&'a str>>::new();
+    for work in &catalog.works {
+        let key = id_key(&work.mbid);
+        if !accepts(key.as_ref()) {
+            continue;
+        }
+        local
+            .entry(key)
+            .and_modify(|title| *title = None)
+            .or_insert(Some(work.title.as_str()));
+    }
+    titles.extend(local.into_iter().filter_map(|(id, title)| {
+        title
+            .filter(|title| !title.trim().is_empty())
+            .map(|title| (id, title))
+    }));
+    titles
 }
 
 fn recordings_by_work<'a>(
@@ -2904,11 +2972,9 @@ pub fn load(path: &Path) -> Result<Option<Sources>, crate::store::StoreError> {
     let now = crate::clock::now_seconds();
     // Display and graph exports use only current Discogs profiles. Writers
     // and source backups retain the local copy until it can be refreshed.
-    sources.records.retain(|record| {
-        record.source != crate::discogs::SOURCE
-            || !matches!(&record.facts, Facts::Label(_))
-            || crate::discogs::fresh(record.fetched_at, now)
-    });
+    sources
+        .records
+        .retain(|record| !record.discogs_profile_needs_refresh(now));
     Ok(Some(sources))
 }
 
@@ -3757,17 +3823,23 @@ pub fn from_json(value: &Json) -> Result<Sources, crate::store::StoreError> {
         }
         if entity.kind == EntityKind::Release
             && row.get("source").and_then(Json::as_str) == Some(MUSICBRAINZ)
-            && facts.is_some_and(|facts| {
-                // Legacy source documents could encode an absent list as null.
-                let secondary = facts
-                    .get("secondary_types")
-                    .filter(|value| !matches!(value, Json::Null));
-                !KnownRelease::readable_types(facts.get("primary_type"), secondary)
-            })
+            && let Some(facts) = facts
         {
-            return Err(StoreError::Invalid(
-                "MusicBrainz release types must be readable",
-            ));
+            crate::store::stored_fields(
+                facts,
+                &["edition_mbid", "edition_lookup_mbid", "lookup_mbid"],
+                |value| value.as_str().is_some(),
+                "MusicBrainz release selectors must be strings or null",
+            )?;
+            // Legacy source documents could encode an absent list as null.
+            let secondary = facts
+                .get("secondary_types")
+                .filter(|value| !matches!(value, Json::Null));
+            if !KnownRelease::readable_types(facts.get("primary_type"), secondary) {
+                return Err(StoreError::Invalid(
+                    "MusicBrainz release types must be readable",
+                ));
+            }
         }
         let relationships_complete = if matches!(
             entity.kind,
@@ -4119,6 +4191,7 @@ pub fn from_json(value: &Json) -> Result<Sources, crate::store::StoreError> {
                 return Err(StoreError::Invalid("duplicate source reviews"));
             }
         }
+        let mut exclusion_keys = BTreeSet::new();
         for row in value
             .get("credit_exclusions")
             .and_then(Json::as_arr)
@@ -4141,16 +4214,20 @@ pub fn from_json(value: &Json) -> Result<Sources, crate::store::StoreError> {
                     "source credit exclusions must describe credits",
                 ));
             }
-            sources.exclude_credit(
-                RelationRef {
-                    source,
-                    kind,
-                    target,
-                    provenance,
-                    source_id: read_source_id(row)?,
-                },
-                row.field_u64("excluded_at").unwrap_or(0),
-            );
+            let relation = RelationRef {
+                source,
+                kind,
+                target,
+                provenance,
+                source_id: read_source_id(row)?,
+            };
+            if !exclusion_keys.insert(relation.clone()) {
+                return Err(StoreError::Invalid("duplicate credit exclusions"));
+            }
+            sources.credit_exclusions.push(CreditExclusion {
+                relation,
+                excluded_at: row.field_u64("excluded_at").unwrap_or(0),
+            });
         }
         if !recording_review_ids_explicit {
             migrate_legacy_recording_reviews(&mut sources);
