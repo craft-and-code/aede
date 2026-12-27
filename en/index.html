@@ -17,7 +17,9 @@
   <meta name="twitter:title" content="Aède — Your music, in depth">
   <meta name="twitter:description" content="Aède connects the albums, artists and credits in your local music library. Explore its audio processing and access through MCP.">
   <link rel="icon" type="image/svg+xml" href="../assets/favicon.svg">
-  <link rel="stylesheet" href="../home.css?v=ac24cc097821">
+  <link rel="stylesheet" href="../home.css?v=0a285866bf3e">
+  <link rel="stylesheet" href="../downloads.css?v=2e07b64497b7">
+  <script type="module" src="../downloads.js?v=5c34c17a7b35"></script>
   <script src="../language.js?v=f58ca5d4070c"></script>
   <script type="module" src="../home-terminal.js?v=a5b49d6bbe26"></script>
   <script type="application/ld+json">{
@@ -54,7 +56,16 @@
         <h1 id="contenu" tabindex="-1">Your music. <span>In depth.</span></h1>
         <p class="hero-lead">Aède connects your albums, artists and credits. Find a record, shape the sound with native end-to-end 64-bit floating-point DSP, or ask an MCP-compatible assistant about your collection.</p>
         <div class="actions">
-          <a class="button button-impact" id="telechargement" href="https://github.com/craft-and-code/aede/releases/latest">Download Aède <span aria-hidden="true">↗</span></a>
+          <div class="download-control" id="telechargement">
+      <a class="button button-impact download-main" href="https://github.com/craft-and-code/aede/releases/latest">Download Aède</a>
+      <details class="download-options" name="download-options">
+        <summary aria-label="Choose an operating system" title="Choose an operating system"><span class="download-chevron" aria-hidden="true"></span></summary>
+        <div class="download-menu">
+          <a href="https://github.com/craft-and-code/aede/releases/download/v0.8.0/aede-App-0.8.0-macOS-AppleSilicon.dmg" data-installer="macos" aria-label="Download Aède for macOS · Apple Silicon"><img class="download-os-icon" src="../assets/download-macos.svg" alt="" width="16" height="16"><span>macOS<small>Apple Silicon · .dmg</small></span></a><a href="https://github.com/craft-and-code/aede/releases/download/v0.8.0/aede-App-0.8.0-Windows-x64.msi" data-installer="windows" aria-label="Download Aède for Windows · x64"><img class="download-os-icon" src="../assets/download-windows.svg" alt="" width="16" height="16"><span>Windows<small>x64 · .msi</small></span></a><a href="https://github.com/craft-and-code/aede/releases/download/v0.8.0/aede-App-0.8.0-Linux-x86_64.AppImage" data-installer="linux" aria-label="Download Aède for Linux · x86_64"><img class="download-os-icon" src="../assets/download-linux.svg" alt="" width="16" height="16"><span>Linux<small>x86_64 · .AppImage</small></span></a>
+          <a class="download-releases" href="https://github.com/craft-and-code/aede/releases">Releases and CLI on GitHub</a>
+        </div>
+      </details>
+    </div>
           <a class="jump terminal-jump" href="#terminal">
             <span class="terminal-jump-label">See Aède in action</span>
             <span class="terminal-jump-arrow" aria-hidden="true">↓</span>
@@ -263,7 +274,16 @@
     <div class="wrap">
       <h2>Your turn.</h2>
       <div class="footer-row">
-        <a class="button button-impact" href="https://github.com/craft-and-code/aede/releases/latest">Download Aède <span aria-hidden="true">↗</span></a>
+        <div class="download-control">
+      <a class="button button-impact download-main" href="https://github.com/craft-and-code/aede/releases/latest">Download Aède</a>
+      <details class="download-options" name="download-options">
+        <summary aria-label="Choose an operating system" title="Choose an operating system"><span class="download-chevron" aria-hidden="true"></span></summary>
+        <div class="download-menu">
+          <a href="https://github.com/craft-and-code/aede/releases/download/v0.8.0/aede-App-0.8.0-macOS-AppleSilicon.dmg" data-installer="macos" aria-label="Download Aède for macOS · Apple Silicon"><img class="download-os-icon" src="../assets/download-macos.svg" alt="" width="16" height="16"><span>macOS<small>Apple Silicon · .dmg</small></span></a><a href="https://github.com/craft-and-code/aede/releases/download/v0.8.0/aede-App-0.8.0-Windows-x64.msi" data-installer="windows" aria-label="Download Aède for Windows · x64"><img class="download-os-icon" src="../assets/download-windows.svg" alt="" width="16" height="16"><span>Windows<small>x64 · .msi</small></span></a><a href="https://github.com/craft-and-code/aede/releases/download/v0.8.0/aede-App-0.8.0-Linux-x86_64.AppImage" data-installer="linux" aria-label="Download Aède for Linux · x86_64"><img class="download-os-icon" src="../assets/download-linux.svg" alt="" width="16" height="16"><span>Linux<small>x86_64 · .AppImage</small></span></a>
+          <a class="download-releases" href="https://github.com/craft-and-code/aede/releases">Releases and CLI on GitHub</a>
+        </div>
+      </details>
+    </div>
         <nav class="foot-nav" aria-label="Footer navigation">
           <a href="../docs/en/manual/install.html">Installation guide</a>
           <a href="../docs/en/index.html">Documentation</a>
