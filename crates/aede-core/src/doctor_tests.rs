@@ -1669,10 +1669,26 @@ fn blank_retained_fingerprints_cannot_suggest_acoustic_duplicates() {
             seconds: 30,
         });
     }
+    // Also cover the in-memory detector before the storage reader removes blanks.
+    assert_eq!(
+        acoustic_groups(&catalog)
+            .keys()
+            .copied()
+            .collect::<Vec<_>>(),
+        ["AQAAcxUmUaEk"]
+    );
     let saved = crate::conclusions::Conclusions::from_catalog(&catalog);
     let held = crate::conclusions::from_json(&crate::conclusions::to_json(&saved)).unwrap();
     held.attach_files(&mut catalog);
-    assert!(catalog.files[0].fingerprint.is_some());
+    assert!(
+        catalog.files[..2]
+            .iter()
+            .all(|file| file.fingerprint.is_none())
+    );
+    assert_eq!(
+        catalog.files[2].fingerprint.as_ref().unwrap().data,
+        " AQAAcxUmUaEk "
+    );
 
     let groups = acoustic_groups(&catalog);
     assert_eq!(groups.len(), 1);

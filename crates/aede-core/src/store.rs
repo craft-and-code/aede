@@ -2057,18 +2057,31 @@ fn file_from_json(item: &Json) -> Result<AudioFile, StoreError> {
     })
 }
 
-/// Reads back a stored fingerprint, or nothing.
-///
-/// A row missing either half is read as no fingerprint at all rather than as
-/// half of one: the pair is what a lookup needs, and a fingerprint with no
-/// length would be sent out as a duration of zero.
-pub(crate) fn fingerprint_from_json(
+/// Legacy inline records allowed an incomplete pair to mean no measurement.
+fn fingerprint_from_json(value: Option<&Json>) -> Option<crate::fingerprint::Fingerprint> {
+    stored_fingerprint(value).unwrap_or_default()
+}
+
+/// The independent store requires a complete pair. Historical blank strings
+/// denote missing measurements even when a positive duration was recorded.
+pub(crate) fn stored_fingerprint(
     value: Option<&Json>,
-) -> Option<crate::fingerprint::Fingerprint> {
-    let value = value?;
-    let data = value.field_str("data").filter(|d| !d.trim().is_empty())?;
-    let seconds = value.field_u32("seconds").filter(|s| *s > 0)?;
-    Some(crate::fingerprint::Fingerprint { data, seconds })
+) -> Result<Option<crate::fingerprint::Fingerprint>, StoreError> {
+    let Some(value) = value.filter(|v| **v != Json::Null) else {
+        return Ok(None);
+    };
+    let Some(data) = value.get("data").and_then(Json::as_str) else {
+        return Err(StoreError::ConclusionsInvalid("unreadable fingerprint"));
+    };
+    let Some(seconds) = value.field_u32("seconds").filter(|s| *s > 0) else {
+        return Err(StoreError::ConclusionsInvalid("unreadable fingerprint"));
+    };
+    Ok(
+        (!data.trim().is_empty()).then(|| crate::fingerprint::Fingerprint {
+            data: data.to_owned(),
+            seconds,
+        }),
+    )
 }
 
 /// Reads a known verdict and validates its provenance. Unknown states are left

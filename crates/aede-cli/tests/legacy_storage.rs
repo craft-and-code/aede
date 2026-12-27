@@ -83,7 +83,7 @@ impl Drop for LegacyLibrary {
 }
 
 #[cfg(unix)]
-fn run_fingerprint(library: &LegacyLibrary, helper: &str) -> std::process::Output {
+fn run_fingerprint(library: &LegacyLibrary, mode: &str, helper: &str) -> std::process::Output {
     use std::os::unix::fs::PermissionsExt;
 
     let program = library.root.join("fpcalc");
@@ -96,7 +96,7 @@ fn run_fingerprint(library: &LegacyLibrary, helper: &str) -> std::process::Outpu
     .unwrap();
     std::fs::set_permissions(program, std::fs::Permissions::from_mode(0o700)).unwrap();
     Command::new(env!("CARGO_BIN_EXE_aede"))
-        .args(["fingerprint", "--full", "--data"])
+        .args(["fingerprint", mode, "--data"])
         .arg(&library.data)
         .env("PATH", &library.root)
         .env("NO_COLOR", "1")
@@ -124,7 +124,7 @@ fn fingerprint_refuses_audio_replaced_before_or_during_the_helper() {
             } else {
                 "printf 'changed during the helper' > \"$3\""
             };
-            let result = run_fingerprint(&library, helper);
+            let result = run_fingerprint(&library, "--full", helper);
             let stderr = String::from_utf8_lossy(&result.stderr);
             assert!(
                 stderr.contains("file changed") && stderr.contains("run aede scan"),
@@ -156,7 +156,7 @@ fn fingerprint_updates_conclusions_without_republishing_the_catalogue() {
         let before = std::fs::read(&catalog).unwrap();
         let audio = library.root.join("music/track.flac");
         let original = std::fs::read(&audio).unwrap();
-        let result = run_fingerprint(&library, "");
+        let result = run_fingerprint(&library, "--full", "");
         assert!(result.status.success(), "{result:?}");
         assert!(
             std::fs::read(&catalog).unwrap() == before,
@@ -365,6 +365,69 @@ fn reset_keeps_the_catalog_when_legacy_conclusions_cannot_be_published() {
     assert!(!result.status.success());
     assert_eq!(std::fs::read(catalog).unwrap(), before);
     assert!(!target.exists());
+}
+
+#[test]
+fn legacy_blank_fingerprints_are_missing_before_and_after_sqlite_migration() {
+    for version in 1..=store::FORMAT_VERSION {
+        let library = LegacyLibrary::new();
+        let legacy = store::catalog_path(&library.data);
+        let retained = conclusions::conclusions_path(&library.data);
+        let mut document = json::parse(&std::fs::read_to_string(&legacy).unwrap()).unwrap();
+        document.set("format_version", version.into());
+        let mut files = document.get("file").unwrap().as_arr().unwrap().to_vec();
+        let mut print = files[0].get("fingerprint").unwrap().clone();
+        print.set("data", " \t".into());
+        files[0].set("fingerprint", print.clone());
+        document.set("file", json::Json::Arr(files));
+        let original = document.to_string_compact();
+        std::fs::write(&legacy, &original).unwrap();
+        let check = || {
+            let path = store::catalog_path(&library.data);
+            let graph = store::load(&path).unwrap().unwrap();
+            assert!(graph.files[0].fingerprint.is_none(), "version {version}");
+            assert_eq!(
+                graph.files[0].integrity.as_ref().unwrap().checked_at,
+                1_700_000_500
+            );
+            assert_eq!(graph.analyses[0].path, "/music/not-yet-scanned.flac");
+            library.run(&["fingerprint", "--list"]);
+            assert_eq!(std::fs::read(&legacy).unwrap(), original.as_bytes());
+        };
+        check();
+        assert!(!retained.exists());
+
+        // Older writers could also leave the same placeholder in the separate file.
+        let graph = store::load(&legacy).unwrap().unwrap();
+        let mut results = conclusions::to_json(&conclusions::Conclusions::from_catalog(&graph));
+        let mut files = results.get("file").unwrap().as_arr().unwrap().to_vec();
+        files[0].set("fingerprint", print);
+        results.set("file", json::Json::Arr(files));
+        let bytes = results.to_string_compact();
+        std::fs::write(&retained, &bytes).unwrap();
+        check();
+        assert_eq!(std::fs::read(&retained).unwrap(), bytes.as_bytes());
+        library.run(&["migrate-sqlite"]);
+        assert!(store::sqlite::is_catalog(&store::catalog_path(
+            &library.data
+        )));
+        check();
+        assert_eq!(std::fs::read(&retained).unwrap(), bytes.as_bytes());
+
+        #[cfg(unix)]
+        {
+            let result = run_fingerprint(&library, "--missing", "");
+            assert!(result.status.success(), "{result:?}");
+            let current = store::load(&store::catalog_path(&library.data))
+                .unwrap()
+                .unwrap();
+            let file = &current.files[0];
+            assert_eq!(file.fingerprint.as_ref().unwrap().data, "test-fingerprint");
+            assert_eq!(file.integrity, graph.files[0].integrity);
+            assert_eq!(current.analyses, graph.analyses);
+            assert_eq!(std::fs::read(&legacy).unwrap(), original.as_bytes());
+        }
+    }
 }
 
 #[test]

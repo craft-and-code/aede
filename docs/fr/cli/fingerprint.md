@@ -12,7 +12,7 @@ Aède lance `fpcalc -length 0` sur le fichier entier et conserve l’algorithme 
 
 Le fichier doit correspondre au dernier scan et rester stable pendant le calcul. Avant de sauvegarder un lot, Aède vérifie de nouveau chaque fichier mesuré et conserve les empreintes des fichiers restés stables. Si un fichier a changé, lancez `aede scan` avant de réessayer. Les empreintes sont enregistrées dans `conclusions.json` sans republier le catalogue.
 
-Une empreinte mémorisée composée uniquement de caractères d’espacement est considérée comme manquante à la lecture du catalogue ou des conclusions.
+Une empreinte mémorisée composée uniquement de caractères d’espacement est considérée comme manquante à la lecture du catalogue ou des conclusions. La lecture laisse les anciens fichiers intacts. Lancez `aede fingerprint --missing` pour calculer les empreintes manquantes en conservant celles déjà enregistrées.
 
 `--list` affiche les empreintes mémorisées sans verrou d’écriture, y compris pendant une collecte. Cette option est incompatible avec `--full`, `--missing` et `--dry-run`. Les filtres par nom s’appliquent au titre, au chemin et à chaque valeur de `ARTIST` ou `ARTISTS`, dans la liste comme pendant le calcul.
 

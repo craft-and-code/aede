@@ -283,6 +283,56 @@ fn verdict() -> IntegrityRecord {
 }
 
 #[test]
+fn legacy_blank_fingerprints_keep_the_other_evidence_but_malformed_records_are_refused() {
+    let mut graph = catalog();
+    graph.files[0].integrity = Some(verdict());
+    graph.analyses.push(FileAnalysis {
+        path: graph.files[0].path.clone(),
+        source: "flaccompagnon".into(),
+        integrated_lufs: Some(-16.0),
+        ..Default::default()
+    });
+    let mut document = to_json(&Conclusions::from_catalog(&graph));
+    let mut row = document.get("file").unwrap().as_arr().unwrap()[0].clone();
+    let mut with_print = |raw: &str| {
+        row.set("fingerprint", json::parse(raw).unwrap());
+        document.set("file", Json::Arr(vec![row.clone()]));
+        from_json(&document)
+    };
+    for raw in [
+        "null",
+        r#"{"data":"","seconds":30}"#,
+        r#"{"data":" \t\r\n","seconds":30}"#,
+        r#"{"data":"\u00a0","seconds":30}"#,
+    ] {
+        let held = with_print(raw).unwrap();
+        let file = &held.files[&graph.files[0].path];
+        assert_eq!(file.integrity, Some(verdict()));
+        assert!(file.fingerprint.is_none(), "{raw}");
+        assert_eq!(held.analyses, graph.analyses);
+    }
+    for raw in [
+        "false",
+        "[]",
+        "{}",
+        r#"{"data":true,"seconds":30}"#,
+        r#"{"data":"AQAA"}"#,
+        r#"{"seconds":30}"#,
+        r#"{"data":"AQAA","seconds":0}"#,
+        r#"{"data":" ","seconds":-1}"#,
+        r#"{"data":" ","seconds":"30"}"#,
+    ] {
+        assert!(
+            matches!(
+                with_print(raw),
+                Err(StoreError::ConclusionsInvalid("unreadable fingerprint"))
+            ),
+            "{raw}"
+        );
+    }
+}
+
+#[test]
 fn results_live_outside_catalog_and_match_bytes() {
     let mut original = catalog();
     original.files[0].integrity = Some(verdict());

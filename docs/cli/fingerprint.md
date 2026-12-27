@@ -12,7 +12,7 @@ Aède runs `fpcalc -length 0` to process the complete input and retains the defa
 
 The source must still match its scan and stay stable during fingerprinting. A batch checks each measured file again before saving and keeps the successful measurements for files that are still unchanged. If a file has changed, run `aede scan` before retrying it. Results update `conclusions.json` without republishing the catalogue.
 
-A stored fingerprint containing only whitespace is treated as missing when loading the catalogue or conclusions.
+A stored fingerprint containing only whitespace is treated as missing when loading the catalogue or conclusions. Reading an older file leaves it unchanged. Run `aede fingerprint --missing` to calculate the missing fingerprints while keeping existing ones.
 
 `--list` shows stored fingerprints without taking a writer lock. It remains available while a collection is running and cannot be combined with `--full`, `--missing` or `--dry-run`. Name filters for listing and calculation match the title, path and each value in `ARTIST` or `ARTISTS`.
 

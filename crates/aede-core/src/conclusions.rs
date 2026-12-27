@@ -324,7 +324,7 @@ pub fn from_json(value: &Json) -> Result<Conclusions, StoreError> {
             .ok_or(StoreError::ConclusionsInvalid("conclusion without mtime"))?;
         let integrity = store::integrity_from_json(row.get("integrity"))
             .map_err(|_| StoreError::ConclusionsInvalid("unreadable integrity verdict"))?;
-        let fingerprint = store::fingerprint_from_json(row.get("fingerprint"));
+        let fingerprint = store::stored_fingerprint(row.get("fingerprint"))?;
         if integrity.is_none()
             && row
                 .get("integrity")
@@ -333,13 +333,6 @@ pub fn from_json(value: &Json) -> Result<Conclusions, StoreError> {
             return Err(StoreError::ConclusionsInvalid(
                 "unreadable integrity verdict",
             ));
-        }
-        if row
-            .get("fingerprint")
-            .is_some_and(|value| *value != Json::Null)
-            && fingerprint.is_none()
-        {
-            return Err(StoreError::ConclusionsInvalid("unreadable fingerprint"));
         }
         let record = FileConclusion {
             size,
