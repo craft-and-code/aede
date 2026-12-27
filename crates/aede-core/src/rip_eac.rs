@@ -288,6 +288,7 @@ impl Source {
                     Err(_) => (
                         Some(eac::Log {
                             version: 1,
+                            ripper: eac::Ripper::default(),
                             encoding: "unreadable".into(),
                             text: String::new(),
                             sessions: vec![],

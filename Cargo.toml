@@ -11,8 +11,8 @@ repository = "https://github.com/craft-and-code/aede"
 rust-version = "1.89"
 
 [workspace.dependencies]
-# Reviewed analysis/spectrogram source; update explicitly after a compatible release.
-flaccompagnon-core = { git = "https://github.com/craft-and-code/FlacCompagnon", tag = "v0.11.0" }
+# Reviewed analysis and spectrogram revision. Keep both crates on the same commit.
+flaccompagnon-core = { git = "https://github.com/craft-and-code/FlacCompagnon", rev = "6aee91d2d667e74e3efd57cf64ebe7dfd80e3244" }
 # Tag reading for the containers Aede has no parser of its own for.
 lofty = "0.25"
 # HTTP for M1, behind aede-core's `fetch` feature. Pinned rather than floating:

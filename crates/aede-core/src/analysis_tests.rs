@@ -1758,3 +1758,35 @@ fn m0_audit_a_newer_waiting_report_can_replace_current_exact_evidence_after_ambi
         "newer dated waiting evidence must converge after byte identity becomes unique: {failures:#?}"
     );
 }
+
+#[test]
+fn skipped_checks_never_become_negative_results_after_import_or_reload() {
+    let report = example(r#", "analyses_run":["loudness","future"], "integrated_lufs":-18.25"#);
+    let parsed = parse_report(&report).unwrap();
+    let row = &parsed.files[0];
+    assert_eq!(row.integrated_lufs, Some(-18.25));
+    assert_eq!(row.clipped, None);
+    assert_eq!(row.clip_events, None);
+    assert_eq!(row.true_peak_dbtp, None);
+    assert_eq!(row.md5_state, None);
+    assert_eq!(row.summary, None);
+    assert_eq!(row.upscaling, None);
+    assert_eq!(row.transcoding, None);
+    assert_eq!(row.real_bit_depth, None);
+    assert_eq!(row.cutoff_hz, None);
+    assert_eq!(row.dr_db, None);
+    assert_eq!(row.fake_stereo, None);
+    let mut old = row.clone();
+    old.clipped = Some(false);
+    old.transcoding = Some("none".into());
+    let saved = crate::store::analysis_to_json(&old);
+    assert_eq!(&crate::store::analysis_from_json(&saved).unwrap(), row);
+}
+
+#[test]
+fn malformed_check_lists_cannot_imply_full_coverage() {
+    for names in [r#""all""#, "[1]", "[false]", "[{}]"] {
+        let report = example(&format!(r#", "analyses_run": {names}"#));
+        assert!(parse_report(&report).is_err());
+    }
+}

@@ -399,9 +399,26 @@ fn read_saved_report_with_open(
 fn reusable(file: &fc::FileAnalysis, path: &Path) -> bool {
     // Native analysis requests every measurement, even when a valid upstream
     // report was deliberately restricted to a smaller selection.
+    let requested = fc::AnalysisSelection::all();
     if file.error.is_some()
         || !file.decoder_is_current()
-        || !file.covers_selection(fc::AnalysisSelection::all())
+        || !file.covers_selection(requested)
+        || !fc::provenance::depth_is_current(file.declared_bits, file.bit_depth_revision, requested)
+        || !fc::provenance::signal_is_current_with_spectrum(
+            file.channels,
+            file.signal_revision,
+            requested,
+            file.samples_per_channel,
+            file.spectral_rolloff_85_hz,
+        )
+        || (fc::analysis::lossy::supports_bandwidth_check(file.codec.as_deref())
+            && !file.lossy_bandwidth_checked
+            && file.lossy_bandwidth_hint.is_none())
+        || !fc::decode::flac_md5::can_reuse_verification(
+            &file.format,
+            file.codec.as_deref(),
+            file.flac_md5.as_ref(),
+        )
         || Path::new(&file.path) != path
     {
         return false;

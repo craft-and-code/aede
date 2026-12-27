@@ -753,7 +753,7 @@ pub(crate) fn analysis_from_json(item: &Json) -> Result<FileAnalysis, StoreError
         |value| matches!(value, Json::Obj(_)),
         "invalid stored analysis field",
     )?;
-    Ok(FileAnalysis {
+    FileAnalysis {
         path,
         source: item.field_str("source").unwrap_or_default(),
         source_version: item.field_u32("source_version").unwrap_or(0),
@@ -789,7 +789,9 @@ pub(crate) fn analysis_from_json(item: &Json) -> Result<FileAnalysis, StoreError
         clip_events: item.field_u64("clip_events"),
         clipped: item.field_optional_bool("clipped"),
         error: item.field_str("error"),
-    })
+    }
+    .with_coverage()
+    .map_err(StoreError::Invalid)
 }
 
 // Persisted paths keep their original spelling across operating systems.

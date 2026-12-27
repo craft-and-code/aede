@@ -17,6 +17,7 @@
 //! the two disagree. Noticing is the point.
 
 pub mod archive;
+mod coverage;
 pub mod export;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -935,7 +936,7 @@ fn from_json(
         _ => return Err(ImportError::Malformed("error must be a string or null")),
     };
 
-    Ok(FileAnalysis {
+    FileAnalysis {
         path: path.to_owned(),
         source: "flaccompagnon".to_string(),
         source_version: version,
@@ -977,7 +978,9 @@ fn from_json(
 
         error,
         source_data: Some(crate::physical::value_json(item.clone())),
-    })
+    }
+    .with_coverage()
+    .map_err(ImportError::Malformed)
 }
 
 #[cfg(test)]

@@ -433,6 +433,12 @@ fn partial_reports_do_not_suppress_a_requested_complete_analysis() {
         reusable(&full, &path),
         "legacy complete coverage remains reusable"
     );
+    let mut old = full.clone();
+    old.signal_revision = None;
+    assert!(!reusable(&old, &path));
+    let mut signature_only = full.clone();
+    signature_only.flac_md5 = Some(fc::FlacMd5Status::Present);
+    assert!(!reusable(&signature_only, &path));
     let mut explicit_full = full.clone();
     explicit_full.analyses_run = Some(fc::AnalysisSelection::all().names());
     assert!(reusable(&explicit_full, &path));

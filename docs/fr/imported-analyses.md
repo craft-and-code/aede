@@ -21,6 +21,8 @@ Le dossier d’album vient du catalogue. Un album multidisque peut donc employer
 
 Les rapports valides de pistes inchangées sont réutilisés. `--force` recalcule l’audio sélectionné et autorise le remplacement des destinations de rapport sélectionnées. Sans option d’écriture, les mesures restent enregistrées dans Aède. `--json` écrit dans les dossiers d’album ; `--json-layout album|artist` active l’écriture et choisit les dossiers d’album ou leurs dossiers d’artiste parents. Une destination existante mal formée est refusée sans remplacement délibéré par `--force`. La référence [analyze](cli/analyze.md) détaille ces règles et toutes les options.
 
+Aède conserve les mesures et les positions, durées et canaux des défauts, y compris dans un rapport partiel. Les contrôles non lancés restent sans résultat dans le catalogue. Une nouvelle analyse complète recalcule les rapports partiels, les mesures du signal ou de profondeur obsolètes et les signatures FLAC non vérifiées.
+
 Les deux dispositions de FlacCompagnon sont compatibles :
 
 | Rapport | Contenu | Comment le rattacher |

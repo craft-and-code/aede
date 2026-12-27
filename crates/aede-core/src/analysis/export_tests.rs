@@ -254,3 +254,42 @@ fn export_budget_and_duplicate_files_are_explicit() {
         .set("oversize", json::Json::Str("x".repeat(16 * 1024 * 1024)));
     assert_eq!(report(&c, EntityKind::Track, 0), Err(ExportError::TooLarge));
 }
+
+#[test]
+fn scoped_download_keeps_event_coordinates_and_selection_after_reloading() {
+    for partial in [false, true] {
+        let mut entry = serde_json::json!({
+            "path":"/music/album/0.flac", "file_name":"0.flac", "format":"FLAC",
+            "size_bytes":10, "modified_unix":2, "integrated_lufs":-21.537266,
+            "discontinuities":{
+                "clicks":{"count":1,"events":[{"start_secs":3.25,"duration_secs":0.000020833,"channel":1}]},
+                "dropouts":{"count":1,"events":[{"start_secs":6.55,"duration_secs":0.03,"channel":2}]}
+            }
+        });
+        if partial {
+            entry["analyses_run"] = serde_json::json!(["loudness", "clicks", "dropouts"]);
+            entry["clipping"] = serde_json::json!({"clipped":false,"clip_events":0});
+        } else {
+            entry["clipping"] = serde_json::json!({"clipped":false,"true_peak_dbtp":-3.074442});
+            entry["rms_dbfs"] = serde_json::json!(-23.783731);
+            entry["crest_factor_db"] = serde_json::json!(20.70929);
+        }
+        let source = serde_json::json!({"format":"flaccompagnon-report","version":1,"report":{"files":[entry]}});
+        let mut catalog = fixture();
+        let imported = crate::analysis::parse_report_at(&source.to_string(), 42).unwrap();
+        assert_eq!(
+            crate::analysis::merge_into(&mut catalog, imported.files, 3).matched,
+            1
+        );
+        let saved = crate::conclusions::Conclusions::from_catalog(&catalog);
+        let serialized = crate::conclusions::to_json(&saved).to_string_compact();
+        catalog.analyses.clear();
+        crate::conclusions::from_json(&json::parse(&serialized).unwrap())
+            .unwrap()
+            .attach(&mut catalog);
+        let exported = report(&catalog, EntityKind::Track, 0).unwrap();
+        let output: serde_json::Value = serde_json::from_str(&exported).unwrap();
+        entry["aede_result_at_ns"] = "42".into();
+        assert_eq!(output["report"]["files"][0], entry);
+    }
+}

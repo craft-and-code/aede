@@ -776,8 +776,12 @@ fn analyze_writes_a_reimportable_report_next_to_its_album() {
         1,
         "new measures replace, not duplicate"
     );
-    assert!(err.contains("Reusing"), "{err}");
-    assert_eq!(catalog.analyses[0].md5_state.as_deref(), Some("Mismatch"));
+    // Import keeps the reported mismatch. A fresh verification must examine the
+    // audio again, even if its path, size and timestamps have not changed.
+    let original = aede_core::analysis::read_report(&report_path).unwrap();
+    assert_eq!(original.files[0].md5_state.as_deref(), Some("Mismatch"));
+    assert!(!err.contains("Reusing"), "{err}");
+    assert_eq!(catalog.analyses[0].md5_state.as_deref(), Some("Match"));
 
     let (out, err, ok) = sandbox.run(&["analyze", album.to_str().unwrap(), "--json", "--force"]);
     assert!(ok, "analysis failed: {err}\n{out}");
