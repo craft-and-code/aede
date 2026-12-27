@@ -13,8 +13,9 @@
 <p>Inputs must resolve to regular local files before the helper runs; device files, pipes and protocol addresses are refused. Human-readable paths and fingerprints display terminal controls literally; the stored and exported values keep their original text. A preview creates neither output files nor a data writer lock.</p>
 <p>Aède requires Chromaprint’s <code>fpcalc</code> on the machine running Aède, on PATH or in a standard macOS Homebrew installation. Install <code>chromaprint</code> with Homebrew on macOS or <code>libchromaprint-tools</code> on Debian/Ubuntu. The helper provides the duration even if the catalogue has none.</p>
 <p>Aède runs <code>fpcalc -length 0</code> to process the complete input and retains the default Chromaprint algorithm for AcoustID.</p>
-<p>The source must still match its scan and stay stable during fingerprinting. If it has changed, run <code>aede scan</code> before retrying. Successful results update <code>conclusions.json</code> without republishing the catalogue.</p>
-<p><code>--list</code> shows stored fingerprints without taking a writer lock. It remains available while a collection is running and cannot be combined with <code>--full</code>, <code>--missing</code> or <code>--dry-run</code>.</p>
+<p>The source must still match its scan and stay stable during fingerprinting. A batch checks each measured file again before saving and keeps the successful measurements for files that are still unchanged. If a file has changed, run <code>aede scan</code> before retrying it. Results update <code>conclusions.json</code> without republishing the catalogue.</p>
+<p>A stored fingerprint containing only whitespace is treated as missing when loading the catalogue or conclusions.</p>
+<p><code>--list</code> shows stored fingerprints without taking a writer lock. It remains available while a collection is running and cannot be combined with <code>--full</code>, <code>--missing</code> or <code>--dry-run</code>. Name filters for listing and calculation match the title, path and each value in <code>ARTIST</code> or <code>ARTISTS</code>.</p>
 <h2 id="syntax-and-arguments">Syntax and arguments<a class="heading-link" href="#syntax-and-arguments" aria-label="Syntax and arguments">#</a></h2>
 <pre><code class="language-text">aede fingerprint [--list | [--missing | --full] [--dry-run]] [folder…]
 </code></pre>

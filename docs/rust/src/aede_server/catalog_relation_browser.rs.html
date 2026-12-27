@@ -326,112 +326,108 @@
 <a href=#326 id=326 data-nosnippet>326</a>        catalog.releases_as_album_artist(id),
 <a href=#327 id=327 data-nosnippet>327</a>        <span class="string">"discography"</span>,
 <a href=#328 id=328 data-nosnippet>328</a>    );
-<a href=#329 id=329 data-nosnippet>329</a>    <span class="kw">let </span>memberships = <span class="kw">super</span>::<span class="kw">super</span>::music_links::memberships(catalog, sources, id);
-<a href=#330 id=330 data-nosnippet>330</a>    <span class="kw">for </span>row <span class="kw">in </span>memberships[<span class="string">"items"</span>]
-<a href=#331 id=331 data-nosnippet>331</a>        .as_array()
-<a href=#332 id=332 data-nosnippet>332</a>        .into_iter()
-<a href=#333 id=333 data-nosnippet>333</a>        .flatten()
-<a href=#334 id=334 data-nosnippet>334</a>        .take(GROUP_LIMIT)
-<a href=#335 id=335 data-nosnippet>335</a>    {
-<a href=#336 id=336 data-nosnippet>336</a>        <span class="kw">let </span>reference = row[<span class="string">"reference"</span>]
-<a href=#337 id=337 data-nosnippet>337</a>            .as_str()
-<a href=#338 id=338 data-nosnippet>338</a>            .or_else(|| row[<span class="string">"contributor"</span>][<span class="string">"reference"</span>].as_str());
-<a href=#339 id=339 data-nosnippet>339</a>        <span class="kw">let </span><span class="prelude-val">Some</span>(reference) = reference <span class="kw">else </span>{ <span class="kw">continue </span>};
-<a href=#340 id=340 data-nosnippet>340</a>        <span class="kw">let </span>detail = membership_detail(
-<a href=#341 id=341 data-nosnippet>341</a>            row[<span class="string">"role"</span>].as_str().unwrap_or_default(),
-<a href=#342 id=342 data-nosnippet>342</a>            row[<span class="string">"attributes"</span>]
-<a href=#343 id=343 data-nosnippet>343</a>                .as_array()
-<a href=#344 id=344 data-nosnippet>344</a>                .into_iter()
-<a href=#345 id=345 data-nosnippet>345</a>                .flatten()
-<a href=#346 id=346 data-nosnippet>346</a>                .filter_map(Value::as_str),
-<a href=#347 id=347 data-nosnippet>347</a>            row[<span class="string">"began"</span>].as_str(),
-<a href=#348 id=348 data-nosnippet>348</a>            row[<span class="string">"ended"</span>].as_str(),
-<a href=#349 id=349 data-nosnippet>349</a>            row[<span class="string">"over"</span>].as_bool(),
-<a href=#350 id=350 data-nosnippet>350</a>        );
-<a href=#351 id=351 data-nosnippet>351</a>        links.add(
-<a href=#352 id=352 data-nosnippet>352</a>            <span class="kw-2">&amp;</span><span class="macro">json!</span>({<span class="string">"reference"</span>:reference,<span class="string">"title"</span>:row[<span class="string">"name"</span>]}),
-<a href=#353 id=353 data-nosnippet>353</a>            <span class="kw">if </span>row[<span class="string">"side"</span>] == <span class="string">"member" </span>{
-<a href=#354 id=354 data-nosnippet>354</a>                <span class="string">"members"
-<a href=#355 id=355 data-nosnippet>355</a>            </span>} <span class="kw">else </span>{
-<a href=#356 id=356 data-nosnippet>356</a>                <span class="string">"bands"
-<a href=#357 id=357 data-nosnippet>357</a>            </span>},
-<a href=#358 id=358 data-nosnippet>358</a>            <span class="prelude-val">Some</span>(<span class="kw-2">&amp;</span>detail),
-<a href=#359 id=359 data-nosnippet>359</a>            row[<span class="string">"source"</span>].as_str(),
-<a href=#360 id=360 data-nosnippet>360</a>            <span class="kw-2">&amp;</span>[],
-<a href=#361 id=361 data-nosnippet>361</a>        );
-<a href=#362 id=362 data-nosnippet>362</a>    }
-<a href=#363 id=363 data-nosnippet>363</a>    links.truncated |= memberships[<span class="string">"total"</span>].as_u64().unwrap_or_default() &gt; GROUP_LIMIT <span class="kw">as </span>u64;
-<a href=#364 id=364 data-nosnippet>364</a>    <span class="kw">let </span>contributions = <span class="kw">super</span>::<span class="kw">super</span>::music_links::contributions(catalog, sources, id);
-<a href=#365 id=365 data-nosnippet>365</a>    links.rows(<span class="kw-2">&amp;</span>contributions[<span class="string">"tracks"</span>], <span class="string">"track_contributions"</span>);
-<a href=#366 id=366 data-nosnippet>366</a>    links.rows(<span class="kw-2">&amp;</span>contributions[<span class="string">"editions"</span>], <span class="string">"edition_credits"</span>);
-<a href=#367 id=367 data-nosnippet>367</a>    <span class="kw">let </span>neighbours = catalog.neighbours_of_artist(id);
-<a href=#368 id=368 data-nosnippet>368</a>    links.truncated |= neighbours.len() &gt; COLLABORATORS;
-<a href=#369 id=369 data-nosnippet>369</a>    <span class="kw">let </span><span class="kw-2">mut </span>previews = catalog.shared_track_previews(
-<a href=#370 id=370 data-nosnippet>370</a>        id,
-<a href=#371 id=371 data-nosnippet>371</a>        neighbours.iter().take(COLLABORATORS).map(|row| row.<span class="number">0</span>.id),
-<a href=#372 id=372 data-nosnippet>372</a>        <span class="number">3</span>,
-<a href=#373 id=373 data-nosnippet>373</a>    );
-<a href=#374 id=374 data-nosnippet>374</a>    <span class="kw">for </span>(artist, <span class="kw">_</span>, <span class="kw">_</span>) <span class="kw">in </span>neighbours.into_iter().take(COLLABORATORS) {
-<a href=#375 id=375 data-nosnippet>375</a>        <span class="kw">let </span>evidence = previews
-<a href=#376 id=376 data-nosnippet>376</a>            .remove(<span class="kw-2">&amp;</span>artist.id)
-<a href=#377 id=377 data-nosnippet>377</a>            .into_iter()
-<a href=#378 id=378 data-nosnippet>378</a>            .flatten()
-<a href=#379 id=379 data-nosnippet>379</a>            .filter_map(|track| named(catalog, EntityKind::Track, track))
-<a href=#380 id=380 data-nosnippet>380</a>            .collect::&lt;Vec&lt;<span class="kw">_</span>&gt;&gt;();
-<a href=#381 id=381 data-nosnippet>381</a>        <span class="kw">if let </span><span class="prelude-val">Some</span>(row) = named(catalog, EntityKind::Artist, artist.id) {
-<a href=#382 id=382 data-nosnippet>382</a>            links.add(<span class="kw-2">&amp;</span>row, <span class="string">"collaborators"</span>, <span class="prelude-val">None</span>, <span class="prelude-val">None</span>, <span class="kw-2">&amp;</span>evidence);
-<a href=#383 id=383 data-nosnippet>383</a>        }
-<a href=#384 id=384 data-nosnippet>384</a>    }
-<a href=#385 id=385 data-nosnippet>385</a>}
-<a href=#386 id=386 data-nosnippet>386</a>
-<a href=#387 id=387 data-nosnippet>387</a><span class="kw">fn </span>sourced_artist_links(catalog: <span class="kw-2">&amp;</span>Catalog, sources: <span class="kw-2">&amp;</span>Sources, mbid: <span class="kw-2">&amp;</span>str, links: <span class="kw-2">&amp;mut </span>Links) {
-<a href=#388 id=388 data-nosnippet>388</a>    <span class="kw">let </span>editions: BTreeSet&lt;<span class="kw">_</span>&gt; = sources
-<a href=#389 id=389 data-nosnippet>389</a>        .edition_credit_links(catalog)
-<a href=#390 id=390 data-nosnippet>390</a>        .into_iter()
-<a href=#391 id=391 data-nosnippet>391</a>        .filter(|link| {
-<a href=#392 id=392 data-nosnippet>392</a>            link.trusted
-<a href=#393 id=393 data-nosnippet>393</a>                &amp;&amp; !link.excluded
-<a href=#394 id=394 data-nosnippet>394</a>                &amp;&amp; aede_core::musicbrainz::same_id(<span class="kw-2">&amp;</span>link.credit.artist_mbid, mbid)
-<a href=#395 id=395 data-nosnippet>395</a>        })
-<a href=#396 id=396 data-nosnippet>396</a>        .map(|link| (link.release_id, link.credit.role, link.source))
-<a href=#397 id=397 data-nosnippet>397</a>        .collect();
-<a href=#398 id=398 data-nosnippet>398</a>    links.truncated |= editions.len() &gt; GROUP_LIMIT;
-<a href=#399 id=399 data-nosnippet>399</a>    <span class="kw">for </span>(id, role, source) <span class="kw">in </span>editions.into_iter().take(GROUP_LIMIT) {
-<a href=#400 id=400 data-nosnippet>400</a>        <span class="kw">if let </span><span class="prelude-val">Some</span>(row) = named(catalog, EntityKind::Release, id) {
-<a href=#401 id=401 data-nosnippet>401</a>            links.add(<span class="kw-2">&amp;</span>row, <span class="string">"edition_credits"</span>, <span class="prelude-val">Some</span>(<span class="kw-2">&amp;</span>role), <span class="prelude-val">Some</span>(<span class="kw-2">&amp;</span>source), <span class="kw-2">&amp;</span>[]);
-<a href=#402 id=402 data-nosnippet>402</a>        }
-<a href=#403 id=403 data-nosnippet>403</a>    }
-<a href=#404 id=404 data-nosnippet>404</a>
-<a href=#405 id=405 data-nosnippet>405</a>    <span class="kw">let </span>memberships: BTreeSet&lt;<span class="kw">_</span>&gt; = sources
-<a href=#406 id=406 data-nosnippet>406</a>        .membership_links(catalog)
-<a href=#407 id=407 data-nosnippet>407</a>        .into_iter()
-<a href=#408 id=408 data-nosnippet>408</a>        .filter(|link| {
-<a href=#409 id=409 data-nosnippet>409</a>            link.trusted
-<a href=#410 id=410 data-nosnippet>410</a>                &amp;&amp; link.source == sources::MUSICBRAINZ
-<a href=#411 id=411 data-nosnippet>411</a>                &amp;&amp; aede_core::musicbrainz::same_id(<span class="kw-2">&amp;</span>link.membership.mbid, mbid)
-<a href=#412 id=412 data-nosnippet>412</a>        })
-<a href=#413 id=413 data-nosnippet>413</a>        .map(|link| {
-<a href=#414 id=414 data-nosnippet>414</a>            <span class="kw">let </span>row = link.membership;
-<a href=#415 id=415 data-nosnippet>415</a>            (
-<a href=#416 id=416 data-nosnippet>416</a>                link.artist_id,
-<a href=#417 id=417 data-nosnippet>417</a>                <span class="kw">match </span>row.side {
-<a href=#418 id=418 data-nosnippet>418</a>                    sources::Side::Player =&gt; <span class="string">"bands"</span>,
-<a href=#419 id=419 data-nosnippet>419</a>                    sources::Side::Group =&gt; <span class="string">"members"</span>,
-<a href=#420 id=420 data-nosnippet>420</a>                },
-<a href=#421 id=421 data-nosnippet>421</a>                membership_detail(
-<a href=#422 id=422 data-nosnippet>422</a>                    <span class="kw-2">&amp;</span>row.kind,
-<a href=#423 id=423 data-nosnippet>423</a>                    row.attributes.iter().map(String::as_str),
-<a href=#424 id=424 data-nosnippet>424</a>                    row.began.as_deref(),
-<a href=#425 id=425 data-nosnippet>425</a>                    row.ended.as_deref(),
-<a href=#426 id=426 data-nosnippet>426</a>                    row.over,
-<a href=#427 id=427 data-nosnippet>427</a>                ),
-<a href=#428 id=428 data-nosnippet>428</a>            )
-<a href=#429 id=429 data-nosnippet>429</a>        })
-<a href=#430 id=430 data-nosnippet>430</a>        .collect();
-<a href=#431 id=431 data-nosnippet>431</a>    links.truncated |= memberships.len() &gt; GROUP_LIMIT;
-<a href=#432 id=432 data-nosnippet>432</a>    <span class="kw">for </span>(id, reason, detail) <span class="kw">in </span>memberships.into_iter().take(GROUP_LIMIT) {
-<a href=#433 id=433 data-nosnippet>433</a>        <span class="kw">if let </span><span class="prelude-val">Some</span>(row) = named(catalog, EntityKind::Artist, id) {
-<a href=#434 id=434 data-nosnippet>434</a>            links.add(<span class="kw-2">&amp;</span>row, reason, <span class="prelude-val">Some</span>(<span class="kw-2">&amp;</span>detail), <span class="prelude-val">Some</span>(sources::MUSICBRAINZ), <span class="kw-2">&amp;</span>[]);
-<a href=#435 id=435 data-nosnippet>435</a>        }
-<a href=#436 id=436 data-nosnippet>436</a>    }
-<a href=#437 id=437 data-nosnippet>437</a>}</code></pre></div></section></main></body></html>
+<a href=#329 id=329 data-nosnippet>329</a>    <span class="kw">let </span>memberships =
+<a href=#330 id=330 data-nosnippet>330</a>        <span class="kw">super</span>::<span class="kw">super</span>::music_links::memberships_limited(catalog, sources, id, GROUP_LIMIT, <span class="bool-val">true</span>);
+<a href=#331 id=331 data-nosnippet>331</a>    <span class="kw">for </span>row <span class="kw">in </span>memberships[<span class="string">"items"</span>].as_array().into_iter().flatten() {
+<a href=#332 id=332 data-nosnippet>332</a>        <span class="kw">let </span>reference = row[<span class="string">"reference"</span>]
+<a href=#333 id=333 data-nosnippet>333</a>            .as_str()
+<a href=#334 id=334 data-nosnippet>334</a>            .or_else(|| row[<span class="string">"contributor"</span>][<span class="string">"reference"</span>].as_str());
+<a href=#335 id=335 data-nosnippet>335</a>        <span class="kw">let </span><span class="prelude-val">Some</span>(reference) = reference <span class="kw">else </span>{ <span class="kw">continue </span>};
+<a href=#336 id=336 data-nosnippet>336</a>        <span class="kw">let </span>detail = membership_detail(
+<a href=#337 id=337 data-nosnippet>337</a>            row[<span class="string">"role"</span>].as_str().unwrap_or_default(),
+<a href=#338 id=338 data-nosnippet>338</a>            row[<span class="string">"attributes"</span>]
+<a href=#339 id=339 data-nosnippet>339</a>                .as_array()
+<a href=#340 id=340 data-nosnippet>340</a>                .into_iter()
+<a href=#341 id=341 data-nosnippet>341</a>                .flatten()
+<a href=#342 id=342 data-nosnippet>342</a>                .filter_map(Value::as_str),
+<a href=#343 id=343 data-nosnippet>343</a>            row[<span class="string">"began"</span>].as_str(),
+<a href=#344 id=344 data-nosnippet>344</a>            row[<span class="string">"ended"</span>].as_str(),
+<a href=#345 id=345 data-nosnippet>345</a>            row[<span class="string">"over"</span>].as_bool(),
+<a href=#346 id=346 data-nosnippet>346</a>        );
+<a href=#347 id=347 data-nosnippet>347</a>        links.add(
+<a href=#348 id=348 data-nosnippet>348</a>            <span class="kw-2">&amp;</span><span class="macro">json!</span>({<span class="string">"reference"</span>:reference,<span class="string">"title"</span>:row[<span class="string">"name"</span>]}),
+<a href=#349 id=349 data-nosnippet>349</a>            <span class="kw">if </span>row[<span class="string">"side"</span>] == <span class="string">"member" </span>{
+<a href=#350 id=350 data-nosnippet>350</a>                <span class="string">"members"
+<a href=#351 id=351 data-nosnippet>351</a>            </span>} <span class="kw">else </span>{
+<a href=#352 id=352 data-nosnippet>352</a>                <span class="string">"bands"
+<a href=#353 id=353 data-nosnippet>353</a>            </span>},
+<a href=#354 id=354 data-nosnippet>354</a>            <span class="prelude-val">Some</span>(<span class="kw-2">&amp;</span>detail),
+<a href=#355 id=355 data-nosnippet>355</a>            row[<span class="string">"source"</span>].as_str(),
+<a href=#356 id=356 data-nosnippet>356</a>            <span class="kw-2">&amp;</span>[],
+<a href=#357 id=357 data-nosnippet>357</a>        );
+<a href=#358 id=358 data-nosnippet>358</a>    }
+<a href=#359 id=359 data-nosnippet>359</a>    links.truncated |= memberships[<span class="string">"total"</span>].as_u64().unwrap_or_default() &gt; GROUP_LIMIT <span class="kw">as </span>u64;
+<a href=#360 id=360 data-nosnippet>360</a>    <span class="kw">let </span>contributions = <span class="kw">super</span>::<span class="kw">super</span>::music_links::contributions(catalog, sources, id);
+<a href=#361 id=361 data-nosnippet>361</a>    links.rows(<span class="kw-2">&amp;</span>contributions[<span class="string">"tracks"</span>], <span class="string">"track_contributions"</span>);
+<a href=#362 id=362 data-nosnippet>362</a>    links.rows(<span class="kw-2">&amp;</span>contributions[<span class="string">"editions"</span>], <span class="string">"edition_credits"</span>);
+<a href=#363 id=363 data-nosnippet>363</a>    <span class="kw">let </span>neighbours = catalog.neighbours_of_artist(id);
+<a href=#364 id=364 data-nosnippet>364</a>    links.truncated |= neighbours.len() &gt; COLLABORATORS;
+<a href=#365 id=365 data-nosnippet>365</a>    <span class="kw">let </span><span class="kw-2">mut </span>previews = catalog.shared_track_previews(
+<a href=#366 id=366 data-nosnippet>366</a>        id,
+<a href=#367 id=367 data-nosnippet>367</a>        neighbours.iter().take(COLLABORATORS).map(|row| row.<span class="number">0</span>.id),
+<a href=#368 id=368 data-nosnippet>368</a>        <span class="number">3</span>,
+<a href=#369 id=369 data-nosnippet>369</a>    );
+<a href=#370 id=370 data-nosnippet>370</a>    <span class="kw">for </span>(artist, <span class="kw">_</span>, <span class="kw">_</span>) <span class="kw">in </span>neighbours.into_iter().take(COLLABORATORS) {
+<a href=#371 id=371 data-nosnippet>371</a>        <span class="kw">let </span>evidence = previews
+<a href=#372 id=372 data-nosnippet>372</a>            .remove(<span class="kw-2">&amp;</span>artist.id)
+<a href=#373 id=373 data-nosnippet>373</a>            .into_iter()
+<a href=#374 id=374 data-nosnippet>374</a>            .flatten()
+<a href=#375 id=375 data-nosnippet>375</a>            .filter_map(|track| named(catalog, EntityKind::Track, track))
+<a href=#376 id=376 data-nosnippet>376</a>            .collect::&lt;Vec&lt;<span class="kw">_</span>&gt;&gt;();
+<a href=#377 id=377 data-nosnippet>377</a>        <span class="kw">if let </span><span class="prelude-val">Some</span>(row) = named(catalog, EntityKind::Artist, artist.id) {
+<a href=#378 id=378 data-nosnippet>378</a>            links.add(<span class="kw-2">&amp;</span>row, <span class="string">"collaborators"</span>, <span class="prelude-val">None</span>, <span class="prelude-val">None</span>, <span class="kw-2">&amp;</span>evidence);
+<a href=#379 id=379 data-nosnippet>379</a>        }
+<a href=#380 id=380 data-nosnippet>380</a>    }
+<a href=#381 id=381 data-nosnippet>381</a>}
+<a href=#382 id=382 data-nosnippet>382</a>
+<a href=#383 id=383 data-nosnippet>383</a><span class="kw">fn </span>sourced_artist_links(catalog: <span class="kw-2">&amp;</span>Catalog, sources: <span class="kw-2">&amp;</span>Sources, mbid: <span class="kw-2">&amp;</span>str, links: <span class="kw-2">&amp;mut </span>Links) {
+<a href=#384 id=384 data-nosnippet>384</a>    <span class="kw">let </span>editions: BTreeSet&lt;<span class="kw">_</span>&gt; = sources
+<a href=#385 id=385 data-nosnippet>385</a>        .edition_credit_links(catalog)
+<a href=#386 id=386 data-nosnippet>386</a>        .into_iter()
+<a href=#387 id=387 data-nosnippet>387</a>        .filter(|link| {
+<a href=#388 id=388 data-nosnippet>388</a>            link.trusted
+<a href=#389 id=389 data-nosnippet>389</a>                &amp;&amp; !link.excluded
+<a href=#390 id=390 data-nosnippet>390</a>                &amp;&amp; aede_core::musicbrainz::same_id(<span class="kw-2">&amp;</span>link.credit.artist_mbid, mbid)
+<a href=#391 id=391 data-nosnippet>391</a>        })
+<a href=#392 id=392 data-nosnippet>392</a>        .map(|link| (link.release_id, link.credit.role, link.source))
+<a href=#393 id=393 data-nosnippet>393</a>        .collect();
+<a href=#394 id=394 data-nosnippet>394</a>    links.truncated |= editions.len() &gt; GROUP_LIMIT;
+<a href=#395 id=395 data-nosnippet>395</a>    <span class="kw">for </span>(id, role, source) <span class="kw">in </span>editions.into_iter().take(GROUP_LIMIT) {
+<a href=#396 id=396 data-nosnippet>396</a>        <span class="kw">if let </span><span class="prelude-val">Some</span>(row) = named(catalog, EntityKind::Release, id) {
+<a href=#397 id=397 data-nosnippet>397</a>            links.add(<span class="kw-2">&amp;</span>row, <span class="string">"edition_credits"</span>, <span class="prelude-val">Some</span>(<span class="kw-2">&amp;</span>role), <span class="prelude-val">Some</span>(<span class="kw-2">&amp;</span>source), <span class="kw-2">&amp;</span>[]);
+<a href=#398 id=398 data-nosnippet>398</a>        }
+<a href=#399 id=399 data-nosnippet>399</a>    }
+<a href=#400 id=400 data-nosnippet>400</a>
+<a href=#401 id=401 data-nosnippet>401</a>    <span class="kw">let </span>memberships: BTreeSet&lt;<span class="kw">_</span>&gt; = sources
+<a href=#402 id=402 data-nosnippet>402</a>        .membership_links(catalog)
+<a href=#403 id=403 data-nosnippet>403</a>        .into_iter()
+<a href=#404 id=404 data-nosnippet>404</a>        .filter(|link| {
+<a href=#405 id=405 data-nosnippet>405</a>            link.trusted
+<a href=#406 id=406 data-nosnippet>406</a>                &amp;&amp; link.source == sources::MUSICBRAINZ
+<a href=#407 id=407 data-nosnippet>407</a>                &amp;&amp; aede_core::musicbrainz::same_id(<span class="kw-2">&amp;</span>link.membership.mbid, mbid)
+<a href=#408 id=408 data-nosnippet>408</a>        })
+<a href=#409 id=409 data-nosnippet>409</a>        .map(|link| {
+<a href=#410 id=410 data-nosnippet>410</a>            <span class="kw">let </span>row = link.membership;
+<a href=#411 id=411 data-nosnippet>411</a>            (
+<a href=#412 id=412 data-nosnippet>412</a>                link.artist_id,
+<a href=#413 id=413 data-nosnippet>413</a>                <span class="kw">match </span>row.side {
+<a href=#414 id=414 data-nosnippet>414</a>                    sources::Side::Player =&gt; <span class="string">"bands"</span>,
+<a href=#415 id=415 data-nosnippet>415</a>                    sources::Side::Group =&gt; <span class="string">"members"</span>,
+<a href=#416 id=416 data-nosnippet>416</a>                },
+<a href=#417 id=417 data-nosnippet>417</a>                membership_detail(
+<a href=#418 id=418 data-nosnippet>418</a>                    <span class="kw-2">&amp;</span>row.kind,
+<a href=#419 id=419 data-nosnippet>419</a>                    row.attributes.iter().map(String::as_str),
+<a href=#420 id=420 data-nosnippet>420</a>                    row.began.as_deref(),
+<a href=#421 id=421 data-nosnippet>421</a>                    row.ended.as_deref(),
+<a href=#422 id=422 data-nosnippet>422</a>                    row.over,
+<a href=#423 id=423 data-nosnippet>423</a>                ),
+<a href=#424 id=424 data-nosnippet>424</a>            )
+<a href=#425 id=425 data-nosnippet>425</a>        })
+<a href=#426 id=426 data-nosnippet>426</a>        .collect();
+<a href=#427 id=427 data-nosnippet>427</a>    links.truncated |= memberships.len() &gt; GROUP_LIMIT;
+<a href=#428 id=428 data-nosnippet>428</a>    <span class="kw">for </span>(id, reason, detail) <span class="kw">in </span>memberships.into_iter().take(GROUP_LIMIT) {
+<a href=#429 id=429 data-nosnippet>429</a>        <span class="kw">if let </span><span class="prelude-val">Some</span>(row) = named(catalog, EntityKind::Artist, id) {
+<a href=#430 id=430 data-nosnippet>430</a>            links.add(<span class="kw-2">&amp;</span>row, reason, <span class="prelude-val">Some</span>(<span class="kw-2">&amp;</span>detail), <span class="prelude-val">Some</span>(sources::MUSICBRAINZ), <span class="kw-2">&amp;</span>[]);
+<a href=#431 id=431 data-nosnippet>431</a>        }
+<a href=#432 id=432 data-nosnippet>432</a>    }
+<a href=#433 id=433 data-nosnippet>433</a>}</code></pre></div></section></main></body></html>

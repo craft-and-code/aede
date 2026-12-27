@@ -338,7 +338,7 @@
 <a href=#338 id=338 data-nosnippet>338</a></span><span class="kw">pub fn </span>find_local_sidecar(audio: <span class="kw-2">&amp;</span>Path) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="prelude-ty">Option</span>&lt;PathBuf&gt;, ReadError&gt; {
 <a href=#339 id=339 data-nosnippet>339</a>    <span class="comment">// Probe only names an LRC could have, even in a very large album directory.
 <a href=#340 id=340 data-nosnippet>340</a>    // Keep lowercase priority and use the scanner's path order for other cases.
-<a href=#341 id=341 data-nosnippet>341</a>    </span><span class="kw">let </span><span class="kw-2">mut </span>occupied_lowercase = <span class="prelude-val">None</span>;
+<a href=#341 id=341 data-nosnippet>341</a>    </span><span class="kw">let </span><span class="kw-2">mut </span>occupied = <span class="prelude-val">None</span>;
 <a href=#342 id=342 data-nosnippet>342</a>    <span class="kw">for </span>extension <span class="kw">in </span>[
 <a href=#343 id=343 data-nosnippet>343</a>        <span class="kw">super</span>::EXTENSION,
 <a href=#344 id=344 data-nosnippet>344</a>        <span class="string">"LRC"</span>,
@@ -354,13 +354,13 @@
 <a href=#354 id=354 data-nosnippet>354</a>            <span class="prelude-val">Ok</span>(metadata) <span class="kw">if </span>regular(<span class="kw-2">&amp;</span>metadata) =&gt; <span class="kw">return </span><span class="prelude-val">Ok</span>(<span class="prelude-val">Some</span>(path)),
 <a href=#355 id=355 data-nosnippet>355</a>            <span class="comment">// Preserve a blocker for diagnostics and no-replace writers when
 <a href=#356 id=356 data-nosnippet>356</a>            // no readable spelling exists, without hiding a regular alternate.
-<a href=#357 id=357 data-nosnippet>357</a>            </span><span class="prelude-val">Ok</span>(<span class="kw">_</span>) <span class="kw">if </span>extension == <span class="kw">super</span>::EXTENSION =&gt; occupied_lowercase = <span class="prelude-val">Some</span>(path),
+<a href=#357 id=357 data-nosnippet>357</a>            </span><span class="prelude-val">Ok</span>(<span class="kw">_</span>) <span class="kw">if </span>occupied.is_none() =&gt; occupied = <span class="prelude-val">Some</span>(path),
 <a href=#358 id=358 data-nosnippet>358</a>            <span class="prelude-val">Ok</span>(<span class="kw">_</span>) =&gt; {}
 <a href=#359 id=359 data-nosnippet>359</a>            <span class="prelude-val">Err</span>(error) <span class="kw">if </span>error.kind() == io::ErrorKind::NotFound =&gt; {}
 <a href=#360 id=360 data-nosnippet>360</a>            <span class="prelude-val">Err</span>(<span class="kw">_</span>) =&gt; <span class="kw">return </span><span class="prelude-val">Err</span>(ReadError::SidecarUnavailable),
 <a href=#361 id=361 data-nosnippet>361</a>        }
 <a href=#362 id=362 data-nosnippet>362</a>    }
-<a href=#363 id=363 data-nosnippet>363</a>    <span class="prelude-val">Ok</span>(occupied_lowercase)
+<a href=#363 id=363 data-nosnippet>363</a>    <span class="prelude-val">Ok</span>(occupied)
 <a href=#364 id=364 data-nosnippet>364</a>}
 <a href=#365 id=365 data-nosnippet>365</a>
 <a href=#366 id=366 data-nosnippet>366</a><span class="doccomment">/// Read complete lyrics for a local audio path without catalog evidence.

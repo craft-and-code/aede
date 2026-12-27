@@ -129,8 +129,8 @@
 <a href=#129 id=129 data-nosnippet>129</a>        )
 <a href=#130 id=130 data-nosnippet>130</a>    }
 <a href=#131 id=131 data-nosnippet>131</a>
-<a href=#132 id=132 data-nosnippet>132</a>    <span class="doccomment">/// Valid edition-group evidence for comparisons, including canonical-only references.
-<a href=#133 id=133 data-nosnippet>133</a>    </span><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>valid_release_group_mbid&lt;<span class="lifetime">'a</span>&gt;(<span class="kw-2">&amp;</span><span class="lifetime">'a </span><span class="self">self</span>, release: <span class="kw-2">&amp;</span><span class="lifetime">'a </span>Release) -&gt; <span class="prelude-ty">Option</span>&lt;<span class="kw-2">&amp;</span><span class="lifetime">'a </span>str&gt; {
+<a href=#132 id=132 data-nosnippet>132</a>    <span class="doccomment">/// Valid local release-group UUID from the tag or the catalogue group link.
+<a href=#133 id=133 data-nosnippet>133</a>    </span><span class="kw">pub fn </span>valid_release_group_mbid&lt;<span class="lifetime">'a</span>&gt;(<span class="kw-2">&amp;</span><span class="lifetime">'a </span><span class="self">self</span>, release: <span class="kw-2">&amp;</span><span class="lifetime">'a </span>Release) -&gt; <span class="prelude-ty">Option</span>&lt;<span class="kw-2">&amp;</span><span class="lifetime">'a </span>str&gt; {
 <a href=#134 id=134 data-nosnippet>134</a>        <span class="self">self</span>.release_group_ids(release)
 <a href=#135 id=135 data-nosnippet>135</a>            .map(str::trim)
 <a href=#136 id=136 data-nosnippet>136</a>            .find(|id| <span class="kw">crate</span>::musicbrainz::valid_id(id))

@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"enum":["Selection"],"fn":["fingerprint","first","listed","skipped","survey"],"struct":["Survey","Target"]};
+window.SIDEBAR_ITEMS = {"enum":["Selection"],"fn":["current_measurements","fingerprint","listed","matches_filename_or_tags","report_failure","skipped","survey","track_artists"],"struct":["Survey","Target"]};

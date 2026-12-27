@@ -545,7 +545,7 @@
 <a href=#545 id=545 data-nosnippet>545</a>/// Empty when the discography that named it has since been forgotten: the row
 <a href=#546 id=546 data-nosnippet>546</a>/// is still shown, because a decision the reader took must not disappear
 <a href=#547 id=547 data-nosnippet>547</a>/// because a fetch was undone.
-<a href=#548 id=548 data-nosnippet>548</a></span><span class="kw">fn </span>whose(catalog: <span class="kw-2">&amp;</span>Catalog, held: <span class="kw-2">&amp;</span>sources::Sources, release_group: <span class="kw-2">&amp;</span>str) -&gt; String {
+<a href=#548 id=548 data-nosnippet>548</a></span><span class="kw">fn </span>whose(catalog: <span class="kw-2">&amp;</span>Catalog, held: <span class="kw-2">&amp;</span>sources::Sources, release_group: <span class="kw-2">&amp;</span>str) -&gt; Vec&lt;String&gt; {
 <a href=#549 id=549 data-nosnippet>549</a>    <span class="kw">let </span><span class="kw-2">mut </span>artists = std::collections::BTreeSet::new();
 <a href=#550 id=550 data-nosnippet>550</a>    <span class="kw">for </span>record <span class="kw">in </span><span class="kw-2">&amp;</span>held.records {
 <a href=#551 id=551 data-nosnippet>551</a>        <span class="kw">if </span>record.source != sources::MUSICBRAINZ {
@@ -573,7 +573,7 @@
 <a href=#573 id=573 data-nosnippet>573</a>                .unwrap_or_else(|| record.key.clone()),
 <a href=#574 id=574 data-nosnippet>574</a>        );
 <a href=#575 id=575 data-nosnippet>575</a>    }
-<a href=#576 id=576 data-nosnippet>576</a>    artists.into_iter().collect::&lt;Vec&lt;<span class="kw">_</span>&gt;&gt;().join(<span class="string">", "</span>)
+<a href=#576 id=576 data-nosnippet>576</a>    artists.into_iter().collect()
 <a href=#577 id=577 data-nosnippet>577</a>}
 <a href=#578 id=578 data-nosnippet>578</a>
 <a href=#579 id=579 data-nosnippet>579</a><span class="kw">fn </span>matches_decision(wanted: <span class="kw-2">&amp;</span>[String], group: <span class="kw-2">&amp;</span>str, names: <span class="kw-2">&amp;</span>[<span class="kw-2">&amp;</span>str]) -&gt; bool {
@@ -733,73 +733,77 @@
 <a href=#733 id=733 data-nosnippet>733</a>    user.set_aside
 <a href=#734 id=734 data-nosnippet>734</a>        .iter()
 <a href=#735 id=735 data-nosnippet>735</a>        .filter(|aside| aside.owner == aede_core::user::LOCAL_USER)
-<a href=#736 id=736 data-nosnippet>736</a>        .map(|aside| (aside, whose(catalog, held, <span class="kw-2">&amp;</span>aside.release_group)))
-<a href=#737 id=737 data-nosnippet>737</a>        .filter(|(aside, artist)| {
-<a href=#738 id=738 data-nosnippet>738</a>            matches_decision(wanted, <span class="kw-2">&amp;</span>aside.release_group, <span class="kw-2">&amp;</span>[<span class="kw-2">&amp;</span>aside.title, artist])
-<a href=#739 id=739 data-nosnippet>739</a>        })
-<a href=#740 id=740 data-nosnippet>740</a>        .collect()
-<a href=#741 id=741 data-nosnippet>741</a>}
-<a href=#742 id=742 data-nosnippet>742</a>
-<a href=#743 id=743 data-nosnippet>743</a><span class="doccomment">/// `aede missing --list`: the decisions taken, so they can be undone.
-<a href=#744 id=744 data-nosnippet>744</a></span><span class="kw">fn </span>listed(
-<a href=#745 id=745 data-nosnippet>745</a>    catalog: <span class="kw-2">&amp;</span>Catalog,
-<a href=#746 id=746 data-nosnippet>746</a>    held: <span class="kw-2">&amp;</span>sources::Sources,
-<a href=#747 id=747 data-nosnippet>747</a>    user: <span class="kw-2">&amp;</span>aede_core::user::UserData,
-<a href=#748 id=748 data-nosnippet>748</a>    wanted: <span class="kw-2">&amp;</span>[String],
-<a href=#749 id=749 data-nosnippet>749</a>) -&gt; Res {
-<a href=#750 id=750 data-nosnippet>750</a>    <span class="macro">println!</span>(<span class="string">"{}"</span>, ui::section(<span class="string">"Set aside"</span>));
-<a href=#751 id=751 data-nosnippet>751</a>    <span class="kw">let </span>total = user
-<a href=#752 id=752 data-nosnippet>752</a>        .set_aside
-<a href=#753 id=753 data-nosnippet>753</a>        .iter()
-<a href=#754 id=754 data-nosnippet>754</a>        .filter(|aside| aside.owner == aede_core::user::LOCAL_USER)
-<a href=#755 id=755 data-nosnippet>755</a>        .count();
-<a href=#756 id=756 data-nosnippet>756</a>    <span class="kw">if </span>total == <span class="number">0 </span>{
-<a href=#757 id=757 data-nosnippet>757</a>        <span class="macro">println!</span>(<span class="string">"  {}"</span>, ui::dim(<span class="string">"nothing has been set aside"</span>));
-<a href=#758 id=758 data-nosnippet>758</a>        <span class="kw">return </span><span class="prelude-val">Ok</span>(());
-<a href=#759 id=759 data-nosnippet>759</a>    }
-<a href=#760 id=760 data-nosnippet>760</a>
-<a href=#761 id=761 data-nosnippet>761</a>    <span class="kw">let </span>rows = aside_rows(catalog, held, user, wanted);
-<a href=#762 id=762 data-nosnippet>762</a>    <span class="kw">if </span>rows.is_empty() {
-<a href=#763 id=763 data-nosnippet>763</a>        <span class="macro">println!</span>(
-<a href=#764 id=764 data-nosnippet>764</a>            <span class="string">"  {}"</span>,
-<a href=#765 id=765 data-nosnippet>765</a>            ui::dim(<span class="kw-2">&amp;</span>ui::literal(<span class="kw-2">&amp;</span><span class="macro">format!</span>(
-<a href=#766 id=766 data-nosnippet>766</a>                <span class="string">"nothing set aside matches {} — {} in all"</span>,
-<a href=#767 id=767 data-nosnippet>767</a>                wanted.join(<span class="string">", "</span>),
-<a href=#768 id=768 data-nosnippet>768</a>                ui::plural(total, <span class="string">"record"</span>)
-<a href=#769 id=769 data-nosnippet>769</a>            )))
-<a href=#770 id=770 data-nosnippet>770</a>        );
-<a href=#771 id=771 data-nosnippet>771</a>        <span class="kw">return </span><span class="prelude-val">Ok</span>(());
-<a href=#772 id=772 data-nosnippet>772</a>    }
-<a href=#773 id=773 data-nosnippet>773</a>
-<a href=#774 id=774 data-nosnippet>774</a>    <span class="comment">// The artist was missing from this table, and "Sweet Dreams" on its own
-<a href=#775 id=775 data-nosnippet>775</a>    // tells a reader nothing about whose decision they are looking at. It is
-<a href=#776 id=776 data-nosnippet>776</a>    // not stored on the record — a set-aside is keyed on the release group,
-<a href=#777 id=777 data-nosnippet>777</a>    // which is globally unique — so it is resolved from the discographies
-<a href=#778 id=778 data-nosnippet>778</a>    // that named it, the way everything else here is derived rather than kept.
-<a href=#779 id=779 data-nosnippet>779</a>    </span><span class="kw">let </span><span class="kw-2">mut </span>table = <span class="kw">crate</span>::ui::Table::new(<span class="kw-2">&amp;</span>[<span class="string">"Artist"</span>, <span class="string">"Album"</span>, <span class="string">"Identifier"</span>]).limit(<span class="number">1</span>, <span class="number">40</span>);
-<a href=#780 id=780 data-nosnippet>780</a>    <span class="kw">for </span>(aside, artist) <span class="kw">in </span><span class="kw-2">&amp;</span>rows {
-<a href=#781 id=781 data-nosnippet>781</a>        <span class="kw">let </span>identifier = <span class="kw">if </span>musicbrainz::valid_id(<span class="kw-2">&amp;</span>aside.release_group) {
-<a href=#782 id=782 data-nosnippet>782</a>            <span class="macro">format!</span>(
-<a href=#783 id=783 data-nosnippet>783</a>                <span class="string">"https://musicbrainz.org/release-group/{}"</span>,
-<a href=#784 id=784 data-nosnippet>784</a>                aside.release_group
-<a href=#785 id=785 data-nosnippet>785</a>            )
-<a href=#786 id=786 data-nosnippet>786</a>        } <span class="kw">else </span>{
-<a href=#787 id=787 data-nosnippet>787</a>            ui::literal(<span class="kw-2">&amp;</span>aside.release_group)
-<a href=#788 id=788 data-nosnippet>788</a>        };
-<a href=#789 id=789 data-nosnippet>789</a>        table.push(<span class="macro">vec!</span>[
-<a href=#790 id=790 data-nosnippet>790</a>            ui::literal(artist),
-<a href=#791 id=791 data-nosnippet>791</a>            ui::literal(<span class="kw-2">&amp;</span>aside.title),
-<a href=#792 id=792 data-nosnippet>792</a>            identifier,
-<a href=#793 id=793 data-nosnippet>793</a>        ]);
-<a href=#794 id=794 data-nosnippet>794</a>    }
-<a href=#795 id=795 data-nosnippet>795</a>    <span class="macro">print!</span>(<span class="string">"{}"</span>, table.render());
-<a href=#796 id=796 data-nosnippet>796</a>    <span class="macro">println!</span>(
-<a href=#797 id=797 data-nosnippet>797</a>        <span class="string">"  {}"</span>,
-<a href=#798 id=798 data-nosnippet>798</a>        ui::dim(<span class="string">"aede missing --forget --remove \"&lt;title or UUID&gt;\" removes a decision"</span>)
-<a href=#799 id=799 data-nosnippet>799</a>    );
-<a href=#800 id=800 data-nosnippet>800</a>    <span class="prelude-val">Ok</span>(())
-<a href=#801 id=801 data-nosnippet>801</a>}
-<a href=#802 id=802 data-nosnippet>802</a>
-<a href=#803 id=803 data-nosnippet>803</a><span class="attr">#[cfg(test)]
-<a href=#804 id=804 data-nosnippet>804</a>#[path = <span class="string">"discography_tests.rs"</span>]
-<a href=#805 id=805 data-nosnippet>805</a></span><span class="kw">mod </span>tests;</code></pre></div></section></main></body></html>
+<a href=#736 id=736 data-nosnippet>736</a>        .filter_map(|aside| {
+<a href=#737 id=737 data-nosnippet>737</a>            <span class="kw">let </span>artists = whose(catalog, held, <span class="kw-2">&amp;</span>aside.release_group);
+<a href=#738 id=738 data-nosnippet>738</a>            <span class="kw">let </span>candidates: Vec&lt;<span class="kw">_</span>&gt; = std::iter::once(aside.title.as_str())
+<a href=#739 id=739 data-nosnippet>739</a>                .chain(artists.iter().map(String::as_str))
+<a href=#740 id=740 data-nosnippet>740</a>                .collect();
+<a href=#741 id=741 data-nosnippet>741</a>            matches_decision(wanted, <span class="kw-2">&amp;</span>aside.release_group, <span class="kw-2">&amp;</span>candidates)
+<a href=#742 id=742 data-nosnippet>742</a>                .then(|| (aside, artists.join(<span class="string">", "</span>)))
+<a href=#743 id=743 data-nosnippet>743</a>        })
+<a href=#744 id=744 data-nosnippet>744</a>        .collect()
+<a href=#745 id=745 data-nosnippet>745</a>}
+<a href=#746 id=746 data-nosnippet>746</a>
+<a href=#747 id=747 data-nosnippet>747</a><span class="doccomment">/// `aede missing --list`: the decisions taken, so they can be undone.
+<a href=#748 id=748 data-nosnippet>748</a></span><span class="kw">fn </span>listed(
+<a href=#749 id=749 data-nosnippet>749</a>    catalog: <span class="kw-2">&amp;</span>Catalog,
+<a href=#750 id=750 data-nosnippet>750</a>    held: <span class="kw-2">&amp;</span>sources::Sources,
+<a href=#751 id=751 data-nosnippet>751</a>    user: <span class="kw-2">&amp;</span>aede_core::user::UserData,
+<a href=#752 id=752 data-nosnippet>752</a>    wanted: <span class="kw-2">&amp;</span>[String],
+<a href=#753 id=753 data-nosnippet>753</a>) -&gt; Res {
+<a href=#754 id=754 data-nosnippet>754</a>    <span class="macro">println!</span>(<span class="string">"{}"</span>, ui::section(<span class="string">"Set aside"</span>));
+<a href=#755 id=755 data-nosnippet>755</a>    <span class="kw">let </span>total = user
+<a href=#756 id=756 data-nosnippet>756</a>        .set_aside
+<a href=#757 id=757 data-nosnippet>757</a>        .iter()
+<a href=#758 id=758 data-nosnippet>758</a>        .filter(|aside| aside.owner == aede_core::user::LOCAL_USER)
+<a href=#759 id=759 data-nosnippet>759</a>        .count();
+<a href=#760 id=760 data-nosnippet>760</a>    <span class="kw">if </span>total == <span class="number">0 </span>{
+<a href=#761 id=761 data-nosnippet>761</a>        <span class="macro">println!</span>(<span class="string">"  {}"</span>, ui::dim(<span class="string">"nothing has been set aside"</span>));
+<a href=#762 id=762 data-nosnippet>762</a>        <span class="kw">return </span><span class="prelude-val">Ok</span>(());
+<a href=#763 id=763 data-nosnippet>763</a>    }
+<a href=#764 id=764 data-nosnippet>764</a>
+<a href=#765 id=765 data-nosnippet>765</a>    <span class="kw">let </span>rows = aside_rows(catalog, held, user, wanted);
+<a href=#766 id=766 data-nosnippet>766</a>    <span class="kw">if </span>rows.is_empty() {
+<a href=#767 id=767 data-nosnippet>767</a>        <span class="macro">println!</span>(
+<a href=#768 id=768 data-nosnippet>768</a>            <span class="string">"  {}"</span>,
+<a href=#769 id=769 data-nosnippet>769</a>            ui::dim(<span class="kw-2">&amp;</span>ui::literal(<span class="kw-2">&amp;</span><span class="macro">format!</span>(
+<a href=#770 id=770 data-nosnippet>770</a>                <span class="string">"nothing set aside matches {} — {} in all"</span>,
+<a href=#771 id=771 data-nosnippet>771</a>                wanted.join(<span class="string">", "</span>),
+<a href=#772 id=772 data-nosnippet>772</a>                ui::plural(total, <span class="string">"record"</span>)
+<a href=#773 id=773 data-nosnippet>773</a>            )))
+<a href=#774 id=774 data-nosnippet>774</a>        );
+<a href=#775 id=775 data-nosnippet>775</a>        <span class="kw">return </span><span class="prelude-val">Ok</span>(());
+<a href=#776 id=776 data-nosnippet>776</a>    }
+<a href=#777 id=777 data-nosnippet>777</a>
+<a href=#778 id=778 data-nosnippet>778</a>    <span class="comment">// The artist was missing from this table, and "Sweet Dreams" on its own
+<a href=#779 id=779 data-nosnippet>779</a>    // tells a reader nothing about whose decision they are looking at. It is
+<a href=#780 id=780 data-nosnippet>780</a>    // not stored on the record — a set-aside is keyed on the release group,
+<a href=#781 id=781 data-nosnippet>781</a>    // which is globally unique — so it is resolved from the discographies
+<a href=#782 id=782 data-nosnippet>782</a>    // that named it, the way everything else here is derived rather than kept.
+<a href=#783 id=783 data-nosnippet>783</a>    </span><span class="kw">let </span><span class="kw-2">mut </span>table = <span class="kw">crate</span>::ui::Table::new(<span class="kw-2">&amp;</span>[<span class="string">"Artist"</span>, <span class="string">"Album"</span>, <span class="string">"Identifier"</span>]).limit(<span class="number">1</span>, <span class="number">40</span>);
+<a href=#784 id=784 data-nosnippet>784</a>    <span class="kw">for </span>(aside, artist) <span class="kw">in </span><span class="kw-2">&amp;</span>rows {
+<a href=#785 id=785 data-nosnippet>785</a>        <span class="kw">let </span>identifier = <span class="kw">if </span>musicbrainz::valid_id(<span class="kw-2">&amp;</span>aside.release_group) {
+<a href=#786 id=786 data-nosnippet>786</a>            <span class="macro">format!</span>(
+<a href=#787 id=787 data-nosnippet>787</a>                <span class="string">"https://musicbrainz.org/release-group/{}"</span>,
+<a href=#788 id=788 data-nosnippet>788</a>                aside.release_group
+<a href=#789 id=789 data-nosnippet>789</a>            )
+<a href=#790 id=790 data-nosnippet>790</a>        } <span class="kw">else </span>{
+<a href=#791 id=791 data-nosnippet>791</a>            ui::literal(<span class="kw-2">&amp;</span>aside.release_group)
+<a href=#792 id=792 data-nosnippet>792</a>        };
+<a href=#793 id=793 data-nosnippet>793</a>        table.push(<span class="macro">vec!</span>[
+<a href=#794 id=794 data-nosnippet>794</a>            ui::literal(artist),
+<a href=#795 id=795 data-nosnippet>795</a>            ui::literal(<span class="kw-2">&amp;</span>aside.title),
+<a href=#796 id=796 data-nosnippet>796</a>            identifier,
+<a href=#797 id=797 data-nosnippet>797</a>        ]);
+<a href=#798 id=798 data-nosnippet>798</a>    }
+<a href=#799 id=799 data-nosnippet>799</a>    <span class="macro">print!</span>(<span class="string">"{}"</span>, table.render());
+<a href=#800 id=800 data-nosnippet>800</a>    <span class="macro">println!</span>(
+<a href=#801 id=801 data-nosnippet>801</a>        <span class="string">"  {}"</span>,
+<a href=#802 id=802 data-nosnippet>802</a>        ui::dim(<span class="string">"aede missing --forget --remove \"&lt;title or UUID&gt;\" removes a decision"</span>)
+<a href=#803 id=803 data-nosnippet>803</a>    );
+<a href=#804 id=804 data-nosnippet>804</a>    <span class="prelude-val">Ok</span>(())
+<a href=#805 id=805 data-nosnippet>805</a>}
+<a href=#806 id=806 data-nosnippet>806</a>
+<a href=#807 id=807 data-nosnippet>807</a><span class="attr">#[cfg(test)]
+<a href=#808 id=808 data-nosnippet>808</a>#[path = <span class="string">"discography_tests.rs"</span>]
+<a href=#809 id=809 data-nosnippet>809</a></span><span class="kw">mod </span>tests;</code></pre></div></section></main></body></html>

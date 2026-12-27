@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"fn":["known_mbid","run","targets","waiting"],"struct":["Target"]};
+window.SIDEBAR_ITEMS = {"fn":["known_mbids","run","targets","waiting"],"struct":["Target"]};

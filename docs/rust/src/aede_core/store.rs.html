@@ -2064,7 +2064,7 @@
 <a href=#2064 id=2064 data-nosnippet>2064</a>    value: <span class="prelude-ty">Option</span>&lt;<span class="kw-2">&amp;</span>Json&gt;,
 <a href=#2065 id=2065 data-nosnippet>2065</a>) -&gt; <span class="prelude-ty">Option</span>&lt;<span class="kw">crate</span>::fingerprint::Fingerprint&gt; {
 <a href=#2066 id=2066 data-nosnippet>2066</a>    <span class="kw">let </span>value = value<span class="question-mark">?</span>;
-<a href=#2067 id=2067 data-nosnippet>2067</a>    <span class="kw">let </span>data = value.field_str(<span class="string">"data"</span>).filter(|d| !d.is_empty())<span class="question-mark">?</span>;
+<a href=#2067 id=2067 data-nosnippet>2067</a>    <span class="kw">let </span>data = value.field_str(<span class="string">"data"</span>).filter(|d| !d.trim().is_empty())<span class="question-mark">?</span>;
 <a href=#2068 id=2068 data-nosnippet>2068</a>    <span class="kw">let </span>seconds = value.field_u32(<span class="string">"seconds"</span>).filter(|s| <span class="kw-2">*</span>s &gt; <span class="number">0</span>)<span class="question-mark">?</span>;
 <a href=#2069 id=2069 data-nosnippet>2069</a>    <span class="prelude-val">Some</span>(<span class="kw">crate</span>::fingerprint::Fingerprint { data, seconds })
 <a href=#2070 id=2070 data-nosnippet>2070</a>}

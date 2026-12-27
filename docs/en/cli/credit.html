@@ -21,6 +21,7 @@
 <p>Changing only the letter case of a valid recording UUID preserves manual credits, their exclusions and duplicate detection.</p>
 <p>--exclude ID removes the chosen sourced assertion from navigation/search while retaining its evidence; tag-read credits cannot be excluded. --undo ID restores an existing exclusion. Direct exclusions/restorations refuse new-credit fields and positional scope. Correct one source credit by excluding it, then adding your attributed correction. These decisions travel with rules; audio tags never change.</p>
 <p>Exclusions, undo and personal credit notes recognize uppercase/lowercase variants of a valid MusicBrainz relationship UUID. The provider, role and musical endpoints must still match. Other providers and legacy non-UUID relationship IDs retain literal comparison, and stored selectors remain unchanged.</p>
+<p>If a credit has disappeared from the current graph, use the full ID from the <code>Credit exclusions</code> table in <code>aede sources --list</code> to undo the saved exclusion. Use the <code>ID</code> column. The provider&#x27;s <code>Relationship ID</code> is separate.</p>
 <h2 id="syntax-and-arguments">Syntax and arguments<a class="heading-link" href="#syntax-and-arguments" aria-label="Syntax and arguments">#</a></h2>
 <pre><code class="language-text">aede credit --add recording:&lt;ID&gt;|work:&lt;ID&gt;|release:&lt;ID&gt; --artist=&lt;name&gt; --role=&lt;role&gt; [--artist-id=&lt;MBID&gt;] [--instrument=&lt;name&gt;] | aede credit --exclude=&lt;credit ID&gt; | --undo=&lt;credit ID&gt;
 </code></pre>
