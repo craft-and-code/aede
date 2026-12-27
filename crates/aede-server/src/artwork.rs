@@ -121,17 +121,60 @@ pub(super) fn has_label_logo(
     })
 }
 
-fn select(
-    catalog: &Catalog,
-    state: &ApiState,
-    parameters: &Parameters,
-) -> Result<Source, ApiError> {
+/// A cover beside the music, or the picture carried by one of the release's files.
+enum Cover {
+    Beside(Source),
+    Inside(Box<playback_api::TrackSource>),
+}
+
+/// A catalogued sidecar is the chosen cover, even while it is missing from the disk.
+/// The tags answer only for a release that has none.
+fn cover(catalog: &Catalog, release: &aede_core::model::Release) -> Option<Cover> {
+    if release.cover_path.is_some() {
+        return candidate(release).map(Cover::Beside);
+    }
+    let track = catalog.embedded_cover_track(release)?;
+    let reference = EntityRef::of(catalog, EntityKind::Track, track.id)?;
+    playback_api::source_from_catalog(catalog, &reference)
+        .ok()
+        .map(|source| Cover::Inside(Box::new(source)))
+}
+
+/// Availability from the catalogue and the sidecar's presence; no audio file is opened.
+pub(super) fn release_cover(catalog: &Catalog, release: &aede_core::model::Release) -> bool {
+    match cover(catalog, release) {
+        Some(Cover::Beside(source)) => available(&source),
+        Some(Cover::Inside(_)) => true,
+        None => false,
+    }
+}
+
+/// Read the front picture from an unchanged catalogued file, for this response only.
+fn read_embedded(
+    source: &playback_api::TrackSource,
+    size: Option<u32>,
+) -> Result<coverart::RenderedImage, ()> {
+    playback_api::validate_source(source).map_err(|_| ())?;
+    let bytes = aede_core::artwork::embedded(&source.path)
+        .map_err(|_| ())?
+        .ok_or(())?;
+    let rendered = coverart::render_image(&bytes, size).map_err(|_| ())?;
+    playback_api::validate_source(source).map_err(|_| ())?;
+    Ok(rendered)
+}
+
+fn select(catalog: &Catalog, state: &ApiState, parameters: &Parameters) -> Result<Cover, ApiError> {
     let data_dir = &state.data_dir;
     let entity = EntityRef::parse_token(&parameters.reference)
         .ok_or_else(|| invalid_query("invalid artwork reference"))?;
     let id = entity.resolve(catalog).ok_or_else(unavailable)?;
     let selected = match (entity.kind, parameters.kind.as_str()) {
-        (EntityKind::Release, "cover") => catalog.release(id).and_then(candidate),
+        (EntityKind::Release, "cover") => {
+            return catalog
+                .release(id)
+                .and_then(|release| cover(catalog, release))
+                .ok_or_else(no_artwork);
+        }
         (EntityKind::Label, "logo") => {
             let sources = crate::inspection::held_sources(state)?;
             label_logo(catalog, &sources, id, data_dir)
@@ -170,13 +213,15 @@ fn select(
             }),
         _ => return Err(invalid_query("unsupported artwork kind for this entity")),
     };
-    selected.ok_or_else(|| {
-        error(
-            StatusCode::NOT_FOUND,
-            "artwork_unavailable",
-            "no local artwork is available",
-        )
-    })
+    selected.map(Cover::Beside).ok_or_else(no_artwork)
+}
+
+fn no_artwork() -> ApiError {
+    error(
+        StatusCode::NOT_FOUND,
+        "artwork_unavailable",
+        "no local artwork is available",
+    )
 }
 
 async fn read(
@@ -310,7 +355,12 @@ async fn read(
                 } else {
                     let source = select(catalog, state, &parameters)?;
                     drop(guard);
-                    read_image(source, parameters.size).map_err(|_| ())
+                    match source {
+                        Cover::Beside(source) => {
+                            read_image(source, parameters.size).map_err(|_| ())
+                        }
+                        Cover::Inside(source) => read_embedded(&source, parameters.size),
+                    }
                 };
                 image.map_err(|_| {
                     error(

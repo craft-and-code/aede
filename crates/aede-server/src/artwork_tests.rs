@@ -477,7 +477,7 @@ fn artist_logo_uses_the_same_confined_asset_and_presence_contract_as_portraits()
         size: Some(512),
     };
     let source = select(&catalog, &state, &params).expect("catalogue artist logo");
-    assert_eq!(source.path, logo);
+    assert!(matches!(source, Cover::Beside(source) if source.path == logo));
     std::fs::remove_file(logo).unwrap();
     assert!(select(&catalog, &state, &params).is_err());
     std::fs::remove_dir_all(root).unwrap();
@@ -741,4 +741,115 @@ async fn spectrum_preview_checks_the_source_without_publishing_a_sidecar() {
         get(&track.reference, true).await.unwrap().status(),
         StatusCode::CONFLICT
     );
+}
+
+/// A FLAC picture block of the given role, placed directly after `STREAMINFO`.
+fn flac_with_picture(role: u32, image: &[u8]) -> Vec<u8> {
+    let audio = include_bytes!("../../aede-core/tests/fixtures/track.flac");
+    let mut block = role.to_be_bytes().to_vec();
+    block.extend(9_u32.to_be_bytes());
+    block.extend(b"image/png");
+    block.extend([0; 20]);
+    block.extend((image.len() as u32).to_be_bytes());
+    block.extend(image);
+    let info = 4 + 4 + 34;
+    let mut file = audio[..info].to_vec();
+    // The added block is not the last one: the original metadata still follows it.
+    file[4] &= 0x7f;
+    file.push(6);
+    file.extend(&(block.len() as u32).to_be_bytes()[1..]);
+    file.extend(block);
+    file.extend(&audio[info..]);
+    file
+}
+
+#[tokio::test]
+async fn an_embedded_picture_is_the_cover_only_when_no_sidecar_is_catalogued() {
+    let fixture = crate::accounts_test_support::Fixture::new();
+    let state = &fixture.0;
+    let accounts = fixture.accounts();
+    let (principal, _) =
+        auth::start_session(state, &accounts, accounts.find("alice").unwrap()).unwrap();
+    let album = state.data_dir.join("Album");
+    std::fs::create_dir(&album).unwrap();
+    let png = include_bytes!("../../aede-core/tests/fixtures/images/rgba.png");
+    let audio = album.join("01.flac");
+    let original = flac_with_picture(3, png);
+    std::fs::write(&audio, &original).unwrap();
+    let path = store::catalog_path(&state.data_dir);
+    let wanted = {
+        let mut guard = state.catalog.write().await;
+        let catalog = guard.as_mut().unwrap();
+        let metadata = std::fs::metadata(&audio).unwrap();
+        let modified = metadata
+            .modified()
+            .unwrap()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap();
+        let track = catalog.releases[0].track_ids[0];
+        let file = catalog.track(track).unwrap().file_id;
+        let name = audio.to_str().unwrap().to_string();
+        let file = catalog.files.iter_mut().find(|row| row.id == file).unwrap();
+        file.path = name.clone();
+        file.size = metadata.len();
+        file.mtime = modified.as_secs();
+        file.has_embedded_art = true;
+        catalog
+            .file_mtime_subseconds
+            .insert(name, modified.subsec_nanos());
+        catalog.releases[0].folder = album.to_str().unwrap().into();
+        catalog.releases[0].cover_path = None;
+        store::save_catalog_only(catalog, &path).unwrap();
+        reference(catalog, EntityKind::Release, 0).unwrap()
+    };
+    let ask = || async {
+        let mut request = Request::new(axum::body::Body::empty());
+        request.extensions_mut().insert(principal.clone());
+        let response = read(
+            State(state.clone()),
+            Ok(Query(Parameters {
+                reference: wanted.clone(),
+                kind: "cover".into(),
+                size: None,
+            })),
+            request,
+        )
+        .await?;
+        Ok::<_, ApiError>(
+            axum::body::to_bytes(response.into_body(), 1024 * 1024)
+                .await
+                .unwrap(),
+        )
+    };
+    assert_eq!(&ask().await.unwrap()[..], png);
+    {
+        let guard = state.catalog.read().await;
+        let mut catalog = guard.clone().unwrap();
+        assert!(release_cover(&catalog, &catalog.releases[0]));
+        let missing = album.join("cover.png");
+        catalog.releases[0].cover_path = Some(missing.to_str().unwrap().into());
+        assert!(!release_cover(&catalog, &catalog.releases[0]));
+        std::fs::write(&missing, png).unwrap();
+        assert!(matches!(
+            cover(&catalog, &catalog.releases[0]),
+            Some(Cover::Beside(source)) if source.path == missing
+        ));
+        std::fs::remove_file(missing).unwrap();
+    }
+
+    let mut stamp = runtime::storage_stamp(&path);
+    {
+        let _lock = StoreLock::acquire(&state.data_dir).unwrap();
+        assert!(store::sqlite::migrate(&state.data_dir).unwrap());
+    }
+    runtime::refresh_catalog(&path, state, &mut stamp, &mut None).await;
+    assert!(state.catalog.read().await.is_none());
+    assert_eq!(&ask().await.unwrap()[..], png);
+    assert_eq!(std::fs::read(&audio).unwrap(), original);
+    assert_eq!(std::fs::read_dir(&album).unwrap().count(), 1);
+
+    let mut changed = flac_with_picture(4, png);
+    changed.push(0);
+    std::fs::write(&audio, changed).unwrap();
+    assert_eq!(ask().await.unwrap_err().code, "artwork_changed");
 }

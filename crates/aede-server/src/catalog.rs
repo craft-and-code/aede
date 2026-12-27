@@ -642,6 +642,7 @@ pub(super) fn entity_detail(
                     .filter_map(|&id| reference(catalog, EntityKind::Label, id))
                     .collect(),
                 cover_path: release.cover_path.clone(),
+                cover_available: crate::artwork::release_cover(catalog, release),
             }
         }
         EntityKind::Track => {

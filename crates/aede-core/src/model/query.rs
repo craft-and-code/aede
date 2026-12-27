@@ -310,6 +310,24 @@ impl Catalog {
         dates.find(|(_, year)| year.is_some()).or(Some(first))
     }
 
+    /// The first track of a release whose ordinary audio file carries its own picture.
+    ///
+    /// Disc images are left out: their members share a physical file that is not
+    /// a tagged audio source.
+    pub fn embedded_cover_track(&self, release: &Release) -> Option<&Track> {
+        release
+            .track_ids
+            .iter()
+            .filter_map(|&id| self.track(id))
+            .find(|track| {
+                track.sacd.is_none()
+                    && track.image_member.is_none()
+                    && self
+                        .file(track.file_id)
+                        .is_some_and(|file| file.has_embedded_art)
+            })
+    }
+
     /// Retained cover presence, including the selected members' embedded artwork.
     pub(crate) fn release_has_cover(&self, release: &Release) -> bool {
         release

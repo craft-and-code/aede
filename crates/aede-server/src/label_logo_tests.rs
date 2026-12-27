@@ -131,7 +131,10 @@ fn label_logo_reads_the_same_existing_cache_as_explicit_enrichment() {
     let path = write_logo(&fixture);
     let catalog = fixture.0.catalog.blocking_read();
     let catalog = catalog.as_ref().unwrap();
-    assert_eq!(select(catalog, &fixture.0, &params()).unwrap().path, path);
+    assert!(matches!(
+        select(catalog, &fixture.0, &params()),
+        Ok(Cover::Beside(source)) if source.path == path
+    ));
     assert!(
         select(
             catalog,

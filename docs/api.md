@@ -57,7 +57,7 @@ Every list response has `{ "items": [...], "total": usize, "offset": usize, "lim
 | Kind | Additional fields |
 | --- | --- |
 | `artist` | `name`, `sort_name`, `mbid`, `aliases`, `releases: reference[]`. |
-| `release` | `title`, `year`, `album_artist: reference|null`, `tracks: reference[]`, `release_group: reference|null`, `labels: reference[]`, `cover_path: string|null`. |
+| `release` | `title`, `year`, `album_artist: reference|null`, `tracks: reference[]`, `release_group: reference|null`, `labels: reference[]`, `cover_path: string|null`, `cover_available: bool`. The last field also covers a picture held in the audio files’ tags. |
 | `track` | `title`, `release: reference|null`, `recording: reference|null`, `duration_ms: u64|null`, `path: string`, `size: u64`; newer servers add `analyses: object[]`. |
 | `recording` | `title`, `isrc: string|null`, `mbid: string|null`, `tracks: reference[]`, `works: reference[]`. |
 | `work` | `title`, `mbid: string`, `recordings: reference[]`. |
