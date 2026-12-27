@@ -516,7 +516,7 @@ impl Reader {
     }
 
     /// Read a release and its primary artist to locate its cover. Without a catalogued
-    /// sidecar, tracks are loaded up to the first one whose file carries a picture.
+    /// sidecar, project only the first ordinary track carrying an embedded picture.
     pub fn release_artwork(&self, key: &str) -> Result<Catalog, StoreError> {
         let mut tables = Tables::new();
         let release = self.release_reference(key)?;
@@ -528,26 +528,31 @@ impl Reader {
     }
 
     fn embedded_cover(&self, tables: &mut Tables, release: Id) -> Result<(), StoreError> {
-        let row = &tables["release"][&release];
-        if row.field_str("cover_path").is_some() {
+        if tables["release"][&release]
+            .field_str("cover_path")
+            .is_some()
+        {
             return Ok(());
         }
-        let tracks: Vec<_> = row
-            .get("track_ids")
-            .and_then(Json::as_arr)
-            .unwrap_or_default()
-            .iter()
-            .filter_map(Json::as_u32)
-            .collect();
-        for track in tracks {
+        // Use the indexed release order and test eligibility before reading full track/file rows.
+        let candidate: Option<(Id, Id)> = self
+            .sql
+            .query_row(
+                "SELECT t.ordinal, f.ordinal
+             FROM release_track_ids p
+             CROSS JOIN track t ON t.ordinal=p.value
+             CROSS JOIN file f ON f.ordinal=t.file_id
+             WHERE p.owner=? AND f.has_embedded_art=1
+               AND json_extract(t.metadata_json,'$.image_member') IS NULL
+               AND json_extract(t.metadata_json,'$.sacd') IS NULL
+             ORDER BY p.position LIMIT 1",
+                [release],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        if let Some((track, file)) = candidate {
             self.get(tables, "track", track)?;
-            let Some(file) = tables["track"][&track].field_u32("file_id") else {
-                continue;
-            };
             self.get(tables, "file", file)?;
-            if tables["file"][&file].field_bool("has_embedded_art") {
-                break;
-            }
         }
         Ok(())
     }
@@ -1222,8 +1227,10 @@ impl Reader {
         }
         let releases: Vec<_> = releases.into_iter().collect();
         self.releases(&mut tables, releases.iter().copied())?;
-        for &release in &releases {
-            self.embedded_cover(&mut tables, release)?;
+        if selection.principal {
+            for &release in &releases {
+                self.embedded_cover(&mut tables, release)?;
+            }
         }
         self.genres(&mut tables, &releases)?;
         for id in fields(&tables, "relation", "target_id") {

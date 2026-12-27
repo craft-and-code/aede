@@ -1108,3 +1108,107 @@ fn artwork_lookup_without_a_sidecar_stops_at_the_first_file_carrying_a_picture()
     assert_eq!(projected.tracks.len(), 1);
     assert_eq!(projected.files.len(), 1);
 }
+
+#[test]
+fn embedded_cover_lookup_skips_image_members_and_loads_only_the_selected_source() {
+    let mut catalog = build(
+        ["01", "02", "03"]
+            .into_iter()
+            .map(|name| {
+                let mut tags = RawTags::default();
+                for (key, value) in [
+                    ("title", name),
+                    ("artist", "Artist"),
+                    ("albumartist", "Artist"),
+                    ("album", "Album"),
+                ] {
+                    tags.insert(key, value);
+                }
+                ScannedFile {
+                    path: format!("/library/{name}.flac"),
+                    tags,
+                    size: 1,
+                    mtime: 1,
+                    folder_cover: None,
+                    sidecar: None,
+                    integrity: None,
+                    fingerprint: None,
+                }
+            })
+            .collect(),
+        vec!["/library".into()],
+        1,
+        &[],
+    );
+    let [member, uncovered, ordinary]: [Id; 3] =
+        catalog.releases[0].track_ids.clone().try_into().unwrap();
+    let image_id = catalog.track(member).unwrap().file_id;
+    let audio_id = catalog.track(ordinary).unwrap().file_id;
+    let entry = "Album/01.flac";
+    catalog
+        .tracks
+        .iter_mut()
+        .find(|row| row.id == member)
+        .unwrap()
+        .image_member = Some(entry.into());
+    let image = catalog
+        .files
+        .iter_mut()
+        .find(|row| row.id == image_id)
+        .unwrap();
+    image.path = "/library/01.iso".into();
+    image.data_image = Some(crate::data_image::Metadata {
+        filesystem: "iso9660".into(),
+        entries: vec![crate::data_image::Entry {
+            path: entry.into(),
+            size: 1,
+            tags: RawTags::default(),
+            cue: None,
+        }],
+    });
+    image.has_embedded_art = true;
+    catalog
+        .files
+        .iter_mut()
+        .find(|row| row.id == audio_id)
+        .unwrap()
+        .has_embedded_art = true;
+    let reference = crate::user::EntityRef::of(&catalog, EntityKind::Release, 0).unwrap();
+    assert_eq!(
+        catalog
+            .embedded_cover_track(&catalog.releases[0])
+            .unwrap()
+            .id,
+        ordinary
+    );
+
+    let directory = Directory::new("catalog_sqlite_ordinary_embedded_cover");
+    let path = directory.path().join(FILE);
+    super::super::save_catalog_only(&catalog, &path).unwrap();
+    let reader = browse::Reader::open(&path).unwrap().unwrap();
+    let projected = reader.release_artwork(&reference.key).unwrap();
+    assert_eq!(
+        projected
+            .embedded_cover_track(projected.release(0).unwrap())
+            .unwrap()
+            .id,
+        ordinary
+    );
+    assert_eq!(projected.tracks.len(), 1);
+    assert!(projected.track(uncovered).is_none());
+    assert_eq!(projected.files.len(), 1);
+
+    assert!(reader.artists(0, 1).unwrap().catalog.files.is_empty());
+    let principal = reader
+        .select_artists(
+            0,
+            1,
+            &browse::Selection {
+                principal: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(principal.catalog.files.len(), 1);
+    assert!(principal.catalog.track(ordinary).is_some());
+}
