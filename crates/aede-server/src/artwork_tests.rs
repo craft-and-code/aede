@@ -848,12 +848,8 @@ async fn an_embedded_picture_is_the_cover_only_when_no_sidecar_is_catalogued() {
     assert_eq!(std::fs::read(&audio).unwrap(), original);
     assert_eq!(std::fs::read_dir(&album).unwrap().count(), 1);
 
-    std::fs::write(&audio, flac_with_picture(4, png)).unwrap();
-    std::fs::OpenOptions::new()
-        .append(true)
-        .open(&audio)
-        .unwrap()
-        .set_len(original.len() as u64 + 1)
-        .unwrap();
+    let mut changed = flac_with_picture(4, png);
+    changed.push(0);
+    std::fs::write(&audio, changed).unwrap();
     assert_eq!(ask().await.unwrap_err().code, "artwork_changed");
 }
