@@ -93,6 +93,8 @@ pub(super) enum EntityDetail {
         release_group: Option<String>,
         labels: Vec<String>,
         cover_path: Option<String>,
+        /// An image can be served, beside the music or from an audio file's tags.
+        cover_available: bool,
     },
     Track {
         #[serde(skip_serializing_if = "Option::is_none")]

@@ -515,11 +515,41 @@ impl Reader {
         Ok(tables)
     }
 
-    /// Read a release and its primary artist to locate its cover without loading its tracks.
+    /// Read a release and its primary artist to locate its cover. Without a catalogued
+    /// sidecar, tracks are loaded up to the first one whose file carries a picture.
     pub fn release_artwork(&self, key: &str) -> Result<Catalog, StoreError> {
         let mut tables = Tables::new();
-        self.releases(&mut tables, self.release_reference(key)?)?;
+        let release = self.release_reference(key)?;
+        self.releases(&mut tables, release)?;
+        if let Some(release) = release {
+            self.embedded_cover(&mut tables, release)?;
+        }
         self.graph(tables)
+    }
+
+    fn embedded_cover(&self, tables: &mut Tables, release: Id) -> Result<(), StoreError> {
+        let row = &tables["release"][&release];
+        if row.field_str("cover_path").is_some() {
+            return Ok(());
+        }
+        let tracks: Vec<_> = row
+            .get("track_ids")
+            .and_then(Json::as_arr)
+            .unwrap_or_default()
+            .iter()
+            .filter_map(Json::as_u32)
+            .collect();
+        for track in tracks {
+            self.get(tables, "track", track)?;
+            let Some(file) = tables["track"][&track].field_u32("file_id") else {
+                continue;
+            };
+            self.get(tables, "file", file)?;
+            if tables["file"][&file].field_bool("has_embedded_art") {
+                break;
+            }
+        }
+        Ok(())
     }
 
     /// Artwork location needs the artist and their principal release folders.
@@ -1192,6 +1222,9 @@ impl Reader {
         }
         let releases: Vec<_> = releases.into_iter().collect();
         self.releases(&mut tables, releases.iter().copied())?;
+        for &release in &releases {
+            self.embedded_cover(&mut tables, release)?;
+        }
         self.genres(&mut tables, &releases)?;
         for id in fields(&tables, "relation", "target_id") {
             self.get(&mut tables, "artist", id)?;

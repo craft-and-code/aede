@@ -688,7 +688,7 @@ fn album_row(
     // Send each distinct search field once in order of first appearance.
     let mut seen = std::collections::HashSet::new();
     search.retain(|field| seen.insert(field.clone()));
-    let mut row = json!({"reference":reference,"artist":release.album_artist_id.and_then(|id|crate::catalog::reference(catalog,EntityKind::Artist,id)),"title":release.title,"year":release.year,"release_date":release.date,"compilation":release.is_compilation,"tags":genres,"composers":composers.get(&release.id).into_iter().flatten().map(|id|reference_of(catalog,EntityKind::Artist,*id).map(|reference|json!({"reference":reference,"name":catalog.artist(*id).map(|artist| artist.name.as_str())}))).collect::<Result<Vec<_>,_>>()?,"contributors":contributors.into_iter().map(|id|reference_of(catalog,EntityKind::Artist,id)).collect::<Result<Vec<_>,_>>()?,"cover":crate::subsonic::artwork::candidate(release).is_some_and(|source|crate::subsonic::artwork::available(&source)),"track_count":release.track_ids.len(),"added_at":catalog.release_added_at(release.id),"search_fields":search});
+    let mut row = json!({"reference":reference,"artist":release.album_artist_id.and_then(|id|crate::catalog::reference(catalog,EntityKind::Artist,id)),"title":release.title,"year":release.year,"release_date":release.date,"compilation":release.is_compilation,"tags":genres,"composers":composers.get(&release.id).into_iter().flatten().map(|id|reference_of(catalog,EntityKind::Artist,*id).map(|reference|json!({"reference":reference,"name":catalog.artist(*id).map(|artist| artist.name.as_str())}))).collect::<Result<Vec<_>,_>>()?,"contributors":contributors.into_iter().map(|id|reference_of(catalog,EntityKind::Artist,id)).collect::<Result<Vec<_>,_>>()?,"cover":crate::artwork::release_cover(catalog,release),"track_count":release.track_ids.len(),"added_at":catalog.release_added_at(release.id),"search_fields":search});
     if let Some(group) = release
         .release_group_id
         .and_then(|id| catalog.release_group(id))
@@ -759,9 +759,7 @@ async fn artists(
                             .into_iter()
                             .filter_map(|id| window.catalog.release(id))
                             .find(|release| {
-                                crate::subsonic::artwork::candidate(release).is_some_and(|source| {
-                                    crate::subsonic::artwork::available(&source)
-                                })
+                                crate::artwork::release_cover(&window.catalog, release)
                             });
                         if let Some(release) = cover {
                             row["cover_release"] =

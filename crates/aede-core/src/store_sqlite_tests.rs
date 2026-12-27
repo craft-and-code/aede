@@ -1085,3 +1085,26 @@ fn indexed_history_reattaches_a_moved_count_before_the_first_new_play() {
         assert_eq!(data.play_count("alice", &to), 0);
     }
 }
+
+#[test]
+fn artwork_lookup_without_a_sidecar_stops_at_the_first_file_carrying_a_picture() {
+    let directory = Directory::new("catalog_sqlite_embedded_cover");
+    let path = directory.path().join(FILE);
+    let mut catalog = sample();
+    let release = catalog.releases[0].clone();
+    catalog.releases[0].cover_path = None;
+    let track = catalog.track(release.track_ids[0]).unwrap().clone();
+    for file in &mut catalog.files {
+        file.has_embedded_art = file.id == track.file_id;
+    }
+    let reference = crate::user::EntityRef::of(&catalog, EntityKind::Release, 0).unwrap();
+    super::super::save_catalog_only(&catalog, &path).unwrap();
+    let reader = browse::Reader::open(&path).unwrap().unwrap();
+    let projected = reader.release_artwork(&reference.key).unwrap();
+    let found = projected
+        .embedded_cover_track(projected.release(0).unwrap())
+        .unwrap();
+    assert_eq!(found.id, track.id);
+    assert_eq!(projected.tracks.len(), 1);
+    assert_eq!(projected.files.len(), 1);
+}
