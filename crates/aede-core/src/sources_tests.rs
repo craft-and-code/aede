@@ -1218,10 +1218,15 @@ fn displaying_a_discography_year_preserves_unreadable_dates_without_panicking() 
     for (date, expected) in [
         (None, None),
         (Some("2000"), Some("2000")),
+        (Some("2000-01"), Some("2000")),
         (Some("2000-01-02"), Some("2000")),
-        (Some("200"), Some("200")),
-        (Some(""), Some("")),
-        (Some("éé"), Some("éé")),
+        (Some("2000-02-29"), Some("2000")),
+        (Some("2001-02-29"), None),
+        (Some("2000-13"), None),
+        (Some("0000"), None),
+        (Some("200"), None),
+        (Some(""), None),
+        (Some("éé"), None),
         (Some("二〇〇〇"), None),
         (Some("20€"), None),
         (Some("20𐀀"), None),
@@ -1249,6 +1254,7 @@ fn displaying_a_discography_year_preserves_unreadable_dates_without_panicking() 
         let Facts::Artist(artist) = &reloaded.records[0].facts else {
             panic!("the imported artist remains available");
         };
+        assert_eq!(artist.discography[0].first_released.as_deref(), date);
         assert_eq!(artist.discography[0].year(), expected, "{date:?}");
         assert_eq!(to_json(&reloaded), before, "the source date is retained");
     }
