@@ -12,6 +12,10 @@ A punctuation-only name such as `!!!` remains a literal filter for a fetch. Musi
 
 The ordinary album pass follows a newly added or corrected exact edition or release-group ID without requiring `--full`. A previously verified redirect still covers both the queried ID and the canonical ID. An earlier name proposal or an answer for a different scope cannot satisfy the new lookup.
 
+An ordinary refresh and an edition-credit refresh preserve a retained cover address when the MusicBrainz group or exact edition still matches its original scope.
+
+A recognized Wikipedia summary with a null extract lets `--summaries` try the next linked language. An item marked missing by Wikidata cannot confirm a completed absence. A legacy biography with blank text or attribution remains eligible for refresh.
+
 A usable Discogs link retained in a trusted MusicBrainz label claim can supply a profile without a MusicBrainz ID, both on a label visit and in `fetch --discogs`. Completing a missing link requires a valid MusicBrainz UUID; a malformed local or retained selector is refused before any request and preserves earlier evidence and reviews.
 
 Fanart album-cover requests reuse the scanner’s existing folder-cover lookup before downloading image bytes, including differently named local covers. They do not create a second front cover under `artwork/`; missing covers and separate disc artwork retain their existing behavior.
@@ -34,17 +38,21 @@ An AcoustID completion belongs to the exact stored fingerprint and whole-second 
 
 Use `fetch --identify --dry-run` to preview the files without an AcoustID key. An unreadable AcoustID response leaves the affected file eligible for another lookup, while the batch continues and saves its other usable answers. The command reports the failed response when the batch ends. An explicit AcoustID refusal stops the batch. For repeated candidates with the same recording UUID and score, Aède keeps the row with more usable title, artist and album metadata. If they are equally complete, the choice is stable across changes in response order.
 
+The batch reports a failing exit status for an invalid response, including a body that cannot be parsed as JSON or exceeds the download limit. An HTTP 401 or 403 from AcoustID stops the batch immediately and asks the operator to check the configured key.
+
 Cover Art Archive indexes with malformed supplied `front`/`approved` flags or `types` arrays are failures. They preserve any stored cover address and remain retryable instead of being cached as an absent front.
 
 Fanart cdART keeps the service's disc numbers in numbered filenames, including gaps: discs 2 and 4 use `media-02` and `media-04`. Unreadable supplied disc numbers fail before image transfer or cache completion. Existing numbered images keep their identity when another disc becomes available.
 
 Lyrics retrieval first asks LRCLIB for the available track signature. When that yields plain words, clearing cues without timed words, or no result, it searches compatible timed LRCLIB versions, then tries the anonymous Better Lyrics / Kugou cache. Alternatives must retain the performer/title qualifiers and fit the known duration within two seconds. If these alternatives yield nothing usable, the valid plain words or clearing cues remain available. Existing lyrics are never replaced. Missing duration is resolved from the current file, then known MusicBrainz placements/recordings when possible. See [lyrics retrieval](../design/lyrics.md#explicit-retrieval-with-synchronized-words-preferred).
 
+A valid synchronized timeline can come from either LRCLIB text field. A Better Lyrics response that exceeds the LRC size limit after adding attribution leaves the available LRCLIB result usable. Before each queued track request, Aède checks whether an adjacent LRC appeared since the batch began.
+
 For one exact existing audio file, `--lyrics-choice 0` searches compatible versions. A sole version with known duration may be saved immediately; multiple versions, or any match without known duration, require a choice. The `AEDE_LYRICS_RESULT` JSON line reports `choose`, `written`, `instrumental` or `missing`, with candidate IDs when applicable. Repeat the command with `--lyrics-choice ID` to select a listed LRCLIB version; its signature, timing and current source are checked again before publication. An explicit choice with no eligible local track is refused before provider access. Existing embedded lyrics or an occupied sidecar destination cause a local error rather than a `missing` result; ordinary batches still skip those tracks. `--lyrics-track REF` additionally binds this operation to an exact catalogued track and requires both `--lyrics-choice` and that track's file path. These selectors require `--lyrics` alone and cannot be combined with another pass or a name/folder selection.
 
 Automatic search and the chooser favor the matching album, then the closest duration in milliseconds. The chooser compares versions by their chronological cues, including the order of simultaneous lines and any clearing cues. An unreadable search record fails the chooser. A batch can still keep usable words from another lookup step. If the direct answer's synchronized field contains only clearing cues, readable plain lyrics remain available as a fallback.
 
-A lyrics-only fetch reads the catalogue independently of retained source claims and audio analyses. Audio files in the same folder with the same basename and different extensions share one LRC destination. Batches skip those destinations and an exact request refuses them before contacting the provider. Negative LRCLIB durations and conflicting rows with the same version ID count as unreadable results.
+A lyrics-only fetch reads the catalogue independently of retained source claims and audio analyses. Audio files in the same folder with the same basename and different extensions share one LRC destination. This includes case variants when the volume treats those spellings as equivalent. Batches skip those destinations and an exact request refuses them before contacting the provider. Negative LRCLIB durations and conflicting rows with the same version ID count as unreadable results.
 
 An adjacent `.LRC` or mixed-case spelling is detected even before a rescan. Version results require the audio file to stay unchanged during lookup. With known duration, a valid synchronized answer from the exact LRCLIB lookup can be saved even if the answer omits a selectable version ID.
 
@@ -52,7 +60,7 @@ A label ID learned from releases can drive an exact `--labels` lookup only when 
 
 After an accepted MusicBrainz match, the independent Discogs lookup is identified by its confirmed numeric ID/name while the original MusicBrainz score and review stay unchanged. Existing Discogs rejections remain effective. Refresh older approximate Discogs copies with `--full` or the online label page; no migration runs during browsing.
 
-For `fetch --labels`, names made entirely of symbols use their literal spelling when matching label credits. A retained credit for a known pressing cannot identify the label of a different edition now tagged at the same path, even if the release group is unchanged. With no valid tag or usable edition credit, `--labels --full` refreshes an already trusted label by its retained UUID and carries forward its original match score and decision.
+For `fetch --labels`, names made entirely of symbols use their literal spelling when matching label credits. If the current pressing has a valid edition UUID, a retained credit must identify that pressing or a verified edition alias. A different exact label UUID from a tag or a trusted pressing credit reopens a cached lookup without `--full`. With no valid tag or usable edition credit, `--labels --full` refreshes an already trusted label by its retained UUID and carries forward its original match score and decision.
 
 An edition credit can supply a label ID only when the edition resolves in the current catalogue. The current edition snapshot supersedes older disc-folder snapshots. With no current snapshot, a sole unambiguous former reference remains useful.
 
@@ -64,6 +72,8 @@ Unreadable recording/edition relationship tables or consumed credit/work targets
 
 The same relationship-table admission applies to MusicBrainz artist and label lookups, and artist search entries. A present unreadable `relations` value cannot replace previously retained links or memberships during a refresh. An absent table, a valid empty table and unknown relationship objects keep their existing meaning.
 
+`--portraits` tries the original Commons file when the requested thumbnail is missing or unreadable. The same image limits apply to both. A local portrait added during the transfer is kept without a provider receipt.
+
 Unreadable active Wikidata portrait/logo statements remain failures, with no cached absence or image transfer. Exact MusicBrainz image and lyrics-timing lookups accept valid merged canonical UUIDs; edition timing still requires the selected placement/recording.
 
 Images and .lrc lyrics are sidecars, not rewritten tags. New sidecars are published without replacing existing files; their filesystem must support hard links, otherwise the download refuses the unsafe publication (for example FAT/exFAT). Artist assets use a shared artist folder when one exists, otherwise the data assets directory. Album artwork lives beside the album/in artwork/. On fetch, --images and --size require --covers. --banners requires --logos or --fanart; every --no-* exclusion requires --fanart. Positive --logos/--banners cannot be combined with their corresponding negative exclusions. Summaries retain source, licence and preferred language. A server-submitted fetch uses the server’s environment and paths, not the connecting machine’s.
@@ -74,7 +84,7 @@ Fallback artist/label cache identifiers must be single ordinary path components.
 
 An existing front cover is reused under any filename the scanner recognizes, even before a rescan or when it appears during the transfer. Reusing the local image counts as zero downloads and zero failures. An index lookup can still run under the existing ordinary or `--full` rules. Extra images are handled independently.
 
-A saved image address that returns HTTP 404 or unreadable image data triggers a fresh lookup when the current edition or release-group index is known. When an indexed front returns 404 or fails image validation, Aède tries other available sizes of that image without repeating the address during that attempt. For an extra image that returns 404, Aède also tries its other sizes at the same artwork position. A newly confirmed address remains available to retry if its transfer fails. An invalid index leaves the previous address intact. A network failure during a new front download gets one retry at the end of the batch.
+A saved image address that returns HTTP 404, HTTP 410, an oversized response or unreadable image data triggers a fresh lookup when the current edition or release-group index is known. Aède tries the available sizes of a front before moving to another listed front, with approved entries preferred and no repeated addresses in the same attempt. An extra image can also fall back to another size at the same artwork position in these cases. A newly confirmed address remains available to retry if its transfer fails. An invalid index leaves the previous address intact. A network failure during a new front download gets one retry at the end of the batch.
 
 The `--covers --images` pass records completion under `coverartarchive-artwork` only after every extra image succeeds, including a valid answer with no images. An existing `artwork/` directory alone does not mean the pass finished. Retries skip individual image files already saved. Use `--full` after deleting extras you want downloaded again; existing images remain untouched. Lyrics already on disk are skipped even before a rescan, and matching requires at least one whole second of known duration.
 
@@ -95,6 +105,8 @@ Deleting a downloaded portrait also makes its positive Wikidata/Fanart answer el
 LRC metadata headers alone do not count as lyrics in a tag or provider answer. A readable plain answer remains usable when the synced field contains only headers; a response with no readable lyrics creates no sidecar and remains retryable. Timed empty cues retain their meaning, and an existing sidecar is still never replaced.
 
 Direct LRCLIB answers also validate supplied performer/title/duration, including plain and instrumental results. A different or partially unreadable signature is a failure. Synchronized cues after the measured duration plus two seconds are discarded; compatible alternatives or readable plain words can still be saved. If nothing usable remains, no sidecar is created and a later explicit run can retry.
+
+A response that marks a track instrumental and supplies lyric words is refused. When the response fields are swapped, readable plain words remain available as a fallback.
 
 Discography pages are stored only as a complete answer. An invalid release-group UUID, a missing or blank album title, a malformed page, repeated entries, inconsistent totals or the ten-page limit leaves the previous answer intact. A successful complete answer, including an empty discography, is cached across restarts. `--full` asks again. Older non-empty lists remain usable. An older empty list without completion evidence is fetched once to distinguish an answer from an artist never browsed. Unreadable stored entries invalidate the whole discography so it can be requested again. Other artist facts remain available. A rejection on the current artist reference also prevents a lookup through an older reference to that same MusicBrainz identity.
 
