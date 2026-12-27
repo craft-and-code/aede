@@ -208,6 +208,38 @@ async fn read(
                 "artwork transfers are busy",
             )
         })?;
+    if parameters.kind == "spectrum-preview" {
+        if parameters.size.is_some() {
+            return Err(invalid_query("the spectrum preview has fixed geometry"));
+        }
+        let (rendered, transfer) =
+            waveform::inspect(state, identity, &parameters.reference, move |_, source| {
+                let start = std::time::Instant::now();
+                let expired = || start.elapsed() >= Duration::from_secs(25);
+                let bytes = aede_core::spectrum::preview(
+                    &source.path,
+                    source.sacd,
+                    source.image_member.as_ref(),
+                    &expired,
+                )
+                .map_err(|_| {
+                    error(
+                        StatusCode::CONFLICT,
+                        "artwork_changed",
+                        "spectrum preview unavailable",
+                    )
+                })?;
+                Ok((
+                    coverart::RenderedImage {
+                        bytes,
+                        format: "png",
+                    },
+                    transfer,
+                ))
+            })
+            .await?;
+        return response(rendered, transfer);
+    }
     let indexed =
         EntityRef::parse_token(&parameters.reference).filter(|reference| match reference.kind {
             EntityKind::Release => parameters.kind == "cover",
@@ -311,6 +343,13 @@ async fn read(
             "artwork rendering could not finish",
         )
     })??;
+    response(rendered, transfer)
+}
+
+fn response(
+    rendered: coverart::RenderedImage,
+    transfer: tokio::sync::OwnedSemaphorePermit,
+) -> Result<Response, ApiError> {
     let mime = if rendered.format == "jpg" {
         "image/jpeg"
     } else {

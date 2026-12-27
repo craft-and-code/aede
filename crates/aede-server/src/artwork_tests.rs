@@ -698,3 +698,47 @@ async fn manual_artist_images_use_catalogue_folders_names_and_admin_admission() 
         }
     }
 }
+
+#[tokio::test]
+async fn spectrum_preview_checks_the_source_without_publishing_a_sidecar() {
+    use crate::accounts_test_support::{ADMIN_TOKEN, Fixture};
+    use tower::ServiceExt;
+    let fixture = Fixture::new();
+    let track = crate::playback_test_support::install_wav(&fixture, 16000).await;
+    let address: SocketAddr = "127.0.0.1:17897".parse().unwrap();
+    let app = crate::router(fixture.0.clone(), address);
+    let get = |reference: &str, authenticated: bool| {
+        let mut builder = Request::builder()
+            .uri(format!(
+                "/api/v1/artwork?kind=spectrum-preview&ref={}",
+                crate::test_support::encoded(reference)
+            ))
+            .header(header::HOST, address.to_string());
+        if authenticated {
+            builder = builder.header(header::AUTHORIZATION, format!("Bearer {ADMIN_TOKEN}"));
+        }
+        app.clone()
+            .oneshot(builder.body(axum::body::Body::empty()).unwrap())
+    };
+    assert_ne!(
+        get(&track.reference, false).await.unwrap().status(),
+        StatusCode::OK
+    );
+    let response = get(&track.reference, true).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()[header::CONTENT_TYPE], "image/png");
+    let bytes = axum::body::to_bytes(response.into_body(), 4_000_000)
+        .await
+        .unwrap();
+    assert!(bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
+    assert!(!aede_core::spectrum::picture_for(&track.path).exists());
+    assert_eq!(
+        get("release:one", true).await.unwrap().status(),
+        StatusCode::BAD_REQUEST
+    );
+    std::fs::write(&track.path, b"changed").unwrap();
+    assert_eq!(
+        get(&track.reference, true).await.unwrap().status(),
+        StatusCode::CONFLICT
+    );
+}

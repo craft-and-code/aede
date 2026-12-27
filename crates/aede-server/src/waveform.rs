@@ -41,28 +41,8 @@ async fn read(
             .get::<auth::AdministrativeAccess>()
             .is_some(),
     };
-    let requested = EntityRef::parse_token(&query.reference)
-        .filter(|value| value.kind == EntityKind::Track && !value.key.is_empty())
-        .ok_or_else(|| invalid_query("ref must name a track"))?;
-    let permit = state
-        .inspection_slots
-        .clone()
-        .try_acquire_owned()
-        .map_err(|_| {
-            error(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "waveform_busy",
-                "waveform workers busy",
-            )
-        })?;
-    tokio::task::spawn_blocking(move || {
-        let _permit = permit;
-        let source = runtime::track_source(&state, &requested, |catalog| {
-            source_from_catalog(catalog, &requested)
-                .map_err(|_| failure("current track source unavailable; rescan first"))
-        })?;
-        validate_source(&source)
-            .map_err(|_| failure("source changed or unavailable; rescan first"))?;
+    let reference = query.reference.clone();
+    inspect(state, identity, &reference, move |state, source| {
         let mut hash = DefaultHasher::new();
         (
             source.reference.to_token(),
@@ -96,8 +76,6 @@ async fn read(
             && view.reference == query.reference
             && valid(&view)
         {
-            revalidate(&source)?;
-            confirm_access(&state, &identity)?;
             return Ok(Json(view));
         }
         let decoded = waveform::decode_catalogue(
@@ -110,7 +88,7 @@ async fn read(
             eprintln!("waveform decode failed: {message}");
             failure("audio could not be decoded within waveform budget")
         })?;
-        revalidate(&source)?;
+        revalidate(source)?;
         let view = View {
             reference: query.reference,
             duration_ms: decoded.duration_ms,
@@ -125,8 +103,45 @@ async fn read(
         {
             eprintln!("could not cache the decoded waveform: {error}");
         }
-        confirm_access(&state, &identity)?;
         Ok(Json(view))
+    })
+    .await
+}
+
+/// Both visualizations require the same catalogue identity, inspection budget
+/// and final session check. Never expose a filesystem path as a query parameter.
+pub(super) async fn inspect<T: Send + 'static>(
+    state: ApiState,
+    identity: auth::SocketIdentity,
+    reference: &str,
+    render: impl FnOnce(&ApiState, &TrackSource) -> Result<T, ApiError> + Send + 'static,
+) -> Result<T, ApiError> {
+    let requested = EntityRef::parse_token(reference)
+        .filter(|value| value.kind == EntityKind::Track && !value.key.is_empty())
+        .ok_or_else(|| invalid_query("ref must name a track"))?;
+    let permit = state
+        .inspection_slots
+        .clone()
+        .try_acquire_owned()
+        .map_err(|_| {
+            error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "waveform_busy",
+                "waveform workers busy",
+            )
+        })?;
+    tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        let source = runtime::track_source(&state, &requested, |catalog| {
+            source_from_catalog(catalog, &requested)
+                .map_err(|_| failure("current track source unavailable; rescan first"))
+        })?;
+        validate_source(&source)
+            .map_err(|_| failure("source changed or unavailable; rescan first"))?;
+        let result = render(&state, &source)?;
+        revalidate(&source)?;
+        confirm_access(&state, &identity)?;
+        Ok(result)
     })
     .await
     .map_err(|_| failure("waveform worker failed"))?

@@ -13,6 +13,7 @@ mod cache;
 mod legacy;
 mod measure;
 mod native;
+pub use native::preview;
 /// Persisted plotting preferences shared by the CLI and server.
 pub mod settings;
 
