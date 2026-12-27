@@ -571,6 +571,8 @@ fn decisions_without_cached_records_can_be_exported_and_forgotten() {
 fn source_and_rule_imports_refuse_duplicate_exclusion_rows_before_merging() {
     let library = Library::new("duplicate-credit-exclusion", false);
     let held = decisions_only(&library);
+    // Import takes the persistent writer lock before it validates either document.
+    drop(aede_core::store_lock::StoreLock::acquire(&library.data).unwrap());
     let before_data = filesystem::snapshot(&library.data);
     let mut document = sources::to_json(&held);
     let first = document.get("credit_exclusions").unwrap().as_arr().unwrap()[0].clone();

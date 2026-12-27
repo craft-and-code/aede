@@ -1623,7 +1623,7 @@ fn commons_portrait_retries_the_original_only_for_an_unusable_thumbnail() {
         let path = sources::sources_path(&dir);
         let destination = dir.join("music/Miles Davis/artist.png");
         if blocked {
-            std::fs::create_dir(&destination).unwrap();
+            std::fs::create_dir_all(&destination).unwrap();
         }
         let mut transport = Renditions {
             requested: Vec::new(),
