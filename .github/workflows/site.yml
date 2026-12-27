@@ -20,6 +20,8 @@ on:
       - "Cargo.lock"
       - "tools/**"
       - ".github/workflows/site.yml"
+  release:
+    types: [published]
   workflow_dispatch:
 
 permissions:
@@ -30,7 +32,21 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  refresh-after-release:
+    if: github.event_name == 'release' && !github.event.release.prerelease
+    runs-on: ubuntu-22.04
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      # Re-run the normal deployment from the default branch, not the tagged source.
+      - name: Refresh installer links on the website
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: gh workflow run site.yml --repo "$GITHUB_REPOSITORY" --ref "$DEFAULT_BRANCH"
   build:
+    if: github.event_name != 'release'
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
@@ -54,7 +70,16 @@ jobs:
       - name: Inventory workspace Rust tests without executing them
         run: python3 tools/project-stats.py --tests --all-tests --output target/project-stats.json
       - name: Build the bilingual website from Markdown
-        run: python3 tools/build-site.py --check --project-stats target/project-stats.json
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          release_json="$RUNNER_TEMP/desktop-release.json"
+          if gh api "repos/$GITHUB_REPOSITORY/releases/latest" > "$release_json"; then
+            export AEDE_SITE_RELEASE="$release_json"
+          else
+            echo "::warning::Could not resolve the latest stable release. Download links will open GitHub Releases."
+          fi
+          python3 tools/build-site.py --check --project-stats target/project-stats.json
       - name: Build Rust API documentation
         env:
           RUSTDOCFLAGS: "-D warnings"

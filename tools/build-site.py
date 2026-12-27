@@ -9,6 +9,7 @@ import hashlib
 import html
 import importlib.util
 import json
+import os
 import posixpath
 import re
 import shutil
@@ -18,6 +19,8 @@ from dataclasses import dataclass
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import quote, unquote, urlsplit
+
+from site_downloads import download_button
 
 ROOT = Path(__file__).resolve().parent.parent
 REPOSITORY = "https://github.com/craft-and-code/aede"
@@ -656,7 +659,7 @@ def generated_page_sources(root: Path, pages: list[dict], stats_path=None) -> di
     return {key: source.replace(PROJECT_STATS_MARKER, project_statistics(report, key[1])) for key, source in sources.items()}
 
 
-def build(root=ROOT, destination=None, base_url=BASE_URL, stats_path=None) -> list[dict]:
+def build(root=ROOT, destination=None, base_url=BASE_URL, stats_path=None, release=None) -> list[dict]:
     destination = destination or root / "dist-site"
     if destination.resolve() == root.resolve() or root.resolve() in destination.resolve().parents and destination.resolve() != (root / "dist-site").resolve():
         raise ValueError("Refusing to replace an authored source directory; use dist-site")
@@ -679,6 +682,8 @@ def build(root=ROOT, destination=None, base_url=BASE_URL, stats_path=None) -> li
     for language in ("fr", "en"):
         output = "index.html" if language == "fr" else "en/index.html"
         source = (root / "site/index.en.html").read_text(encoding="utf-8") if language == "en" and (root / "site/index.en.html").exists() else localize_home(home_source, translations, language)
+        source = source.replace("<!-- DOWNLOAD_BUTTON -->", download_button(language, release, primary=True), 1)
+        source = source.replace("<!-- DOWNLOAD_BUTTON -->", download_button(language, release))
         source = source.replace("<!-- aede-social-image -->", social_metadata(language, base_url))
         source = source.replace("<!-- aede-home-social-image -->", social_metadata(language, base_url, home=True))
         source = re.sub(r'\b(href|src)="([^"?#]+)"',
@@ -755,7 +760,10 @@ def main():
     parser.add_argument("--check", action="store_true", help="Validate generated metadata, local links and fragments")
     parser.add_argument("--project-stats", type=Path, help="Include a source-matching Rust unit-test inventory from project-stats.py")
     args = parser.parse_args()
-    pages = build(destination=args.output, base_url=args.base_url.rstrip("/") + "/", stats_path=args.project_stats)
+    release_file = os.environ.get("AEDE_SITE_RELEASE")
+    release = json.loads(Path(release_file).read_text(encoding="utf-8")) if release_file else None
+    pages = build(destination=args.output, base_url=args.base_url.rstrip("/") + "/",
+                  stats_path=args.project_stats, release=release)
     print(f"Built {len(pages)} documentation pages in both languages into {args.output}")
     if args.check:
         import runpy

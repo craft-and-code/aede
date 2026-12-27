@@ -114,3 +114,15 @@ Rendering uses Smetana and the SANDBOX security profile; source diagrams are not
 ## Link sharing preview
 
 The homepage uses `assets/fanzine/social.png`, a 1200×630 PNG with localized Open Graph and Twitter descriptions. Documentation pages use `assets/og-image-v2.png` and `assets/og-image-v2-en.png`. The documentation cards have editable SVG sources alongside them. Sharing services can retain an already fetched preview until their next rescrape.
+
+## Direct installer links
+
+The Pages workflow reads the latest stable release of this repository and passes
+the metadata to the static publisher. The site does not contact the GitHub API
+from the visitor's browser. The main button uses the detected desktop platform
+when that installer is published. The chevron also works with the keyboard and
+keeps GitHub Releases available if the browser or a package cannot be matched.
+A release publication queues the usual Pages build from the default branch.
+
+The browser controls are a source snapshot of [FlacCompagnon 8746a7c3](https://github.com/craft-and-code/FlacCompagnon/commit/8746a7c38d25357485507fd4b5c4479ff2f69d99).
+The Apple and Linux pictograms come from [Simple Icons](https://github.com/simple-icons/simple-icons/tree/bdb4f106a53f2468024038146b41b590200caa87/icons), a CC0 project.

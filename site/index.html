@@ -18,6 +18,8 @@
   <meta name="twitter:description" content="Aède relie les albums, les artistes et les crédits de votre discothèque locale. Découvrez son traitement audio et son accès via MCP.">
   <link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
   <link rel="stylesheet" href="home.css">
+  <link rel="stylesheet" href="downloads.css">
+  <script type="module" src="downloads.js"></script>
   <script src="language.js"></script>
   <script type="module" src="home-terminal.js"></script>
   <script type="application/ld+json">{"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "Aède", "url": "https://craft-and-code.github.io/aede/", "applicationCategory": "MultimediaApplication", "operatingSystem": "macOS, Linux, Windows", "description": "Aède relie les albums, les artistes et les crédits de votre discothèque locale. Découvrez son traitement audio et son accès via MCP.", "license": "https://www.mozilla.org/MPL/2.0/", "codeRepository": "https://github.com/craft-and-code/aede"}</script>
@@ -44,7 +46,7 @@
         <h1 id="contenu" tabindex="-1">Votre musique. <span>En détail.</span></h1>
         <p class="hero-lead">Aède relie vos albums, vos artistes et leurs crédits. Retrouvez un disque, réglez le son avec le DSP natif en 64 bits flottants de bout en bout ou interrogez votre collection depuis un assistant compatible MCP.</p>
         <div class="actions">
-          <a class="button button-impact" id="telechargement" href="https://github.com/craft-and-code/aede/releases/latest">Télécharger Aède <span aria-hidden="true">↗</span></a>
+          <!-- DOWNLOAD_BUTTON -->
           <a class="jump terminal-jump" href="#terminal">
             <span class="terminal-jump-label">Voir Aède en action</span>
             <span class="terminal-jump-arrow" aria-hidden="true">↓</span>
@@ -253,7 +255,7 @@
     <div class="wrap">
       <h2>À vous de jouer.</h2>
       <div class="footer-row">
-        <a class="button button-impact" href="https://github.com/craft-and-code/aede/releases/latest">Télécharger Aède <span aria-hidden="true">↗</span></a>
+        <!-- DOWNLOAD_BUTTON -->
         <nav class="foot-nav" aria-label="Pied de page">
           <a href="docs/fr/manual/install.html">Guide d’installation</a>
           <a href="docs/fr/index.html">Documentation</a>

@@ -130,6 +130,21 @@ h2 { font-size: clamp(3.1rem, 6vw, 6rem); margin-block: .69rem 1.11rem; }
 }
 .button-impact:hover::after { background: #ff7849; }
 .button-impact:focus-visible { outline-color: var(--acid); }
+.download-control {
+  --download-panel: var(--black);
+  --download-text: var(--chalk);
+  --download-muted: var(--grey);
+  --download-accent: var(--acid);
+  --download-border: var(--rule);
+  --download-shadow: var(--black);
+  --download-radius: 0;
+  scroll-margin-block-start: 1rem;
+}
+.download-control .button-impact::before, .download-control .button-impact::after {
+  clip-path: none;
+}
+.download-control .button-impact::after { transform: translate(0, .24rem); }
+.footer-row .download-menu { inset-block: auto calc(100% + 6px); }
 
 @media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
   .button-impact:hover::after { animation: sticker-jolt 380ms ease-out both; }

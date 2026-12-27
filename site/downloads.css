@@ -1,0 +1,77 @@
+.download-control {
+  position: relative;
+  display: inline-flex;
+  text-align: start;
+  white-space: nowrap;
+}
+.download-control .download-main {
+  border-start-end-radius: 0;
+  border-end-end-radius: 0;
+}
+.download-options {
+  display: flex;
+}
+.download-options > summary {
+  display: grid;
+  place-items: center;
+  inline-size: 2.75rem;
+  border: 1px solid var(--download-border);
+  border-start-end-radius: var(--download-radius);
+  border-end-end-radius: var(--download-radius);
+  background: var(--download-panel);
+  color: var(--download-text);
+  cursor: pointer;
+  list-style: none;
+}
+.download-options > summary::-webkit-details-marker {
+  display: none;
+}
+.download-options > summary:is(:hover, :focus-visible),
+.download-options[open] > summary {
+  color: var(--download-accent);
+}
+.download-chevron {
+  inline-size: 7px;
+  block-size: 7px;
+  translate: 0 -2px;
+  rotate: 45deg;
+  border: solid currentColor;
+  border-width: 0 2px 2px 0;
+}
+.download-menu {
+  position: absolute;
+  z-index: 4;
+  inset-block-start: calc(100% + 6px);
+  inset-inline-start: 0;
+  inline-size: max-content;
+  max-inline-size: calc(100vw - 32px);
+  padding: 5px;
+  border: 1px solid var(--download-border);
+  border-radius: var(--download-radius);
+  background: var(--download-panel);
+  box-shadow: 0 12px 28px var(--download-shadow);
+}
+.download-menu a {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  color: var(--download-text);
+  font-size: 14px;
+}
+.download-menu a:is(:hover, :focus-visible) {
+  color: var(--download-accent);
+}
+.download-menu small {
+  display: block;
+  color: var(--download-muted);
+  font-size: 11px;
+}
+.download-menu .download-releases {
+  border-block-start: 1px solid var(--download-border);
+  color: var(--download-accent);
+}
+.download-os-icon {
+  flex: none;
+  filter: invert(1);
+}

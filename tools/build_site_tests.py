@@ -24,6 +24,41 @@ checker = importlib.util.module_from_spec(CHECK_SPEC)
 CHECK_SPEC.loader.exec_module(checker)
 
 
+class DownloadTests(unittest.TestCase):
+    def test_homepages_link_to_uploaded_desktop_installers_in_both_languages(self):
+        release = {
+            "tag_name": "v1.2.3", "draft": False, "prerelease": False,
+            "assets": [
+                {"name": "aede-App-1.2.3-macOS-AppleSilicon.dmg", "state": "uploaded"},
+                {"name": "aede-App-1.2.3-Windows-x64.msi", "state": "uploaded"},
+                {"name": "aede-App-1.2.3-Linux-x86_64.AppImage", "state": "new"},
+                {"name": "aede-CLI-1.2.3-Linux-ARM64.tar.gz", "state": "uploaded"},
+            ],
+        }
+        with tempfile.TemporaryDirectory() as folder:
+            site = Path(folder) / "site"
+            builder.build(destination=site, release=release)
+            for path, label in [("index.html", "Télécharger Aède"), ("en/index.html", "Download Aède")]:
+                home = (site / path).read_text(encoding="utf-8")
+                with self.subTest(path=path):
+                    self.assertIn(label, home)
+                    self.assertIn("/releases/download/v1.2.3/aede-App-1.2.3-macOS-AppleSilicon.dmg", home)
+                    self.assertIn('data-installer="windows"', home)
+                    self.assertNotIn('data-installer="linux"', home)
+                    self.assertNotIn("aede-CLI-1.2.3-Linux-ARM64.tar.gz", home)
+                    self.assertEqual(home.count('id="telechargement"'), 1)
+                    self.assertIn("downloads.js?v=", home)
+            self.assertIn('src="../assets/download-macos.svg"', home)
+
+    def test_unknown_release_opens_github_and_preserves_cli_access(self):
+        for release in (None, {"tag_name": "v1/unsafe", "draft": False, "prerelease": False, "assets": []},
+                        {"tag_name": "v1.2.3", "draft": True, "prerelease": False, "assets": []}):
+            button = builder.download_button("fr", release)
+            self.assertIn("https://github.com/craft-and-code/aede/releases/latest", button)
+            self.assertIn("Versions et CLI sur GitHub", button)
+            self.assertNotIn("data-installer", button)
+
+
 class MarkdownTests(unittest.TestCase):
     def render(self, source, rewrite=lambda href: href):
         return builder.Markdown(rewrite).render(source)
