@@ -12,23 +12,46 @@ PLATFORMS = (
 )
 
 
+def stable_release_tag(release):
+    if not isinstance(release, dict) or release.get("draft") is not False or release.get("prerelease") is not False:
+        return None
+    tag = release.get("tag_name")
+    if isinstance(tag, str) and re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", tag):
+        return tag
+    return None
+
+
+def release_badge(release):
+    """Publish the README badge from the same metadata as the installer links."""
+    version = stable_release_tag(release) or "latest release"
+    label_width = 62
+    value_width = len(version) * 7 + 12
+    width = label_width + value_width
+    return f'''<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="20" role="img" aria-labelledby="badge-title">
+  <title id="badge-title">download: {version}</title>
+  <rect width="{width}" height="20" fill="#49463e"/>
+  <rect x="{label_width}" width="{value_width}" height="20" fill="#e8fa52"/>
+  <g font-family="Verdana, sans-serif" font-size="11" text-anchor="middle">
+    <text fill="#f3eddd" x="{label_width / 2}" y="14">download</text>
+    <text fill="#0e0e0d" x="{label_width + value_width / 2}" y="14">{version}</text>
+  </g>
+</svg>
+'''
+
+
 def download_button(language, release, *, primary=False):
     """Keep the CLI downloads accessible through the release link."""
     french = language == "fr"
     label = "Télécharger Aède" if french else "Download Aède"
     choose = "Choisir un système" if french else "Choose an operating system"
     all_releases = "Versions et CLI sur GitHub" if french else "Releases and CLI on GitHub"
-    release = release if isinstance(release, dict) else {}
-    tag = release.get("tag_name")
-    assets = release.get("assets")
-    valid = (isinstance(tag, str) and re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", tag)
-             and release.get("draft") is False and release.get("prerelease") is False
-             and isinstance(assets, list))
+    tag = stable_release_tag(release)
+    assets = release.get("assets") if tag else None
     files = {a["name"] for a in assets if isinstance(a, dict)
-             and a.get("state") == "uploaded" and isinstance(a.get("name"), str)} if valid else set()
+             and a.get("state") == "uploaded" and isinstance(a.get("name"), str)} if isinstance(assets, list) else set()
     options = []
     for kind, name, architecture, suffix, extension in PLATFORMS:
-        filename = f"aede-App-{tag[1:]}-{suffix}" if valid else ""
+        filename = f"aede-App-{tag[1:]}-{suffix}" if tag else ""
         href, direct = LATEST, ""
         if filename in files:
             href = f"{RELEASES}/download/{tag}/{filename}"

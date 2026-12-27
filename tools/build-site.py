@@ -20,7 +20,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import quote, unquote, urlsplit
 
-from site_downloads import download_button
+from site_downloads import download_button, release_badge
 
 ROOT = Path(__file__).resolve().parent.parent
 REPOSITORY = "https://github.com/craft-and-code/aede"
@@ -669,6 +669,7 @@ def build(root=ROOT, destination=None, base_url=BASE_URL, stats_path=None, relea
     generated = generated_page_sources(root, pages, stats_path)
     if destination.exists(): shutil.rmtree(destination)
     shutil.copytree(root / "site", destination)
+    (destination / "assets/release-badge.svg").write_text(release_badge(release), encoding="utf-8")
     for filename in ("README.md", "home-translations.json", "index.en.html"):
         (destination / filename).unlink(missing_ok=True)
     home_source = (root / "site/index.html").read_text(encoding="utf-8")

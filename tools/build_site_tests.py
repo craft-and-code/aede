@@ -49,6 +49,8 @@ class DownloadTests(unittest.TestCase):
                     self.assertEqual(home.count('id="telechargement"'), 1)
                     self.assertIn("downloads.js?v=", home)
             self.assertIn('src="../assets/download-macos.svg"', home)
+            badge = (site / "assets/release-badge.svg").read_text(encoding="utf-8")
+            self.assertIn('>download: v1.2.3</title>', badge)
 
     def test_unknown_release_opens_github_and_preserves_cli_access(self):
         for release in (None, {"tag_name": "v1/unsafe", "draft": False, "prerelease": False, "assets": []},
@@ -57,6 +59,7 @@ class DownloadTests(unittest.TestCase):
             self.assertIn("https://github.com/craft-and-code/aede/releases/latest", button)
             self.assertIn("Versions et CLI sur GitHub", button)
             self.assertNotIn("data-installer", button)
+            self.assertIn('>download: latest release</title>', builder.release_badge(release))
 
 
 class MarkdownTests(unittest.TestCase):
