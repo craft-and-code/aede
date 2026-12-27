@@ -38,7 +38,7 @@ def download_button(language, release, *, primary=False):
                        f'<span>{name}<small>{architecture} · {extension}</small></span></a>')
     anchor = ' id="telechargement"' if primary else ""
     return f'''<div class="download-control"{anchor}>
-      <a class="button button-impact download-main" href="{LATEST}">{label}</a>
+      <a class="button download-main" href="{LATEST}">{label}</a>
       <details class="download-options" name="download-options">
         <summary aria-label="{choose}" title="{choose}"><span class="download-chevron" aria-hidden="true"></span></summary>
         <div class="download-menu">
