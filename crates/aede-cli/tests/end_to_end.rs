@@ -9862,6 +9862,12 @@ fn machine_versions_report_the_linked_engine_without_opening_a_catalog() {
         Some(aede_core::FLACCOMPAGNON_VERSION)
     );
     assert_eq!(
+        versions
+            .get("acoustid_default_app_key")
+            .and_then(aede_core::json::Json::as_bool),
+        Some(aede_core::acoustid::has_default_application_key())
+    );
+    assert_eq!(
         std::fs::read_to_string(sandbox.dir.join("catalog.json")).unwrap(),
         "unreadable catalog"
     );

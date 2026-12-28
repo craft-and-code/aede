@@ -117,6 +117,12 @@ fn main() {
                             "flaccompagnon".into(),
                             aede_core::json::Json::Str(aede_core::FLACCOMPAGNON_VERSION.into())
                         ),
+                        (
+                            "acoustid_default_app_key".into(),
+                            aede_core::json::Json::Bool(
+                                aede_core::acoustid::has_default_application_key()
+                            )
+                        ),
                     ]
                     .into_iter()
                     .collect()

@@ -324,13 +324,25 @@ fn credential_errors_cannot_be_taken_for_empty_results_or_echo_provider_details(
 }
 
 #[test]
+fn an_installation_can_override_a_distributors_application_key() {
+    let default = Some("bundled-fixture");
+    assert_eq!(
+        application_key(Some(" local-fixture "), default),
+        Some("local-fixture")
+    );
+    for runtime in [None, Some(""), Some(" "), Some("bad\nheader")] {
+        assert_eq!(application_key(runtime, default), default);
+    }
+    assert_eq!(application_key(None, Some("bad\nheader")), None);
+    assert_eq!(application_key(None, None), None);
+}
+
+#[test]
 fn the_message_for_a_missing_key_explains_rather_than_orders() {
     let said = no_key();
     assert!(said.contains(KEY_VARIABLE));
     assert!(said.contains("acoustid.org/new-application"), "{said}");
-    // Why there is no key in the program, because a reader told only to set a
-    // variable has been handed a chore with no reason behind it.
-    assert!(said.contains("every\ncopy shares"), "{said}");
+    assert!(said.contains("default application key"), "{said}");
     assert!(said.contains("Nothing else in Aède needs it"));
 }
 

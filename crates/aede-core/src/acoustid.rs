@@ -42,43 +42,41 @@ pub const WEB_SERVICE: &str = "https://api.acoustid.org/v2/lookup";
 
 /// The environment variable holding the application key.
 ///
-/// AcoustID requires one and Aède ships none, for a reason worth stating:
-/// a key baked into an open-source binary is a key every copy of the program
-/// shares. If that key is disabled, lookups stop for all those copies.
-/// See [`no_key`] to register an application key.
+/// A valid runtime key overrides the optional default selected by the distributor.
 pub const KEY_VARIABLE: &str = "AEDE_ACOUSTID_KEY";
 
 /// Environment variable holding the account's AcoustID user key.
 pub const USER_KEY_VARIABLE: &str = "AEDE_ACOUSTID_USER_KEY";
 
-/// The key this machine holds, when it holds one.
-///
-/// **Read once, at the edge, and carried in.** It used to be read inside the
-/// pass, from the process environment — which made the pass untestable by
-/// construction: the environment is one variable shared by every thread, and
-/// `cargo test` runs tests on threads. Four tests set and unset it around each
-/// other, and which one won depended on the interleaving: green on a machine
-/// with no key, red on a machine that had one. A value a function reads from
-/// the process rather than from its caller cannot be given to it.
-///
-/// The trimming and the empty check live here rather than at the call site, so
-/// that `AEDE_ACOUSTID_KEY=""` and no variable at all mean the same thing
-/// wherever the question is asked.
+const BUILT_IN_APPLICATION_KEY: Option<&str> = option_env!("AEDE_ACOUSTID_DEFAULT_APP_KEY");
+
+/// Check whether the binary carries a valid application default without exposing its value.
+pub fn has_default_application_key() -> bool {
+    BUILT_IN_APPLICATION_KEY.and_then(valid_key).is_some()
+}
+
+/// Read the installation override first and otherwise use the distributor's default.
 pub fn key() -> Option<String> {
-    configured_key(KEY_VARIABLE)
+    let runtime = std::env::var(KEY_VARIABLE).ok();
+    application_key(runtime.as_deref(), BUILT_IN_APPLICATION_KEY).map(str::to_owned)
 }
 
 /// Read the optional user key from the process environment.
 pub fn user_key() -> Option<String> {
-    configured_key(USER_KEY_VARIABLE)
+    let runtime = std::env::var(USER_KEY_VARIABLE).ok();
+    runtime.as_deref().and_then(valid_key).map(str::to_owned)
 }
 
-fn configured_key(variable: &str) -> Option<String> {
-    std::env::var(variable)
-        .ok()
-        .filter(|value| value.len() <= 1024 && !value.chars().any(char::is_control))
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty())
+fn application_key<'a>(runtime: Option<&'a str>, built_in: Option<&'a str>) -> Option<&'a str> {
+    runtime
+        .and_then(valid_key)
+        .or_else(|| built_in.and_then(valid_key))
+}
+
+fn valid_key(value: &str) -> Option<&str> {
+    let trimmed = value.trim();
+    (value.len() <= 1024 && !value.chars().any(char::is_control) && !trimmed.is_empty())
+        .then_some(trimmed)
 }
 
 /// The minimum recommended wait between two AcoustID requests.
@@ -371,10 +369,9 @@ pub fn no_key() -> String {
         "\
 Identifying by sound needs an AcoustID application key, and none is set.
 
-AcoustID is free and asks every program using it to register, so that a
-misbehaving one can be stopped without stopping everyone. Aède ships no key
-of its own on purpose: a key inside an open-source program is a key every
-copy shares. Disabling it would stop lookups for all those copies.
+AcoustID asks applications to register. If your distributor provides a
+default application key, every copy shares it. Disabling it would stop
+lookups for all copies using that default.
 
   1. Register at https://acoustid.org/new-application
   2. export {KEY_VARIABLE}=<the key it gives you>
