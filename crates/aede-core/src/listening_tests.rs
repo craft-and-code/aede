@@ -15,10 +15,11 @@ fn album_completion_respects_first_retained_counter_and_preserves_play_evidence(
             completed: index == 1,
         });
     }
-    let mut duplicate = data.counts[0].clone();
-    duplicate.completed_count = 1;
-    data.counts.push(duplicate);
     let mut held = crate::user::from_json(&crate::user::to_json(&data)).unwrap();
+    // Persistence rejects duplicates. Exercise defensive first-row handling in memory.
+    let mut duplicate = held.counts[0].clone();
+    duplicate.completed_count = 1;
+    held.counts.push(duplicate);
     assert!(completed_albums(&catalog, &held, "alice").is_empty());
     held.plays[0].completed = true;
     assert_eq!(completed_albums(&catalog, &held, "alice").len(), 1);

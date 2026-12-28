@@ -329,8 +329,12 @@ fn reset_preserves_legacy_conclusions_before_removing_the_catalog() {
             .any(|ch| ch.is_control() && !matches!(ch, '\n' | '\t')),
         "reset emitted terminal instructions from a stored root: {displayed:?}"
     );
+    let data = std::path::absolute(&library.data).unwrap();
+    let quoted = data.to_string_lossy().replace('\'', "'\\''");
+    let expected =
+        format!(r"aede scan --data '{quoted}' -- $'/music/\033]52;c;dGVzdA==\007\rname'");
     assert!(
-        displayed.contains(r"aede scan $'/music/\033]52;c;dGVzdA==\007\rname'"),
+        displayed.lines().any(|line| line.trim_start() == expected),
         "reset did not show a reusable scan command: {displayed:?}"
     );
     assert!(!store::catalog_path(&library.data).exists());

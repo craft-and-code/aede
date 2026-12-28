@@ -397,8 +397,12 @@ fn an_offline_alias_keeps_the_cached_physical_path_when_its_target_is_absent() {
     assert_cached_file(&previous, &catalog, &retained);
     assert_eq!(report.preserved, 1);
     assert_eq!(report.removed, 0);
-    assert_unavailable(&report, &alias);
-    assert_unavailable(&report, &target);
+    assert_eq!(report.failures.len(), 2);
+    for path in [&alias, &target] {
+        assert!(report.failures.iter().any(|(location, reason)| {
+            Path::new(location) == path && reason.contains("not mounted")
+        }));
+    }
 }
 
 #[cfg(unix)]
