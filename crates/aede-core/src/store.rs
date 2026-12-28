@@ -22,7 +22,7 @@ use crate::tags::AudioProperties;
 pub mod sqlite;
 
 /// On-disk format version. Every incompatible change increments it.
-pub const FORMAT_VERSION: u32 = 4;
+pub const FORMAT_VERSION: u32 = 5;
 
 /// Name of the catalog file inside the data folder.
 pub const CATALOG_FILE: &str = "catalog.json";
@@ -453,15 +453,19 @@ pub fn to_json(catalog: &Catalog) -> Json {
 
 fn catalog_header(catalog: &Catalog) -> Json {
     let mut root = Json::obj();
-    let version = if catalog.files.iter().any(|file| {
-        file.data_image
-            .as_ref()
-            .is_some_and(|image| image.filesystem == crate::cue::FORMAT)
-    }) {
-        FORMAT_VERSION
-    } else {
-        3
-    };
+    // Name the oldest version able to read this catalogue, so that a library
+    // without disc chapters or CUE sheets stays readable by earlier releases.
+    let version = catalog
+        .files
+        .iter()
+        .filter_map(|file| file.data_image.as_ref())
+        .map(|image| match image.filesystem.as_str() {
+            crate::bluray::FORMAT => FORMAT_VERSION,
+            crate::cue::FORMAT => 4,
+            _ => 3,
+        })
+        .max()
+        .unwrap_or(3);
     root.set("format_version", version.into());
     root.set("relation_rules", model::RELATION_RULES.into());
     root.set("scanned_at", catalog.scanned_at.into());
@@ -578,6 +582,13 @@ fn file_to_json(file: &AudioFile) -> Json {
                             value.set("start", cue.start.into());
                             value.set("end", cue.end.into());
                             row.set("cue", value);
+                        }
+                        if let Some(chapter) = &entry.chapter {
+                            let mut value = Json::obj();
+                            value.set("number", chapter.number.into());
+                            value.set("start", chapter.start.into());
+                            value.set("end", chapter.end.into());
+                            row.set("chapter", value);
                         }
                         row
                     })
@@ -1532,7 +1543,10 @@ fn decode_catalog(value: &Json, projection: bool) -> Result<Catalog, StoreError>
                         && metadata.filesystem != crate::cue::FORMAT
                         || version >= 4
                             && file.properties.container == "ape"
-                            && metadata.filesystem == crate::cue::FORMAT) =>
+                            && metadata.filesystem == crate::cue::FORMAT
+                        || version >= 5
+                            && file.properties.container == crate::bluray::FORMAT
+                            && metadata.filesystem == crate::bluray::FORMAT) =>
             {
                 let entry = metadata.entry(member).ok_or(StoreError::Invalid(
                     "image member absent from cached filesystem",
@@ -1542,6 +1556,10 @@ fn decode_catalog(value: &Json, projection: bool) -> Result<Catalog, StoreError>
                     || entry.cue.as_ref().is_some_and(|range| {
                         track.track_no != Some(u32::from(range.number)) || entry.size != file.size
                     })
+                    || entry
+                        .chapter
+                        .as_ref()
+                        .is_some_and(|range| track.track_no != Some(range.number))
                     || track.source_key(&file.path).len() > 16384
                 {
                     return Err(StoreError::Invalid(
@@ -1940,7 +1958,12 @@ fn file_from_json(item: &Json) -> Result<AudioFile, StoreError> {
                     .filter(|s| {
                         matches!(
                             s.as_str(),
-                            "iso9660" | "joliet" | "rock-ridge" | "udf-1.02" | crate::cue::FORMAT
+                            "iso9660"
+                                | "joliet"
+                                | "rock-ridge"
+                                | "udf-1.02"
+                                | crate::cue::FORMAT
+                                | crate::bluray::FORMAT
                         )
                     })
                     .ok_or(StoreError::Invalid("invalid image filesystem"))?;
@@ -2007,10 +2030,32 @@ fn file_from_json(item: &Json) -> Result<AudioFile, StoreError> {
                         }
                         _ => return Err(StoreError::Invalid("unexpected CUE coordinates")),
                     };
+                    let previous = entries.last().and_then(|entry| entry.chapter.as_ref());
+                    let chapter = match (filesystem == crate::bluray::FORMAT, row.get("chapter")) {
+                        (false, None) => None,
+                        (true, Some(value)) => Some(
+                            chapter_from_json(value)
+                                .filter(|range| {
+                                    let properties = &member.properties;
+                                    range.valid(&member.path)
+                                        && properties.duration_ms.is_some()
+                                        && properties.duration_ms
+                                            == properties
+                                                .sample_rate
+                                                .and_then(|rate| range.duration_ms(rate))
+                                        && previous.map_or(0, |range| range.end) == range.start
+                                        && previous.map_or(0, |range| range.number) + 1
+                                            == range.number
+                                })
+                                .ok_or(StoreError::Invalid("invalid stored disc chapter"))?,
+                        ),
+                        _ => return Err(StoreError::Invalid("unexpected disc chapter")),
+                    };
                     entries.push(crate::data_image::Entry {
                         path: member.path,
                         size: member.size,
                         cue,
+                        chapter,
                         tags: crate::tags::RawTags {
                             fields: member.tags,
                             properties: member.properties,
@@ -2054,6 +2099,14 @@ fn file_from_json(item: &Json) -> Result<AudioFile, StoreError> {
         tags,
         integrity: integrity_from_json(item.get("integrity"))?,
         fingerprint: fingerprint_from_json(item.get("fingerprint")),
+    })
+}
+
+fn chapter_from_json(value: &Json) -> Option<crate::bluray::Range> {
+    Some(crate::bluray::Range {
+        number: value.field_u32("number")?,
+        start: value.field_u64("start")?,
+        end: value.field_u64("end")?,
     })
 }
 

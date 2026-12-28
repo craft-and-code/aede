@@ -22,6 +22,7 @@ pub mod audio_features;
 pub mod audit;
 pub mod backup;
 /// Adjacent PDF booklet discovery and bounded reads.
+mod bluray;
 pub mod booklets;
 pub mod catalog_export;
 pub mod clock;

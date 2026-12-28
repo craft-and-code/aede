@@ -86,6 +86,18 @@ Un débit estimé hors de la plage représentable reste inconnu. Utilisez `scan 
 
 Les rapports d’analyse reconnus mais illisibles ou impossibles à importer figurent dans les erreurs par chemin. Le scan se poursuit avec les autres fichiers audio et rapports.
 
+## Dossiers Blu-ray
+
+<div id="blu-ray-folders" data-legacy-anchor></div>
+
+Un dossier de disque déchiffré contenant `BDMV` devient un album. Les chapitres de chaque playlist d’au moins une minute deviennent des pistes. Les menus, les boucles, les programmes répétés et la copie `BACKUP` sont écartés. Quand un disque contient plusieurs programmes, chacun reçoit son propre numéro de disque.
+
+Les disques ne nomment généralement ni leurs chapitres ni leurs interprètes, et Aède ne les devine pas : les pistes s’affichent sous le nom `Track N`, l’album prend le nom du dossier qui contient `BDMV` et l’artiste reste inconnu. Une image de pochette placée dans ce dossier sert à l’album. Un repère de chapitre situé dans les cinq dernières secondes n’est qu’un point de navigation : son audio reste rattaché à la piste précédente.
+
+La lecture utilise le premier flux PCM linéaire stéréo ou, à défaut, le premier flux PCM. Un programme qui ne contient que de l’AC-3, du TrueHD ou du DTS figure dans les diagnostics du scan avec le nom des codecs trouvés. Aède ne déchiffre pas les disques. Les clips sont lus sur place et ne sont jamais modifiés.
+
+La lecture et les déplacements respectent la position exacte des échantillons. Si un clip ou une playlist change, la lecture refuse l’ancienne sélection jusqu’au prochain scan. Un clip modifié sans sa playlist demande `scan --full`. Une playlist M3U de chemins et l’export individuel du fichier d’origine ne peuvent pas représenter un chapitre. Les catalogues qui contiennent des chapitres utilisent le format 5 et demandent un moteur Aède compatible.
+
 ## Syntaxe et arguments
 
 ```text

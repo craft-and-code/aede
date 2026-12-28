@@ -262,6 +262,10 @@ pub fn is_audio_path(path: &Path) -> bool {
 /// then by the extension: a real library always contains a few `.mp3` files
 /// that are in fact FLAC.
 pub fn read(path: &Path) -> Result<RawTags, TagError> {
+    // A playlist only means something beside the clips it names.
+    if crate::bluray::is_playlist(path) {
+        return crate::bluray::inspect(path);
+    }
     let mut file = bytes::open_regular(path)?;
     let tags = read_opened(&mut file, true)?;
     if tags.data_image.as_ref().is_some_and(|image| {

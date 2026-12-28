@@ -133,9 +133,9 @@ pub(crate) fn local_type_tags<'a>(
         .filter_map(|&id| catalog.track(id))
         .filter_map(|track| {
             let file = catalog.file(track.file_id)?;
-            // CUE tracks partition one physical programme from the same edition.
+            // Timed tracks partition one physical programme from the same edition.
             let tags = match catalog.image_entry(track) {
-                Some(entry) if !entry.is_cue() => &entry.tags.fields,
+                Some(entry) if !entry.is_timed() => &entry.tags.fields,
                 _ => &file.tags,
             };
             Some((tags, file.path.as_str()))

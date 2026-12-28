@@ -440,7 +440,7 @@ pub fn scan(
                     let cover_path = Path::new(cover);
                     // A release can span several folders. A cached track from one
                     // disc cannot carry a deleted cover from a readable sibling.
-                    path.parent() == cover_path.parent()
+                    cover_folder(path) == cover_path.parent()
                         && walk_incomplete(cover_path)
                         && !exclusions.contains_file(cover)
                 })
@@ -823,9 +823,15 @@ pub fn resolve_threads(requested: usize) -> usize {
         .unwrap_or(4)
 }
 
+/// Where a source's cover lives: beside it, or beside a disc's `BDMV` folder.
+fn cover_folder(file: &Path) -> Option<&Path> {
+    crate::bluray::disc_folder(file).or_else(|| file.parent())
+}
+
 fn cover_for(covers: &HashMap<PathBuf, PathBuf>, file: &Path) -> Option<String> {
-    let folder = file.parent()?;
-    covers.get(folder).map(|p| p.to_string_lossy().to_string())
+    covers
+        .get(cover_folder(file)?)
+        .map(|p| p.to_string_lossy().to_string())
 }
 
 // --------------------------------------------------------------------------
@@ -1005,6 +1011,7 @@ impl<'a> Walker<'a> {
         };
 
         let mut best_cover: Option<(usize, PathBuf)> = None;
+        let mut playlists = BTreeSet::new();
 
         // Resolve directory aliases in a stable order. ReadDir order is not
         // promised by the filesystem and otherwise decides which native path
@@ -1098,6 +1105,8 @@ impl<'a> Walker<'a> {
                 continue;
             } else if self.is_offline(&path) {
                 self.failure(&path, VOLUME_UNAVAILABLE);
+            } else if crate::bluray::is_playlist(&path) {
+                playlists.insert(path);
             } else if tags::is_audio_path(&path) {
                 self.audio_files.push(path);
             } else if path
@@ -1136,6 +1145,15 @@ impl<'a> Walker<'a> {
             }
         }
 
+        if !playlists.is_empty() && crate::bluray::is_playlist_folder(dir) {
+            match crate::bluray::playlists(dir) {
+                // Keep only names this walk admitted under its own policy.
+                Ok(found) => self
+                    .audio_files
+                    .extend(found.into_iter().filter(|path| playlists.contains(path))),
+                Err(error) => self.failure(dir, error.to_string()),
+            }
+        }
         if let Some((_, cover)) = best_cover {
             self.folder_covers.insert(dir.to_path_buf(), cover);
         }

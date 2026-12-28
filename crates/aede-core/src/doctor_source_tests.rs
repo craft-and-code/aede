@@ -159,6 +159,7 @@ fn release_type_evidence_comes_from_a_tagged_track_in_its_own_edition() {
                     size: 5,
                     tags,
                     cue: None,
+                    chapter: None,
                 })
                 .collect(),
         }),

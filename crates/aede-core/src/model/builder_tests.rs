@@ -372,6 +372,7 @@ fn m0_audit_member_artist_evidence_matches_ordinary_files_without_ignored_cue_ta
                             tags.properties = physical.tags.properties.clone();
                         }
                         crate::data_image::Entry {
+                            chapter: None,
                             path: if cue {
                                 "cue-track-01".into()
                             } else {
@@ -557,6 +558,7 @@ fn m2_storage_bytes_audit_image_member_dates_use_their_own_metadata_and_keep_cue
         }
         tags.properties.container = "flac".into();
         crate::data_image::Entry {
+            chapter: None,
             path: path.into(),
             size: 1000,
             tags,
@@ -609,6 +611,7 @@ fn m2_storage_bytes_audit_image_member_dates_use_their_own_metadata_and_keep_cue
         physical.tags.data_image = Some(crate::data_image::Metadata {
             filesystem: crate::cue::FORMAT.into(),
             entries: vec![crate::data_image::Entry {
+                chapter: None,
                 path: "cue-track-01".into(),
                 size: physical.size,
                 tags: member,

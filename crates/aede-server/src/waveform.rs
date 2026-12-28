@@ -149,10 +149,10 @@ pub(super) async fn inspect<T: Send + 'static>(
 fn revalidate(source: &TrackSource) -> Result<(), ApiError> {
     if let Some(member) = &source.image_member {
         member
-            .validate_cue_source(&source.path)
+            .validate_timed_source(&source.path)
             .map_err(|message| {
-                eprintln!("waveform CUE validation failed: {message}");
-                failure("CUE source changed or unavailable; rescan first")
+                eprintln!("waveform source validation failed: {message}");
+                failure("track source changed or unavailable; rescan first")
             })?;
     }
     validate_source(source).map_err(|_| failure("source changed or unavailable; rescan first"))

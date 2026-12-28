@@ -46,6 +46,7 @@ pub struct Entry {
     /// Metadata read from this member alone.
     pub tags: RawTags,
     pub(crate) cue: Option<crate::cue::Range>,
+    pub(crate) chapter: Option<crate::bluray::Range>,
 }
 
 /// Exact original-file export coordinates, separate from a host pathname.
@@ -65,14 +66,23 @@ impl Entry {
         self.cue.is_some()
     }
 
-    /// Member title for display, with a numbered fallback for untitled CUE tracks.
+    /// Whether this selection is an interval of a longer programme: a CUE track
+    /// or a disc chapter. It is not a separately encoded file.
+    pub fn is_timed(&self) -> bool {
+        self.is_cue() || self.chapter.is_some()
+    }
+
+    /// Member title for display, with a numbered fallback for untitled timed tracks.
     pub fn display_title(&self) -> Option<Cow<'_, str>> {
         crate::tags::first_text_value(self.tags.all("title"))
             .map(Cow::Borrowed)
             .or_else(|| {
+                let chapter = self.chapter.as_ref().map(|range| range.number);
                 self.cue
                     .as_ref()
-                    .map(|range| Cow::Owned(format!("Track {}", range.number)))
+                    .map(|range| u32::from(range.number))
+                    .or(chapter)
+                    .map(|number| Cow::Owned(format!("Track {number}")))
             })
     }
 
@@ -81,11 +91,14 @@ impl Entry {
         self.cue.as_ref().map(|range| (range.start, range.end))
     }
 
-    /// Validate a CUE interval against the current sheet and APE header without decoding audio.
-    /// Ordinary image members have no separate CUE sheet to check.
-    pub fn validate_cue_source(&self, source: &Path) -> Result<(), String> {
+    /// Validate a timed interval against its current sheet or playlist without decoding audio.
+    /// Ordinary image members have no separate boundaries to check.
+    pub fn validate_timed_source(&self, source: &Path) -> Result<(), String> {
         if let Some(range) = &self.cue {
             crate::cue::Playback::open_checked_decoder(source, self, range)?;
+        }
+        if let Some(range) = &self.chapter {
+            crate::bluray::Playback::checked(source, self, range)?;
         }
         Ok(())
     }
@@ -122,6 +135,7 @@ impl Entry {
             size: self.size,
             tags,
             cue: self.cue.clone(),
+            chapter: self.chapter.clone(),
         })
     }
 }
@@ -350,6 +364,7 @@ pub(crate) fn inspect_from_file(source: &mut File) -> Result<Metadata, crate::ta
             size: member.size,
             tags,
             cue: None,
+            chapter: None,
         });
     }
     Ok(Metadata {
