@@ -474,3 +474,42 @@ fn collection_name_results_do_not_offer_unrelated_literal_music_rules() {
     assert_eq!(std::fs::read(&sources).unwrap(), damaged);
     server.abort();
 }
+
+#[test]
+fn related_results_are_separate_optional_and_leave_saved_rules_literal() {
+    let runtime = test_runtime();
+    let fixture = Fixture::new();
+    let catalog = fixture.0.catalog.blocking_read().clone().unwrap();
+    let track = &catalog.tracks[0];
+    let release = catalog.release(track.release_id.unwrap()).unwrap();
+    // The same words in the opposite order never occur literally.
+    let query = format!("{} {}", release.title, track.title);
+    let (address, server) = runtime.block_on(start_server(fixture.0.clone()));
+    let alice = login(address, "alice");
+    let read = |suffix: &str| {
+        let route = format!("/api/me/v1/global-search?q={}{suffix}", encoded(&query));
+        http(address, "GET", &route, Some(&alice), "")
+    };
+    let (status, plain, _) = read("");
+    assert_eq!(status, 200, "{plain}");
+    assert_eq!(plain["groups"]["tracks"]["total"], 0, "{plain}");
+    assert!(plain["related"].is_null(), "older clients see no new field");
+    let (status, page, _) = read("&related=true");
+    assert_eq!(status, 200, "{page}");
+    assert_eq!(page["groups"], plain["groups"]);
+    assert_eq!(
+        page["collection_expressions"],
+        plain["collection_expressions"]
+    );
+    let titles: Vec<_> = page["related"]["tracks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["title"].as_str().unwrap())
+        .collect();
+    assert!(titles.contains(&track.title.as_str()), "{page}");
+    let (_, later, _) = read("&related=true&offset=8");
+    assert_eq!(later["related"], serde_json::json!({}));
+    assert_eq!(read("&related=true&kind=collections").0, 400);
+    server.abort();
+}

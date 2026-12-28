@@ -8,7 +8,9 @@ use crate::{
 use std::collections::BTreeSet;
 
 mod music;
+mod related;
 pub use music::{MusicalMatch, musical};
+pub use related::{Related, related};
 
 /// Stable catalogue identities; paging and transport remain adapter responsibilities.
 #[derive(Default)]
@@ -190,7 +192,7 @@ pub fn catalogue(context: &Context<'_>, value: &str) -> Matches {
         .filter(|r| has(&r.title) || releases.contains(&r.id))
         .map(|r| r.id)
         .collect();
-    let key = |kind: EntityKind, id: Id| -> (bool, String, Id) {
+    let key = |kind: EntityKind, id: Id| -> (Rank, String, Id) {
         let title = match kind {
             EntityKind::Artist => catalog.artist(id).map(|a| a.name.as_str()),
             EntityKind::Release => catalog.release(id).map(|a| a.title.as_str()),
@@ -198,7 +200,7 @@ pub fn catalogue(context: &Context<'_>, value: &str) -> Matches {
         }
         .unwrap_or("");
         let name = search.name_key(title);
-        (name != needle, name.into_owned(), id)
+        (rank(&name, needle), name.into_owned(), id)
     };
     artists.sort_by_cached_key(|id| key(EntityKind::Artist, *id));
     albums.sort_by_cached_key(|id| key(EntityKind::Release, *id));
@@ -208,6 +210,31 @@ pub fn catalogue(context: &Context<'_>, value: &str) -> Matches {
         albums,
         tracks,
         collections: matching_collections(context.data, context.owner, &search),
+    }
+}
+
+/// How well a displayed name answers the search. An album found only through one of its
+/// tracks must not precede an album that carries the searched words in its own title.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum Rank {
+    Exact,
+    Start,
+    Word,
+    Inside,
+    Elsewhere,
+}
+
+fn rank(name: &str, needle: &str) -> Rank {
+    if name == needle {
+        Rank::Exact
+    } else if name.starts_with(needle) {
+        Rank::Start
+    } else if name.contains(&format!(" {needle}")) {
+        Rank::Word
+    } else if name.contains(needle) {
+        Rank::Inside
+    } else {
+        Rank::Elsewhere
     }
 }
 

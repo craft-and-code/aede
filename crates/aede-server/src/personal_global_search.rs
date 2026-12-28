@@ -8,6 +8,7 @@ struct Parameters {
     offset: Option<usize>,
     limit: Option<usize>,
     music: Option<bool>,
+    related: Option<bool>,
 }
 pub(super) fn routes() -> Router<ApiState> {
     Router::new().route("/api/me/v1/global-search", get(search))
@@ -24,11 +25,19 @@ async fn search(
     if input.music.is_some() && kind != "all" {
         return Err(invalid_query("music is supported only with kind=all"));
     }
+    let wants_related = input.related == Some(true);
+    if input.related.is_some() && !matches!(kind.as_str(), "all" | "artists" | "albums" | "tracks")
+    {
+        return Err(invalid_query(
+            "related is supported only for artists, albums, tracks or all",
+        ));
+    }
     let expression = if input.q.starts_with("browse-v1:") {
         Some(input.q.as_str())
     } else {
         input.q.strip_prefix("aede:")
     };
+    let literal = expression.is_none();
     let structured = if let Some(expression) = expression {
         if expression.len() > 8192 || !matches!(kind.as_str(), "albums" | "tracks") {
             return Err(invalid_query(
@@ -128,6 +137,13 @@ async fn search(
         } else {
             aede_core::search::catalogue(&context, &input.q)
         };
+        // Related results follow the literal ones, so only the first page carries them.
+        let related = if wants_related && literal && offset == 0 {
+            aede_core::search::related(&context, &input.q, &matches)
+        } else {
+            Default::default()
+        };
+        let mut related_groups = serde_json::Map::new();
         let mut groups = serde_json::Map::new();
         for category in music::KINDS {
             if kind == category || (kind == "all" && input.music == Some(true)) {
@@ -142,10 +158,25 @@ async fn search(
                 );
             }
         }
-        for (name, ids, entity_kind) in [
-            ("artists", &matches.artists, EntityKind::Artist),
-            ("albums", &matches.albums, EntityKind::Release),
-            ("tracks", &matches.tracks, EntityKind::Track),
+        for (name, ids, near, entity_kind) in [
+            (
+                "artists",
+                &matches.artists,
+                &related.artists,
+                EntityKind::Artist,
+            ),
+            (
+                "albums",
+                &matches.albums,
+                &related.albums,
+                EntityKind::Release,
+            ),
+            (
+                "tracks",
+                &matches.tracks,
+                &related.tracks,
+                EntityKind::Track,
+            ),
         ] {
             if kind != "all" && kind != name {
                 continue;
@@ -154,54 +185,16 @@ async fn search(
                 .iter()
                 .skip(offset)
                 .take(limit)
-                .map(|id| {
-                    let reference = EntityRef::of(&catalog, entity_kind, *id)
-                        .ok_or_else(unavailable)?
-                        .to_token();
-                    let (title, detail, release) = match entity_kind {
-                        EntityKind::Artist => {
-                            let row = catalog.artist(*id).ok_or_else(unavailable)?;
-                            (
-                                row.name.as_str(),
-                                String::new(),
-                                catalog
-                                    .releases
-                                    .iter()
-                                    .find(|r| r.album_artist_id == Some(*id))
-                                    .map(|r| r.id),
-                            )
-                        }
-                        EntityKind::Release => {
-                            let row = catalog.release(*id).ok_or_else(unavailable)?;
-                            (
-                                row.title.as_str(),
-                                row.album_artist_id
-                                    .and_then(|id| catalog.artist(id))
-                                    .map(|a| a.name.clone())
-                                    .unwrap_or_default(),
-                                Some(*id),
-                            )
-                        }
-                        _ => {
-                            let row = catalog.track(*id).ok_or_else(unavailable)?;
-                            (
-                                row.title.as_str(),
-                                row.release_id
-                                    .and_then(|id| catalog.release(id))
-                                    .map(|a| a.title.clone())
-                                    .unwrap_or_default(),
-                                row.release_id,
-                            )
-                        }
-                    };
-                    let release = release
-                        .and_then(|id| EntityRef::of(&catalog, EntityKind::Release, id))
-                        .map(|reference| reference.to_token());
-                    Ok(serde_json::json!({
-                        "reference": reference, "title": title, "detail": detail, "release": release
-                    }))
-                })
+                .map(|id| item(&catalog, entity_kind, *id))
                 .collect::<Result<Vec<_>, ApiError>>()?;
+            if !near.is_empty() {
+                let near = near
+                    .iter()
+                    .take(limit)
+                    .map(|id| item(&catalog, entity_kind, *id))
+                    .collect::<Result<Vec<_>, ApiError>>()?;
+                related_groups.insert(name.into(), near.into());
+            }
             groups.insert(
                 name.into(),
                 serde_json::json!({
@@ -226,17 +219,70 @@ async fn search(
                 "items": items, "total": matches.collections.len(), "offset": offset, "limit": limit
             }));
         }
-        owner.admit(
-            &state,
-            Json(serde_json::json!({
-                "q": input.q, "kind": kind, "scanned_at": catalog.scanned_at,
-                "collection_expressions": collection_expressions,
-                "catalog_revision": state.parental.catalog_revision().to_string(), "groups": groups
-            })),
-        )
+        let mut answer = serde_json::json!({
+            "q": input.q, "kind": kind, "scanned_at": catalog.scanned_at,
+            "collection_expressions": collection_expressions,
+            "catalog_revision": state.parental.catalog_revision().to_string(), "groups": groups
+        });
+        if wants_related {
+            answer["related"] = related_groups.into();
+        }
+        owner.admit(&state, Json(answer))
     })?
     .await
     .map_err(|_| unavailable())?
+}
+/// One presented row, identical for literal and related results.
+fn item(
+    catalog: &aede_core::model::Catalog,
+    kind: EntityKind,
+    id: aede_core::model::Id,
+) -> Result<serde_json::Value, ApiError> {
+    let reference = EntityRef::of(catalog, kind, id)
+        .ok_or_else(unavailable)?
+        .to_token();
+    let (title, detail, release) = match kind {
+        EntityKind::Artist => {
+            let row = catalog.artist(id).ok_or_else(unavailable)?;
+            (
+                row.name.as_str(),
+                String::new(),
+                catalog
+                    .releases
+                    .iter()
+                    .find(|r| r.album_artist_id == Some(id))
+                    .map(|r| r.id),
+            )
+        }
+        EntityKind::Release => {
+            let row = catalog.release(id).ok_or_else(unavailable)?;
+            (
+                row.title.as_str(),
+                row.album_artist_id
+                    .and_then(|id| catalog.artist(id))
+                    .map(|a| a.name.clone())
+                    .unwrap_or_default(),
+                Some(id),
+            )
+        }
+        _ => {
+            let row = catalog.track(id).ok_or_else(unavailable)?;
+            (
+                row.title.as_str(),
+                row.release_id
+                    .and_then(|id| catalog.release(id))
+                    .map(|a| a.title.clone())
+                    .unwrap_or_default(),
+                row.release_id,
+            )
+        }
+    };
+    let release = release
+        .and_then(|id| EntityRef::of(catalog, EntityKind::Release, id))
+        .map(|reference| reference.to_token());
+    Ok(serde_json::json!({
+        "reference": reference, "title": title, "detail": detail, "release": release
+    }))
 }
 #[cfg(test)]
 #[path = "personal_global_search_tests.rs"]

@@ -138,6 +138,7 @@ pub(super) async fn status(State(state): State<ApiState>) -> Json<Status> {
         "advanced_search",
         "global_search_v1",
         "global_search_browse_v1",
+        "global_search_related_v1",
         "member_participations",
         "music_search_v1",
         "music_relations_v1",

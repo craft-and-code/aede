@@ -1340,6 +1340,11 @@ fn extend_sourced_credit_values(
     }
 }
 
+/// Every credited name of a track, for searches that combine it with other names.
+pub(crate) fn track_artists(context: &Context<'_>, track: Id) -> Vec<String> {
+    values_of(&Field::Artist, context, track, false)
+}
+
 fn credit_values(
     context: &Context,
     track: Id,

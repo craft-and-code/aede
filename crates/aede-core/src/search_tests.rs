@@ -425,3 +425,41 @@ fn a_work_known_without_a_performance_is_searchable_but_has_no_playable_tracks()
     let context = Context::new(&catalog, &data, "listener").with_sources(&sources);
     assert!(musical(&context, "Retained", CollectionScope::Works).is_empty());
 }
+
+#[test]
+fn names_that_carry_the_search_precede_albums_found_through_a_track() {
+    let catalog = model::build(
+        [
+            ("Harbour Song", "100 Hits"),
+            ("Opening", "Quiet Harbour"),
+            ("Closing", "Harbour Lights"),
+            ("Middle", "Harbour"),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(index, (title, album))| {
+            model::tests::track(
+                &format!("/music/{index}/track.flac"),
+                &[("title", title), ("album", album), ("artist", "Artist")],
+                1000,
+            )
+        })
+        .collect(),
+        vec!["/music".into()],
+        42,
+        &[],
+    );
+    let data = UserData::default();
+    let context = Context::new(&catalog, &data, "alice");
+    for value in ["harbour", "HARBOUR", "Harbour"] {
+        let titles: Vec<_> = catalogue(&context, value)
+            .albums
+            .iter()
+            .map(|&id| catalog.release(id).unwrap().title.clone())
+            .collect();
+        assert_eq!(
+            titles,
+            ["Harbour", "Harbour Lights", "Quiet Harbour", "100 Hits"]
+        );
+    }
+}
