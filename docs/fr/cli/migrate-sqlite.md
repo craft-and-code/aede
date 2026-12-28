@@ -13,3 +13,25 @@ Si le fichier principal SQLite manque alors que des fichiers WAL, de mémoire pa
 En présence de fichiers de récupération, Aède garde le chemin SQLite comme catalogue actif et signale l’absence de la base. Le scan et les commandes de modification ne se rabattent pas sur l’instantané JSON. Lors d’une migration JSON vers SQLite, Aède prépare la nouvelle base avant d’extraire les anciennes conclusions dans leur fichier séparé.
 
 Les scans suivants et le serveur utilisent le catalogue sélectionné. La [sauvegarde](backup.md) et la [restauration](restore.md) portables fonctionnent avec les deux formats. Voir la [documentation SQLite et les mesures](../../coding/sqlite-track-prototype.md).
+
+## Données personnelles
+
+Utilisez une version compatible d’Aède et le dossier de données du serveur. Arrêtez les anciens moteurs avant de commencer. La commande sans argument agit uniquement sur le catalogue. Le stockage personnel se choisit séparément à partir d’un `user.json` existant.
+
+```sh
+aede migrate-sqlite personal --data "/chemin/vers/les-données-aede"
+```
+
+Sous verrou d’écriture, Aède valide le document, prépare `personal.sqlite3`, vérifie son intégrité et compare les données personnelles reconstituées avant activation. Il conserve le fichier d’origine dans une copie privée `personal-before-NNN.json.bak`. Le fichier `user.json` actif contient alors un marqueur de format que les anciens moteurs refusent. Gardez les deux fichiers actifs ensemble et protégez aussi les copies. Les identifiants de connexion et le contrôle parental restent séparés.
+
+Pour revenir au JSON avant d’utiliser un ancien moteur, exécutez la commande suivante avec la version récente d’Aède.
+
+```sh
+aede migrate-sqlite personal-json --data "/chemin/vers/les-données-aede"
+```
+
+Cette commande exporte les **données à jour** et conserve une copie `personal-before-NNN.sqlite3.bak`. Le système de fichiers doit accepter les liens physiques. Si une interruption laisse deux copies identiques, relancez la même commande. Si les copies divergent ou si la base active manque, l’opération s’arrête. Conservez tous les fichiers pour la récupération. Les sauvegardes portables gardent le format JSON existant.
+
+## Scans suivants
+
+Pour des modifications limitées aux métadonnées de fichiers ou aux titres de pistes et d’enregistrements, Aède peut mettre à jour une copie temporaire du catalogue SQLite. Il compare le graphe dans l’ordre, actualise les index de recherche et de navigation concernés, puis contrôle la base avant publication. Un changement de composition, de numérotation ou de structure entraîne une reconstruction complète. Prévoyez la place pour une deuxième base dans les deux cas.

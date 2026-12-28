@@ -1,7 +1,7 @@
 //! Transactional upgrade of the catalogue alone; independent JSON stores stay separate.
 use super::*;
 
-pub(super) fn validate(sql: &Connection) -> Result<(), StoreError> {
+pub(crate) fn validate(sql: &Connection) -> Result<(), StoreError> {
     if sql.prepare("PRAGMA foreign_key_check")?.exists([])? {
         return Err(StoreError::Invalid("catalogue foreign key violation"));
     }

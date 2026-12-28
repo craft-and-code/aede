@@ -227,3 +227,28 @@ fn video_labels_follow_the_exact_clip_and_owner_across_legacy_visits_and_backups
     assert_eq!(legacy[1].album, None);
     assert_eq!(legacy[2].album, legacy[0].album);
 }
+
+#[test]
+fn sqlite_retains_both_recent_sessions_and_each_external_history() {
+    let dir = crate::store_lock::test_support::Directory::new("personal_external");
+    let path = crate::user::user_path(dir.path());
+    let mut data = UserData::default();
+    for kind in ["radio", "podcast", "video"] {
+        let mut row = event("alice", kind, 100, 1000);
+        row.kind = kind.into();
+        if kind == "video" {
+            row.key = "a".repeat(64);
+            row.artist = Some("Artist".into());
+        } else {
+            row.broadcasts.push("Programme".into());
+        }
+        record(&mut data, row, 104).unwrap();
+    }
+    assert_eq!(data.radio_history.len(), 1);
+    assert_eq!(data.podcast_history.len(), 1);
+    assert_eq!(data.video_history.len(), 1);
+    crate::user::save(&data, &path).unwrap();
+    crate::user::sqlite::migrate(dir.path()).unwrap();
+    let restored = crate::user::load(&path).unwrap().unwrap();
+    assert_eq!(crate::user::to_json(&restored), crate::user::to_json(&data));
+}

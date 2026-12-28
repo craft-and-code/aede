@@ -32,6 +32,7 @@ const SEARCH_SCHEMA: &str = include_str!("../track_search.sql");
 pub(super) mod legacy_tests;
 #[path = "store_sqlite_normalized.rs"]
 mod normalized;
+pub(crate) use normalized::validate as validate_database;
 #[cfg(test)]
 #[path = "store_sqlite_normalized_tests.rs"]
 mod normalized_tests;

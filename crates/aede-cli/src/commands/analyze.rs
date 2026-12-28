@@ -89,12 +89,13 @@ fn validate_report_destination(
     // Reserve these names on case-sensitive hosts too, so the same plan is safe
     // on case-insensitive filesystems. Resolving the parent covers path aliases.
     if let Some(name) = destination.file_name()
-        && reserved.iter().any(|path| {
-            path.file_name().is_some_and(|reserved| {
-                name.to_string_lossy()
-                    .eq_ignore_ascii_case(&reserved.to_string_lossy())
-            })
-        })
+        && (aede_core::user::sqlite::reserved(&name.to_string_lossy().to_ascii_lowercase())
+            || reserved.iter().any(|path| {
+                path.file_name().is_some_and(|reserved| {
+                    name.to_string_lossy()
+                        .eq_ignore_ascii_case(&reserved.to_string_lossy())
+                })
+            }))
     {
         return Err(ReportDestinationError::Reserved(destination.to_path_buf()));
     }

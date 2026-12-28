@@ -16,7 +16,14 @@ The current catalogue uses schema version 2 with dedicated `STRICT` tables for f
 
 `metadata_json` retains tags, variable image/SACD metadata, credit attributes and unknown extension properties. The small catalogue header remains JSON metadata. Per-kind codec views reconstruct the existing JSON representation for bounded presentation rows and portable backups; they do not store a second payload. Filtering and joins use typed columns and indexes. `catalog_row` is a compatibility view for the shared row writer and complete graph reader, not a physical generic JSON table.
 
-Accounts, preferences, ratings, personal notes, favourites, playlists, physical collections, listening history, parental settings, external-source claims and retained conclusions stay in their existing independent JSON stores. Migration does not rewrite account or personal JSON files. Stable catalogue IDs, keys and ordered references are preserved, so existing account-owned references still resolve. Portable JSON backup/export and restore retain their public formats and account scope. A large personal history still has the existing JSON rewrite cost; this catalogue change does not claim to remove it.
+Catalogue migration leaves personal and account data alone. The [separate personal migration](../cli/migrate-sqlite.md) moves personal data into its own database. Accounts, parental settings, external-source claims and retained conclusions stay in their independent stores. Portable JSON backup/export and restore retain their public formats and account scope.
+
+## Scan publication
+
+A normal scan can update a private SQLite backup of the current revision. Aède compares the new ordered rows with a single read transaction, one row at a time. The fast path accepts up to 256 differing rows with a 4 MiB budget for retained file payloads and old titles. Only file size, modification time, metadata revision, tags, track titles and recording titles or keys can vary. The scan clock advances separately. Other changes, including any moved graph edge, use a full rebuild.
+
+Changed source tags refresh the search text of every corresponding placement. Changed titles also update full-text postings, biography aliases, initials and histogram counts. Validation includes FTS5 integrity, foreign keys and SQLite quick checks. Both paths stage the database beside the live catalogue before replacement. Scanning, graph construction, a complete row comparison in the eligible case and disk space for a second database are still required.
+
 
 New publications write the graph and derived indexes into a private staging database with foreign keys enabled, check integrity and atomically publish it. The data-directory writer lock remains required. Catalogue mutations still replace the complete database: allow room for the staging file and migration backup. An external WAL connection must release the catalogue before file replacement; failure to leave WAL mode refuses replacement instead of publishing over a live WAL.
 

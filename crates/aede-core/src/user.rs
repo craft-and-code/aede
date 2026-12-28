@@ -57,6 +57,9 @@ pub use listening_buckets::{
 };
 #[path = "user_identity.rs"]
 mod identity;
+/// Optional per-owner SQLite storage and explicit format switches.
+#[path = "user_sqlite.rs"]
+pub mod sqlite;
 pub(crate) use identity::{ReferenceIndex, legacy_release_parent_key};
 #[path = "user_preferences.rs"]
 mod preferences;
@@ -1197,16 +1200,13 @@ pub fn user_path(data_dir: &std::path::Path) -> std::path::PathBuf {
     data_dir.join(USER_FILE)
 }
 
-/// Saves what the user wrote, atomically.
-///
-/// Written **pretty**, unlike the catalog. The catalog is machine output that
-/// nobody reads; this file is the one a user may want to open, grep, or repair
-/// by hand after a bad restore, and it is small enough for that to cost
-/// nothing.
-/// An exclusive temporary output prevents an existing temporary symlink from
-/// being followed; a symlink at the final path is refused.
+/// Save through the selected backend under the data-directory writer lock.
 pub fn save(data: &UserData, path: &std::path::Path) -> Result<(), crate::store::StoreError> {
-    stage(data, path)?
+    let document = validated_document(data)?;
+    if let Some(db) = sqlite::selected(path)? {
+        return sqlite::save(&db, document);
+    }
+    stage_json(document, path)?
         .publish()
         .map_err(std::io::Error::other)?;
     Ok(())
@@ -1216,6 +1216,24 @@ pub(crate) fn stage(
     data: &UserData,
     path: &std::path::Path,
 ) -> Result<crate::copy::TemporaryOutput, crate::store::StoreError> {
+    let document = validated_document(data)?;
+    if let Some(db) = sqlite::selected(path)? {
+        return sqlite::stage(&db, document);
+    }
+    stage_json(document, path)
+}
+
+fn stage_json(
+    document: crate::json::Json,
+    path: &std::path::Path,
+) -> Result<crate::copy::TemporaryOutput, crate::store::StoreError> {
+    let text = document
+        .to_string_pretty_bounded(USER_MAX_BYTES)
+        .map_err(|_| crate::store::StoreError::Invalid("personal store byte limit exceeded"))?;
+    Ok(crate::atomic_file::stage(path, text.as_bytes())?)
+}
+
+fn validated_document(data: &UserData) -> Result<crate::json::Json, crate::store::StoreError> {
     if data
         .annotations
         .iter()
@@ -1244,14 +1262,18 @@ pub(crate) fn stage(
     external::validate(data)?;
     crate::listen_later::codec::validate(&data.listen_later)?;
     listening_buckets::validate(data)?;
-    let text = to_json(data)
-        .to_string_pretty_bounded(USER_MAX_BYTES)
+    let document = to_json(data);
+    document
+        .check_pretty_size(USER_MAX_BYTES)
         .map_err(|_| crate::store::StoreError::Invalid("personal store byte limit exceeded"))?;
-    Ok(crate::atomic_file::stage(path, text.as_bytes())?)
+    Ok(document)
 }
 
 /// Loads what the user wrote; `Ok(None)` when nothing has been written yet.
 pub fn load(path: &std::path::Path) -> Result<Option<UserData>, crate::store::StoreError> {
+    if let Some(db) = sqlite::selected(path)? {
+        return sqlite::load(&db).map(Some);
+    }
     let text = match crate::store::read_text_bounded(path, USER_MAX_BYTES as u64) {
         Ok(text) => text,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),

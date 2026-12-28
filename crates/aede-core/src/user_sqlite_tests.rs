@@ -1,0 +1,196 @@
+use super::*;
+use crate::{
+    model::EntityKind,
+    store_lock::test_support::Directory,
+    user::{EntityRef, UserData},
+};
+
+#[test]
+fn migration_preserves_owners_duplicates_and_latest_data_after_revert() {
+    let dir = Directory::new("personal_switch");
+    let path = super::super::user_path(dir.path());
+    let mut data = UserData::default();
+    let track = EntityRef::new(EntityKind::Track, "/album/1.flac");
+    data.entry("alice", &track, 9).loved = true;
+    data.entry("bob", &track, 10).rating = Some(4);
+    let mut conflict = data.annotations[0].clone();
+    conflict.note = Some("never discard".into());
+    data.annotations.push(conflict);
+    super::super::save(&data, &path).unwrap();
+    let original = fs::read(&path).unwrap();
+    assert!(migrate(dir.path()).unwrap());
+    assert!(!migrate(dir.path()).unwrap());
+    assert_eq!(
+        fs::read(dir.path().join("personal-before-000.json.bak")).unwrap(),
+        original
+    );
+    assert_eq!(
+        to_json(&super::super::load(&path).unwrap().unwrap()),
+        to_json(&data)
+    );
+    assert_eq!(
+        annotations(dir.path(), "alice", None)
+            .unwrap()
+            .unwrap()
+            .annotations
+            .len(),
+        2
+    );
+    assert_eq!(
+        annotations(dir.path(), "bob", None)
+            .unwrap()
+            .unwrap()
+            .annotations
+            .len(),
+        1
+    );
+    data.annotations[0].updated_at = u64::MAX;
+    data.annotations[0].note = Some("new".into());
+    super::super::save(&data, &path).unwrap();
+    let exact = annotations(dir.path(), "alice", Some(&track))
+        .unwrap()
+        .unwrap();
+    assert_eq!(exact.annotations, data.annotations[..1]);
+    assert!(revert(dir.path()).unwrap());
+    assert!(!revert(dir.path()).unwrap());
+    assert_eq!(
+        to_json(&super::super::load(&path).unwrap().unwrap()),
+        to_json(&data)
+    );
+}
+
+#[test]
+fn history_and_portable_backup_round_trip_without_merging_equal_timestamps() {
+    use crate::{
+        backup,
+        user::{Play, Scrobble},
+    };
+    let dir = Directory::new("personal_backup");
+    let path = super::super::user_path(dir.path());
+    let mut data = UserData::default();
+    let track = EntityRef::new(EntityKind::Track, "/album/waiting.flac");
+    data.create_playlist("alice", "Encore", vec![track.clone(), track.clone()], 1)
+        .unwrap();
+    for owner in ["alice", "bob", "alice"] {
+        data.record_play(Play {
+            owner: owner.into(),
+            track: track.clone(),
+            at: 42,
+            ms_played: 1000,
+            position_ms: Some(999),
+            completed: true,
+        });
+    }
+    data.record_scrobble(Scrobble {
+        owner: "bob".into(),
+        track: track.clone(),
+        at_ms: 42_000,
+    })
+    .unwrap();
+    data.counts[0].native_ms = Some((1u64 << 53) - 1);
+    data.counts[1].native_ms = None;
+    data.counts[1].native_count = None;
+    super::super::save(&data, &path).unwrap();
+    let canonical = to_json(&super::super::load(&path).unwrap().unwrap());
+    migrate(dir.path()).unwrap();
+    let archive = backup::to_json(&backup::capture(dir.path()));
+    let backup = backup::from_json(&archive).unwrap();
+    assert_eq!(to_json(backup.user.held().unwrap()), canonical);
+    let restored = Directory::new("personal_restored");
+    backup::restore_to(&backup, restored.path()).unwrap();
+    let restored_path = super::super::user_path(restored.path());
+    assert_eq!(
+        to_json(&super::super::load(&restored_path).unwrap().unwrap()),
+        canonical
+    );
+    super::super::save(&UserData::default(), &path).unwrap();
+    backup::restore_to(&backup, dir.path()).unwrap();
+    assert!(marker(&path).unwrap());
+    assert_eq!(
+        to_json(&super::super::load(&path).unwrap().unwrap()),
+        canonical
+    );
+}
+
+#[test]
+fn an_interrupted_activation_never_silently_switches_back_to_json() {
+    let dir = Directory::new("personal_interrupted");
+    let path = super::super::user_path(dir.path());
+    let db = dir.path().join(FILE);
+    let mut data = UserData::default();
+    super::super::save(&data, &path).unwrap();
+    stage(&db, to_json(&data)).unwrap().publish_new().unwrap();
+    assert!(super::super::load(&path).is_err());
+    assert!(super::super::save(&data, &path).is_err());
+    assert!(migrate(dir.path()).unwrap());
+    data.entry("alice", &EntityRef::new(EntityKind::Track, "gone"), 1)
+        .loved = true;
+    let pending = super::super::stage(&data, &path).unwrap();
+    assert!(
+        super::super::load(&path)
+            .unwrap()
+            .unwrap()
+            .annotations
+            .is_empty()
+    );
+    pending.publish().unwrap();
+    assert_eq!(
+        super::super::load(&path)
+            .unwrap()
+            .unwrap()
+            .annotations
+            .len(),
+        1
+    );
+    fs::remove_file(db).unwrap();
+    assert!(super::super::load(&path).is_err());
+    assert!(super::super::save(&data, &path).is_err());
+    assert!(marker(&path).unwrap());
+}
+
+#[test]
+fn failed_later_table_rolls_back_annotation_changes() {
+    let dir = Directory::new("personal_transaction");
+    let path = super::super::user_path(dir.path());
+    let mut data = UserData::default();
+    super::super::save(&data, &path).unwrap();
+    migrate(dir.path()).unwrap();
+    let db = dir.path().join(FILE);
+    open(&db,true).unwrap().execute_batch("CREATE TRIGGER fail_later BEFORE INSERT ON playlists BEGIN SELECT RAISE(ABORT,'interrupted'); END;").unwrap();
+    let track = EntityRef::new(EntityKind::Track, "/track");
+    data.entry("alice", &track, 1).loved = true;
+    data.create_playlist("alice", "test", vec![track], 1)
+        .unwrap();
+    assert!(super::super::save(&data, &path).is_err());
+    assert_eq!(
+        super::super::load(&path)
+            .unwrap()
+            .unwrap()
+            .annotations
+            .len(),
+        0
+    );
+}
+
+#[test]
+fn restore_replaces_a_damaged_personal_table_from_the_portable_archive() {
+    use crate::backup;
+    let dir = Directory::new("restore_damaged_personal");
+    let path = super::super::user_path(dir.path());
+    let mut data = UserData::default();
+    data.entry("alice", &EntityRef::new(EntityKind::Track, "/track"), 9)
+        .loved = true;
+    super::super::save(&data, &path).unwrap();
+    let archive = backup::capture(dir.path());
+    migrate(dir.path()).unwrap();
+    open(&dir.path().join(FILE), true)
+        .unwrap()
+        .execute("DROP TABLE annotations", [])
+        .unwrap();
+    assert!(super::super::load(&path).is_err());
+    backup::restore_to(&archive, dir.path()).unwrap();
+    assert_eq!(
+        to_json(&super::super::load(&path).unwrap().unwrap()),
+        to_json(&data)
+    );
+}

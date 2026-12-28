@@ -11193,3 +11193,27 @@ fn m0_audit_saved_reverse_collections_honor_explicit_catalog_sort_before_paging(
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+#[test]
+fn personal_migration_is_independent_reversible_and_protected_from_export() {
+    use aede_core::user;
+    let sandbox = Sandbox::new("personal_sqlite");
+    let path = user::user_path(&sandbox.dir);
+    user::save(&user::UserData::default(), &path).unwrap();
+    let (out, err, ok) = sandbox.run(&["migrate-sqlite", "personal"]);
+    assert!(ok, "{out} {err}");
+    assert!(!sandbox.dir.join("catalog.sqlite3").exists());
+    for name in [
+        "personal.sqlite3",
+        "personal.sqlite3-journal",
+        "personal-before-000.json.bak",
+    ] {
+        let dest = sandbox.dir.join(name);
+        let (out, err, ok) = sandbox.run(&["backup", dest.to_str().unwrap(), "--yes"]);
+        assert!(!ok, "{out} {err}");
+    }
+    let (out, err, ok) = sandbox.run(&["migrate-sqlite", "personal-json"]);
+    assert!(ok, "{out} {err}");
+    assert!(!sandbox.dir.join(user::sqlite::FILE).exists());
+    assert!(user::load(&path).unwrap().is_some());
+}

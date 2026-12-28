@@ -502,6 +502,7 @@ pub fn preflight(held: &Backup, data: &Path) -> Result<(), Box<dyn std::error::E
         crate::physical::assets::preflight(&data, assets)?;
     }
     if let Some(user) = held.user.held() {
+        crate::user::sqlite::preflight_restore(&data)?;
         for row in &user.physical_items {
             for photo in &row.photos {
                 if !held.physical_photos.held().is_some_and(|assets| {
@@ -628,6 +629,13 @@ pub fn preflight(held: &Backup, data: &Path) -> Result<(), Box<dyn std::error::E
 pub fn restore_to(held: &Backup, data: &Path) -> Result<usize, Box<dyn std::error::Error>> {
     let _work = crate::integrity_run::work_lock(data)?;
     preflight(held, data)?;
+    // Prepare the full personal replacement before changing any other store.
+    // In particular, a portable archive can repair missing SQLite tables.
+    let personal = held
+        .user
+        .held()
+        .map(|value| crate::user::stage(value, &crate::user::user_path(data)))
+        .transpose()?;
     let accounts = held
         .accounts
         .held()
@@ -658,8 +666,8 @@ pub fn restore_to(held: &Backup, data: &Path) -> Result<usize, Box<dyn std::erro
         crate::physical::assets::restore(data, assets)?;
         count += 1;
     }
-    if let Some(c) = held.user.held() {
-        crate::user::save(c, &crate::user::user_path(data))?;
+    if let Some(output) = personal {
+        output.publish().map_err(std::io::Error::other)?;
         count += 1;
     }
     if let Some(c) = held.sources.held() {

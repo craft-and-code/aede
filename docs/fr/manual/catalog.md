@@ -24,7 +24,7 @@ Un titre ne suffit pas à créer une identité commune. Identifiants MusicBrainz
 | --- | --- | --- |
 | `catalog.json` ou `catalog.sqlite3` | Graphe des tags et dossiers suivis/exclus | Reconstruire par scan ; fournir à nouveau les racines après reset |
 | `conclusions.json` | Intégrité, empreintes, analyses importées/dérivées | Sauvegarder ; audio modifié = résultat obsolète |
-| `user.json` | Notes, étoiles, favoris, écoutes, collections, choix, objets physiques et préférences privés par propriétaire | Travail personnel irremplaçable à sauvegarder |
+| `user.json` ou `personal.sqlite3` avec marqueur dans `user.json` | Notes, étoiles, favoris, écoutes, collections, choix, objets physiques et préférences privés par propriétaire | Travail personnel irremplaçable à sauvegarder |
 | `sources.json` | Propositions externes attribuées et décisions | Sauvegarder ; certains faits peuvent être récupérés à nouveau |
 | `accounts.json` | Identités, rôles et vérificateurs de mots de passe privés | Sauvegarde privée ; la restauration invalide les sessions |
 | `parental.json` | Politiques administrateur et consommation d’écoute | Sauvegarde privée, distincte des préférences personnelles |

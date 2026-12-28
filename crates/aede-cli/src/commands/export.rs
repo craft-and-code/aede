@@ -176,6 +176,10 @@ impl ReservedOutputPaths {
             "catalog.sqlite3-shm",
             "catalog.sqlite3-journal",
             aede_core::user::USER_FILE,
+            aede_core::user::sqlite::FILE,
+            "personal.sqlite3-wal",
+            "personal.sqlite3-shm",
+            "personal.sqlite3-journal",
             aede_core::sources::SOURCES_FILE,
             aede_core::conclusions::CONCLUSIONS_FILE,
             aede_core::accounts::ACCOUNTS_FILE,
@@ -271,11 +275,12 @@ impl ReservedOutputPaths {
                 && let Some(name) = component.file_name().and_then(|name| name.to_str())
             {
                 let expected = name.to_ascii_lowercase();
-                if store::sqlite::is_migration_backup_name(&expected)
+                if (store::sqlite::is_migration_backup_name(&expected)
+                    || aede_core::user::sqlite::reserved(&expected))
                     && reserved_alias(component, &self.directory.join(expected))
                 {
                     return Err(format!(
-                        "{}: {subject} cannot write to a SQLite catalogue migration backup",
+                        "{}: {subject} cannot write to a SQLite migration backup",
                         ui::literal(&path.to_string_lossy())
                     )
                     .into());

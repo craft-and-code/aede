@@ -218,6 +218,8 @@ fn catalogue_weight(dir: &std::path::Path) -> u64 {
         catalog,
         aede_core::conclusions::conclusions_path(dir),
         aede_core::user::user_path(dir),
+        dir.join(aede_core::user::sqlite::FILE),
+        dir.join("personal.sqlite3-journal"),
         aede_core::sources::sources_path(dir),
     ];
     let recovery = ["-wal", "-shm", "-journal"]

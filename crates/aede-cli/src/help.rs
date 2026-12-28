@@ -106,8 +106,8 @@ pub(crate) fn command_page(command: &str) -> CommandPage {
             summary: "Restore a previously saved Aède backup.",
         },
         "migrate-sqlite" => CommandPage {
-            usage: "aede migrate-sqlite",
-            summary: "Select embedded SQLite for this library and retain the original JSON catalog.",
+            usage: "aede migrate-sqlite [personal|personal-json]",
+            summary: "Select SQLite for the catalog. Use personal to migrate existing user data separately or personal-json to export current data back to JSON. Both switches keep a private snapshot.",
         },
         "import" => CommandPage {
             usage: "aede import <report…>",
@@ -541,7 +541,7 @@ pub fn print_index() {
                        only what is waiting, and keeps what did attach
                        Forget asks for confirmation; scripts use --forget --yes
   reset                Remove the catalog, after confirmation (--yes skips it)
-  migrate-sqlite       Select embedded SQLite and retain the original JSON catalog
+  migrate-sqlite       Select SQLite for the catalog or switch personal storage
   backup <file>        Everything Aède knows in one document: the catalog,
                        what you said and what sources said. The catalog can
                        be rebuilt by a scan; your notes, ratings and play
@@ -977,8 +977,10 @@ fn print_server_help() {
   A normal local CLI scan needs no administrative token.
   Personal writes use PUT /api/admin/v1/annotation?ref=<token>, POST/GET
   /api/admin/v1/history and GET/PUT/DELETE /api/admin/v1/collection?name=<name>.
-  They write user.json for the local owner, never audio tags. /api/me/v1 uses
-  the authenticated account's owner; persistent playlists remain future work.
+  These routes save the local owner's data in user.json by default, or in
+  personal.sqlite3 after aede migrate-sqlite personal. Audio tags stay intact.
+  /api/me/v1 uses the authenticated account's owner. The same personal store
+  also holds persistent playlists.
 
 {}
   On Unix, write-capable CLI commands from the same account and data directory
