@@ -30,6 +30,8 @@ fn library_flac() -> PathBuf {
 #[test]
 fn reset_rebuild_command_preserves_literal_root_names() {
     let sandbox = Sandbox::new("reset_rebuild_command");
+    let data = sandbox.dir.join("separate data $branch's");
+    let data_arg = data.to_str().expect("data path");
     let music = sandbox.dir.join("music \"special gig\" $edition's");
     std::fs::create_dir_all(&music).expect("quoted music folder");
     let ordinary = sandbox.dir.join("ordinary music");
@@ -39,16 +41,20 @@ fn reset_rebuild_command_preserves_literal_root_names() {
     let original = std::fs::read(&audio).expect("source bytes");
     let (out, err, ok) = sandbox.run(&[
         "scan",
+        "--data",
+        data_arg,
+        "--",
         music.to_str().expect("fixture path"),
         ordinary.to_str().expect("ordinary fixture path"),
     ]);
     assert!(ok, "scan failed: {out}\n{err}");
-    let roots = aede_core::store::load(&aede_core::store::catalog_path(&sandbox.dir))
+    let catalog_path = aede_core::store::catalog_path(&data);
+    let roots = aede_core::store::load(&catalog_path)
         .expect("load scanned catalog")
         .expect("scanned catalog")
         .roots;
     assert_eq!(roots.len(), 2);
-    let (out, err, ok) = sandbox.run(&["reset", "--yes"]);
+    let (out, err, ok) = sandbox.run(&["reset", "--data", data_arg, "--yes"]);
     assert!(ok, "reset failed: {out}\n{err}");
     let command = out
         .lines()
@@ -68,10 +74,10 @@ fn reset_rebuild_command_preserves_literal_root_names() {
     assert!(captured.status.success(), "{captured:?}");
     assert_eq!(
         String::from_utf8(captured.stdout).expect("captured arguments"),
-        format!("scan\n{}\n", roots.join("\n")),
-        "the printed continuation must name precisely the watched root"
+        format!("scan\n--data\n{data_arg}\n--\n{}\n", roots.join("\n")),
+        "the printed continuation must reuse the data directory and watched roots"
     );
-    assert!(!aede_core::store::catalog_path(&sandbox.dir).exists());
+    assert!(!catalog_path.exists());
     assert_eq!(std::fs::read(audio).expect("unchanged source"), original);
 }
 

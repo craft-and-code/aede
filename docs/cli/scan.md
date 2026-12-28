@@ -16,9 +16,11 @@ A scan keeps a previous cover attachment if it cannot check that image and finds
 
 A scan that follows symbolic links also preserves previously indexed tracks on a declared unavailable volume outside the watched tree. This includes a missing mountpoint below a followed link.
 
+When the host explicitly declares an alias unavailable, a scan retains cached entries under both the declared and resolved paths within the selected roots. This also applies when that scan skips symbolic links.
+
 Adding a parent folder keeps an explicitly watched child when the parent scan cannot reach it, including an unavailable child or one behind a directory link that the ordinary walk skips.
 
-A child declared unavailable by the host keeps its own watched entry even when its mountpoint is accessible. An ordinary file occupying that mountpoint is skipped while the declaration is active.
+A child declared unavailable by the host keeps its own watched entry even when its mountpoint is accessible. An ordinary file occupying that mountpoint is skipped while the declaration is active, including when a followed link leads to its parent folder.
 
 The summary reports scanned files, albums, artists and parse issues. A successful scan is an index, not an audio integrity verdict. Imported FlacCompagnon reports beside the scanned folders are attached to matching files; changed files invalidate stale conclusions. Audio and tags are never rewritten.
 
@@ -70,6 +72,8 @@ An MP4 without a usable audio sample description has an unknown codec. The first
 
 MPEG audio imports the ID3v2.4 mood field as `mood`. An ordinary scan rereads older MPEG entries once to pick up this field. [ID3v2.4 frame specification](https://mutagen-specs.readthedocs.io/en/latest/id3/id3v2.4.0-frames.html)
 
+ID3 user-defined text fields need a nonblank description. Unnamed fields are ignored in full. Use `scan --full` to refresh tags already cached by an older reader.
+
 ## APE programmes with CUE sheets
 
 A regular UTF-8 CUE sheet beside a single stereo 16-bit 44.1 kHz APE programme gives that source distinct catalogue tracks. `FILE` names the APE by its exact basename. `INDEX 01` determines each start and the next track or the end of the source determines its end. Disc and track titles and performers come from the sheet, along with album date and genre when supplied. Sheets for other formats and sheets with multiple `FILE` entries are skipped before validating their track metadata. Invalid or ambiguous APE sheets leave the physical file indexed and appear in the scan diagnostics when recognized.
@@ -83,6 +87,8 @@ When the CUE omits the album performer, Aède inherits the APE's album artists, 
 If a previously indexed sheet is temporarily unreadable, the scan reports the failure and keeps its existing track selections while the APE source stamp matches and no replacement sheet is available. This also applies when traversal cannot reach the sheet. A complete later scan can confirm its removal.
 
 CUE indexing checks the current APE size and complete modification timestamp when available. It reports an APE changed during indexing instead of attaching track boundaries from a different file version.
+
+With `--follow-symlinks`, a linked CUE beside the APE is also eligible. The `FILE` entry still names the APE beside the link. Playback rechecks that name and the indexed boundaries.
 
 Native FLAC requires a complete initial STREAMINFO block and a terminated metadata chain. AIFF and AIFC require a complete common chunk. Use `scan --full` to check files already present in an older catalogue against these rules.
 

@@ -146,7 +146,8 @@ pub fn album_rows(catalog: &Catalog, releases: &[Id]) -> (Vec<&'static str>, Vec
         let duration = tracks
             .iter()
             .filter_map(|t| t.duration_ms)
-            .fold(0, u64::saturating_add);
+            .reduce(u64::saturating_add)
+            .or(tracks.is_empty().then_some(0));
         let size = files.iter().map(|f| f.size).fold(0, u64::saturating_add);
         let formats: BTreeSet<&str> = properties
             .iter()
@@ -195,7 +196,7 @@ pub fn album_rows(catalog: &Catalog, releases: &[Id]) -> (Vec<&'static str>, Vec
             release.date.clone().unwrap_or_default(),
             tracks.len().to_string(),
             discs.to_string(),
-            duration.to_string(),
+            number(duration),
             size.to_string(),
             join(formats.iter().map(|c| c.to_string())),
             join(rates.iter().map(|r| r.to_string())),

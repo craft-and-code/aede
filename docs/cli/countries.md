@@ -8,6 +8,8 @@ Only trusted artist identities contribute an origin. Human listings and failed `
 
 An origin with only an ISO code appears under that code. Areas with the same name and different codes have separate rows. A name-only claim joins a coded row when the name has a single known code. When the name is shared by several countries, the claim remains in its own row with an empty code. A full name can match several rows. Initials appear only when they select a single row and do not duplicate any full name or ISO code.
 
+The country list and statistics group area names that differ only in letter case. Each row keeps the first reported spelling in catalogue order, and distinct ISO codes still identify separate areas.
+
 A stored area name that contains only punctuation remains selectable by its exact spelling.
 
 A newly fetched country code can supply a missing area only when it contains two ASCII letters. A rejection on the current artist reference also hides the origin carried by an older reference to that same MusicBrainz identity.

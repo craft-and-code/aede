@@ -185,6 +185,43 @@ fn album_exports_keep_label_order_without_repeating_the_same_association() {
 }
 
 #[test]
+fn album_tables_distinguish_unknown_duration_from_zero_and_partial_totals() {
+    let catalog = Catalog {
+        releases: [vec![0], vec![1], vec![2, 3], vec![]]
+            .into_iter()
+            .enumerate()
+            .map(|(id, track_ids)| crate::model::Release {
+                id: id as Id,
+                track_ids,
+                ..Default::default()
+            })
+            .collect(),
+        tracks: [None, Some(0), None, Some(1250)]
+            .into_iter()
+            .enumerate()
+            .map(|(id, duration_ms)| Track {
+                id: id as Id,
+                duration_ms,
+                ..Default::default()
+            })
+            .collect(),
+        ..Default::default()
+    };
+    let (header, rows) = album_rows(&catalog, &[0, 1, 2, 3]);
+    let column = header
+        .iter()
+        .position(|&name| name == "duration_ms")
+        .unwrap();
+    let displayed: Vec<_> = rows.iter().map(|row| row[column].as_str()).collect();
+    assert_eq!(displayed, ["", "0", "1250", "0"]);
+    let json: Value = serde_json::from_str(&rows_json(&header, &rows)).unwrap();
+    assert!(json[0]["duration_ms"].is_null());
+    assert_eq!(json[1]["duration_ms"].as_u64(), Some(0));
+    assert_eq!(json[2]["duration_ms"].as_u64(), Some(1250));
+    assert_eq!(json[3]["duration_ms"].as_u64(), Some(0));
+}
+
+#[test]
 fn album_and_track_tables_treat_zero_stream_properties_as_unknown() {
     let source = |path, album, (rate, depth, channels), bitrate| {
         let mut file = crate::model::tests::track(path, &[("album", album)], 1000);

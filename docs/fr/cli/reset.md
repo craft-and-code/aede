@@ -1,12 +1,12 @@
 # reset — Reconstruire le catalogue
 
-reset supprime catalog.json après présentation de son contenu et confirmation. Il ne supprime ni musique, ni sources.json, user.json ou conclusions.json. Notes, étoiles, favoris, empreintes, verdicts et analyses importées gardés séparément subsistent.
+Après avoir présenté le catalogue et demandé confirmation, `reset` supprime le catalogue JSON actif ou vide le catalogue SQLite actif en conservant SQLite comme format. La musique, les données personnelles, les sources et les conclusions conservées séparément subsistent.
 
 Si un ancien catalogue contient encore ses conclusions, reset préserve ses verdicts, empreintes et analyses importées dans conclusions.json après confirmation et avant la suppression. Si cette sauvegarde échoue, le catalogue reste intact et reset signale une erreur.
 
-Les dossiers suivis vivent dans catalog.json : il faut les nommer à nouveau lors de la reconstruction. La commande affiche un scan avec les anciennes racines. Le copier avant de fermer le terminal. Malgré un ancien résumé d’aide, reset ne conserve pas ces racines dans un catalogue de remplacement.
+Il faut nommer à nouveau les dossiers suivis lors de la reconstruction. La commande de scan affichée inclut le chemin absolu du dossier de données et les anciennes racines. La copier avant de fermer le terminal.
 
-Dans un shell POSIX, la commande affichée conserve littéralement les espaces, guillemets et signes dollar présents dans les noms de dossiers.
+Dans un shell POSIX, la commande affichée conserve littéralement les espaces, guillemets et signes dollar présents dans le dossier de données et les noms des racines.
 
 Faire une sauvegarde auparavant pour récupérer exactement l’état du catalogue. --yes accepte la suppression sans question ; cela ne la rend pas réversible. Sans catalogue, reset indique qu’il n’y a rien à retirer.
 

@@ -129,10 +129,10 @@ impl Patch {
             browse::retitle(sql, *id, old, title)?;
             refresh.insert(*id);
         }
-        if !self.tracks.is_empty() {
-            sql.execute_batch("DELETE FROM browse_track_bins;
-                INSERT INTO browse_track_bins SELECT year,initial,count(*) FROM browse_track_navigation GROUP BY year,initial;")?;
-        }
+        // The small aggregate can be regenerated from indexed navigation
+        // rows even when no title changed. Missing bins must not survive a scan.
+        sql.execute_batch("DELETE FROM browse_track_bins;
+            INSERT INTO browse_track_bins SELECT year,initial,count(*) FROM browse_track_navigation GROUP BY year,initial;")?;
         if !refresh.is_empty() {
             let credits = track_credits(catalog);
             for id in refresh {

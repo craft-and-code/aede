@@ -832,6 +832,43 @@ fn later_number_tags_still_supply_the_declared_track_and_disc_totals() {
 }
 
 #[test]
+fn malformed_positions_do_not_inflate_track_or_disc_totals() {
+    let catalog = model::build(
+        vec![file(
+            "/m/Album/first.flac",
+            &[
+                ("title", "First"),
+                ("artist", "A"),
+                ("album", "Album"),
+                ("tracknumber", "1/2"),
+                ("tracknumber", "unknown/99"),
+                ("discnumber", "1/1"),
+                ("discnumber", "-1/99"),
+                ("discnumber", "/2"),
+            ],
+            Some(1000),
+            "flac",
+        )],
+        vec!["/m".into()],
+        0,
+        &[],
+    );
+    let issues = diagnose(&catalog, &crate::sources::Sources::default());
+    let gaps: BTreeSet<_> = issues
+        .iter()
+        .filter(|issue| issue.kind == IssueKind::IncompleteAlbum)
+        .map(|issue| issue.detail.as_str())
+        .collect();
+    assert_eq!(
+        gaps,
+        BTreeSet::from([
+            "\"Album\" disc 1: missing tracks 2",
+            "\"Album\": missing disc 2 of 2",
+        ])
+    );
+}
+
+#[test]
 fn a_total_smaller_than_what_is_there_is_a_wrong_tag_not_a_gap() {
     // A disc announcing 2 while holding 3 has a bad tag; inventing missing
     // tracks from it would report a defect that is not one.

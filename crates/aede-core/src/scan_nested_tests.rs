@@ -376,6 +376,33 @@ fn an_offline_volume_reached_only_through_a_link_keeps_cached_tracks() {
 
 #[cfg(unix)]
 #[test]
+fn an_offline_alias_keeps_the_cached_physical_path_when_its_target_is_absent() {
+    let sandbox = canonical_sandbox();
+    let retained = sandbox.track("library/z-volume/retained.flac");
+    let root = sandbox.0.join("library");
+    let target = root.join("z-volume");
+    let alias = root.join("a-alias");
+    std::os::unix::fs::symlink(&target, &alias).unwrap();
+    let roots = std::slice::from_ref(&root);
+    let (previous, _) = scan(roots, None, &ScanOptions::default(), |_| {}).unwrap();
+    assert_paths(&previous, std::slice::from_ref(&retained));
+
+    std::fs::rename(&target, sandbox.0.join("detached-volume")).unwrap();
+    let options = ScanOptions {
+        unavailable_roots: vec![alias.clone()],
+        ..Default::default()
+    };
+    let (catalog, report) = scan(roots, Some(&previous), &options, |_| {}).unwrap();
+    assert_paths(&catalog, std::slice::from_ref(&retained));
+    assert_cached_file(&previous, &catalog, &retained);
+    assert_eq!(report.preserved, 1);
+    assert_eq!(report.removed, 0);
+    assert_unavailable(&report, &alias);
+    assert_unavailable(&report, &target);
+}
+
+#[cfg(unix)]
+#[test]
 fn an_absent_offline_child_declared_through_an_alias_keeps_its_real_path() {
     let sandbox = canonical_sandbox();
     let retained = sandbox.track("library/volume/retained.flac");
@@ -400,6 +427,39 @@ fn an_absent_offline_child_declared_through_an_alias_keeps_its_real_path() {
     assert_eq!(report.removed, 0);
     assert_eq!(report.found, 2);
     assert_unavailable(&report, &volume);
+}
+
+#[cfg(unix)]
+#[test]
+fn an_offline_mountpoint_reached_under_a_link_is_not_read_as_an_audio_file() {
+    let sandbox = canonical_sandbox();
+    sandbox.track("external/volume.flac/retained.flac");
+    let root = sandbox.0.join("library");
+    let external = sandbox.0.join("external");
+    let volume = external.join("volume.flac");
+    let alias = root.join("external-link");
+    let neighbor = sandbox.track("library/live.flac");
+    std::os::unix::fs::symlink(&external, &alias).unwrap();
+    let options = ScanOptions {
+        follow_symlinks: true,
+        ..Default::default()
+    };
+    let (previous, _) = scan(std::slice::from_ref(&root), None, &options, |_| {}).unwrap();
+    let retained = alias.join("volume.flac/retained.flac");
+    assert_paths(&previous, &[retained.clone(), neighbor.clone()]);
+
+    std::fs::rename(&volume, sandbox.0.join("detached-volume")).unwrap();
+    std::fs::copy(&neighbor, &volume).unwrap();
+    let options = ScanOptions {
+        unavailable_roots: vec![volume],
+        force_read: true,
+        ..options
+    };
+    let (catalog, report) = scan(&[root], Some(&previous), &options, |_| {}).unwrap();
+    assert_paths(&catalog, &[retained.clone(), neighbor]);
+    assert_cached_file(&previous, &catalog, &retained);
+    assert_eq!((report.found, report.read, report.preserved), (1, 1, 1));
+    assert_unavailable(&report, &alias.join("volume.flac"));
 }
 
 #[cfg(unix)]

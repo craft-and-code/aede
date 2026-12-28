@@ -18,6 +18,8 @@ An unidentified codec leaves `lossless` empty in CSV and `null` in JSON, includi
 
 Album duration/byte totals saturate at `u64::MAX` instead of wrapping if persisted measures exceed that range in aggregate. Album-table integrity is `intact` only when every selected file has a positive container-check verdict. Mixed checked/unsupported or missing reports yield `not_verified`; all unsupported yields `nothing_to_check`, and any damaged verdict takes priority. These labels do not add a decoded-audio hash guarantee.
 
+An album’s duration is the sum of its known track durations. If an album has tracks and every duration is unknown, the duration cell is empty in CSV and `null` in JSON. An empty album or a measured zero duration still yields `0`.
+
 Raw result tables such as `albums --json`, `query --json` and `collection --json` retain unsigned 64-bit integer cells exactly, including totals above `2^53` and the saturated `u64::MAX` value. Their numeric cells agree with CSV; unknown values remain `null`, flags remain booleans and text retains its original characters. Sorting, pagination and writing with --output use the same table rendering.
 
 ## Syntax and arguments
@@ -52,6 +54,8 @@ aede export --graph --output graph.json
 ## Result and errors
 
 Choose a report path outside the active stores. Exports refuse active data/lock paths, existing audio, symbolic links and non-regular targets before mutation, and replace ordinary report files atomically; see the shared [output rules](options.md).
+
+When standard output is redirected to a file and a write fails, Aède reports an output error and exits with a failure status. For atomic replacement of a report file, use `--output`.
 
 The Aède data directory's `eac` subtree is reserved for retained rip observations, including when a directory alias reaches it.
 

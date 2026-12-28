@@ -446,6 +446,38 @@ fn a_code_only_origin_does_not_hide_named_places_with_the_same_code() {
 }
 
 #[test]
+fn case_variants_share_country_buckets_without_combining_conflicting_codes() {
+    let catalogue = library(&["First", "Second", "Legacy", "Fourth", "Fifth"]);
+    let mut held = Sources::default();
+    for (artist, area, code) in [
+        ("First", "France", Some("FR")),
+        ("Second", "FRANCE", Some("fr")),
+        ("Legacy", "france", None),
+        ("Fourth", "Springfield", Some("US")),
+        ("Fifth", "SPRINGFIELD", Some("CA")),
+    ] {
+        says_with_code(&mut held, &catalogue, artist, Some(area), code);
+    }
+
+    let all = countries(&catalogue, &held);
+    let (france, _) = find(&all, "france");
+    assert_eq!(france.len(), 1);
+    assert_eq!(france[0].code.as_deref(), Some("fr"));
+    assert_eq!(france[0].artists.len(), 3);
+    let (springfield, _) = find(&all, "springfield");
+    assert_eq!(springfield.len(), 2);
+    assert!(springfield.iter().all(|area| area.artists.len() == 1));
+
+    let buckets = crate::stats::country_buckets(&catalogue, &held);
+    assert_eq!(buckets.len(), 3);
+    assert!(buckets[0].label.eq_ignore_ascii_case("France"));
+    assert_eq!(buckets[0].count, 3);
+    for code in [" (CA)", " (US)"] {
+        assert!(buckets.iter().any(|bucket| bucket.label.ends_with(code)));
+    }
+}
+
+#[test]
 fn homonymous_areas_keep_their_own_codes_and_leave_ambiguous_origins_uncoded() {
     let catalog = library(&["US Artist", "CA Artist", "Legacy Artist"]);
     let mut held = Sources::default();

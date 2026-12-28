@@ -20,6 +20,8 @@ Un codec non identifié laisse `lossless` vide en CSV et à `null` en JSON, y co
 
 Les totaux de durée et d’octets des albums saturent à `u64::MAX` au lieu de revenir à zéro si la somme des mesures enregistrées dépasse cette plage. L’intégrité du tableau d’albums vaut `intact` seulement si chaque fichier sélectionné possède un verdict positif de contrôle du conteneur. Un mélange de fichiers contrôlés/non pris en charge, ou des rapports absents, donne `not_verified` ; tous non pris en charge donne `nothing_to_check`, et un verdict endommagé reste prioritaire. Ces libellés n’ajoutent pas une garantie de hash de l’audio décodé.
 
+La durée d’un album est la somme des durées connues de ses pistes. Si l’album contient des pistes dont aucune durée n’est connue, la cellule reste vide en CSV et vaut `null` en JSON. Un album vide ou une durée mesurée à zéro donne toujours `0`.
+
 Les tableaux bruts de résultats tels que `albums --json`, `query --json` et `collection --json` conservent exactement les cellules entières non signées sur 64 bits, y compris les totaux supérieurs à `2^53` et la valeur saturée `u64::MAX`. Leurs cellules numériques concordent avec le CSV ; les valeurs inconnues restent `null`, les indicateurs restent booléens et les textes conservent leurs caractères d’origine. Tris, pagination et écriture avec --output utilisent ce même rendu.
 
 ## Syntaxe et arguments
@@ -54,6 +56,8 @@ aede export --graph --output graph.json
 ## Résultat et erreurs
 
 Choisir un chemin de rapport distinct des stores actifs. Les exports refusent les données/verrous actifs, l’audio existant, les liens symboliques et cibles non ordinaires avant mutation, et remplacent atomiquement les rapports ordinaires ; voir la [référence des options](options.md).
+
+Si une écriture échoue quand la sortie standard est redirigée vers un fichier, Aède signale l’erreur et renvoie un code d’échec. Utilisez `--output` pour remplacer atomiquement un fichier de rapport.
 
 Si le fichier des conclusions est un lien symbolique dont la cible est indisponible, cette cible reste réservée. L’export JSON structurel peut être écrit vers une destination distincte.
 

@@ -1130,6 +1130,29 @@ fn a_bounded_document_refuses_oversize_or_replacement_before_parsing() {
 }
 
 #[test]
+fn a_text_document_truncated_after_open_does_not_return_its_remaining_prefix() {
+    let sandbox = StoreSandbox::new();
+    let path = sandbox.0.join("note.md");
+    let text = "# Heading\n\nThe full note.\n";
+    std::fs::write(&path, text).unwrap();
+
+    let error = read_text_with_open(&path, text.len() as u64, |path| {
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(path)?;
+        file.set_len("# Heading\n".len() as u64)?;
+        Ok(file)
+    })
+    .unwrap_err();
+    assert!(
+        error.to_string().contains("changed while reading"),
+        "{error}"
+    );
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "# Heading\n");
+}
+
+#[test]
 fn concurrent_legacy_reads_do_not_write_or_wait_for_the_writer_lock() {
     let sandbox = StoreSandbox::new();
     let path = catalog_path(&sandbox.0);

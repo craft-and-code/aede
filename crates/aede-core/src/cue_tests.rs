@@ -255,6 +255,7 @@ fn temporarily_unreadable_cue_preserves_only_the_unchanged_sources_previous_trac
         &[],
         &mut Vec::new(),
         &BTreeMap::new(),
+        false,
         |_| Some(&cached),
         |_| false,
     );

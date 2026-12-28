@@ -30,11 +30,13 @@ fn storage_weight_includes_recovery_files_only_for_the_selected_sqlite_catalogue
         fs::write(dir.join(name), vec![0; bytes]).unwrap();
     }
     assert_eq!(catalogue_weight(dir), 106);
+    fs::write(aede_core::integrity_store::path(dir), [0; 19]).unwrap();
+    assert_eq!(catalogue_weight(dir), 125);
     for (suffix, bytes) in [("-wal", 7), ("-shm", 11), ("-journal", 13)] {
         fs::write(dir.join(format!("{database}{suffix}")), vec![0; bytes]).unwrap();
     }
-    assert_eq!(catalogue_weight(dir), 36);
+    assert_eq!(catalogue_weight(dir), 55);
 
     fs::write(dir.join(database), [0; 17]).unwrap();
-    assert_eq!(catalogue_weight(dir), 53);
+    assert_eq!(catalogue_weight(dir), 72);
 }

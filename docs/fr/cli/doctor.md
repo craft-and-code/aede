@@ -50,6 +50,8 @@ Une piste sans numéro connu peut occuper une position libre sur son disque. Tou
 
 Quand un fichier comporte plusieurs totaux de pistes ou de disques, `doctor` utilise le plus grand total lisible, y compris celui d’un numéro écrit sous la forme `1/12`. Si un disque présent porte un numéro supérieur au total déclaré, l’avertissement omet ce total et signale quand même les positions manquantes.
 
+Une valeur comme `/12` peut fournir un total sans numéro. Une valeur dont le numéro est invalide, comme `unknown/12`, ne fournit aucun total.
+
 Le diagnostic de disque manquant peut rapprocher des dossiers portant le même UUID d’édition MusicBrainz valide même si leurs titres ou crédits d’artistes diffèrent. La casse de l’UUID est ignorée. Si un identifiant est absent ou mal formé, le rapprochement exige le même titre et le même artiste d’album connu. Deux UUID de groupes de parutions valides et distincts empêchent ce rapprochement et les suggestions de doublons ou d’éditions alternatives, même si les UUID figurent uniquement dans les groupes de parutions du catalogue. Les titres composés uniquement de signes sont comparés tels quels. Le diagnostic consulte le catalogue et les métadonnées mémorisées.
 
 Pour les morceaux d’une image, la complétude des albums utilise les totaux de pistes/disques et la présence de pochette intégrée de chaque membre. La numérotation ou la pochette du conteneur ne se transmet pas à un autre album interne. Les sélections CUE conservent les totaux annoncés par leur source APE partagée. Ces contrôles décrivent les métadonnées mémorisées ; extraction et transmission des pochettes suivent leurs propres profils pris en charge.

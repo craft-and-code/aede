@@ -106,3 +106,31 @@ fn scan_repairs_missing_fts_postings_even_when_search_rows_are_present() {
     let reader = browse::Reader::open(&path).unwrap().unwrap();
     assert_eq!(reader.tracks(dir.path(), 0, 10, "bleus").unwrap().ids, [0]);
 }
+
+#[test]
+fn unchanged_incremental_scan_rebuilds_missing_browse_totals() {
+    let dir = Directory::new("sqlite_patch_missing_bins");
+    let path = dir.path().join(FILE);
+    let mut catalog = super::super::tests::sample();
+    save(&path, Some(&catalog), false).unwrap();
+    Connection::open(&path)
+        .unwrap()
+        .execute("DELETE FROM browse_track_bins", [])
+        .unwrap();
+    catalog.scanned_at += 1;
+
+    let revision = previous_revision(&path, false).unwrap();
+    let output = stage(&path, &catalog, revision, revision + 1)
+        .unwrap()
+        .expect("incremental publication");
+    output.publish().unwrap();
+    let db = read_connection(&path).unwrap();
+    let total: i64 = db
+        .query_row(
+            "SELECT COALESCE(sum(count),0) FROM browse_track_bins",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(total, catalog.tracks.len() as i64);
+}

@@ -289,6 +289,42 @@ fn reset_and_missing_data_diagnostics_escape_the_data_path_and_preserve_the_cata
 }
 
 #[test]
+fn roots_refuses_stray_paths_before_listing_or_editing_exclusions() {
+    let library = PersonalLibrary::new();
+    let excluded = library.dir.join("Separate shelf");
+    std::fs::create_dir(&excluded).unwrap();
+    let folder = excluded.to_str().unwrap();
+    let before = snapshots(&library.dir);
+    for args in [
+        vec!["roots", "Shelf"],
+        vec!["roots", "--exclude", folder, "extra", "--no-scan"],
+        vec!["roots", "--exclude=", "--no-scan"],
+        vec!["roots", "--remove", "", "--no-scan"],
+    ] {
+        let result = run(&library.dir, &args);
+        assert!(!result.status.success(), "{args:?}: {result:?}");
+        assert_eq!(snapshots(&library.dir), before, "{args:?}");
+    }
+
+    let added = run(&library.dir, &["roots", "--exclude", folder, "--no-scan"]);
+    assert!(added.status.success(), "{added:?}");
+    let before_removal = snapshots(&library.dir);
+    let removal = run(
+        &library.dir,
+        &[
+            "roots",
+            "--exclude",
+            folder,
+            "--remove",
+            "extra",
+            "--no-scan",
+        ],
+    );
+    assert!(!removal.status.success(), "{removal:?}");
+    assert_eq!(snapshots(&library.dir), before_removal);
+}
+
+#[test]
 fn roots_requires_one_remove_path_and_only_defers_actual_changes() {
     let library = PersonalLibrary::new();
     let watched = library.dir.join("Separate shelf");

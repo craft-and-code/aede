@@ -194,6 +194,12 @@ fn announced(tags: &BTreeMap<String, Vec<String>>, field: &str, numbered: &str) 
     };
     let from_pair = values(numbered)
         .filter_map(|value| value.split_once('/'))
+        // `/12` declares a total without a position, but a malformed
+        // supplied position is not evidence that the file declares 12 parts.
+        .filter(|(index, _)| {
+            let index = index.trim();
+            index.is_empty() || index.parse::<u32>().is_ok()
+        })
         .filter_map(|(_, total)| leading(total));
     from_pair.chain(values(field).filter_map(leading)).max()
 }

@@ -43,6 +43,24 @@ fn multiple_values_v24() {
 }
 
 #[test]
+fn unnamed_user_text_cannot_supply_an_artist_tag() {
+    for (id, encoding) in [("TXX", 0), ("TXXX", 3)] {
+        let mut tags = RawTags::default();
+        tags.insert("artist", "Real artist");
+        for frame in [
+            b"\0artist\0Other artist".as_slice(),
+            b" \t\0artist\0Other artist",
+        ] {
+            let mut payload = vec![encoding];
+            payload.extend_from_slice(frame);
+            handle_frame(id, &payload, &mut tags);
+        }
+        assert_eq!(tags.all("artist"), ["Real artist"], "{id}");
+        assert!(!tags.fields.contains_key(""));
+    }
+}
+
+#[test]
 fn picture_frames_require_a_description_boundary_and_embedded_bytes() {
     let png = include_bytes!("../../tests/fixtures/images/rgba.png");
     for (id, format, encoding, description) in [
@@ -728,6 +746,12 @@ fn m0_audit_id3_label_lists_keep_slots_before_general_text_cleanup() {
                 big_endian,
             ));
             body.extend(frame("TXXX", &["", "Ignored text"], encoding, big_endian));
+            body.extend(frame(
+                "TXXX",
+                &["", "artist", "Also ignored"],
+                encoding,
+                big_endian,
+            ));
             let mut bytes = b"ID3\x04\0\0".to_vec();
             bytes.extend(syncsafe_size(body.len()));
             bytes.extend(body);

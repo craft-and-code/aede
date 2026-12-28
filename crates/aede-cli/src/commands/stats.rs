@@ -207,7 +207,7 @@ fn where_it_lives(args: &Args, catalog: &Catalog) {
     print!("{}", t.render());
     println!(
         "  {}",
-        ui::dim("aede backup writes all four to one file; AEDE_HOME moves them")
+        ui::dim("aede backup saves these stores in one file; AEDE_HOME selects their folder")
     );
 }
 
@@ -217,6 +217,7 @@ fn catalogue_weight(dir: &std::path::Path) -> u64 {
     let stores = [
         catalog,
         aede_core::conclusions::conclusions_path(dir),
+        aede_core::integrity_store::path(dir),
         aede_core::user::user_path(dir),
         dir.join(aede_core::user::sqlite::FILE),
         dir.join("personal.sqlite3-journal"),

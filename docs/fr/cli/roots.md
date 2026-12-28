@@ -22,6 +22,8 @@ Pendant un scan, une entrée exclue reste ignorée si elle a été remplacée pa
 aede roots [--no-scan] [--remove DOSSIER | --exclude DOSSIER [--remove]]
 ```
 
+La consultation et la modification des exclusions refusent les chemins passés en plus. Un chemin vide est refusé avant toute modification.
+
 Aucun argument pour la liste. Avec --remove seul, passer un seul chemin et le mettre entre guillemets s’il contient des espaces. --exclude prend son dossier en valeur. --no-scan exige l’une de ces modifications.
 
 ## Options de cette commande

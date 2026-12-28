@@ -262,25 +262,14 @@ fn handle_frame(id: &str, payload: &[u8], tags: &mut RawTags) {
             tags.has_embedded_art |= has_picture_data(id, payload);
         }
         "TXXX" | "TXX" => {
-            let raw = text_values(payload);
-            let positional_key = raw
-                .first()
-                .map(|description| user_key(description.trim_end_matches('\0').trim()))
-                .filter(|key| {
-                    matches!(
-                        super::canonical_key(key).as_str(),
-                        "label" | "musicbrainz_labelid"
-                    )
-                });
-            let values = if positional_key.is_some() {
-                raw
-            } else {
-                decode_text_frame(payload)
-            };
-            if values.len() >= 2 {
-                let key = positional_key.unwrap_or_else(|| user_key(&values[0]));
-                for value in &values[1..] {
-                    tags.insert(&key, value.clone());
+            // The description occupies the first slot even when empty. Only
+            // insertion decides which value slots are retained.
+            if let Some((description, values)) = text_values(payload).split_first()
+                && let Some(description) = super::nonblank_text(description)
+            {
+                let key = user_key(description);
+                for value in values {
+                    tags.insert(&key, value.as_str());
                 }
             }
         }

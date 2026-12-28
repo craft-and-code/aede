@@ -10,6 +10,8 @@ Si l’archive contient un catalogue et que des fichiers de récupération SQLit
 
 Aède refuse une archive qui change pendant son ouverture ou sa lecture. Sous Unix, ce contrôle couvre aussi les réécritures détectables qui conservent la taille et la date de modification de l’archive.
 
+Aède refuse aussi une archive contenant des clés JSON en double, y compris à l’intérieur d’un magasin et lorsque des clés équivalentes utilisent des échappements différents. Ce contrôle précède tout remplacement de données.
+
 Arrêter le serveur pour une récupération réelle. Sauvegarder les données actuelles avant pour revenir en arrière. Pour un essai, utiliser un dossier --data vide distinct et examiner son contenu avant la production. --yes saute volontairement la confirmation.
 
 Restaurer les comptes conserve propriétaires stables et vérificateurs des mots de passe, mais renouvelle l’époque des identifiants pour invalider toutes les anciennes sessions. Les versions 1 et 2, sans comptes, laissent les identifiants existants intacts. Destinations de comptes et archives avec identifiants exigent des permissions Unix privées. [Reset](reset.md) préserve aussi les comptes.

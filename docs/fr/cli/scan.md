@@ -10,9 +10,11 @@ Le scan conserve la pochette déjà associée si l’image est temporairement il
 
 Quand le scan suit les liens symboliques, il conserve aussi les pistes déjà indexées sur un volume déclaré indisponible en dehors de l’arborescence suivie. Cela couvre les points de montage disparus sous un lien suivi.
 
+Lorsque l’hôte signale explicitement un alias comme indisponible, le scan conserve les entrées en cache sous le chemin déclaré et le chemin résolu dans les racines sélectionnées. Cela vaut aussi quand ce scan ignore les liens symboliques.
+
 Ajouter un dossier parent conserve un sous-dossier explicitement suivi si le scan du parent ne peut pas l’atteindre, par exemple s’il est indisponible ou si le parcours ordinaire ignore un lien symbolique sur son chemin.
 
-Un sous-dossier signalé comme indisponible par l’hôte reste surveillé même si son point de montage est accessible. Si un fichier occupe ce point de montage, le scan l’ignore tant que le volume est signalé indisponible.
+Un sous-dossier signalé comme indisponible par l’hôte reste surveillé même si son point de montage est accessible. Si un fichier occupe ce point de montage, le scan l’ignore tant que le volume est signalé indisponible, y compris lorsqu’un lien symbolique mène au dossier parent.
 
 Un sous-dossier nommé explicitement peut être scanné même si son dossier parent ne peut pas être listé. Si la liste du sous-dossier est complète, le scan peut détecter les fichiers qui en ont été retirés. Les entrées des dossiers voisins illisibles sont conservées.
 
@@ -66,6 +68,8 @@ Un en-tête MP4 qui indique une durée indéfinie ou utilise une version non pri
 
 Le codec d’un MP4 sans description audio exploitable reste inconnu. Le premier scan ordinaire après ce correctif relit les entrées MP4 en cache marquées AAC, y compris les pistes d’images disque.
 
+Les champs de texte personnalisés ID3 doivent avoir une description non vide. Les champs sans description sont ignorés entièrement. Utilisez `scan --full` pour actualiser les tags déjà mis en cache par un ancien lecteur.
+
 ## Images APE accompagnées d’un CUE
 
 Un fichier CUE en UTF-8 placé à côté d’un APE stéréo 16 bits à 44,1 kHz permet d’indexer les pistes d’un même disque. La ligne `FILE` désigne le nom exact de l’APE dans le même dossier. Chaque `INDEX 01` fixe le début d’une piste. La piste suivante ou la fin de l’image fixe sa limite. Le CUE fournit les titres, les interprètes, la date et le genre lorsqu’ils sont renseignés. Les feuilles qui visent un autre format ou qui comportent plusieurs entrées `FILE` sont ignorées avant la validation des métadonnées des pistes. Une feuille APE invalide ou ambiguë laisse le fichier physique dans le catalogue et peut donner lieu à un diagnostic de scan.
@@ -79,6 +83,8 @@ Les pistes sans titre s’affichent sous le nom `Track N`. Les labels hérités 
 Si une feuille déjà indexée est temporairement illisible, le scan signale l’erreur et conserve ses pistes tant que la taille et l’horodatage précis du fichier APE correspondent et qu’aucune autre feuille ne le décrit. Cette règle vaut aussi quand le parcours ne peut pas atteindre la feuille. Un scan complet ultérieur peut confirmer sa suppression.
 
 L’indexation du CUE vérifie la taille de l’APE et la précision d’horodatage fournie par le système de fichiers. Un APE modifié pendant cette étape est signalé, afin de ne pas rattacher les limites des pistes à une autre version du fichier.
+
+Avec `--follow-symlinks`, un lien vers un CUE placé à côté de l’APE peut aussi être indexé. La ligne `FILE` désigne toujours l’APE à côté du lien. La lecture revérifie son nom et les limites indexées.
 
 Le FLAC natif exige un bloc STREAMINFO initial complet et une chaîne de métadonnées correctement terminée. Les conteneurs AIFF et AIFC exigent un bloc de description audio complet. Utilisez `scan --full` pour revérifier les fichiers déjà présents dans un ancien catalogue.
 

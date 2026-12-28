@@ -24,6 +24,8 @@ aede roots [--no-scan] [--remove FOLDER | --exclude FOLDER [--remove]]
 
 Use no argument to list the folders. With --remove alone, pass exactly one path and quote it if it contains spaces. --exclude takes its own folder value. --no-scan requires one of these changes.
 
+Listing and exclusion changes refuse extra positional arguments. An empty path is refused before a change can be applied.
+
 ## Options for this command
 
 | Option | Meaning |

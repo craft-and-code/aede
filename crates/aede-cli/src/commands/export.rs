@@ -15,6 +15,7 @@
 //! **M3U** is not an export of the catalog but of a *selection*: whatever is on
 //! screen, handed to a player.
 
+use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
 
 pub use aede_core::catalog_export::rows_json;
@@ -97,7 +98,13 @@ pub fn emit(args: &Args, text: &str) -> Res {
                 )
             );
         }
-        None => print!("{text}"),
+        None => {
+            let mut stdout = io::stdout().lock();
+            stdout
+                .write_all(text.as_bytes())
+                .and_then(|()| stdout.flush())
+                .map_err(|error| format!("cannot write export to standard output: {error}"))?;
+        }
     }
     Ok(())
 }

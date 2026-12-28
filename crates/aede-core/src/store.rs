@@ -380,7 +380,8 @@ pub fn read_text(path: &Path) -> io::Result<String> {
     read_text_bounded(path, u64::MAX)
 }
 
-pub(crate) fn read_text_bounded(path: &Path, max_bytes: u64) -> io::Result<String> {
+/// Like [`read_text`], with an explicit input byte limit checked before reading.
+pub fn read_text_bounded(path: &Path, max_bytes: u64) -> io::Result<String> {
     read_text_with_open(path, max_bytes, |path| std::fs::File::open(path))
 }
 
@@ -394,7 +395,7 @@ fn read_text_with_open(
     if !inspected.is_file() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            "store must be a regular file",
+            "source is not an ordinary file",
         ));
     }
     if inspected.len() > max_bytes {

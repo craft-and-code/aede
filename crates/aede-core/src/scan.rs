@@ -382,6 +382,7 @@ pub fn scan(
         &cue_sheets,
         &mut report.failures,
         &fractions,
+        options.follow_symlinks,
         |file| {
             let old = cache.get(file.path.as_str()).copied()?;
             let fraction = fractions.get(&file.path)?;
@@ -907,7 +908,9 @@ impl<'a> Walker<'a> {
             // erase its old files or retain an unselected parent's siblings.
             self.failure(&path, VOLUME_UNAVAILABLE);
             self.offline.insert(path);
-            self.offline.insert(canonical);
+            // A second spelling needs its own retention scope if it was also
+            // watched. Merely marking it offline would skip its failure record.
+            offline.insert(canonical);
         }
         // A followed link can reach a volume outside every lexical root. Keep
         // its identity for traversal checks without retaining unvisited paths.
@@ -927,7 +930,10 @@ impl<'a> Walker<'a> {
             })
             .collect();
         for path in blocked {
-            self.failure(&path, VOLUME_UNAVAILABLE);
+            if !self.is_reported_offline(&path) {
+                self.failure(&path, VOLUME_UNAVAILABLE);
+                self.offline.insert(path);
+            }
         }
     }
 

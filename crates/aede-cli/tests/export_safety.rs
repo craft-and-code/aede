@@ -14,6 +14,36 @@ impl Drop for OutputDirectory {
     }
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn export_reports_a_failed_standard_output_write() {
+    let fixture = OutputDirectory(
+        std::env::temp_dir().join(format!("aede-catalogue-full-stdout-{}", std::process::id())),
+    );
+    let catalogue = store::catalog_path(&fixture.0);
+    store::save_catalog_only(&model::Catalog::default(), &catalogue).unwrap();
+
+    for format in ["--json", "--csv"] {
+        let stdout = std::fs::OpenOptions::new()
+            .write(true)
+            .open("/dev/full")
+            .unwrap();
+        let result = Command::new(env!("CARGO_BIN_EXE_aede"))
+            .args(["export", format, "--data"])
+            .arg(&fixture.0)
+            .env("NO_COLOR", "1")
+            .stdout(stdout)
+            .output()
+            .unwrap();
+        let error = String::from_utf8_lossy(&result.stderr);
+        assert_eq!(result.status.code(), Some(1), "{format}: {error}");
+        assert!(
+            error.contains("cannot write export to standard output"),
+            "{format}: {error}"
+        );
+    }
+}
+
 #[test]
 fn export_preserves_sqlite_migration_backups_and_future_catalogue_paths() {
     let directory = OutputDirectory(std::env::temp_dir().join(format!(

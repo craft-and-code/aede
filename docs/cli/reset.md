@@ -1,12 +1,12 @@
 # reset — Remove the catalog snapshot, including watched roots, while keeping separate stores
 
-reset deletes catalog.json after presenting what it holds and asking for confirmation. It does not delete audio, sources.json, user.json or conclusions.json. Personal notes, ratings, favorites, fingerprints, integrity verdicts and imported analyses kept in those separate stores survive.
+After presenting the catalog and asking for confirmation, `reset` removes the active JSON catalog or empties the active SQLite catalog while keeping SQLite selected. Audio, personal data, sources and separately stored conclusions are preserved.
 
 For an older catalog still containing inline conclusions, reset saves those verdicts, fingerprints and imported analyses to conclusions.json after confirmation and before deleting the catalog. If that preservation fails, the catalog remains intact and reset reports an error.
 
-Watched folders live in catalog.json: they must be named again when rebuilding. The command prints a scan command with the previous roots. Copy it before closing the terminal. Despite an older help summary, reset does not preserve the roots inside a replacement catalog.
+Watched folders must be named again when rebuilding. The printed scan command includes the absolute data directory and the previous roots. Copy it before closing the terminal.
 
-In POSIX shells, the printed command retains spaces, quotes and dollar signs in root names literally.
+In POSIX shells, the printed command retains spaces, quotes and dollar signs in the data directory and root names literally.
 
 Make a backup before using reset if you need to recover the exact catalog snapshot. --yes accepts the deletion without a prompt; it does not make it reversible. If no catalog exists, reset reports that nothing needs removing.
 

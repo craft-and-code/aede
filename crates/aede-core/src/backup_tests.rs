@@ -11,6 +11,31 @@ use crate::sources::{ArtistFacts, Confidence, Facts, SourceRecord};
 use crate::tags::RawTags;
 
 #[test]
+fn backup_read_refuses_duplicate_store_and_nested_keys() {
+    let dir = crate::store_lock::test_support::Directory::new("backup-duplicate-keys");
+    let path = dir.path().join("duplicate.aede");
+    let personal = crate::user::to_json(&user()).to_string_compact();
+    let duplicate_top = format!(
+        r#"{{"format_version":{BACKUP_FORMAT_VERSION},"user":{personal},"\u0075ser":null}}"#
+    );
+    let duplicate_nested = format!(
+        r#"{{"format_version":{BACKUP_FORMAT_VERSION},"user":{{"format_version":{},"annotations":[],"annotations":[]}}}}"#,
+        crate::user::USER_FORMAT_VERSION
+    );
+    for document in [duplicate_top, duplicate_nested] {
+        std::fs::write(&path, &document).unwrap();
+        let Err(StoreError::Parse(error)) = read(&path) else {
+            panic!("archive with duplicate keys was not refused: {document}");
+        };
+        assert!(error.to_string().contains("duplicate object key"));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), document);
+    }
+    let unique = format!(r#"{{"format_version":{BACKUP_FORMAT_VERSION},"user":{personal}}}"#);
+    std::fs::write(&path, unique).unwrap();
+    assert!(read(&path).unwrap().user.held().is_some());
+}
+
+#[test]
 fn m2_storage_audit_explicit_restore_repairs_a_corrupt_catalogue_without_changing_storage_choice() {
     let mut minimal = whole();
     minimal.conclusions = Part::Empty;

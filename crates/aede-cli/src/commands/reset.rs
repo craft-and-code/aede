@@ -88,6 +88,19 @@ pub fn reset(args: &Args) -> Res {
         return Ok(());
     }
 
+    let rebuild = if catalog.roots.is_empty() {
+        None
+    } else {
+        let data = std::path::absolute(&dir)?;
+        let data = super::navigation::shell_arg(&data.to_string_lossy());
+        let roots: Vec<_> = catalog
+            .roots
+            .iter()
+            .map(|root| super::navigation::shell_arg(root))
+            .collect();
+        Some(format!("--data {data} -- {}", roots.join(" ")))
+    };
+
     // Read-only loading keeps old inline conclusions available in memory.
     // Preserve them independently before deleting their only on-disk copy;
     // an unsuccessful migration must leave that original catalog intact.
@@ -101,20 +114,15 @@ pub fn reset(args: &Args) -> Res {
 
     // The folders are printed after the deletion, not before: at that point
     // they are the only way back, and they have to be readable on screen.
-    let roots = &catalog.roots;
     if store::sqlite::is_catalog(&catalog_file) {
         store::sqlite::reset(&catalog_file)?;
     } else {
         std::fs::remove_file(&catalog_file)?;
     }
     println!("{} catalog removed", ui::green("→"));
-    if !roots.is_empty() {
-        let quoted: Vec<String> = roots
-            .iter()
-            .map(|root| super::navigation::shell_arg(root))
-            .collect();
+    if let Some(rebuild) = rebuild {
         println!("  {}", ui::dim("to rebuild it:"));
-        println!("  aede scan {}", ui::literal(&quoted.join(" ")));
+        println!("  aede scan {}", ui::literal(&rebuild));
     }
     Ok(())
 }

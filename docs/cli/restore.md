@@ -10,6 +10,8 @@ If the archive includes a catalogue and SQLite recovery files remain while the m
 
 An archive that changes while Aède opens or reads it is refused. On Unix this includes detectable in-place edits that preserve the archive length and modification time.
 
+Aède also refuses an archive with duplicate JSON keys, including within a store and when equivalent keys use different escape sequences. This check runs before any store is replaced.
+
 Stop the server first for a production recovery. Save the current data directory/bundle before restoring so you can go back. For a rehearsal, use a separate empty --data directory and inspect its contents before touching production. --yes skips the confirmation deliberately.
 
 Restoring accounts preserves their stable owners and password verifiers, but rotates the credential epoch to invalidate all previous sessions. Versions 1 and 2 contain no accounts and leave existing credentials untouched. Account destinations and credential archives must have private Unix permissions. [Reset](reset.md) also preserves accounts.

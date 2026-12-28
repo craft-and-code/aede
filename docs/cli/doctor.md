@@ -52,6 +52,8 @@ A track without a known number can fill a gap on its disc, and any track can sup
 
 When a file contains repeated track or disc totals, `doctor` uses the largest readable total, including the total in a number written as `1/12`. A declared disc total below a known disc position is omitted from the warning. Gaps between known discs are still reported.
 
+A value such as `/12` can supply a total without a position. A malformed position such as `unknown/12` supplies no total.
+
 Missing-disc diagnosis can combine folders with the same valid MusicBrainz edition UUID even when their titles or artist credits differ. UUIDs are compared case-insensitively. Where an identifier is missing or malformed, the fallback requires the same title and a known matching album artist. Different valid release-group UUIDs disqualify that fallback and prevent inferred duplicate or alternate edition links, including when those UUIDs are only retained in the catalogue's release groups. Symbol-only titles are compared literally. The diagnostic reads the catalogue without modifying the editions or source audio.
 
 For image members, album completeness uses each member's declared track/disc totals and embedded-art presence. A container's numbering or artwork cannot leak into another internal album. CUE selections retain their shared APE source's declared totals. These checks describe retained metadata; artwork extraction and delivery have their own supported profiles.
