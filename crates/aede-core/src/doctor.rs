@@ -18,7 +18,7 @@ use crate::text;
 /// `Warning` before `Info`, and [`diagnose`] sorts on it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Severity {
-    /// Prevents the rest from working (no title, no duration).
+    /// Points at a file that may not play as recorded (damage, no duration).
     Error,
     /// Degrades browsing or ranking.
     Warning,
@@ -52,7 +52,8 @@ pub enum IssueKind {
     MissingTrackNumber,
     /// Duration could not be read, which usually points at a truncated or corrupted file.
     MissingDuration,
-    /// Same artist and title heard again at a near-identical duration: the copies waste space.
+    /// Same artist and title heard again at a near-identical duration. Usually one recording kept
+    /// on several releases, which is ordinary.
     DuplicateTrack,
     /// Matching acoustic fingerprints, a perceptual hint independent of tags.
     SameAudio,
@@ -110,19 +111,19 @@ impl IssueKind {
     /// Weight given to this kind of problem, which fixes its rank in the report.
     pub fn severity(self) -> Severity {
         match self {
+            IssueKind::MissingDuration | IssueKind::DamagedAudio | IssueKind::Md5Mismatch => {
+                Severity::Error
+            }
             IssueKind::MissingTitle
             | IssueKind::MissingArtist
-            | IssueKind::MissingDuration
-            | IssueKind::DamagedAudio
-            | IssueKind::Md5Mismatch => Severity::Error,
-            IssueKind::MissingAlbum
-            | IssueKind::DuplicateTrack
+            | IssueKind::MissingAlbum
             | IssueKind::SameAudio
             | IssueKind::DuplicateAlbum
             | IssueKind::IncompleteAlbum
-            | IssueKind::MixedQuality
             | IssueKind::SuspiciousYear => Severity::Warning,
             IssueKind::MissingDate
+            | IssueKind::DuplicateTrack
+            | IssueKind::MixedQuality
             | IssueKind::MissingTrackNumber
             | IssueKind::MissingCover
             | IssueKind::SourceDisagrees
@@ -229,12 +230,64 @@ pub struct Issue {
     pub detail: String,
     /// Files concerned (a single one, or several for duplicates).
     pub files: Vec<String>,
+    /// Catalogue entries the observation is about, so a reader can open them.
+    pub subjects: Vec<(model::EntityKind, Id)>,
+    /// The values inside `detail`, by a stable name, for a client that writes its own sentence.
+    pub facts: BTreeMap<&'static str, String>,
+    /// The source has no usual place for this information, so its absence is only a remark.
+    routine: bool,
 }
 
 impl Issue {
-    /// Weight of the observation, taken from its kind: no problem carries a level of its own.
+    fn new(kind: IssueKind, detail: String, files: Vec<String>) -> Self {
+        Self {
+            kind,
+            detail,
+            files,
+            subjects: Vec::new(),
+            facts: BTreeMap::new(),
+            routine: false,
+        }
+    }
+
+    fn about(mut self, kind: model::EntityKind, id: Id) -> Self {
+        self.subjects.push((kind, id));
+        self
+    }
+
+    /// Point at the first track a file holds.
+    fn about_file(self, catalog: &Catalog, file: Id) -> Self {
+        match catalog.tracks.iter().find(|track| track.file_id == file) {
+            Some(track) => self.about(model::EntityKind::Track, track.id),
+            None => self,
+        }
+    }
+
+    fn about_entity(self, catalog: &Catalog, entity: &crate::user::EntityRef) -> Self {
+        match entity.resolve(catalog) {
+            Some(id) => self.about(entity.kind, id),
+            None => self,
+        }
+    }
+
+    fn with(mut self, name: &'static str, value: impl ToString) -> Self {
+        self.facts.insert(name, value.to_string());
+        self
+    }
+
+    fn routine_when(mut self, routine: bool) -> Self {
+        self.routine = routine;
+        self
+    }
+
+    /// Weight of the observation: that of its kind, unless the source could not be expected to
+    /// carry what is missing.
     pub fn severity(&self) -> Severity {
-        self.kind.severity()
+        if self.routine {
+            Severity::Info
+        } else {
+            self.kind.severity()
+        }
     }
 }
 
@@ -289,17 +342,13 @@ pub fn orphaned_relation_annotations(
                         crate::user::same_annotation_relation(catalog, &annotation.relation, relation)
                     }))
         })
-        .map(|annotation| Issue {
-            kind: IssueKind::OrphanedRelationAnnotation,
-            detail: format!(
+        .map(|annotation| Issue::new(IssueKind::OrphanedRelationAnnotation, format!(
                 "{} → {} → {} is not in the current graph; it is kept — aede relation {} --remove drops your annotation",
                 annotation.relation.source.to_token(),
                 annotation.relation.kind,
                 annotation.relation.target.to_token(),
                 annotation.relation.id()
-            ),
-            files: Vec::new(),
-        })
+            ), Vec::new()))
         .collect()
 }
 
@@ -327,14 +376,54 @@ fn tagged_track_title<'a>(file: &'a model::AudioFile, track: &model::Track) -> O
         .and_then(crate::tags::nonblank_text)
 }
 
+/// A disc track whose title is not the numbered fallback was named by the listener.
+fn named_by_hand(catalog: &Catalog, track: &model::Track) -> bool {
+    let fallback = match (track.sacd, catalog.image_entry(track)) {
+        (Some(_), _) => track.track_no.map(|number| format!("Track {number}")),
+        (None, Some(entry)) => entry.display_title().map(Cow::into_owned),
+        (None, None) => None,
+    };
+    crate::disc_names::accepts(catalog, track)
+        && fallback.is_some_and(|fallback| fallback != track.title)
+}
+
+/// Discs and video files hold a performance rather than tagged songs: a chapter without a name is
+/// how they are made, not something their owner forgot.
+fn rarely_tagged(catalog: &Catalog, track: &model::Track, path: &str) -> bool {
+    track.sacd.is_some()
+        || catalog
+            .image_entry(track)
+            .is_some_and(|entry| entry.is_timed() && !entry.is_cue())
+        || std::path::Path::new(path)
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .is_some_and(|extension| {
+                ["mkv", "webm", "mp4", "m4v", "mov", "avi"]
+                    .iter()
+                    .any(|video| extension.eq_ignore_ascii_case(video))
+            })
+}
+
 fn check_tracks(catalog: &Catalog, issues: &mut Vec<Issue>) {
+    // Only disc tracks can owe their artist to an entered name rather than to a tag.
+    let credited = std::cell::LazyCell::new(|| {
+        catalog
+            .credits
+            .iter()
+            .filter(|credit| {
+                credit.entity_kind == model::EntityKind::Track && credit.role == "main"
+            })
+            .map(|credit| credit.entity_id)
+            .collect::<BTreeSet<_>>()
+    });
     for track in &catalog.tracks {
         let Some(file) = catalog.file_of_track(track) else {
             continue;
         };
         let path = file.path.clone();
+        let untagged_source = rarely_tagged(catalog, track, &path);
 
-        if tagged_track_title(&file, track).is_none() {
+        if tagged_track_title(&file, track).is_none() && !named_by_hand(catalog, track) {
             let detail = if track.sacd.is_some() {
                 format!(
                     "no title in the SACD track table; shown as \"{}\"",
@@ -359,53 +448,73 @@ fn check_tracks(catalog: &Catalog, issues: &mut Vec<Issue>) {
             } else {
                 format!("title inferred from the file name: \"{}\"", track.title)
             };
-            issues.push(Issue {
-                kind: IssueKind::MissingTitle,
-                detail,
-                files: vec![path.clone()],
-            });
+            issues.push(
+                Issue::new(IssueKind::MissingTitle, detail, vec![path.clone()])
+                    .about(model::EntityKind::Track, track.id)
+                    .with("shown_as", &track.title)
+                    .routine_when(untagged_source),
+            );
         }
-        if model::builder::credited(&file.tags, "artists", "artist").is_empty() {
-            issues.push(Issue {
-                kind: IssueKind::MissingArtist,
-                detail: "no usable artist in the tags".into(),
-                files: vec![path.clone()],
-            });
+        if model::builder::credited(&file.tags, "artists", "artist").is_empty()
+            && !(crate::disc_names::accepts(catalog, track) && credited.contains(&track.id))
+        {
+            issues.push(
+                Issue::new(
+                    IssueKind::MissingArtist,
+                    "no usable artist in the tags".into(),
+                    vec![path.clone()],
+                )
+                .about(model::EntityKind::Track, track.id)
+                .routine_when(untagged_source),
+            );
         }
         if track.release_id.is_none() {
-            issues.push(Issue {
-                kind: IssueKind::MissingAlbum,
-                detail: "track cannot be attached to an album".into(),
-                files: vec![path.clone()],
-            });
+            issues.push(
+                Issue::new(
+                    IssueKind::MissingAlbum,
+                    "track cannot be attached to an album".into(),
+                    vec![path.clone()],
+                )
+                .about(model::EntityKind::Track, track.id)
+                .routine_when(untagged_source),
+            );
         }
         if track.duration_ms.is_none() {
-            issues.push(Issue {
-                kind: IssueKind::MissingDuration,
-                detail: "duration not determined: file possibly corrupted".into(),
-                files: vec![path.clone()],
-            });
+            issues.push(
+                Issue::new(
+                    IssueKind::MissingDuration,
+                    "duration not determined: file possibly corrupted".into(),
+                    vec![path.clone()],
+                )
+                .about(model::EntityKind::Track, track.id),
+            );
         }
         if track.release_id.is_some() && track.track_no.is_none() {
-            issues.push(Issue {
-                kind: IssueKind::MissingTrackNumber,
-                detail: "playback order not guaranteed within the album".into(),
-                files: vec![path.clone()],
-            });
+            issues.push(
+                Issue::new(
+                    IssueKind::MissingTrackNumber,
+                    "playback order not guaranteed within the album".into(),
+                    vec![path.clone()],
+                )
+                .about(model::EntityKind::Track, track.id),
+            );
         }
 
         let year = catalog.track_date(track).and_then(|(_, year)| year);
         match year {
-            None => issues.push(Issue {
-                kind: IssueKind::MissingDate,
-                detail: "no usable year".into(),
-                files: vec![path],
-            }),
-            Some(year) if !(1860..=2100).contains(&year) => issues.push(Issue {
-                kind: IssueKind::SuspiciousYear,
-                detail: format!("year announced: {year}"),
-                files: vec![path],
-            }),
+            None => issues.push(
+                Issue::new(IssueKind::MissingDate, "no usable year".into(), vec![path])
+                    .about(model::EntityKind::Track, track.id),
+            ),
+            Some(year) if !(1860..=2100).contains(&year) => issues.push(
+                Issue::new(
+                    IssueKind::SuspiciousYear,
+                    format!("year announced: {year}"),
+                    vec![path],
+                )
+                .about(model::EntityKind::Track, track.id)
+                .with("year", year),
+            ),
             Some(_) => {}
         }
     }
@@ -421,11 +530,14 @@ fn check_integrity(catalog: &Catalog, issues: &mut Vec<Issue>) {
         if let Some(record) = &file.integrity
             && let crate::audit::integrity::Verdict::Damaged { detail } = &record.verdict
         {
-            issues.push(Issue {
-                kind: IssueKind::DamagedAudio,
-                detail: format!("{detail} — restore from a backup or rip again"),
-                files: vec![file.path.clone()],
-            });
+            issues.push(
+                Issue::new(
+                    IssueKind::DamagedAudio,
+                    format!("{detail} — restore from a backup or rip again"),
+                    vec![file.path.clone()],
+                )
+                .about_file(catalog, file.id),
+            );
         }
     }
 }
@@ -485,11 +597,11 @@ fn check_source_quality(
             ),
             ReviewReason::PriorDecision => continue,
         };
-        issues.push(Issue {
-            kind,
-            files: files_for_entity(catalog, &item.entity),
-            detail,
-        });
+        issues.push(
+            Issue::new(kind, detail, files_for_entity(catalog, &item.entity))
+                .about_entity(catalog, &item.entity)
+                .with("source", &item.source),
+        );
     }
 
     // A trusted recording may still carry only identification facts. That is
@@ -533,17 +645,13 @@ fn check_source_quality(
         incomplete_files.extend(files_for_entity(catalog, &entity));
     }
     if !reported_recordings.is_empty() {
-        issues.push(Issue {
-            kind: IssueKind::IncompleteSourceCredits,
-            detail: format!(
+        issues.push(Issue::new(IssueKind::IncompleteSourceCredits, format!(
                 "{} identified without a complete relationship pass — run aede credits to inspect lookup status",
                 match reported_recordings.len() {
                     1 => "1 recording is".to_string(),
                     count => format!("{count} recordings are"),
                 }
-            ),
-            files: incomplete_files,
-        });
+            ), incomplete_files).with("recordings", reported_recordings.len()));
     }
 }
 
@@ -626,17 +734,25 @@ fn check_source_disagreements(
                     continue;
                 }
                 for (field, a, b) in conflicting_fields(&left.facts, &right.facts) {
-                    issues.push(Issue {
-                        kind: IssueKind::SourcesDisagree,
-                        detail: format!(
-                            "{} {}: {} says {field} is \"{a}\", {} says \"{b}\"",
-                            entity.kind.as_str(),
-                            entity.key,
-                            left.source,
-                            right.source
-                        ),
-                        files: files_for_entity(catalog, &entity),
-                    });
+                    issues.push(
+                        Issue::new(
+                            IssueKind::SourcesDisagree,
+                            format!(
+                                "{} {}: {} says {field} is \"{a}\", {} says \"{b}\"",
+                                entity.kind.as_str(),
+                                entity.key,
+                                left.source,
+                                right.source
+                            ),
+                            files_for_entity(catalog, &entity),
+                        )
+                        .about_entity(catalog, &entity)
+                        .with("field", field)
+                        .with("source", &left.source)
+                        .with("value", &a)
+                        .with("other_source", &right.source)
+                        .with("other_value", &b),
+                    );
                 }
             }
         }
@@ -764,14 +880,21 @@ fn check_sources(
                     .find_map(|track| catalog.file(track.file_id))
                     .map(|file| file.path.as_str())
             });
-            issues.push(Issue {
-                kind: IssueKind::SourceDisagrees,
-                detail: format!(
-                    "\"{}\": {} says the {what} is \"{theirs}\", the tags say \"{yours}\"",
-                    release.title, record.source
-                ),
-                files: path.into_iter().map(str::to_owned).collect(),
-            });
+            issues.push(
+                Issue::new(
+                    IssueKind::SourceDisagrees,
+                    format!(
+                        "\"{}\": {} says the {what} is \"{theirs}\", the tags say \"{yours}\"",
+                        release.title, record.source
+                    ),
+                    path.into_iter().map(str::to_owned).collect(),
+                )
+                .about(model::EntityKind::Release, id)
+                .with("field", what)
+                .with("source", &record.source)
+                .with("value", &theirs)
+                .with("local_value", &yours),
+            );
         }
     }
 }
@@ -800,11 +923,10 @@ fn check_imported_analyses(catalog: &Catalog, issues: &mut Vec<Issue>) {
             }) {
                 detail.push_str(". FLAC frame checksums passed.");
             }
-            issues.push(Issue {
-                kind: IssueKind::Md5Mismatch,
-                detail,
-                files: vec![file.path.clone()],
-            });
+            issues.push(
+                Issue::new(IssueKind::Md5Mismatch, detail, vec![file.path.clone()])
+                    .about_file(catalog, file.id),
+            );
         }
 
         // The spectral verdicts — transcoding, upscaling, upsampling — are read
@@ -839,15 +961,20 @@ fn check_duplicate_albums(catalog: &Catalog, issues: &mut Vec<Issue>) {
             // The smaller of the two is what deleting one would free; both are
             // named, since only the user knows which folder to keep.
             let wasted = release_size(catalog, release.id).min(release_size(catalog, other_id));
-            issues.push(Issue {
-                kind: IssueKind::DuplicateAlbum,
-                detail: format!(
-                    "\"{}\" is present twice in the same quality ({} recoverable)",
-                    release.title,
-                    text::format_size(wasted)
-                ),
-                files: vec![release.folder.clone(), other.folder.clone()],
-            });
+            issues.push(
+                Issue::new(
+                    IssueKind::DuplicateAlbum,
+                    format!(
+                        "\"{}\" is present twice in the same quality ({} recoverable)",
+                        release.title,
+                        text::format_size(wasted)
+                    ),
+                    vec![release.folder.clone(), other.folder.clone()],
+                )
+                .about(model::EntityKind::Release, release.id)
+                .about(model::EntityKind::Release, other_id)
+                .with("bytes", wasted),
+            );
         }
     }
 }
@@ -900,16 +1027,22 @@ fn check_other_editions(catalog: &Catalog, issues: &mut Vec<Issue>) {
             let Some(other) = catalog.release(other_id) else {
                 continue;
             };
-            issues.push(Issue {
-                kind: IssueKind::OtherEdition,
-                detail: format!(
-                    "\"{}\" is kept in two encodings ({} and {})",
-                    release.title,
-                    quality_summary(catalog, release.id),
-                    quality_summary(catalog, other_id)
-                ),
-                files: vec![release.folder.clone(), other.folder.clone()],
-            });
+            issues.push(
+                Issue::new(
+                    IssueKind::OtherEdition,
+                    format!(
+                        "\"{}\" is kept in two encodings ({} and {})",
+                        release.title,
+                        quality_summary(catalog, release.id),
+                        quality_summary(catalog, other_id)
+                    ),
+                    vec![release.folder.clone(), other.folder.clone()],
+                )
+                .about(model::EntityKind::Release, release.id)
+                .about(model::EntityKind::Release, other_id)
+                .with("quality", quality_summary(catalog, release.id))
+                .with("other_quality", quality_summary(catalog, other_id)),
+            );
         }
     }
 }
@@ -962,14 +1095,10 @@ pub fn acoustic_groups(catalog: &Catalog) -> BTreeMap<&str, Vec<&crate::model::A
 }
 fn check_same_audio(catalog: &Catalog, issues: &mut Vec<Issue>) {
     for files in acoustic_groups(catalog).into_values() {
-        issues.push(Issue {
-            kind: IssueKind::SameAudio,
-            detail: format!(
+        issues.push(Issue::new(IssueKind::SameAudio, format!(
                 "{} files share an acoustic fingerprint. Confirm file or PCM equality before removing a copy.",
                 files.len()
-            ),
-            files: files.iter().map(|f| f.path.clone()).collect(),
-        });
+            ), files.iter().map(|f| f.path.clone()).collect()).with("files", files.len()));
     }
 }
 
@@ -1017,6 +1146,11 @@ fn check_duplicates(catalog: &Catalog, issues: &mut Vec<Issue>) {
             .push((track.id, duration));
     }
 
+    // A studio album and a compilation can share dozens of recordings. That is
+    // one fact about two releases, so the tracks are gathered by the set of
+    // releases they appear on.
+    let mut shared = BTreeMap::<BTreeSet<Id>, Vec<Vec<Id>>>::new();
+    let mut names = BTreeMap::<Id, String>::new();
     for ((artists, title), entries) in groups {
         if entries.len() < 2 {
             continue;
@@ -1031,20 +1165,74 @@ fn check_duplicates(catalog: &Catalog, issues: &mut Vec<Issue>) {
             if covered_by_the_album(catalog, &cluster) {
                 continue;
             }
-            let tracks = cluster.iter().filter_map(|&(id, _)| catalog.track(id));
-            let files = distinct_track_paths(catalog, tracks.clone());
-            let wasted = recoverable_track_bytes(catalog, tracks);
-            issues.push(Issue {
-                kind: IssueKind::DuplicateTrack,
-                detail: format!(
-                    "\"{title}\" by \"{}\" present {} times ({} recoverable)",
-                    artists.join(", "),
-                    cluster.len(),
-                    text::format_size(wasted)
-                ),
-                files,
-            });
+            let ids: Vec<Id> = cluster.iter().map(|&(id, _)| id).collect();
+            let releases: Option<BTreeSet<Id>> = ids
+                .iter()
+                .map(|&id| catalog.track(id).and_then(|track| track.release_id))
+                .collect();
+            names.insert(ids[0], format!("\"{title}\" by \"{}\"", artists.join(", ")));
+            match releases.filter(|releases| releases.len() > 1) {
+                Some(releases) => shared.entry(releases).or_default().push(ids),
+                None => issues.push(repeated_track(catalog, &names[&ids[0]], &ids)),
+            }
         }
+    }
+    for (releases, clusters) in shared {
+        let issue = match clusters.as_slice() {
+            [only] => repeated_track(catalog, &names[&only[0]], only),
+            several => {
+                let titles: Vec<_> = releases
+                    .iter()
+                    .filter_map(|&id| catalog.release(id))
+                    .map(|release| format!("\"{}\"", release.title))
+                    .collect();
+                let wasted = several
+                    .iter()
+                    .map(|ids| {
+                        recoverable_track_bytes(
+                            catalog,
+                            ids.iter().filter_map(|&id| catalog.track(id)),
+                        )
+                    })
+                    .fold(0u64, u64::saturating_add);
+                Issue::new(
+                    IssueKind::DuplicateTrack,
+                    format!(
+                        "{} tracks present on each of {} ({} recoverable)",
+                        several.len(),
+                        titles.join(", "),
+                        text::format_size(wasted)
+                    ),
+                    distinct_track_paths(
+                        catalog,
+                        several.iter().flatten().filter_map(|&id| catalog.track(id)),
+                    ),
+                )
+                .with("tracks", several.len())
+            }
+        };
+        issues.push(releases.into_iter().fold(issue, |issue, id| {
+            issue.about(model::EntityKind::Release, id)
+        }));
+    }
+}
+
+/// One recording found several times, described by its own name.
+fn repeated_track(catalog: &Catalog, name: &str, ids: &[Id]) -> Issue {
+    let tracks = || ids.iter().filter_map(|&id| catalog.track(id));
+    let issue = Issue::new(
+        IssueKind::DuplicateTrack,
+        format!(
+            "{name} present {} times ({} recoverable)",
+            ids.len(),
+            text::format_size(recoverable_track_bytes(catalog, tracks()))
+        ),
+        distinct_track_paths(catalog, tracks()),
+    )
+    .with("tracks", 1);
+    match tracks().next() {
+        Some(track) => issue.with("title", &track.title),
+        None => issue,
     }
 }
 
@@ -1184,6 +1372,13 @@ struct DiscTracks<'a> {
     announced: u32,
 }
 
+/// Up to twelve positions, with an ellipsis when the caller found more.
+fn listed(positions: &[u32]) -> String {
+    let shown: Vec<_> = positions.iter().take(12).map(u32::to_string).collect();
+    let rest = if positions.len() > 12 { "…" } else { "" };
+    format!("{}{rest}", shown.join(", "))
+}
+
 fn check_releases(catalog: &Catalog, issues: &mut Vec<Issue>) {
     let discs_elsewhere = discs_by_album(catalog);
     for release in &catalog.releases {
@@ -1234,16 +1429,12 @@ fn check_releases(catalog: &Catalog, issues: &mut Vec<Issue>) {
                 let present = tracks.numbered.len() + tracks.unnumbered;
                 let missing = u64::from(max).saturating_sub(present as u64);
                 if missing > 0 {
-                    issues.push(Issue {
-                        kind: IssueKind::IncompleteAlbum,
-                        detail: format!(
+                    issues.push(Issue::new(IssueKind::IncompleteAlbum, format!(
                             "\"{}\" disc {disc}: at least {missing} missing {} ({} without a track number)",
                             release.title,
                             if missing == 1 { "track" } else { "tracks" },
                             tracks.unnumbered
-                        ),
-                        files: distinct_track_paths(catalog, tracks.members.iter().copied()),
-                    });
+                        ), distinct_track_paths(catalog, tracks.members.iter().copied())).about(model::EntityKind::Release, release.id).with("disc", disc).with("missing_count", missing));
                 }
                 continue;
             }
@@ -1254,17 +1445,20 @@ fn check_releases(catalog: &Catalog, issues: &mut Vec<Issue>) {
                 .take(13)
                 .collect();
             if !missing.is_empty() {
-                let list: Vec<String> = missing.iter().take(12).map(|n| n.to_string()).collect();
-                issues.push(Issue {
-                    kind: IssueKind::IncompleteAlbum,
-                    detail: format!(
-                        "\"{}\" disc {disc}: missing tracks {}{}",
-                        release.title,
-                        list.join(", "),
-                        if missing.len() > 12 { "…" } else { "" }
-                    ),
-                    files: distinct_track_paths(catalog, tracks.members.iter().copied()),
-                });
+                issues.push(
+                    Issue::new(
+                        IssueKind::IncompleteAlbum,
+                        format!(
+                            "\"{}\" disc {disc}: missing tracks {}",
+                            release.title,
+                            listed(&missing)
+                        ),
+                        distinct_track_paths(catalog, tracks.members.iter().copied()),
+                    )
+                    .about(model::EntityKind::Release, release.id)
+                    .with("disc", disc)
+                    .with("missing_tracks", listed(&missing)),
+                );
             }
         }
 
@@ -1316,21 +1510,25 @@ fn check_releases(catalog: &Catalog, issues: &mut Vec<Issue>) {
             .take(13)
             .collect();
         if !missing.is_empty() {
-            let list: Vec<String> = missing.iter().take(12).map(|n| n.to_string()).collect();
-            issues.push(Issue {
-                kind: IssueKind::IncompleteAlbum,
-                detail: format!(
-                    "\"{}\": missing {} {}{}{}",
+            let issue = Issue::new(
+                IssueKind::IncompleteAlbum,
+                format!(
+                    "\"{}\": missing {} {}{}",
                     release.title,
                     if missing.len() > 1 { "discs" } else { "disc" },
-                    list.join(", "),
-                    if missing.len() > 12 { "…" } else { "" },
+                    listed(&missing),
                     match announced {
                         Some(total) => format!(" of {total}"),
                         None => String::new(),
                     }
                 ),
-                files: album_paths(),
+                album_paths(),
+            )
+            .about(model::EntityKind::Release, release.id)
+            .with("missing_discs", listed(&missing));
+            issues.push(match announced {
+                Some(total) => issue.with("announced_discs", total),
+                None => issue,
             });
         }
 
@@ -1351,38 +1549,43 @@ fn check_releases(catalog: &Catalog, issues: &mut Vec<Issue>) {
             .filter(|&rate| rate > 0)
             .collect();
         if codecs.len() > 1 || rates.len() > 1 {
+            let (codec_count, rate_count) = (codecs.len(), rates.len());
+            let codec_names = codecs.into_iter().collect::<Vec<_>>().join(", ");
+            let rate_names = rates
+                .iter()
+                .map(u32::to_string)
+                .collect::<Vec<_>>()
+                .join(", ");
             let mut details = Vec::new();
-            if codecs.len() > 1 {
-                details.push(format!(
-                    "codecs: {}",
-                    codecs.into_iter().collect::<Vec<_>>().join(", ")
-                ));
+            if codec_count > 1 {
+                details.push(format!("codecs: {codec_names}"));
             }
-            if rates.len() > 1 {
-                details.push(format!(
-                    "sample rates: {}",
-                    rates
-                        .iter()
-                        .map(|r| r.to_string())
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                ));
+            if rate_count > 1 {
+                details.push(format!("sample rates: {rate_names}"));
             }
-            issues.push(Issue {
-                kind: IssueKind::MixedQuality,
-                detail: format!("\"{}\" — {}", release.title, details.join("; ")),
-                files: album_paths(),
-            });
+            issues.push(
+                Issue::new(
+                    IssueKind::MixedQuality,
+                    format!("\"{}\" — {}", release.title, details.join("; ")),
+                    album_paths(),
+                )
+                .about(model::EntityKind::Release, release.id)
+                .with("codecs", codec_names)
+                .with("sample_rates", rate_names),
+            );
         }
 
         // Cover art: embedded, or dropped in the folder.
         let has_cover = catalog.release_has_cover(release);
         if !has_cover {
-            issues.push(Issue {
-                kind: IssueKind::MissingCover,
-                detail: format!("\"{}\" has no cover art", release.title),
-                files: vec![release.folder.clone()],
-            });
+            issues.push(
+                Issue::new(
+                    IssueKind::MissingCover,
+                    format!("\"{}\" has no cover art", release.title),
+                    vec![release.folder.clone()],
+                )
+                .about(model::EntityKind::Release, release.id),
+            );
         }
     }
 }
@@ -1441,7 +1644,11 @@ fn check_same_person(catalog: &Catalog, issues: &mut Vec<Issue>) {
             let together = || shares_a_release(catalog, one.id, other.id);
             let why = if initialism(&one.key, &other.key) {
                 "the shorter spelling uses initials for given names"
-            } else if shortened(&one.key, &other.key) && together() {
+            } else if shortened(&one.key, &other.key)
+                && !names_several_people(&one.name)
+                && !names_several_people(&other.name)
+                && together()
+            {
                 "one is the other without its first name, and both are credited on one album"
             } else {
                 continue;
@@ -1452,30 +1659,34 @@ fn check_same_person(catalog: &Catalog, issues: &mut Vec<Issue>) {
                 true => (one, other),
                 false => (other, one),
             };
-            issues.push(Issue {
-                kind: IssueKind::SameArtistMaybe,
-                detail: format!(
-                    "\"{}\" ({}) and \"{}\" ({}): {why}. \
+            issues.push(
+                Issue::new(
+                    IssueKind::SameArtistMaybe,
+                    format!(
+                        "\"{}\" ({}) and \"{}\" ({}): {why}. \
                      If they are, aede merge \"{}\" \"{}\" says so — \
                      nothing in your files changes",
-                    short.name,
-                    crate::text::plural(catalog.tracks_of_artist(short.id).len(), "track"),
-                    long.name,
-                    crate::text::plural(catalog.tracks_of_artist(long.id).len(), "track"),
-                    short.name,
-                    long.name,
-                ),
-                // A couple of files from the lesser spelling, because the way
-                // to settle this is to look at what they are tagged with.
-                files: catalog
-                    .tracks_of_artist(short.id)
-                    .iter()
-                    .filter_map(|&t| catalog.track(t))
-                    .filter_map(|t| catalog.file(t.file_id))
-                    .map(|f| f.path.clone())
-                    .take(2)
-                    .collect(),
-            });
+                        short.name,
+                        crate::text::plural(catalog.tracks_of_artist(short.id).len(), "track"),
+                        long.name,
+                        crate::text::plural(catalog.tracks_of_artist(long.id).len(), "track"),
+                        short.name,
+                        long.name,
+                    ),
+                    // A couple of files from the lesser spelling, because the way
+                    // to settle this is to look at what they are tagged with.
+                    catalog
+                        .tracks_of_artist(short.id)
+                        .iter()
+                        .filter_map(|&t| catalog.track(t))
+                        .filter_map(|t| catalog.file(t.file_id))
+                        .map(|f| f.path.clone())
+                        .take(2)
+                        .collect(),
+                )
+                .about(model::EntityKind::Artist, short.id)
+                .about(model::EntityKind::Artist, long.id),
+            );
         }
     }
 }
@@ -1515,6 +1726,29 @@ fn shortened(one: &str, other: &str) -> bool {
     let (a, b): (Vec<&str>, Vec<&str>) = (one.split(' ').collect(), other.split(' ').collect());
     let (short, long) = if a.len() < b.len() { (a, b) } else { (b, a) };
     !short.is_empty() && short.len() < long.len() && long.ends_with(&short[..])
+}
+
+/// `true` when a credit bills several people, as in `Bob & Alice Smith`. Such a line ends with a
+/// member's full name without being another spelling of it.
+fn names_several_people(name: &str) -> bool {
+    name.contains([',', '&', ';', '/', '+'])
+        || name.split_whitespace().any(|word| {
+            let word = word.trim_end_matches('.');
+            [
+                "and",
+                "with",
+                "feat",
+                "ft",
+                "featuring",
+                "vs",
+                "et",
+                "und",
+                "y",
+                "i",
+            ]
+            .iter()
+            .any(|join| word.eq_ignore_ascii_case(join))
+        })
 }
 
 /// `true` when two artists are credited on one and the same release.

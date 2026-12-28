@@ -203,6 +203,17 @@ fn m2_storage_bytes_audit_shared_image_sources_are_counted_once_per_http_group()
             .expect("the first album has two tracks in the image and announces three");
         assert_eq!(incomplete["file_count"], 1, "sqlite={sqlite}: {incomplete}");
         assert_eq!(incomplete["files_truncated"], false);
+        assert_eq!(incomplete["subjects"][0]["kind"], "release");
+        assert_eq!(incomplete["subjects"][0]["name"], "Album A");
+        assert!(
+            incomplete["subjects"][0]["reference"]
+                .as_str()
+                .is_some_and(|reference| reference.starts_with("release:"))
+        );
+        assert_eq!(
+            incomplete["facts"],
+            serde_json::json!({"disc":"1","missing_tracks":"3"})
+        );
         let files = incomplete["files"].as_array().unwrap();
         assert_eq!(files.len(), 1);
         assert_eq!(
@@ -895,11 +906,12 @@ fn statistics_revisions_distinguish_supervised_projections_with_equal_counts() {
 fn inspection_doctor_reloads_conclusions_and_reports_source_errors_without_private_data() {
     with_server(|address, fixture| {
         std::fs::write(fixture.dir.join("user.json"), "private invalid document").unwrap();
-        let first = json_response(address, "/api/v1/doctor?severity=error&limit=1");
+        let first = json_response(address, "/api/v1/doctor?severity=warning&limit=1");
         assert_eq!(first["unverified_files"], 3);
         assert!(first["total"].as_u64().unwrap() >= 2);
         assert_eq!(first["items"].as_array().unwrap().len(), 1);
-        assert_eq!(first["items"][0]["severity"], "error");
+        assert_eq!(first["items"][0]["severity"], "warning");
+        assert_eq!(first["summary"]["error"], 0);
         let mut current = test_catalog();
         current.files[0].integrity = Some(IntegrityRecord {
             verdict: aede_core::audit::integrity::Verdict::Damaged {

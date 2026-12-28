@@ -2532,3 +2532,101 @@ fn canonical_group_uuids_keep_distinct_disc_sets_and_album_copies_apart() {
         }
     }
 }
+
+/// One recording on a studio album and on a compilation, for each title given.
+fn repeated_on(album: &'static str, titles: &[&str]) -> Vec<ScannedFile> {
+    titles
+        .iter()
+        .enumerate()
+        .map(|(at, title)| {
+            let number = (at + 1).to_string();
+            file(
+                &format!("/m/{album}/{number}.flac"),
+                &[
+                    ("title", title),
+                    ("artist", "Alice"),
+                    ("albumartist", "Alice"),
+                    ("album", album),
+                    ("date", "1999"),
+                    ("tracknumber", &number),
+                ],
+                Some(200_000 + at as u64 * 10_000),
+                "flac",
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn tracks_shared_by_the_same_albums_are_one_finding() {
+    let mut files = repeated_on("Studio", &["One", "Two", "Three", "Four"]);
+    files.extend(repeated_on("Best of", &["One", "Two", "Three"]));
+    files.extend(repeated_on("Live box", &["Four"]).into_iter().map(|mut f| {
+        f.tags.properties.duration_ms = Some(230_000);
+        f
+    }));
+    let catalog = model::build(files, vec!["/m".into()], 0, &[]);
+    let found: Vec<_> = diagnose(&catalog, &crate::sources::Sources::default())
+        .into_iter()
+        .filter(|issue| issue.kind == IssueKind::DuplicateTrack)
+        .collect();
+    assert_eq!(found.len(), 2, "one per set of albums: {found:?}");
+    let pair = found.iter().find(|issue| issue.files.len() == 6).unwrap();
+    assert!(pair.detail.contains("3 tracks"), "{}", pair.detail);
+    assert!(pair.detail.contains("\"Best of\""), "{}", pair.detail);
+    assert!(pair.detail.contains("\"Studio\""), "{}", pair.detail);
+    assert_eq!(
+        pair.severity(),
+        Severity::Info,
+        "the same recording on two releases is ordinary"
+    );
+}
+
+#[test]
+fn a_billing_of_several_people_is_not_another_spelling_of_one_of_them() {
+    for billing in [
+        "Bob, Carol & Alice Smith",
+        "Bob & Alice Smith",
+        "Bob and Alice Smith",
+        "Bob feat. Alice Smith",
+        "Bob / Alice Smith",
+    ] {
+        let found = suggestions(&shelf(&[
+            ("/m/a/1.flac", "Alice Smith", "Alice Smith", "Shared", None),
+            ("/m/a/2.flac", billing, "Alice Smith", "Shared", None),
+        ]));
+        assert!(found.is_empty(), "{billing}: {found:?}");
+    }
+}
+
+#[test]
+fn missing_names_are_not_errors_and_a_video_need_not_carry_them() {
+    let catalog = model::build(
+        vec![
+            file("/m/song.flac", &[], Some(1_000), "flac"),
+            file("/m/Concert.MKV", &[], Some(1_000), "flac"),
+        ],
+        vec!["/m".into()],
+        0,
+        &[],
+    );
+    let issues = diagnose(&catalog, &crate::sources::Sources::default());
+    for kind in [
+        IssueKind::MissingTitle,
+        IssueKind::MissingArtist,
+        IssueKind::MissingAlbum,
+    ] {
+        let severity = |path: &str| {
+            issues
+                .iter()
+                .find(|issue| issue.kind == kind && issue.files == [path])
+                .map(Issue::severity)
+        };
+        assert_eq!(
+            severity("/m/song.flac"),
+            Some(Severity::Warning),
+            "{kind:?}"
+        );
+        assert_eq!(severity("/m/Concert.MKV"), Some(Severity::Info), "{kind:?}");
+    }
+}

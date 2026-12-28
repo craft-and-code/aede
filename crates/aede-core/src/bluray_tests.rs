@@ -203,3 +203,104 @@ fn a_programme_without_supported_audio_is_reported_not_hidden() {
     assert_eq!(Path::new(path), playlist);
     assert!(reason.contains("DTS-HD"), "{reason}");
 }
+
+#[test]
+fn a_disc_weighs_its_clips_and_not_its_small_playlist() {
+    let library = Library::new();
+    let catalog = library.scan(None);
+    let clip = fixture!("stereo24.m2ts").len() as u64;
+    let release = &catalog.releases[0];
+    let programmes: std::collections::BTreeSet<_> = release
+        .track_ids
+        .iter()
+        .map(|&id| catalog.track(id).unwrap().file_id)
+        .collect();
+    let mut expected = 0;
+    for &id in &programmes {
+        let file = catalog.file(id).unwrap();
+        // The scanned size still identifies the playlist for change detection.
+        assert_eq!(file.size, fs::metadata(&file.path).unwrap().len());
+        assert!(file.source_bytes() >= clip, "{}", file.path);
+        expected += file.source_bytes();
+    }
+    assert_eq!(
+        catalog.release_source_bytes(release.id, None),
+        Some(expected)
+    );
+    let totals = crate::stats::compute(&catalog);
+    assert_eq!(totals.total_bytes, expected);
+    assert_eq!(
+        totals.by_codec.iter().map(|row| row.bytes).sum::<u64>(),
+        expected
+    );
+}
+
+#[test]
+fn entered_names_shape_the_album_and_leave_the_disc_reading_intact() {
+    use crate::disc_names::{DiscName, set};
+    let library = Library::new();
+    let plain = library.scan(None);
+    let keys: Vec<_> = plain
+        .tracks
+        .iter()
+        .map(|track| track.source_key(&plain.file(track.file_id).unwrap().path))
+        .collect();
+    let mut personal = crate::user::UserData::default();
+    for (at, key) in keys.iter().enumerate() {
+        assert!(set(
+            &mut personal,
+            DiscName {
+                track: key.clone(),
+                title: (at == 0).then(|| "Overture".into()),
+                artist: Some("Northern Ensemble".into()),
+                album: Some("Evening Concert".into()),
+                year: Some("1998".into()),
+            }
+        ));
+    }
+    let personal = crate::user::from_json(&crate::user::to_json(&personal)).unwrap();
+    let rescan = |previous: &crate::model::Catalog, names: &[DiscName]| {
+        let options = ScanOptions {
+            disc_names: names.to_vec(),
+            ..Default::default()
+        };
+        scan(
+            std::slice::from_ref(&library.0),
+            Some(previous),
+            &options,
+            |_| {},
+        )
+        .unwrap()
+        .0
+    };
+    let named = rescan(&plain, &personal.disc_names);
+    assert_eq!(named.tracks[0].title, "Overture");
+    assert_eq!(named.tracks[1].title, plain.tracks[1].title);
+    assert_eq!(named.releases.len(), 1);
+    assert_eq!(named.releases[0].title, "Evening Concert");
+    assert_eq!(named.releases[0].year, Some(1998));
+    let artist = named.releases[0].album_artist_id.unwrap();
+    assert_eq!(named.artist(artist).unwrap().name, "Northern Ensemble");
+    assert_eq!(named.releases[0].cover_path, plain.releases[0].cover_path);
+    assert_eq!(
+        named.files[0].data_image, plain.files[0].data_image,
+        "what the disc says is kept apart"
+    );
+    let missing = |catalog: &crate::model::Catalog, kind| {
+        crate::doctor::diagnose(catalog, &Default::default())
+            .iter()
+            .filter(|issue| issue.kind == kind)
+            .count()
+    };
+    use crate::doctor::IssueKind::{MissingArtist, MissingTitle};
+    assert_eq!(missing(&plain, MissingTitle), keys.len());
+    assert_eq!(missing(&named, MissingTitle), keys.len() - 1);
+    assert_eq!(missing(&named, MissingArtist), 0);
+    let reference = |c: &crate::model::Catalog| EntityRef::of(c, EntityKind::Track, 0).unwrap();
+    assert_eq!(reference(&named), reference(&plain), "notes stay attached");
+
+    let restored = rescan(&named, &[]);
+    assert_eq!(restored.tracks[0].title, plain.tracks[0].title);
+    assert_eq!(restored.releases[0].title, plain.releases[0].title);
+    assert_eq!(restored.releases[0].year, plain.releases[0].year);
+}
