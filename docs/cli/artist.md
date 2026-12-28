@@ -14,7 +14,9 @@ Artist ID selectors, including --with, recognize valid UUID case variants and tr
 
 Artist names such as `!!!` retain their literal spelling for catalogue identity and lookup. A normal scan rebuilds identities from retained tags.
 
-Choose one of --role, --with or --members; combinations are refused. On a local artist's ordinary card, --limit/--offset page each album table separately (50 rows by default) and the collaborators table (20 by default). With --role or --with, they page the track table; CSV/JSON/M3U also export that paged track selection. Ordinary track exports page the artist's performed tracks. --all removes these limits. Summary counts still describe the complete matching selection. --members is a complete dated page and refuses export and pagination options.
+Use `--discover` for up to eight linked and eight similar artists, with no repeats. Each result names one library edition and explains the connection. Band membership alone does not establish a performance on that record. Discovery uses existing credits and measurements, respects the local owner’s album omissions and contacts no service. Supply a local artist. Output is text or `--json` on standard output. Pagination, `--all`, `--output`, CSV and M3U are refused.
+
+Choose one of --role, --with, --members or --discover; combinations are refused. On a local artist's ordinary card, --limit/--offset page each album table separately (50 rows by default) and the collaborators table (20 by default). With --role or --with, they page the track table; CSV/JSON/M3U also export that paged track selection. Ordinary track exports page the artist's performed tracks. --all removes these limits. Summary counts still describe the complete matching selection. --members is a complete dated page and refuses export and pagination options.
 
 A contributor existing only in trusted recording/work/edition evidence has a source-only artist card. Use its exact MBID when a local namesake exists. --members and --with require local artists and are refused on that source-only card. CSV/M3U outputs select the relevant tracks, not biography prose. Source provenance remains visible, and the Continue commands navigate to adjacent graph objects.
 
@@ -36,6 +38,7 @@ One artist name or MusicBrainz ID. Replace the example identifier.
 | `--m3u` | Write an M3U playlist containing the selected local tracks. It contains paths, not copies of the audio. |
 | `--output FILE / -o FILE` | Write an export to FILE instead of standard output. A selection needs --csv, --json or --m3u; command-specific exports have their own rules. |
 | `--role ROLE` | Keep the people or contributions with this credit role; on credit, specify the new role. |
+| `--discover` | Linked and similar artists with suggested albums and reasons. |
 | `--members` | Show dated band membership from trusted sourced information. Requires a local artist. |
 | `--limit N` | Show at most N rows; use a positive whole number. Default limits depend on the page, usually 50. |
 | `--offset N` | Skip N rows before showing the result; N starts at 0. Ordering remains deterministic. |
@@ -52,6 +55,7 @@ The shared [options reference](options.md) explains `--data`, `--no-color`, `--h
 aede artist "Miles Davis"
 aede artist "Miles Davis" --with "John Coltrane"
 aede artist "A band" --members
+aede artist "A band" --discover --json
 aede artist MUSICBRAINZ_ARTIST_ID
 ```
 

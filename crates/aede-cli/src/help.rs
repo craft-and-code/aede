@@ -777,6 +777,7 @@ fn command_examples(command: &str) -> &'static [&'static str] {
         "cancel" => &["aede cancel <task-id> --data /path/to/aede-data"],
         "artist" => &[
             "aede artist \"Miles Davis\" --members",
+            "aede artist \"Miles Davis\" --discover --json",
             "aede artist <MusicBrainz-artist-ID>",
         ],
         "album" => &["aede album \"Kind of Blue\""],

@@ -108,6 +108,7 @@ This inventory follows the current dispatcher and handlers. It lists accepted co
 | `--forget` | [import](import.md), [sources](sources.md), [missing](missing.md), [merge](merge.md) |
 | `--pending` | [import](import.md) |
 | `--list` | [import](import.md), [sources](sources.md), [missing](missing.md), [merge](merge.md), [fingerprint](fingerprint.md) |
+| `--discover` | [artist](artist.md) |
 | `--members` | [artist](artist.md) |
 | `--no-scan` | [roots](roots.md) |
 | `--lyrics` | [fetch](fetch.md), [track](track.md), [search](search.md), [play](play.md) |

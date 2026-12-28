@@ -14,7 +14,9 @@ Pour un artiste local, --role réunit les crédits des tags et les crédits sour
 
 Les sélecteurs d’identifiant d’artiste, y compris --with, reconnaissent les variantes de casse des UUID valides et les redirections canoniques fiables sans modifier les tags. Les anciens crédits utilisant un alias vérifié retrouvent encore l’artiste local après le passage de ses tags à l’identifiant canonique. Un tag local correspondant sans ambiguïté reste une sélection locale exacte même si les destinations d’une identité sourcée sont ambiguës. Les redirections en attente ou rejetées et les destinations ambiguës ne rattachent pas un crédit sourcé à cet artiste ; un sélecteur de tag local ambigu est refusé. Le regroupement des contributeurs conserve tous les enregistrements crédités lorsque les UUID diffèrent seulement par leur casse.
 
-Choisir une seule question parmi --role, --with et --members ; les combinaisons sont refusées. Sur la carte locale ordinaire, --limit/--offset paginent chaque tableau d’albums séparément (50 lignes par défaut) et les collaborateurs (20 par défaut). Avec --role ou --with, ils paginent le tableau de pistes ; CSV/JSON/M3U exportent aussi cette sélection de pistes paginée. Les exports ordinaires paginent les pistes interprétées par l’artiste. --all retire ces limites. Les totaux décrivent toujours la sélection complète. --members présente toutes les relations datées et refuse les options d’export et de pagination.
+Avec `--discover`, Aède propose jusqu’à huit artistes liés et huit artistes similaires, sans doublons. Chaque résultat donne une édition de la bibliothèque et explique le rapprochement. L’appartenance à deux groupes ne prouve pas une participation au disque proposé. La commande consulte les crédits et les mesures déjà disponibles, respecte les pistes masquées du compte local et ne contacte aucun service. Utiliser un artiste local, avec une sortie texte ou `--json` sur la sortie standard. La pagination, `--all`, `--output`, CSV et M3U sont refusés.
+
+Choisir une seule question parmi --role, --with, --members et --discover ; les combinaisons sont refusées. Sur la carte locale ordinaire, --limit/--offset paginent chaque tableau d’albums séparément (50 lignes par défaut) et les collaborateurs (20 par défaut). Avec --role ou --with, ils paginent le tableau de pistes ; CSV/JSON/M3U exportent aussi cette sélection de pistes paginée. Les exports ordinaires paginent les pistes interprétées par l’artiste. --all retire ces limites. Les totaux décrivent toujours la sélection complète. --members présente toutes les relations datées et refuse les options d’export et de pagination.
 
 Un contributeur présent seulement dans des crédits de confiance possède une carte de source. Utiliser son MBID si un homonyme local existe. --members/--with exigent des artistes locaux et sont refusés sur cette carte externe. CSV/M3U sélectionnent les pistes pertinentes, pas la biographie. La provenance reste visible ; Continue propose les objets voisins.
 
@@ -36,6 +38,7 @@ Un nom d’artiste ou identifiant MusicBrainz. Remplacer l’identifiant d’exe
 | `--m3u` | Produire une playlist M3U des pistes locales sélectionnées. Elle contient des chemins, pas une copie de la musique. |
 | `--output FILE / -o FILE` | Écrire l’export dans FICHIER plutôt que dans le terminal. Une sélection exige --csv, --json ou --m3u ; les exports propres à une commande suivent leurs règles. |
 | `--role ROLE` | Garder les personnes ou contributions portant ce rôle ; avec credit, définir le nouveau rôle. |
+| `--discover` | Artistes liés et similaires avec leurs albums et les motifs du choix. |
 | `--members` | Afficher les membres datés d’un groupe selon les sources de confiance. Nécessite un artiste local. |
 | `--limit N` | Afficher au plus N lignes ; entier strictement positif. La limite par défaut dépend de la page, généralement 50. |
 | `--offset N` | Ignorer N lignes avant le résultat ; N commence à 0. L’ordre reste déterministe. |
@@ -52,6 +55,7 @@ La [référence des options](options.md) explique `--data`, `--no-color`, `--hel
 aede artist "Miles Davis"
 aede artist "Miles Davis" --with "John Coltrane"
 aede artist "A band" --members
+aede artist "A band" --discover --json
 aede artist MUSICBRAINZ_ARTIST_ID
 ```
 

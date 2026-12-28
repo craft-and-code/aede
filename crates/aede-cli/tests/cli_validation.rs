@@ -915,3 +915,34 @@ fn explicit_spectrum_settings_reach_the_renderer_through_the_real_cli() {
     assert!(!bad.status.success());
     assert_eq!(std::fs::read(&picture).unwrap(), saved);
 }
+
+#[test]
+fn artist_discovery_is_read_only_and_refuses_track_exports_and_other_questions() {
+    let library = PersonalLibrary::new();
+    let before = snapshots(&library.dir);
+    let result = run(&library.dir, &["artist", "Artist", "--discover", "--json"]);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let out = String::from_utf8(result.stdout).unwrap();
+    assert!(
+        out.contains("\"linked\":[]") && out.contains("\"similar\":[]"),
+        "{out}"
+    );
+    for extra in [
+        "--members",
+        "--limit=1",
+        "--csv",
+        "--m3u",
+        "--role=producer",
+    ] {
+        assert!(
+            !run(&library.dir, &["artist", "Artist", "--discover", extra])
+                .status
+                .success()
+        );
+    }
+    assert_eq!(snapshots(&library.dir), before);
+}
