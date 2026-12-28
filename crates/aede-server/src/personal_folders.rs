@@ -19,6 +19,8 @@ struct Parameters {
     id: Option<String>,
     cursor: Option<String>,
     resolve: Option<bool>,
+    #[serde(rename = "ref")]
+    reference: Option<String>,
 }
 fn failure(e: folders::Error) -> ApiError {
     let status = match e {
@@ -54,6 +56,16 @@ async fn read(
     spawn_personal(state.inspection_slots.clone(), move || {
         let (scope, folders) = capture(&state)?;
         let value = match query.id {
+            None if query.reference.is_some() => {
+                let reference = query.reference.as_deref().unwrap_or_default();
+                if query.cursor.is_some() || query.resolve.is_some() {
+                    return Err(invalid_query("a track location takes no other parameter"));
+                }
+                track_location(&state, &scope, &folders, reference)?
+            }
+            _ if query.reference.is_some() => {
+                return Err(invalid_query("select a track or a folder entry, not both"));
+            }
             None if query.cursor.is_none() && query.resolve.is_none() => {
                 json!({"roots":folders.roots()})
             }
@@ -75,6 +87,42 @@ async fn read(
     })?
     .await
     .map_err(|_| unavailable())?
+}
+/// Name a track's current file by its opaque selector. The path itself stays on the server.
+fn track_location(
+    state: &ApiState,
+    scope: &m3u::files::Scope,
+    folders: &folders::Scope,
+    reference: &str,
+) -> Result<Value, ApiError> {
+    let reference = EntityRef::parse_token(reference)
+        .filter(|reference| reference.kind == EntityKind::Track)
+        .ok_or_else(|| invalid_query("select a track reference"))?;
+    let (_user_lock, catalog, _) = locked_personal_read(state)?;
+    if catalog.roots != scope.roots || catalog.scanned_at != scope.scanned_at {
+        return Err(failure(folders::Error::Changed));
+    }
+    let missing = || {
+        error(
+            StatusCode::NOT_FOUND,
+            "library_file_missing",
+            "the track's file is no longer at its scanned location; scan the library",
+        )
+    };
+    let file = reference
+        .resolve(&catalog)
+        .and_then(|id| catalog.track(id))
+        .and_then(|track| catalog.file(track.file_id))
+        .ok_or_else(missing)?;
+    let (id, path) = folders
+        .selector_for_path(Path::new(&file.path))
+        .map_err(failure)?
+        .ok_or_else(missing)?;
+    if !path.try_exists().unwrap_or(false) {
+        return Err(missing());
+    }
+    let target = folders.resolve(&id).map_err(failure)?;
+    Ok(json!({"id":id,"directory":target.directory}))
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

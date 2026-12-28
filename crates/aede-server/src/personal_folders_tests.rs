@@ -580,3 +580,90 @@ async fn denied_directory_is_locked_in_its_parent_and_returns_a_specific_forbidd
     .unwrap();
     server.abort();
 }
+
+#[tokio::test]
+async fn a_track_names_its_file_by_selector_without_disclosing_or_guessing_a_path() {
+    let fixture = Fixture::new();
+    let music = Music(fixture.0.data_dir.with_extension("track-location"));
+    std::fs::create_dir_all(music.0.join("Album")).unwrap();
+    let root = music.0.canonicalize().unwrap();
+    let audio = root.join("Album/opening.flac");
+    std::fs::write(&audio, b"audio").unwrap();
+    let outside = std::env::temp_dir()
+        .canonicalize()
+        .unwrap()
+        .join("elsewhere.flac");
+    let scanned = |path: &Path| aede_core::model::ScannedFile {
+        path: path.to_str().unwrap().into(),
+        size: 5,
+        mtime: 1,
+        tags: Default::default(),
+        folder_cover: None,
+        sidecar: None,
+        integrity: None,
+        fingerprint: None,
+    };
+    let catalog = aede_core::model::build(
+        vec![scanned(&audio), scanned(&outside)],
+        vec![root.to_str().unwrap().into()],
+        42,
+        &[],
+    );
+    let reference = |path: &Path| {
+        let file = catalog
+            .files
+            .iter()
+            .find(|file| Path::new(&file.path) == path);
+        let track = catalog
+            .tracks
+            .iter()
+            .find(|track| track.file_id == file.unwrap().id);
+        EntityRef::of(&catalog, EntityKind::Track, track.unwrap().id)
+            .unwrap()
+            .to_token()
+    };
+    let (inside, outside) = (reference(&audio), reference(&outside));
+    store::save_catalog_only(&catalog, &store::catalog_path(&fixture.0.data_dir)).unwrap();
+    *fixture.0.catalog.write().await = Some(catalog);
+    let (address, server) = crate::test_support::start_server(fixture.0.clone()).await;
+    tokio::task::spawn_blocking(move || {
+        let token = login(address, "alice");
+        let read = |query: &str| {
+            let route = format!("/api/me/v1/folders?{query}");
+            let (status, value, _) = http(address, "GET", &route, Some(&token), "");
+            (status, value)
+        };
+        let encoded = crate::test_support::encoded;
+        let (status, found) = read(&format!("ref={}", encoded(&inside)));
+        assert_eq!(status, 200, "{found}");
+        assert!(
+            found["path"].is_null() && found["directory"] == false,
+            "{found}"
+        );
+        let id = found["id"].as_str().unwrap().to_owned();
+        let (status, resolved) = read(&format!("id={id}&resolve=true"));
+        assert_eq!(status, 200, "{resolved}");
+        assert_eq!(resolved["path"].as_str(), audio.to_str());
+        for query in [
+            format!("ref={}&id={id}", encoded(&inside)),
+            format!("ref={}&resolve=true", encoded(&inside)),
+            "ref=artist%3Aanyone".into(),
+        ] {
+            assert_eq!(read(&query).0, 400, "{query}");
+        }
+        let (status, refused) = read(&format!("ref={}", encoded(&outside)));
+        assert_eq!(
+            (status, &refused["error"]["code"]),
+            (404, &json!("library_file_missing"))
+        );
+        std::fs::remove_file(&audio).unwrap();
+        let (status, gone) = read(&format!("ref={}", encoded(&inside)));
+        assert_eq!(
+            (status, &gone["error"]["code"]),
+            (404, &json!("library_file_missing"))
+        );
+    })
+    .await
+    .unwrap();
+    server.abort();
+}
