@@ -45,7 +45,7 @@ pub fn root_totals(catalog: &Catalog, root: Option<&str>) -> SourceTotals {
         if selected {
             ids.insert(file.id);
             totals.files += 1;
-            totals.bytes = totals.bytes.saturating_add(file.size);
+            totals.bytes = totals.bytes.saturating_add(file.source_bytes());
         }
     }
     for track in catalog
@@ -235,17 +235,17 @@ pub fn compute(catalog: &Catalog) -> Stats {
         };
         let entry = codecs.entry(codec).or_default();
         entry.0 += 1;
-        entry.1 = entry.1.saturating_add(file.size);
+        entry.1 = entry.1.saturating_add(file.source_bytes());
 
         let tier = quality_tier(&file.properties).label();
         let entry = qualities.entry(tier).or_default();
         entry.0 += 1;
-        entry.1 = entry.1.saturating_add(file.size);
+        entry.1 = entry.1.saturating_add(file.source_bytes());
 
         if let Some(rate) = file.properties.sample_rate.filter(|&rate| rate > 0) {
             let entry = rates.entry(rate).or_default();
             entry.0 += 1;
-            entry.1 = entry.1.saturating_add(file.size);
+            entry.1 = entry.1.saturating_add(file.source_bytes());
         }
     }
 
@@ -291,7 +291,7 @@ pub fn compute(catalog: &Catalog) -> Stats {
             bytes: files
                 .into_iter()
                 .filter_map(|id| catalog.file(id))
-                .map(|file| file.size)
+                .map(|file| file.source_bytes())
                 .fold(0, u64::saturating_add),
         })
         .collect();

@@ -186,6 +186,17 @@ pub struct IntegrityRecord {
 }
 
 impl AudioFile {
+    /// Bytes this source occupies for the listener. A Blu-ray programme is scanned through a
+    /// playlist of a few hundred bytes, so its weight is that of the clips it plays, picture
+    /// included. `size` keeps describing the scanned file and still detects its changes.
+    pub fn source_bytes(&self) -> u64 {
+        self.data_image
+            .as_ref()
+            .filter(|image| image.filesystem == crate::bluray::FORMAT)
+            .and_then(|image| image.entries.first())
+            .map_or(self.size, |programme| programme.size)
+    }
+
     /// Containing directory, the strongest grouping clue after the tags.
     pub fn folder(&self) -> &str {
         text::folder(&self.path)

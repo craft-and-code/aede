@@ -2,9 +2,9 @@ use super::*;
 use std::fs;
 
 static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-const PID: u16 = 0x1100;
+pub(super) const PID: u16 = 0x1100;
 /// First presentation time FFmpeg writes, on the 45-kHz playlist clock.
-const ORIGIN: u32 = 63_000;
+pub(super) const ORIGIN: u32 = 63_000;
 
 macro_rules! fixture {
     ($name:literal) => {
@@ -17,7 +17,7 @@ macro_rules! fixture {
     };
 }
 
-struct Disc(PathBuf);
+pub(super) struct Disc(pub(super) PathBuf);
 
 impl Drop for Disc {
     fn drop(&mut self) {
@@ -25,10 +25,10 @@ impl Drop for Disc {
     }
 }
 
-type Item<'a> = (&'a str, u32, u32, &'a [(u16, u8, u8)]);
+pub(super) type Item<'a> = (&'a str, u32, u32, &'a [(u16, u8, u8)]);
 
 impl Disc {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let root = std::env::temp_dir().join(format!(
             "aede-bluray-{}-{}",
             std::process::id(),
@@ -39,11 +39,11 @@ impl Disc {
         Self(root)
     }
 
-    fn clip(&self, name: &str, data: &[u8]) {
+    pub(super) fn clip(&self, name: &str, data: &[u8]) {
         fs::write(self.0.join("STREAM").join(name), data).unwrap();
     }
 
-    fn playlist(&self, name: &str, items: &[Item], marks: &[(u16, u32)]) -> PathBuf {
+    pub(super) fn playlist(&self, name: &str, items: &[Item], marks: &[(u16, u32)]) -> PathBuf {
         let path = self.0.join("PLAYLIST").join(name);
         fs::write(&path, playlist(items, marks)).unwrap();
         path
@@ -59,7 +59,7 @@ impl Disc {
     }
 }
 
-fn playlist(items: &[Item], marks: &[(u16, u32)]) -> Vec<u8> {
+pub(super) fn playlist(items: &[Item], marks: &[(u16, u32)]) -> Vec<u8> {
     let mut list = vec![0; 6];
     list.extend((items.len() as u16).to_be_bytes());
     list.extend([0, 0]);

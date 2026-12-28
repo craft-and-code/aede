@@ -51,7 +51,7 @@ impl Catalog {
                 continue;
             }
             if seen.insert(track.file_id) {
-                bytes = bytes.checked_add(self.file_of_track(track)?.size)?;
+                bytes = bytes.checked_add(self.file(track.file_id)?.source_bytes())?;
             }
         }
         Some(bytes)
@@ -433,7 +433,7 @@ impl Catalog {
     pub fn total_size(&self) -> u64 {
         self.files
             .iter()
-            .map(|f| f.size)
+            .map(|f| f.source_bytes())
             .fold(0, u64::saturating_add)
     }
 

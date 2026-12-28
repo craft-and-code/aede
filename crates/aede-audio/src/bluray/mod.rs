@@ -9,11 +9,13 @@ use std::{
     path::{Path, PathBuf},
 };
 
+mod disc;
 mod lpcm;
 mod playlist;
 mod reader;
 mod transport;
 
+pub use disc::{VideoClip, VideoDisc, VideoProgramme, VideoStream};
 pub use playlist::programmes;
 pub use reader::Reader;
 
@@ -99,26 +101,8 @@ impl Programme {
             .first()
             .ok_or_else(|| invalid("Blu-ray programme has no clip"))?;
         let format = transport::Packets::open(&first.path, pid)?.format()?;
-        let mut chapters: Vec<u64> = list
-            .marks
-            .iter()
-            .filter_map(|&(item, at)| {
-                let clip = clips.get(item)?;
-                (clip.start..clip.end)
-                    .contains(&at)
-                    .then(|| clip.offset + at - clip.start)
-            })
-            .collect();
-        chapters.push(0);
-        chapters.sort_unstable();
-        chapters.dedup();
-        if chapters.len() > 1
-            && chapters
-                .last()
-                .is_some_and(|last| ticks - last <= SHORTEST_LAST_CHAPTER)
-        {
-            chapters.pop();
-        }
+        let spans: Vec<_> = clips.iter().map(|c| (c.start, c.end, c.offset)).collect();
+        let chapters = chapter_starts(&spans, &list.marks, ticks);
         Ok(Self {
             clips,
             pid,
@@ -156,6 +140,28 @@ impl Programme {
     fn frame(&self, ticks: u64) -> u64 {
         (ticks * u64::from(self.format.sample_rate) + TICKS / 2) / TICKS
     }
+}
+
+/// Chapter starts on the programme clock. Each span is a clip's interval and its offset.
+fn chapter_starts(spans: &[(u64, u64, u64)], marks: &[(usize, u64)], ticks: u64) -> Vec<u64> {
+    let mut chapters: Vec<u64> = marks
+        .iter()
+        .filter_map(|&(item, at)| {
+            let &(start, end, offset) = spans.get(item)?;
+            (start..end).contains(&at).then(|| offset + at - start)
+        })
+        .collect();
+    chapters.push(0);
+    chapters.sort_unstable();
+    chapters.dedup();
+    if chapters.len() > 1
+        && chapters
+            .last()
+            .is_some_and(|last| ticks - last <= SHORTEST_LAST_CHAPTER)
+    {
+        chapters.pop();
+    }
+    chapters
 }
 
 fn open_regular(path: &Path) -> io::Result<File> {
