@@ -5,6 +5,9 @@ use crate::query::browse::{TrackBins, TrackFilter, folded, initial};
 use crate::user::EntityRef;
 use std::collections::BTreeSet;
 
+pub(super) const ARTIST_UUID_LOOKUP: &str =
+    "SELECT ordinal FROM catalog_artist WHERE kind='artist' AND mbid=? COLLATE NOCASE LIMIT 2";
+
 pub(super) fn install(sql: &Connection) -> Result<(), StoreError> {
     let flags = rusqlite::functions::FunctionFlags::SQLITE_DETERMINISTIC;
     sql.create_scalar_function("aede_initial", 1, flags, |c| {
@@ -424,7 +427,7 @@ impl Reader {
         // UUIDs keep their identity after a tag changes case; opaque legacy
         // selectors remain literal, as in EntityRef::resolve.
         let query = if crate::musicbrainz::valid_id(mbid) {
-            "SELECT ordinal FROM catalog_artist WHERE kind='artist' AND mbid=? COLLATE NOCASE LIMIT 2"
+            ARTIST_UUID_LOOKUP
         } else {
             "SELECT ordinal FROM catalog_artist WHERE kind='artist' AND mbid=? LIMIT 2"
         };

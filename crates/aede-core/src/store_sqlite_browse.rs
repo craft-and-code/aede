@@ -38,6 +38,7 @@ pub(super) const INDEXES: &str = "
 const REFERENCE_INDEXES: &str = "
     CREATE INDEX IF NOT EXISTS browse_release_folder ON release(folder);
     CREATE INDEX IF NOT EXISTS browse_artist_key ON artist(key);
+    CREATE INDEX IF NOT EXISTS browse_artist_uuid ON artist(mbid COLLATE NOCASE) WHERE mbid IS NOT NULL;
     CREATE INDEX IF NOT EXISTS browse_label_key ON label(key);
 ";
 
@@ -104,7 +105,7 @@ pub fn prepare(path: &Path) -> Result<(), StoreError> {
                        ('browse_release_artist','browse_credit_artist','browse_credit_target',
                         'browse_genre_target','browse_relation_artist'))=5,
                 (SELECT count(*) FROM sqlite_schema WHERE type='index' AND name IN
-                       ('browse_release_folder','browse_artist_key','browse_label_key'))=3,
+                       ('browse_release_folder','browse_artist_key','browse_label_key','browse_artist_uuid'))=4,
                 (SELECT count(*) FROM sqlite_schema
                  WHERE (type='table' AND name IN ('browse_artist_release','browse_composer_release'))
                     OR (type='index' AND name IN
@@ -622,19 +623,15 @@ impl Reader {
         let query = text::SearchText::new(selection.query);
         let literal = matches!(&query, Some(text::SearchText::Literal(_)));
         // Only fixed SQL expressions are interpolated. All request data is bound.
-        let (name, title, join, artist_name) = if album {
+        let (name, join) = if album {
             (
                 "r.key",
-                "r.key",
                 "LEFT JOIN catalog_artist a ON a.kind='artist' AND a.ordinal=r.album_artist_id",
-                "coalesce(a.key,'') || ' ' || coalesce(aede_normalize(a.name),'')",
             )
         } else {
             (
                 "coalesce(nullif(aede_normalize(r.sort_name),''),aede_normalize(r.name))",
-                "aede_normalize(r.name)",
                 "",
-                "r.key",
             )
         };
         let mut order_name = name;
@@ -752,8 +749,8 @@ impl Reader {
                 "JOIN (
                 SELECT edge.release, min(aede_normalize(credit.name)) AS name,
                     max(instr({search_name},:q)>0 OR EXISTS(
-                        SELECT 1 FROM json_each(credit.payload,'$.aliases') alias
-                        WHERE instr({search_alias},:q)>0
+                        SELECT 1 FROM artist_aliases alias
+                        WHERE alias.owner=credit.ordinal AND instr({search_alias},:q)>0
                     )) AS name_matches
                 FROM browse_composer_release edge JOIN catalog_artist credit
                     ON credit.kind='artist' AND credit.ordinal=edge.artist
@@ -792,15 +789,6 @@ impl Reader {
         } else {
             ""
         };
-        let extra_search = if album {
-            "OR instr(CAST(NULLIF(r.year,0) AS TEXT),:q)>0
-             OR EXISTS(SELECT 1 FROM json_each(a.payload,'$.aliases') alias
-                       WHERE instr(aede_normalize(alias.value),:q)>0)"
-        } else {
-            "OR instr(aede_normalize(r.mbid),:q)>0
-             OR EXISTS(SELECT 1 FROM json_each(r.payload,'$.aliases') alias
-                       WHERE instr(aede_normalize(alias.value),:q)>0)"
-        };
         let edition_filter = if album && selection.edition_ids.is_some() {
             "AND r.ordinal IN (SELECT value FROM json_each(:edition_ids))"
         } else {
@@ -811,20 +799,29 @@ impl Reader {
             .map(serde_json::to_string)
             .transpose()
             .map_err(|_| StoreError::Invalid("invalid edition selection"))?;
+        // A phrase must fit inside one field, even when the key repeats the name.
         let matches_query = if literal && album {
             "instr(r.title,:q)>0 OR instr(a.name,:q)>0
-             OR EXISTS(SELECT 1 FROM json_each(a.payload,'$.aliases') alias
-                       WHERE instr(alias.value,:q)>0)"
+             OR EXISTS(SELECT 1 FROM artist_aliases alias
+                       WHERE alias.owner=a.ordinal AND instr(alias.value,:q)>0)"
                 .to_owned()
         } else if literal {
             "instr(r.name,:q)>0 OR instr(r.sort_name,:q)>0
-             OR EXISTS(SELECT 1 FROM json_each(r.payload,'$.aliases') alias
-                       WHERE instr(alias.value,:q)>0)"
+             OR EXISTS(SELECT 1 FROM artist_aliases alias
+                       WHERE alias.owner=r.ordinal AND instr(alias.value,:q)>0)"
+                .to_owned()
+        } else if album {
+            "instr(r.key,:q)>0 OR instr(a.key,:q)>0 OR instr(aede_normalize(a.name),:q)>0
+             OR instr(CAST(NULLIF(r.year,0) AS TEXT),:q)>0
+             OR EXISTS(SELECT 1 FROM artist_aliases alias
+                       WHERE alias.owner=a.ordinal AND instr(aede_normalize(alias.value),:q)>0)"
                 .to_owned()
         } else {
             format!(
-                "instr({title},:q)>0 OR instr(({artist_name}),:q)>0
-                     OR instr({name},:q)>0 {extra_search}"
+                "instr(aede_normalize(r.name),:q)>0 OR instr(r.key,:q)>0
+                 OR instr({name},:q)>0 OR instr(aede_normalize(r.mbid),:q)>0
+                 OR EXISTS(SELECT 1 FROM artist_aliases alias
+                           WHERE alias.owner=r.ordinal AND instr(aede_normalize(alias.value),:q)>0)"
             )
         };
         let mut from = format!(

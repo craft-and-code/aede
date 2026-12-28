@@ -957,6 +957,7 @@ fn preparation_restores_missing_artist_and_catalogue_indexes() {
         ("TABLE", "browse_composer_release"),
         ("INDEX", "browse_artist_release_reverse"),
         ("INDEX", "browse_release_folder"),
+        ("INDEX", "browse_artist_uuid"),
         ("INDEX", "browse_credit_target"),
     ] {
         let dir = Directory::new(name);

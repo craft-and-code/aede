@@ -836,6 +836,35 @@ fn artist_artwork_reads_principal_folders_without_guest_releases() {
 }
 
 #[test]
+fn case_insensitive_artist_uuid_lookup_uses_an_index_seek() {
+    let sql = Connection::open_in_memory().unwrap();
+    sql.pragma_update(None, "foreign_keys", false).unwrap();
+    sql.execute_batch(SCHEMA).unwrap();
+    sql.execute_batch(REFERENCE_INDEXES).unwrap();
+    sql.execute_batch(
+        "WITH RECURSIVE sequence(id) AS (
+             VALUES(0) UNION ALL SELECT id+1 FROM sequence WHERE id<1023
+         )
+         INSERT INTO artist(ordinal,name,sort_name,key,mbid,metadata_json)
+         SELECT id,'Artist','Artist','artist'||id,printf('abcdefab-1234-4400-abcd-%012d',id),'{}'
+         FROM sequence;",
+    )
+    .unwrap();
+    let mut lookup = sql.prepare(navigation::ARTIST_UUID_LOOKUP).unwrap();
+    for (uuid, expected) in [
+        ("ABCDEFAB-1234-4400-ABCD-000000001023", Some(1023)),
+        ("ABCDEFAB-1234-4400-ABCD-000000001024", None),
+    ] {
+        let id: Option<Id> = lookup
+            .query_row([uuid], |row| row.get(0))
+            .optional()
+            .unwrap();
+        assert_eq!(id, expected);
+        assert_eq!(lookup.get_status(StatementStatus::FullscanStep), 0);
+    }
+}
+
+#[test]
 fn finding_a_late_ordinary_track_does_not_scan_other_tracks() {
     let sql = Connection::open_in_memory().unwrap();
     // Query-cost fixtures deliberately omit the rest of the graph.
@@ -980,6 +1009,49 @@ fn edition_grouping_precedes_pagination_and_keeps_the_preferred_cover_row() {
             .total,
         4
     );
+}
+
+#[test]
+fn album_search_matches_artist_fields_independently() {
+    use crate::{model, store, store_lock::test_support::Directory};
+
+    let mut catalog = model::build(
+        vec![model::tests::track(
+            "/music/album/01.flac",
+            &[
+                ("album", "First album"),
+                ("albumartist", "Blue Sky"),
+                ("artist", "Blue Sky"),
+            ],
+            1000,
+        )],
+        vec!["/music".into()],
+        1,
+        &[],
+    );
+    catalog.artists[0].aliases = vec!["Ocean Dreams".into(), "Moon Beam".into()];
+    let dir = Directory::new("album_search_fields");
+    let path = dir.path().join(FILE);
+    store::save_catalog_only(&catalog, &path).unwrap();
+    let reader = Reader::open(&path).unwrap().unwrap();
+    for (query, expected) in [
+        ("sky blue", 0),
+        ("blue sky", 1),
+        ("dreams moon", 0),
+        ("ocean", 1),
+    ] {
+        let page = reader
+            .select_albums(
+                0,
+                1,
+                &Selection {
+                    query,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(page.total, expected, "{query}");
+    }
 }
 
 #[test]
