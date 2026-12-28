@@ -6,9 +6,13 @@ This is deliberately different from backup: listening history, ordinary entity n
 
 Artist filing and set-aside release dates must be unsigned integers when supplied. Set-aside release identifiers and titles, and both artist spellings in a filing rule, must be text when supplied. Missing or null fields retain their legacy behavior.
 
+Source-review and credit-exclusion dates follow the same unsigned integer rule. A malformed supplied date rejects the bundle before it can replace a local decision. Missing and null dates retain their legacy zero value.
+
 --export writes to standard output or --output FILE. --import FILE merges the supported aede-rules document and reports added, updated, kept and imported collections (new or replaced definitions). It counts imported manual source records separately from review decisions and credit exclusions. Export/import are mutually exclusive; --output without export is refused. Keep an ordinary backup before importing decisions you may want to reverse individually.
 
 Collection imports apply eligible renames by stable ID before matching remaining rows by name. Within one owner's collections, a rename can take a name that another accepted rename frees. A name still held by another collection stays reserved. The same rules apply to collection rows in `notes --import`.
+
+For each owner, importing a set-aside release with the same MusicBrainz UUID keeps the local decision, regardless of UUID casing. Legacy identifiers that are not UUIDs are compared literally. This also applies to `notes --import`.
 
 Import also enforces that scope: bundles containing listening data, ordinary entity annotations, client preferences, playlists, playback state, file relocation evidence, or fetched records from a source other than `manual` are refused. Use notes, sources, or backup for those documents. Both stores are staged and flushed before either replacement begins. A rejected destination or an interrupted staging write leaves both existing stores in place. The two final replacements remain independent.
 

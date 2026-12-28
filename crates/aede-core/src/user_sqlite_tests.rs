@@ -6,6 +6,26 @@ use crate::{
 };
 
 #[test]
+fn personal_sqlite_switch_refuses_duplicate_json_keys_before_creating_a_snapshot() {
+    let dir = Directory::new("personal_ambiguous_migration");
+    let selector = super::super::user_path(dir.path());
+    let ambiguous = format!(
+        r#"{{"format_version":{},"annotations":[{{"target":"track:/m/a.flac","note":"Keep me"}}],"\u0061nnotations":[]}}"#,
+        super::super::USER_FORMAT_VERSION
+    );
+    fs::write(&selector, &ambiguous).unwrap();
+
+    for switch in [migrate, revert] {
+        let Err(StoreError::Parse(error)) = switch(dir.path()) else {
+            panic!("a switch did not refuse ambiguous personal JSON");
+        };
+        assert!(error.to_string().contains("duplicate object key"));
+        assert_eq!(fs::read_to_string(&selector).unwrap(), ambiguous);
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+}
+
+#[test]
 fn migration_preserves_owners_duplicates_and_latest_data_after_revert() {
     let dir = Directory::new("personal_switch");
     let path = super::super::user_path(dir.path());
@@ -193,4 +213,27 @@ fn restore_replaces_a_damaged_personal_table_from_the_portable_archive() {
         to_json(&super::super::load(&path).unwrap().unwrap()),
         to_json(&data)
     );
+}
+
+#[test]
+fn migration_leaves_occupied_backup_names_alone_in_both_directions() {
+    let dir = Directory::new("occupied_personal_backup");
+    let path = super::super::user_path(dir.path());
+    let json_backup = dir.path().join("personal-before-000.json.bak");
+    let sqlite_backup = dir.path().join("personal-before-000.sqlite3.bak");
+    fs::create_dir(&json_backup).unwrap();
+    fs::create_dir(&sqlite_backup).unwrap();
+    super::super::save(&UserData::default(), &path).unwrap();
+    let before = fs::read(&path).unwrap();
+
+    assert!(migrate(dir.path()).unwrap());
+    assert_eq!(
+        fs::read(dir.path().join("personal-before-001.json.bak")).unwrap(),
+        before
+    );
+    assert!(json_backup.is_dir());
+
+    assert!(revert(dir.path()).unwrap());
+    assert!(dir.path().join("personal-before-001.sqlite3.bak").is_file());
+    assert!(sqlite_backup.is_dir());
 }

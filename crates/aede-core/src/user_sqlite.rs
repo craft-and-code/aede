@@ -2,11 +2,7 @@
 //! present for backups and for older engines, which reject the marker version.
 //! Every switch and mutation runs under the same directory lock as JSON.
 use super::{USER_FILE, USER_MAX_BYTES, UserData, to_json};
-use crate::{
-    copy::TemporaryOutput,
-    json::{self, Json},
-    store::StoreError,
-};
+use crate::{copy::TemporaryOutput, json::Json, store::StoreError};
 use rusqlite::{Connection, OpenFlags};
 use std::{
     fs, io,
@@ -193,8 +189,12 @@ pub(super) fn stage(path: &Path, document: Json) -> Result<TemporaryOutput, Stor
 fn backup_path(dir: &Path, suffix: &str) -> Result<PathBuf, StoreError> {
     for number in 0..1000 {
         let path = dir.join(format!("personal-before-{number:03}.{suffix}.bak"));
-        if !exists(&path)? {
-            return Ok(path);
+        // An occupied snapshot name is never reused, even if its link
+        // target is missing or it names a directory.
+        match path.symlink_metadata() {
+            Ok(_) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(path),
+            Err(error) => return Err(error.into()),
         }
     }
     Err(StoreError::Invalid("no free personal backup name"))
@@ -205,7 +205,7 @@ fn current(path: &Path) -> Result<(UserData, String), StoreError> {
         return Err(StoreError::Invalid("no personal JSON document to migrate"));
     }
     let raw = crate::store::read_text_bounded(path, USER_MAX_BYTES as u64)?;
-    let data = super::from_json(&json::parse(&raw).map_err(StoreError::Parse)?)?;
+    let data = super::parse_document(&raw)?;
     Ok((data, raw))
 }
 

@@ -14,6 +14,10 @@ Enregistrer les questions récurrentes avec collection. --m3u exporte les chemin
 
 `--sort album` regroupe les pistes par édition, même si plusieurs éditions portent le même titre. Dans chaque édition, le tri suit le disque puis la position de la piste. Un numéro de disque absent ou égal à zéro est traité comme le disque 1.
 
+Les filtres de navigation enregistrés (`browse-v1:`) refusent les champs JSON répétés, y compris si un nom de champ contient des caractères Unicode échappés.
+
+Une condition exacte `member:=` exige une référence de piste, d’édition ou d’artiste dont la clé contient au moins un caractère hors espaces. Une référence comme `member:="track:"` est invalide.
+
 Une ancienne année d’édition égale à `0` est traitée comme inconnue. Les pistes correspondantes sont exclues des comparaisons numériques d’année et rejoignent les pistes sans date en fin de tri, dans les deux sens.
 
 Alias : `aede find`. Options et comportement identiques.

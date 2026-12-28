@@ -4,6 +4,8 @@ tag TYPE NOM ÉTIQUETTE[,ÉTIQUETTE] ajoute des catégories personnelles. Citer 
 
 `--remove` retire les étiquettes nommées. Omettre l’argument des étiquettes pour les effacer toutes sur cette entité. Une liste explicitement vide, par exemple `","`, est refusée. Citer le nom s’il contient plusieurs mots. Étoiles, notes et favoris restent présents.
 
+Un titre passé comme un seul argument peut se terminer par une virgule. La commande `aede tag track "Attends," soir --remove` retire uniquement l’étiquette `soir` du titre `Attends,`.
+
 query tag:ÉTIQUETTE cible les pistes ; album.tag:ÉTIQUETTE ou artist.tag:ÉTIQUETTE changent le niveau. Aucun vocabulaire externe n’est imposé.
 
 Les annotations personnelles sont gardées séparément dans user.json, sans retaguer ni renommer la musique. Le type peut être artist, album, track, genre ou label. Reprendre l’écriture affichée et citer les noms composés ; préciser une sélection ambiguë plutôt que deviner.

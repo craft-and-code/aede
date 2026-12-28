@@ -22,7 +22,9 @@ Run these commands with a compatible Aède executable and the same data director
 aede migrate-sqlite personal --data "/path/to/aede-data"
 ```
 
-Aède validates the document under the writer lock, prepares `personal.sqlite3`, checks its integrity and compares all reconstructed personal data before activation. It preserves the original bytes in a private `personal-before-NNN.json.bak`. The active `user.json` then contains a format marker that older engines reject. Keep both active files together. Keep the snapshots private too. Account credentials and parental controls stay separate.
+Aède validates the document under the writer lock, prepares `personal.sqlite3`, checks its integrity and compares all reconstructed personal data before activation. It preserves the original bytes in a private `personal-before-NNN.json.bak`. The active `user.json` then contains a format marker that older engines reject. Keep both active files together. Occupied snapshot names are skipped. Keep the snapshots private too. Account credentials and parental controls stay separate.
+
+The switch refuses duplicate JSON keys, including escaped spellings of the same key, before activating a database or writing a migration snapshot.
 
 To return to JSON before running an older engine, use the newer executable again.
 

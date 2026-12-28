@@ -8,6 +8,8 @@ Alias : `aede favorites`. Options et comportement identiques.
 
 Un export JSON vide contient `[]` ; un export CSV vide conserve son en-tête. Seuls les favoris du propriétaire courant sont inclus.
 
+Si plusieurs annotations sont conservées pour le même propriétaire et la même référence exacte, la première détermine si l’élément est un favori, comme sur sa fiche. La consultation conserve toutes les annotations enregistrées.
+
 ## Syntaxe et arguments
 
 ```text

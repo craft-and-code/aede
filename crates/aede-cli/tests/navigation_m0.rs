@@ -5,6 +5,69 @@ mod navigation_m0_support;
 use aede_core::json;
 use navigation_m0_support::Library;
 
+#[test]
+fn mixed_collections_can_list_catalogued_tracks_without_exporting_radios_to_m3u() {
+    use aede_core::{collections, model::EntityKind, user};
+
+    let library = Library::new("Jazz");
+    let track = &library.catalog.tracks[0];
+    let radio = collections::CollectionRadio {
+        uuid: "12345678-1234-4234-8234-123456789abc".into(),
+        name: "Example station".into(),
+        country: "France".into(),
+        country_code: Some("FR".into()),
+        tags: "jazz".into(),
+        codec: "MP3".into(),
+        bitrate: 128,
+        image: None,
+    };
+    let mut definition = collections::ManualCollection::default()
+        .add_radios(&[radio])
+        .unwrap();
+    let mut personal = user::UserData::default();
+    personal
+        .save_collection(
+            user::LOCAL_USER,
+            "Stations",
+            &definition.encode().unwrap(),
+            1,
+        )
+        .unwrap();
+    definition
+        .tracks
+        .insert(user::EntityRef::of(&library.catalog, EntityKind::Track, track.id).unwrap());
+    personal
+        .save_collection(user::LOCAL_USER, "Mixed", &definition.encode().unwrap(), 1)
+        .unwrap();
+    let personal_path = user::user_path(&library.dir);
+    user::save(&personal, &personal_path).unwrap();
+    let before = std::fs::read(&personal_path).unwrap();
+
+    for options in [vec![], vec!["--csv"]] {
+        let args = [vec!["collection", "Mixed"], options].concat();
+        let output = library.success(&args);
+        assert!(output.contains(&track.title), "{output}");
+        assert!(!output.contains("Example station"), "{output}");
+    }
+    let output = library.success(&["collection", "Mixed", "--json"]);
+    let json = json::parse(&output).unwrap();
+    let rows = json.as_arr().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(
+        rows[0].field_str("title").as_deref(),
+        Some(track.title.as_str())
+    );
+    let empty = library.success(&["collection", "Stations"]);
+    assert!(empty.contains("Stations"), "{empty}");
+    assert!(!empty.contains(collections::PREFIX), "{empty}");
+
+    let rejected = library.run(&["collection", "Mixed", "--m3u"]);
+    assert!(!rejected.status.success());
+    assert!(rejected.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&rejected.stderr).contains("contains live radios"));
+    assert_eq!(std::fs::read(&personal_path).unwrap(), before);
+}
+
 #[cfg(unix)]
 #[test]
 fn scoped_checks_reach_catalogued_aliases_from_either_folder_spelling() {

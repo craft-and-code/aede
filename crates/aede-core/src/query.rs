@@ -979,9 +979,18 @@ fn number_of(field: &Field, context: &Context, track: Id) -> Option<u64> {
             .map(|e| e.size)
             .or_else(|| catalog.file(track_row.file_id).map(|file| file.size)),
         Field::Bitrate => properties().and_then(|p| p.bitrate_kbps).map(u64::from),
-        Field::SampleRate => properties().and_then(|p| p.sample_rate).map(u64::from),
-        Field::BitDepth => properties().and_then(|p| p.bit_depth).map(u64::from),
-        Field::Channels => properties().and_then(|p| p.channels).map(u64::from),
+        Field::SampleRate => properties()
+            .and_then(|p| p.sample_rate)
+            .filter(|&value| value > 0)
+            .map(u64::from),
+        Field::BitDepth => properties()
+            .and_then(|p| p.bit_depth)
+            .filter(|&value| value > 0)
+            .map(u64::from),
+        Field::Channels => properties()
+            .and_then(|p| p.channels)
+            .filter(|&value| value > 0)
+            .map(u64::from),
         Field::Played => {
             let reference = scoped(Scope::Track, context, track)?;
             Some(u64::from(context.local.play_count(

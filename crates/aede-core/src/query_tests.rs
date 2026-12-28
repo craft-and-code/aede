@@ -171,6 +171,17 @@ fn note_queries_treat_blank_legacy_notes_as_absent_at_each_scope() {
 }
 
 #[test]
+fn exact_membership_needs_a_key_as_well_as_a_kind() {
+    for kind in [EntityKind::Track, EntityKind::Release, EntityKind::Artist] {
+        for key in ["", "  "] {
+            let token = EntityRef::new(kind, key).to_token();
+            let expression = format!("member:=\"{token}\"");
+            assert!(parse(&expression).is_err(), "accepted {expression}");
+        }
+    }
+}
+
+#[test]
 fn exact_membership_selects_an_entity_without_confusing_equal_display_names() {
     let catalog = catalog();
     let data = UserData::default();
@@ -1862,6 +1873,50 @@ fn an_empty_query_matches_everything_and_a_broken_one_says_why() {
     let error = parse("bogus:1").expect_err("unknown field");
     assert!(error.message.contains("not a field"), "{error}");
     assert!(error.message.contains("genre"), "{error}");
+}
+
+#[test]
+fn exact_reference_and_mbid_fields_require_the_operator_outside_quotes() {
+    for (field, value) in [
+        ("member", "track:/music/Album/01.flac"),
+        ("album.mbid", "56839a61-ceb2-45d7-ae3e-01b11a0f5159"),
+    ] {
+        for quote in ['"', '\''] {
+            let quoted_operator = format!("{field}:{quote}={value}{quote}");
+            assert!(parse(&quoted_operator).is_err(), "{quoted_operator}");
+            let exact = format!("{field}:={quote}{value}{quote}");
+            assert!(parse(&exact).is_ok(), "{exact}");
+        }
+        assert!(parse(&format!("{field}:={value}")).is_ok());
+    }
+}
+
+#[test]
+fn zero_sample_rate_depth_or_channel_count_does_not_match_numeric_filters() {
+    let mut catalog = catalog();
+    for (file, values) in catalog.files.iter_mut().zip([
+        (Some(0), Some(0), Some(0)),
+        (Some(48_000), Some(24), Some(2)),
+        (None, None, None),
+    ]) {
+        (
+            file.properties.sample_rate,
+            file.properties.bit_depth,
+            file.properties.channels,
+        ) = values;
+    }
+    let data = UserData::default();
+    let context = Context::new(&catalog, &data, LOCAL_USER);
+    for (field, known) in [("samplerate", 48_000), ("bitdepth", 24), ("channels", 2)] {
+        assert!(run(&parse(&format!("{field}:0")).unwrap(), &context).is_empty());
+        for expression in [format!("{field}:>=0"), format!("{field}:0..{known}")] {
+            assert_eq!(
+                run(&parse(&expression).unwrap(), &context),
+                [1],
+                "{expression}"
+            );
+        }
+    }
 }
 
 #[test]

@@ -2796,6 +2796,36 @@ fn what_the_user_wrote_can_leave_and_come_back() {
 }
 
 #[test]
+fn personal_notes_can_be_exported_after_reset_and_imported_before_scanning() {
+    let source = Sandbox::new("personal_without_catalogue_source");
+    let target = Sandbox::new("personal_without_catalogue_target");
+    let root = library();
+    for args in [
+        vec!["scan", root.to_str().unwrap()],
+        vec!["note", "artist", "Miles Davis", "--text", "retained note"],
+        vec!["reset", "--yes"],
+    ] {
+        let (out, err, ok) = source.run(&args);
+        assert!(ok, "{args:?}: {out}\n{err}");
+    }
+    let source_catalogue = aede_core::store::catalog_path(&source.dir);
+    let target_catalogue = aede_core::store::catalog_path(&target.dir);
+    assert!(!source_catalogue.exists());
+    let path = source.dir.join("portable-notes.json");
+    let path_arg = path.to_str().unwrap();
+    let (out, err, ok) = source.run(&["notes", "--export", "--output", path_arg]);
+    assert!(ok, "{out}\n{err}");
+    let (out, err, ok) = target.run(&["notes", "--import", path_arg]);
+    assert!(ok, "{out}\n{err}");
+    assert!(!target_catalogue.exists());
+
+    let (out, err, ok) = target.run(&["scan", root.to_str().unwrap()]);
+    assert!(ok, "{out}\n{err}");
+    let (out, err, ok) = target.run(&["notes"]);
+    assert!(ok && out.contains("retained note"), "{out}\n{err}");
+}
+
+#[test]
 fn the_options_and_the_grammar_are_one_evaluator() {
     // `aede albums --genre metal` and `aede query "genre:metal"` used to be two
     // filter loops answering the same question. Two is one too many: the day

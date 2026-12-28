@@ -22,7 +22,9 @@ Utilisez une version compatible d’Aède et le dossier de données du serveur. 
 aede migrate-sqlite personal --data "/chemin/vers/les-données-aede"
 ```
 
-Sous verrou d’écriture, Aède valide le document, prépare `personal.sqlite3`, vérifie son intégrité et compare les données personnelles reconstituées avant activation. Il conserve le fichier d’origine dans une copie privée `personal-before-NNN.json.bak`. Le fichier `user.json` actif contient alors un marqueur de format que les anciens moteurs refusent. Gardez les deux fichiers actifs ensemble et protégez aussi les copies. Les identifiants de connexion et le contrôle parental restent séparés.
+Sous verrou d’écriture, Aède valide le document, prépare `personal.sqlite3`, vérifie son intégrité et compare les données personnelles reconstituées avant activation. Il conserve le fichier d’origine dans une copie privée `personal-before-NNN.json.bak`. Le fichier `user.json` actif contient alors un marqueur de format que les anciens moteurs refusent. Les noms de sauvegarde déjà occupés sont écartés. Gardez les deux fichiers actifs ensemble et protégez aussi les copies. Les identifiants de connexion et le contrôle parental restent séparés.
+
+La migration refuse les clés JSON en double, y compris les graphies échappées d’une même clé, avant d’activer une base ou d’écrire un instantané de migration.
 
 Pour revenir au JSON avant d’utiliser un ancien moteur, exécutez la commande suivante avec la version récente d’Aède.
 

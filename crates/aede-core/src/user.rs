@@ -930,7 +930,7 @@ impl UserData {
         &mut self.relation_annotations[index]
     }
 
-    /// Copies everything said about one target onto another.
+    /// Copies annotations, transferring playback settings only between targets of the applicable kind.
     ///
     /// Returns `false` when there was nothing to copy — which is worth telling
     /// the user, since a silent success there means they typed the wrong name
@@ -941,10 +941,11 @@ impl UserData {
         };
         let target = self.entry(owner, to, now);
         target.loved = source.loved;
-        target.album_hidden = to.kind == EntityKind::Track && source.album_hidden;
-        target.album_dsp = (to.kind == EntityKind::Release)
-            .then_some(source.album_dsp)
-            .flatten();
+        match (from.kind, to.kind) {
+            (EntityKind::Track, EntityKind::Track) => target.album_hidden = source.album_hidden,
+            (EntityKind::Release, EntityKind::Release) => target.album_dsp = source.album_dsp,
+            _ => {}
+        }
         target.rating = source.rating;
         target.note = source.note.clone();
         target.tags = source.tags;
@@ -1274,6 +1275,11 @@ pub fn load(path: &std::path::Path) -> Result<Option<UserData>, crate::store::St
     if let Some(db) = sqlite::selected(path)? {
         return sqlite::load(&db).map(Some);
     }
+    load_json(path)
+}
+
+/// Read the named portable personal document without selecting a sibling database.
+pub fn load_json(path: &std::path::Path) -> Result<Option<UserData>, crate::store::StoreError> {
     let text = match crate::store::read_text_bounded(path, USER_MAX_BYTES as u64) {
         Ok(text) => text,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -1284,8 +1290,12 @@ pub fn load(path: &std::path::Path) -> Result<Option<UserData>, crate::store::St
         }
         Err(error) => return Err(error.into()),
     };
-    let value = crate::json::parse(&text).map_err(crate::store::StoreError::Parse)?;
-    from_json(&value).map(Some)
+    parse_document(&text).map(Some)
+}
+
+fn parse_document(text: &str) -> Result<UserData, crate::store::StoreError> {
+    let value = crate::json::parse_unique_keys(text).map_err(crate::store::StoreError::Parse)?;
+    from_json(&value)
 }
 
 /// The document, one array per table.
@@ -2149,10 +2159,10 @@ pub fn merge(into: &mut UserData, incoming: UserData) -> Merge {
     // A decision has no versions to arbitrate: it was taken or it was not, so
     // importing the same backup twice must not file it twice.
     for aside in incoming.set_aside {
-        let known = into
-            .set_aside
-            .iter()
-            .any(|a| a.owner == aside.owner && a.release_group == aside.release_group);
+        let known = into.set_aside.iter().any(|a| {
+            a.owner == aside.owner
+                && crate::musicbrainz::same_id(&a.release_group, &aside.release_group)
+        });
         if !known {
             into.set_aside.push(aside);
             report.added += 1;

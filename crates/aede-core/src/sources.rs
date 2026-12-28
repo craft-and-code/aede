@@ -4162,6 +4162,12 @@ pub fn from_json(value: &Json) -> Result<Sources, crate::store::StoreError> {
     }
     if found >= 2 {
         for row in value.get("reviews").and_then(Json::as_arr).unwrap_or(&[]) {
+            crate::store::stored_fields(
+                row,
+                &["reviewed_at"],
+                |value| value.as_u64().is_some(),
+                "invalid source review date",
+            )?;
             let Some(entity) = row
                 .field_str("entity")
                 .and_then(|token| EntityRef::parse_token(&token))
@@ -4197,6 +4203,12 @@ pub fn from_json(value: &Json) -> Result<Sources, crate::store::StoreError> {
             .and_then(Json::as_arr)
             .unwrap_or(&[])
         {
+            crate::store::stored_fields(
+                row,
+                &["excluded_at"],
+                |value| value.as_u64().is_some(),
+                "invalid credit exclusion date",
+            )?;
             let (Some(source), Some(kind), Some(target), Some(provenance)) = (
                 row.field_str("source")
                     .and_then(|value| EntityRef::parse_token(&value)),

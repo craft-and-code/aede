@@ -9,6 +9,21 @@ use super::*;
 use crate::model;
 
 #[test]
+fn personal_json_refuses_duplicate_keys_before_a_rewrite_or_import() {
+    let file = test_support::TemporaryUser::new();
+    for fields in [
+        r#""annotations":[{"target":"track:/m/a.flac","note":"Keep me"}],"annotations":[]"#,
+        r#""annotations":[{"target":"track:/m/a.flac","note":"Keep me","\u006eote":null}]"#,
+    ] {
+        let document = format!(r#"{{"format_version":{USER_FORMAT_VERSION},{fields}}}"#);
+        std::fs::write(file.path(), &document).unwrap();
+        let result = load(&file.path()).and_then(|held| save(&held.unwrap(), &file.path()));
+        assert!(result.unwrap_err().to_string().contains("duplicate"));
+        assert_eq!(std::fs::read_to_string(file.path()).unwrap(), document);
+    }
+}
+
+#[test]
 fn genre_references_keep_the_display_name_when_catalogue_ids_are_sparse() {
     let catalog = Catalog {
         genres: vec![
@@ -668,6 +683,41 @@ fn legacy_album_migration_never_overwrites_an_existing_canonical_note() {
 }
 
 #[test]
+fn copying_annotations_between_kinds_preserves_track_visibility_and_album_correction() {
+    let track = EntityRef::new(EntityKind::Track, "/music/01.flac");
+    let album = EntityRef::new(EntityKind::Release, "artist|album|/music");
+    let other_album = EntityRef::new(EntityKind::Release, "artist|other|/music/other");
+    let mut playback = aede_audio::playback::PlaybackProfile::neutral();
+    playback.preamp = -3.0;
+    let correction = std::sync::Arc::new(AlbumProfile::from_profile(&playback).unwrap());
+
+    let mut data = UserData::default();
+    let marked_track = data.entry(LOCAL_USER, &track, 1);
+    marked_track.note = Some("Track note".into());
+    marked_track.album_hidden = true;
+    let marked_album = data.entry(LOCAL_USER, &album, 1);
+    marked_album.note = Some("Album note".into());
+    marked_album.album_dsp = Some(correction.clone());
+
+    assert!(data.copy(LOCAL_USER, &track, &album, 2));
+    let marked_album = data.find(LOCAL_USER, &album).unwrap();
+    assert_eq!(marked_album.note.as_deref(), Some("Track note"));
+    assert_eq!(marked_album.album_dsp.as_ref(), Some(&correction));
+
+    assert!(data.copy(LOCAL_USER, &album, &other_album, 3));
+    let other = data.entry(LOCAL_USER, &other_album, 4);
+    assert_eq!(other.album_dsp.as_ref(), Some(&correction));
+    other.note = Some("Other album note".into());
+
+    assert!(data.copy(LOCAL_USER, &other_album, &track, 5));
+    let saved = from_json(&to_json(&data)).unwrap();
+    let marked_track = saved.find(LOCAL_USER, &track).unwrap();
+    assert_eq!(marked_track.note.as_deref(), Some("Other album note"));
+    assert!(marked_track.album_hidden);
+    assert!(marked_track.album_dsp.is_none());
+}
+
+#[test]
 fn one_record_holds_every_kind_of_opinion() {
     let mut data = UserData::default();
     let album = EntityRef::new(EntityKind::Release, "deicide|legion|/m");
@@ -1109,6 +1159,48 @@ fn a_record_set_aside_survives_the_round_trip_and_a_merge() {
     });
     merge(&mut into, other);
     assert_eq!(into.set_aside.len(), 2);
+}
+
+#[test]
+fn an_import_keeps_one_set_aside_decision_per_owner_for_the_same_uuid() {
+    let group = "a61faa67-3ec1-4daf-a015-b1c3245621f7";
+    let held = SetAside {
+        owner: LOCAL_USER.into(),
+        release_group: group.to_owned(),
+        title: "Local title".into(),
+        created_at: 20,
+    };
+    let mut current = UserData {
+        set_aside: vec![held.clone()],
+        ..Default::default()
+    };
+    let copied = SetAside {
+        release_group: group.to_ascii_uppercase(),
+        title: "Imported title".into(),
+        created_at: 10,
+        ..held.clone()
+    };
+    let other = SetAside {
+        owner: "other".into(),
+        ..copied.clone()
+    };
+    let legacy = SetAside {
+        release_group: "Opaque-Group".into(),
+        ..held.clone()
+    };
+    current.set_aside.push(legacy.clone());
+    let different_legacy = SetAside {
+        release_group: "opaque-group".into(),
+        ..held.clone()
+    };
+    let incoming = UserData {
+        set_aside: vec![copied, other.clone(), different_legacy.clone()],
+        ..Default::default()
+    };
+    let incoming = from_json(&to_json(&incoming)).unwrap();
+    assert_eq!(merge(&mut current, incoming.clone()).added, 2);
+    assert_eq!(merge(&mut current, incoming).added, 0);
+    assert_eq!(current.set_aside, [held, legacy, other, different_legacy]);
 }
 
 #[test]

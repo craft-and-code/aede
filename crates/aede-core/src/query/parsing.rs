@@ -316,7 +316,7 @@ fn parse_term(word: &str, quoted_equality: bool) -> Result<Term, QueryError> {
         }
         let exact = value
             .strip_prefix('=')
-            .filter(|exact| !exact.trim().is_empty())
+            .filter(|exact| !quoted_equality && !exact.trim().is_empty())
             .ok_or_else(|| error("a MusicBrainz identifier requires an exact comparison (:=)"))?;
         Test::MusicBrainz(exact.to_owned())
     } else {
@@ -329,12 +329,14 @@ fn parse_test(field: &Field, value: &str, quoted_equality: bool) -> Result<Test,
     if *field == Field::Member {
         let exact = value
             .strip_prefix('=')
+            .filter(|_| !quoted_equality)
             .ok_or_else(|| error("member requires an exact catalogue reference"))?;
         if !EntityRef::parse_token(exact).is_some_and(|reference| {
-            matches!(
-                reference.kind,
-                EntityKind::Track | EntityKind::Release | EntityKind::Artist
-            )
+            !reference.key.trim().is_empty()
+                && matches!(
+                    reference.kind,
+                    EntityKind::Track | EntityKind::Release | EntityKind::Artist
+                )
         }) {
             return Err(error(
                 "member requires a track, release or artist reference",

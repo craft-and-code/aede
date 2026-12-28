@@ -59,6 +59,8 @@ A standalone empty quoted condition (`""` or `''`) means all tracks. It remains 
 
 Text comparisons search the named field’s titles or names, including artist aliases. `album:13` matches any album title containing `13`, while `album:=13` requires the full title to be `13`. To compare a MusicBrainz identifier, use an explicit exact comparison such as `album.mbid:=<ID>` or `performer.mbid:=<ID>`. Existing rules that used identifiers as text can be updated to this syntax.
 
+MusicBrainz identifier and `member` reference comparisons require the `=` operator outside quotes. For instance, write `member:="track:/Music/Album/01.flac"`.
+
 `albumartist:` matches the edition's primary album artist. On ordinary local editions with a primary album artist, it also matches co-credited album artists. Compilations with no primary artist are searchable as `Various Artists`. `albumartist.mbid:` matches known MusicBrainz identifiers of the applicable artists. `work:` includes every local `WORK` or grouping value alongside known composition titles. `movement:` includes all stored movement names and numbers. For a track inside a disc image, these tags come from the selected member.
 
 Exact comparisons also use full names when checking the known genres, labels and people. If the catalogue contains `Acid Jazz`, `genre:jazz` finds it and `genre:="Acid Jazz"` selects it exactly. `genre:=jazz` requires a separate genre named `Jazz`.
@@ -221,6 +223,8 @@ Syntax validation occurs at definition time: passing an invalid query expression
 Numeric comparisons use finite, nonnegative numbers. `bitrate` is in kbps (`bitrate:>=320`); `samplerate` is in Hz. Durations accept seconds or `minutes:seconds`, with whole minutes and possibly fractional seconds below 60 (`1:59.5`). A range needs at least one bound and its lower bound cannot exceed its upper bound. Incomplete/repeated boolean operators and more than 128 nested brackets or negations are refused.
 
 Numeric equality uses the same boundary as an inclusive one-point range, without treating a small positive bound as zero. A zero play count matches `played:0` and `played:0..0`, but not `played:1e-16`. Unknown properties do not satisfy numeric comparisons, including equality to zero.
+
+A stored zero for sample rate, bit depth or channel count is unknown. It never satisfies a numeric filter on `samplerate`, `bitdepth` or `channels`.
 
 Decimal duration boundaries are converted directly to milliseconds: `duration:1.001` selects a stored duration of 1001 ms, and inclusive comparisons/ranges retain that endpoint. Sub-millisecond bounds stay fractional rather than being rounded to whole milliseconds. The query editor preserves these boundaries when inspecting and recompiling a rule.
 

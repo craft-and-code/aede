@@ -101,14 +101,16 @@ fn validate_rows<T>(rows: &[T], owner: impl Fn(&T) -> &str) -> Result<(), StoreE
 }
 
 pub(super) fn validate(data: &UserData) -> Result<(), StoreError> {
-    if data
-        .counts
-        .iter()
-        .any(|row| row.completed_count > row.count || !super::listening_totals::valid(row))
-    {
-        return Err(StoreError::Invalid(
-            "completed listening count exceeds all-time count",
-        ));
+    let mut counted = BTreeSet::new();
+    for row in &data.counts {
+        if row.completed_count > row.count || !super::listening_totals::valid(row) {
+            return Err(StoreError::Invalid(
+                "completed listening count exceeds all-time count",
+            ));
+        }
+        if !counted.insert((&row.owner, &row.track)) {
+            return Err(StoreError::Invalid("duplicate personal listening counter"));
+        }
     }
     validate_rows(&data.plays, |row| &row.owner)?;
     validate_rows(&data.scrobbles, |row| &row.owner)

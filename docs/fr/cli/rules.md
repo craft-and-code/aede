@@ -6,9 +6,13 @@ C’est différent de backup : historique, notes/favoris/étoiles ordinaires des
 
 Les dates des décisions de classement d’artistes et des parutions mises de côté doivent être des entiers non signés lorsqu’elles sont renseignées. Les identifiants et titres de parutions, ainsi que les deux graphies d’une règle de classement, doivent être du texte lorsqu’ils sont renseignés. Les champs absents ou nuls gardent leur traitement historique.
 
+Les dates de revue de source et d’exclusion de crédit suivent la même règle. Une date renseignée mais invalide entraîne le refus du fichier avant tout remplacement d’une décision locale. Une date absente ou nulle conserve sa valeur historique de zéro.
+
 --export écrit dans le terminal ou --output FICHIER. --import FICHIER fusionne un document aede-rules compatible et compte les éléments ajoutés, actualisés, conservés et les collections importées (définitions nouvelles ou remplacées). Le bilan compte les fiches de source manuelles séparément des décisions de revue et des exclusions de crédits. Export/import sont incompatibles ; --output sans export est refusé. Garder une sauvegarde avant d’importer des décisions à annuler ensuite individuellement.
 
 L’import applique les renommages admissibles d’après les identifiants stables, puis rapproche les autres collections par leur nom. Pour un même compte, un renommage peut prendre un nom libéré par un autre renommage accepté. Un nom qui reste occupé demeure réservé. Les mêmes règles s’appliquent aux collections dans `notes --import`.
+
+Pour un même compte, l’import d’une parution mise de côté portant le même UUID MusicBrainz conserve la décision locale, quelle que soit la casse de l’UUID. Les anciens identifiants qui ne sont pas des UUID sont comparés littéralement. Cette règle vaut aussi pour `notes --import`.
 
 L’import respecte aussi ce périmètre : un fichier contenant des écoutes, des annotations ordinaires d’entités, des préférences clientes, des listes ou un état de lecture, des preuves de déplacement de fichiers ou des données récupérées d’une source autre que `manual` est refusé. Utiliser notes, sources ou backup pour ces documents. Les deux magasins sont écrits et synchronisés dans des fichiers temporaires avant le premier remplacement. Un refus de destination ou une erreur pendant cette préparation préserve les deux magasins existants. Les deux remplacements finaux restent indépendants.
 
