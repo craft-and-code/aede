@@ -46,3 +46,22 @@ fn http_profile_refuses_a_non_regular_session_file_without_waiting_for_a_writer(
     std::fs::remove_dir_all(root).unwrap();
     assert_eq!(answer.unwrap(), Err("Invalid Aède session file"));
 }
+
+#[tokio::test]
+async fn artist_discovery_rejects_non_artist_selectors_before_session_access() {
+    let client = Aede {
+        client: Client::new(),
+        endpoint: Url::parse("http://127.0.0.1:1").unwrap(),
+        token_file: PathBuf::new(),
+    };
+    for reference in ["artist: ", "track:one", "artist:bad\nname"] {
+        assert!(
+            client
+                .artist_discovery(Parameters(ArtistDiscovery {
+                    reference: reference.into()
+                }))
+                .await
+                .is_err()
+        );
+    }
+}

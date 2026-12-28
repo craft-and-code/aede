@@ -1,6 +1,6 @@
 # Aède MCP
 
-This workspace crate is the single maintained MCP implementation for Aède and the Phémios relay. It contains the former standalone private companion, including all three account-scoped read tools, together with the full local CLI profile and the Phémios application command model.
+This workspace crate is the single maintained MCP implementation for Aède and the Phémios relay. It contains the former standalone private companion, including account-scoped read tools including `artist_discovery`, together with the full local CLI profile and the Phémios application command model.
 
 The two profiles describe authority, not source visibility:
 

@@ -18,7 +18,7 @@ struct Cli {
 #[serde(deny_unknown_fields)]
 struct Command {
     /// Exact Aède argument vector, without the executable. Start with ["help"] or ["help", "scan"].
-    /// Every CLI command/alias/option is available. Do not put shell quoting around arguments.
+    /// For linked and similar artists use ["artist", name, "--discover", "--json"]. Every CLI command/alias/option is available. Do not put shell quoting around arguments.
     arguments: Vec<String>,
     /// Optional finite text stdin, closed after delivery. No terminal is attached.
     input: Option<String>,

@@ -50,7 +50,9 @@ Dans ce mode, `aede_command` exige le nom de la commande CLI en premier et refus
 
 ## Consultation limitée au compte Aède
 
-L’ancien fonctionnement reste compatible : `search_catalogue`, `credit_coverage` et `compare_editions` consultent le catalogue visible du compte. Ce mode ne donne accès à aucune commande locale, modification, lecture ou administration.
+L’outil `artist_discovery` reçoit le champ `reference` d’un artiste trouvé par `search_catalogue`. Il renvoie les artistes liés et similaires avec leurs albums et les raisons de chaque choix. En mode local, envoyer `["artist","A band","--discover","--json"]` à `aede_command` et suivre le résultat avec `aede_job`.
+
+Les outils HTTP `search_catalogue`, `artist_discovery`, `credit_coverage` et `compare_editions` consultent le catalogue visible du compte. Ce mode ne donne accès à aucune commande locale, modification, lecture ou administration.
 
 Démarrez le [serveur HTTP local](start.md), récupérez un [jeton de session](accounts.md) pour un compte dédié (auditeur possible), puis enregistrez uniquement ce jeton dans un fichier privé, avec les permissions `0600` sous Unix.
 

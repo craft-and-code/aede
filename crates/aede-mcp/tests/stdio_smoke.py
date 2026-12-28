@@ -128,11 +128,14 @@ with tempfile.TemporaryDirectory() as directory, http.server.HTTPServer(("127.0.
     client = MCP(env)
     try:
         listed = client.send("tools/list")["tools"]
-        assert {tool["name"] for tool in listed} == {"search_catalogue", "credit_coverage", "compare_editions"}
+        account_tools = {"search_catalogue", "artist_discovery", "credit_coverage", "compare_editions"}
+        assert {tool["name"] for tool in listed} == account_tools
         assert all(tool.get("annotations", {}).get("readOnlyHint") is True for tool in listed), listed
         client.tool("search_catalogue", {"query": "Jazz & Soul", "kind": "albums", "offset": 20})
         assert calls == [("/api/auth/v1/session", {}),
             ("/api/me/v1/global-search", {"q": ["Jazz & Soul"], "kind": ["albums"], "limit": ["20"], "offset": ["20"]})], calls
+        client.tool("artist_discovery", {"reference": "artist:Echo & Co."})
+        assert calls[-1] == ("/api/me/v1/presentation/artist-discovery", {"ref": ["artist:Echo & Co."]}), calls
         client.tool("credit_coverage", {"status": "waiting"})
         assert calls[-1] == ("/api/v1/credit-audit", {"limit": ["20"], "offset": ["0"], "status": ["waiting"]}), calls
         client.tool("compare_editions", {"reference": "release:one", "edition": "release:two"})
@@ -142,7 +145,7 @@ with tempfile.TemporaryDirectory() as directory, http.server.HTTPServer(("127.0.
         assert result["isError"], result
         assert calls[-1] == ("/api/auth/v1/session", {}), calls
         token_file.write_text(token)
-        compatible_clients(env, {"search_catalogue", "credit_coverage", "compare_editions"}, "credit_coverage", {})
+        compatible_clients(env, account_tools, "credit_coverage", {})
     finally:
         client.close()
         backend.shutdown()
