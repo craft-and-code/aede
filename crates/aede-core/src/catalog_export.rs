@@ -584,6 +584,7 @@ pub fn personal_for_owner(data: &user::UserData, owner: &str) -> user::UserData 
         .filter(|r| r.owner == user::LOCAL_USER)
         .cloned()
         .collect();
+    scoped.disc_names = data.disc_names.clone();
     scoped.track_identities = data.track_identities.clone();
     scoped
 }

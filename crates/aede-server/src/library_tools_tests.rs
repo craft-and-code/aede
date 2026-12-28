@@ -1275,3 +1275,122 @@ fn document_consent_is_bound_to_the_reviewed_preservation_option() {
         server.abort();
     });
 }
+
+#[test]
+fn disc_names_are_an_administrators_statement_about_disc_tracks_only() {
+    let runtime = test_runtime();
+    let fixture = Fixture::new();
+    let (disc, track, ordinary, tracks) = {
+        let image = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../aede-audio/tests/fixtures/sacd/raw-stereo.iso");
+        let scanned = |path: String, tags| aede_core::model::ScannedFile {
+            path,
+            size: 1,
+            mtime: 0,
+            tags,
+            folder_cover: None,
+            sidecar: None,
+            integrity: None,
+            fingerprint: None,
+        };
+        let mut song = aede_core::tags::RawTags::default();
+        for (key, value) in [
+            ("title", "Song"),
+            ("artist", "Alice"),
+            ("album", "Ordinary"),
+        ] {
+            song.insert(key, value);
+        }
+        let catalog = aede_core::model::build(
+            vec![
+                scanned(
+                    image.to_string_lossy().into_owned(),
+                    aede_core::tags::read(&image).unwrap(),
+                ),
+                scanned("/zz/song.flac".into(), song),
+            ],
+            Vec::new(),
+            1,
+            &[],
+        );
+        store::save_catalog_only(&catalog, &store::catalog_path(&fixture.0.data_dir)).unwrap();
+        let token = |kind, id| EntityRef::of(&catalog, kind, id).unwrap().to_token();
+        let tracks: Vec<_> = catalog.releases[0]
+            .track_ids
+            .iter()
+            .map(|&id| token(EntityKind::Track, id))
+            .collect();
+        (
+            token(EntityKind::Release, 0),
+            tracks[0].clone(),
+            token(EntityKind::Release, 1),
+            tracks,
+        )
+    };
+    let (address, server) = runtime.block_on(start_server(fixture.0.clone()));
+    let read = |token: &str, reference: &str| {
+        let path = format!("{ROOT}/disc-names?ref={}", encoded(reference));
+        http(address, "GET", &path, Some(token), "")
+    };
+    let admin = login(address, "operator");
+    let listener = login(address, "alice");
+    assert_eq!(read(&listener, &disc).0, 403);
+    let (status, refusal, _) = read(&admin, &ordinary);
+    assert_eq!(status, 409, "{refusal}");
+    assert_eq!(refusal["error"]["code"], "disc_names_unsupported");
+    let (status, form, _) = read(&admin, &disc);
+    assert_eq!(status, 200, "{form}");
+    assert_eq!(form["items"].as_array().unwrap().len(), tracks.len());
+    assert_eq!(form["items"][0]["reference"], track);
+    assert!(form["album"].is_null() && form["items"][0]["title"].is_null());
+
+    let change = |album: &str, title: &str| {
+        value!({"reference":disc,"album":album,"artist":" Northern Ensemble ","year":" 1998 ",
+            "titles":tracks.iter().enumerate().map(|(at, reference)| {
+                value!({"reference":reference,"title":if at == 0 { title } else { "" }})
+            }).collect::<Vec<_>>()})
+    };
+    let user_path = user::user_path(&fixture.0.data_dir);
+    let entered = change("Evening Concert", "Overture");
+    assert_eq!(
+        request(address, "disc-names", &listener, entered.clone()).0,
+        403
+    );
+    let mut incomplete = entered.clone();
+    incomplete["titles"] = value!([]);
+    assert_eq!(request(address, "disc-names", &admin, incomplete).0, 409);
+    assert_eq!(
+        request(address, "disc-names", &admin, change("Bad\u{7}name", "")).0,
+        400
+    );
+    for year in ["98", "19980", "MCMX", "0998"] {
+        let mut wrong = entered.clone();
+        wrong["year"] = value!(year);
+        assert_eq!(request(address, "disc-names", &admin, wrong).0, 400);
+    }
+    assert!(!user_path.exists(), "refused edits write nothing");
+
+    let (status, saved, _) = request(address, "disc-names", &admin, entered.clone());
+    assert_eq!(status, 200, "{saved}");
+    assert_eq!(saved, value!({"saved":true,"scan_required":true}));
+    assert_eq!(
+        request(address, "disc-names", &admin, entered).1,
+        value!({"saved":false,"scan_required":false})
+    );
+    let (_, form, _) = read(&admin, &disc);
+    assert_eq!(form["album"], "Evening Concert");
+    assert_eq!(form["artist"], "Northern Ensemble");
+    assert_eq!(form["year"], "1998");
+    assert_eq!(form["items"][0]["title"], "Overture");
+
+    let mut cleared = change("", "");
+    cleared["artist"] = value!("");
+    cleared["year"] = value!("");
+    assert_eq!(
+        request(address, "disc-names", &admin, cleared).1["saved"],
+        true
+    );
+    let personal = user::load(&user_path).unwrap().unwrap();
+    assert!(personal.disc_names.is_empty());
+    server.abort();
+}

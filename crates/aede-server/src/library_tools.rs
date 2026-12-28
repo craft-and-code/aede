@@ -9,6 +9,8 @@ use serde_json::{Value, json as value};
 use std::hash::{Hash, Hasher};
 #[path = "library_tools_credits.rs"]
 mod credits;
+#[path = "library_tools_disc_names.rs"]
+mod disc_names;
 #[path = "library_tools_documents.rs"]
 mod documents;
 #[path = "library_tools_integrity.rs"]
@@ -25,6 +27,7 @@ pub(super) fn routes() -> Router<ApiState> {
     Router::new()
         .merge(credits::routes())
         .merge(merges::routes())
+        .merge(disc_names::routes())
         .merge(documents::routes())
         .merge(integrity::routes())
         .merge(maintenance::routes())

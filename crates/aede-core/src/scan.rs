@@ -65,6 +65,9 @@ pub struct ScanOptions {
     /// moment at which one row can become another without rebuilding
     /// everything that points at it.
     pub same_artist: Vec<crate::model::identity::Chosen>,
+    /// Names entered for untitled disc tracks. They shape the graph only; the scanned tags kept
+    /// with each file stay exactly as read.
+    pub disc_names: Vec<crate::disc_names::DiscName>,
 }
 
 impl Default for ScanOptions {
@@ -77,6 +80,7 @@ impl Default for ScanOptions {
             excluded: Vec::new(),
             unavailable_roots: Vec::new(),
             same_artist: Vec::new(),
+            disc_names: Vec::new(),
         }
     }
 }
@@ -464,7 +468,13 @@ pub fn scan(
     on_progress(Progress::Read { done: total, total });
 
     // --- 4. Building the graph ---------------------------------------------
-    let mut catalog = model::build(scanned, roots_str, now_seconds(), &options.same_artist);
+    let mut catalog = model::build_named(
+        scanned,
+        roots_str,
+        now_seconds(),
+        &options.same_artist,
+        &options.disc_names,
+    );
     catalog.excluded = excluded;
     if let Some(previous) = previous {
         catalog.legacy_symbolic_releases =

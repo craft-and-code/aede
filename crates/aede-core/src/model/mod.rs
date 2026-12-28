@@ -41,7 +41,7 @@ pub mod identity;
 pub mod query;
 pub mod relations;
 
-pub use builder::{ScannedFile, build};
+pub use builder::{ScannedFile, build, build_named};
 pub use query::{SearchHit, TitleMatch};
 pub use relations::{
     ALBUM_BY, APPEARS_ON, COMPILATION_APPEARANCE, CONTRIBUTED_TO, DISCOGRAPHY, DUPLICATE,
