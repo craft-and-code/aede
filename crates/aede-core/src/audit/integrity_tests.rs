@@ -191,6 +191,41 @@ fn ogg_checks_packet_boundaries_even_when_each_page_crc_matches() {
 }
 
 #[test]
+fn ogg_integrity_rejects_unsupported_page_headers_with_valid_checksums() {
+    let original = fixture("track.ogg");
+    let first_page_end = {
+        let table_end = 27 + usize::from(original[26]);
+        table_end
+            + original[27..table_end]
+                .iter()
+                .copied()
+                .map(usize::from)
+                .sum::<usize>()
+    };
+    let control = AudioCopy::new("ogg", &original);
+    assert_eq!(check(control.path()).unwrap().verdict, Verdict::Intact);
+
+    for (field, invalid, reason) in [
+        (4, 1, "unsupported Ogg page version"),
+        (5, original[5] | 0x80, "reserved Ogg page flags"),
+    ] {
+        let mut bytes = original.clone();
+        bytes[field] = invalid;
+        bytes[22..26].fill(0);
+        let checksum = crc::crc32_ogg(&bytes[..first_page_end]);
+        bytes[22..26].copy_from_slice(&checksum.to_le_bytes());
+        let file = AudioCopy::new("ogg", &bytes);
+        let report = check(file.path()).unwrap();
+        assert!(
+            matches!(&report.verdict, Verdict::Damaged { detail } if detail.contains(reason)),
+            "{reason}: {report:?}"
+        );
+        assert_eq!(report.units, 0);
+        assert_eq!(std::fs::read(file.path()).unwrap(), bytes);
+    }
+}
+
+#[test]
 fn m0_audit_ogg_integrity_requires_complete_page_sequences_per_logical_stream() {
     fn pages(bytes: &[u8]) -> Vec<&[u8]> {
         let mut pages = Vec::new();

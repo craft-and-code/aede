@@ -18,6 +18,8 @@ If a file selected for cache reuse changes or disappears while other files are d
 
 Before decoding, report-writing requests check all resolvable destinations and refuse the reserved catalog, conclusions, sources, personal, accounts and parental JSON names in this installation's data directory, even with `--force`. This includes parent-directory aliases and case variants. A report layout must not replace Aède's own stores; choose another layout or data directory if their paths collide. Ordinary report names in the same directory remain supported. An unavailable album folder does not prevent other albums from being analyzed; its failure is reported and the command ultimately fails while retaining completed work. Each report destination is checked again before publication, without recreating an unavailable album directory.
 
+The retained JSON catalogue and integrity references are reserved even when SQLite is active. Aède preserves a destination created during analysis. It also refuses replacement when it detects an edit before publication. Completed measurements remain in Aède.
+
 ## Syntax and arguments
 
 ```text

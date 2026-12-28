@@ -320,8 +320,22 @@ fn check_ogg(file: &mut std::fs::File, max_bytes: usize) -> Result<Report, TagEr
             ));
         }
 
-        // Removing whole pages leaves their neighbours' CRCs untouched.
+        let version = data[offset + 4];
         let flags = data[offset + 5];
+        if version != 0 {
+            return Ok(damaged_ogg(
+                pages,
+                format!("page {}: unsupported Ogg page version {version}", pages + 1),
+            ));
+        }
+        if flags & !0b111 != 0 {
+            return Ok(damaged_ogg(
+                pages,
+                format!("page {}: reserved Ogg page flags are set", pages + 1),
+            ));
+        }
+
+        // Removing whole pages leaves their neighbours' CRCs untouched.
         let serial = u32::from_le_bytes([
             data[offset + 14],
             data[offset + 15],

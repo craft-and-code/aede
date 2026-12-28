@@ -18,6 +18,8 @@ Si un fichier prévu pour réutilisation change ou disparaît pendant le décoda
 
 Avant le décodage, les demandes d’écriture de rapports vérifient toutes les destinations résolubles et refusent les noms JSON réservés au catalogue, aux conclusions, aux sources, aux données personnelles, aux comptes et au contrôle parental dans le dossier de données de cette installation, même avec `--force`. Cela couvre les alias du dossier parent et les variantes de casse. Choisir une autre disposition JSON ou un autre dossier de données si les chemins se confondent. Les noms ordinaires de rapports dans ce même dossier restent autorisés. Un dossier d’album indisponible n’empêche pas l’analyse des autres albums : son échec est signalé et la commande termine en échec tout en conservant le travail terminé. Chaque destination est revérifiée avant publication, sans recréer un dossier d’album indisponible.
 
+Le catalogue JSON conservé et les références d’intégrité sont protégés même lorsque SQLite est actif. Aède conserve un rapport créé pendant l’analyse et refuse le remplacement s’il détecte une modification avant publication. Les mesures terminées restent enregistrées dans Aède.
+
 ## Syntaxe et arguments
 
 ```text

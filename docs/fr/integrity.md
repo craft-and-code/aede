@@ -17,6 +17,8 @@ Le contrôle FLAC compare aussi les échantillons des trames vérifiées au tota
 
 Le contrôle Ogg exige des pages consécutives et des marqueurs de début/fin pour chaque flux logique observé, y compris les flux chaînés ou multiplexés. La continuation d’un paquet entre deux pages doit correspondre aux longueurs de ses segments, et la dernière page doit terminer tout paquet en cours. Des pages entières manquantes ou répétées ne passent plus simplement parce que les CRC restants correspondent. Ces frontières viennent du [RFC 3533 §4](https://www.rfc-editor.org/rfc/rfc3533.html#section-4). Utiliser `check --full` pour actualiser les anciens verdicts Ogg.
 
+Chaque page doit aussi utiliser la version Ogg 0 et laisser les indicateurs réservés à zéro. Un CRC valide ne suffit pas à valider l’en-tête.
+
 Pour la compatibilité avec d’anciens outils de tags, Aède accepte une unique balise ID3v1 finale complète de 128 octets après un flux Ogg clos. Elle ne compte pas comme page audio. Les balises tronquées, trop longues ou non reconnues restent endommagées ; une balise ne peut pas clore un flux inachevé.
 
 Le rapport distingue :

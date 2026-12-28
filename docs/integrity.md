@@ -14,6 +14,8 @@ FLAC checks also compare verified frame samples with a known STREAMINFO total, c
 
 Ogg checks require consecutive pages and beginning/end markers for every observed logical stream, including chained or multiplexed streams. Packet continuation between pages must agree with the segment lengths, and the final page must complete any pending packet. Missing or repeated whole pages cannot pass merely because surviving CRCs match. These boundaries come from [RFC 3533 §4](https://www.rfc-editor.org/rfc/rfc3533.html#section-4). Use `check --full` to refresh earlier Ogg verdicts.
 
+Each page must also use Ogg version 0 with the reserved header flags unset. A matching CRC alone cannot establish that the header is valid.
+
 For compatibility with legacy taggers, Aède accepts one complete 128-byte ID3v1 trailer after a closed Ogg stream. It is not counted as an audio page. Short, overlong or unrecognized trailers remain damaged, and a trailer cannot close an unfinished stream.
 
 The report distinguishes:

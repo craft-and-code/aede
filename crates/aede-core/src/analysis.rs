@@ -775,6 +775,9 @@ pub fn parse_report_at(text: &str, report_date: u64) -> Result<Report, ImportErr
     use serde_json::Value;
 
     let text = text.strip_prefix(UTF8_BOM).unwrap_or(text);
+    // Validate keys before serde_json would overwrite earlier values. Keep
+    // its integer/decimal distinction for report counts near the f64 boundary.
+    crate::json::parse_unique_keys(text).map_err(|error| ImportError::Json(error.to_string()))?;
     let value: Value = serde_json::from_str(text).map_err(|e| ImportError::Json(e.to_string()))?;
 
     let format = value["format"].as_str().unwrap_or_default();
@@ -810,6 +813,11 @@ pub fn parse_report_at(text: &str, report_date: u64) -> Result<Report, ImportErr
     // dropped here rather than stored as a record about no file in particular.
     let mut files = Vec::new();
     for item in entries {
+        if !item.is_object() {
+            return Err(ImportError::Malformed(
+                "report.files entries must be objects",
+            ));
+        }
         let Some(value) = item.get("path").filter(|value| !value.is_null()) else {
             continue;
         };
@@ -828,10 +836,14 @@ pub fn parse_report_at(text: &str, report_date: u64) -> Result<Report, ImportErr
 }
 
 fn report_count(value: &serde_json::Value) -> Option<u64> {
-    // Read integer tokens before applying the existing integral decimal rule.
-    value
-        .as_u64()
-        .or_else(|| Json::Num(value.as_f64()?).as_u64())
+    // Keep integer tokens exact. At the f64 precision boundary, an adjacent
+    // decimal value can already have been rounded to this integer.
+    value.as_u64().or_else(|| {
+        value
+            .as_f64()
+            .filter(|&number| number < (1u64 << 53) as f64)
+            .and_then(|number| Json::Num(number).as_u64())
+    })
 }
 
 /// Bytes read from a file to decide whether it is worth parsing.
@@ -889,6 +901,20 @@ fn from_json(
 
     let detections = &item["detections"];
     let clipping = &item["clipping"];
+    if !clipping.is_null() && !clipping.is_object() {
+        return Err(ImportError::Malformed("clipping must be an object or null"));
+    }
+    let clipping_count = |key| match &clipping[key] {
+        Value::Null => Ok(None),
+        value => report_count(value).map(Some).ok_or(ImportError::Malformed(
+            "clipped_samples and clip_events must be unsigned 64-bit integers",
+        )),
+    };
+    let clipped = match &clipping["clipped"] {
+        Value::Null => None,
+        Value::Bool(value) => Some(*value),
+        _ => return Err(ImportError::Malformed("clipped must be a boolean or null")),
+    };
     let md5 = &item["flac_md5"];
     let text = |item: &Value, key| item[key].as_str().map(str::to_owned);
     let file_md5 = match &item["file_md5"] {
@@ -972,9 +998,9 @@ fn from_json(
         peak_dbfs: clipping["peak_dbfs"].as_f64(),
         true_peak_dbtp: clipping["true_peak_dbtp"].as_f64(),
         integrated_lufs: item["integrated_lufs"].as_f64(),
-        clipped_samples: report_count(&clipping["clipped_samples"]),
-        clip_events: report_count(&clipping["clip_events"]),
-        clipped: clipping["clipped"].as_bool(),
+        clipped_samples: clipping_count("clipped_samples")?,
+        clip_events: clipping_count("clip_events")?,
+        clipped,
 
         error,
         source_data: Some(crate::physical::value_json(item.clone())),

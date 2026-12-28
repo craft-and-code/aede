@@ -144,6 +144,15 @@ fn scan_previews_and_note_reads_do_not_take_a_writer_lock() {
 }
 
 #[test]
+fn full_decode_does_not_take_the_integrity_writer_lock() {
+    let decode = args::Args::parse(["check", "--decode-test", "--json"].map(str::to_owned));
+    let integrity = args::Args::parse(["check", "--full"].map(str::to_owned));
+
+    assert!(!holds_command_lock("check", &decode));
+    assert!(holds_command_lock("check", &integrity));
+}
+
+#[test]
 fn every_store_writer_and_the_backup_hold_the_data_lock() {
     for command in [
         "scan",

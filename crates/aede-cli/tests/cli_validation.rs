@@ -174,6 +174,44 @@ fn full_decode_refuses_worker_options_it_cannot_honor_without_touching_stores() 
 }
 
 #[test]
+fn full_decode_uses_the_catalog_even_when_cached_conclusions_are_unreadable() {
+    let library = PersonalLibrary::new();
+    store::save(&Catalog::default(), &store::catalog_path(&library.dir)).unwrap();
+    let album = library.dir.join("album");
+    std::fs::create_dir(&album).unwrap();
+    let audio = album.join("track.flac");
+    std::fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../aede-core/tests/fixtures/track.flac"),
+        &audio,
+    )
+    .unwrap();
+    let scanned = run(&library.dir, &["scan", album.to_str().unwrap()]);
+    assert!(scanned.status.success(), "{scanned:?}");
+
+    let conclusions = aede_core::conclusions::conclusions_path(&library.dir);
+    std::fs::write(&conclusions, b"{").unwrap();
+    let before = snapshots(&library.dir);
+    let decode = run(
+        &library.dir,
+        &["check", "--decode-test", "--json", audio.to_str().unwrap()],
+    );
+    assert!(decode.status.success(), "{decode:?}");
+    let document = aede_core::json::parse(std::str::from_utf8(&decode.stdout).unwrap()).unwrap();
+    let files = document.get("files").unwrap().as_arr().unwrap();
+    assert_eq!(files.len(), 1);
+    assert_eq!(
+        files[0]
+            .get("status")
+            .and_then(aede_core::json::Json::as_str),
+        Some("ok")
+    );
+
+    let integrity = run(&library.dir, &["check"]);
+    assert!(!integrity.status.success(), "{integrity:?}");
+    assert_eq!(snapshots(&library.dir), before);
+}
+
+#[test]
 fn spectrum_refuses_invalid_workers_for_empty_current_and_preview_selections() {
     let mut failures = Vec::new();
     for mode in ["empty", "current", "preview"] {

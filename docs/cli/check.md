@@ -12,6 +12,8 @@ Container-check --threads values are validated even for an empty selection or on
 
 Full decoding with `--decode-test` processes one file at a time and refuses an explicit `--threads` option, including a valid numeric value.
 
+Full decoding uses the catalogue snapshot without taking the data-directory writer lock or reading cached conclusions. An unreadable `conclusions.json` therefore leaves the full decode test available. The container checksum check still needs the conclusions store.
+
 Each batch publishes its verdicts to `conclusions.json`. The JSON or SQLite catalogue keeps its current revision. Verdicts become stale when the source changes. This command is distinct from decoded FLAC MD5 verification or an audio-origin analysis performed through FlacCompagnon. It never repairs or overwrites a damaged file. Keep a separate backup of original music.
 
 ## Syntax and arguments

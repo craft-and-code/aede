@@ -262,6 +262,16 @@ fn forced_artist_reports_cannot_replace_aede_state_files() {
     }
     assert!(validate_report_destination(&root.join("album-results.json"), &root).is_ok());
     assert!(validate_report_destination(&album.join("catalog.json"), &root).is_ok());
+    store::sqlite::migrate(&root).unwrap();
+    assert_eq!(store::catalog_path(&root), root.join(store::sqlite::FILE));
+    for name in [store::CATALOG_FILE, "integrity.json", "Integrity.json"] {
+        assert!(matches!(
+            validate_report_destination(&root.join(name), &root),
+            Err(ReportDestinationError::Reserved(_))
+        ));
+    }
+    assert!(analyze_with_progress(&args, |_, _, _| panic!("refuse before analysis")).is_err());
+    assert_eq!(std::fs::read(&path).unwrap(), original);
     assert_eq!(std::fs::read(audio).unwrap(), bytes);
     std::fs::remove_dir_all(dir).unwrap();
 }
@@ -825,5 +835,28 @@ fn analysis_publication_preserves_a_writer_that_ran_while_audio_was_decoding() {
     );
     assert_eq!(saved.analyses.len(), 1);
     assert_eq!(saved.analyses[0].md5_state.as_deref(), Some("Match"));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn report_publication_preserves_a_file_created_or_edited_during_analysis() {
+    let dir =
+        std::env::temp_dir().join(format!("aede-analysis-report-race-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let path = dir.join("album.json");
+    let missing = report_snapshot(&path).unwrap();
+    std::fs::write(&path, "created during analysis").unwrap();
+    assert!(publish_report(&path, b"analysis result", missing.as_ref()).is_err());
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        "created during analysis"
+    );
+    let existing = report_snapshot(&path).unwrap();
+    std::fs::write(&path, "subsequent edit").unwrap();
+    assert!(publish_report(&path, b"analysis result", existing.as_ref()).is_err());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "subsequent edit");
+    let unchanged = report_snapshot(&path).unwrap();
+    publish_report(&path, b"analysis result", unchanged.as_ref()).unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), b"analysis result");
     std::fs::remove_dir_all(dir).unwrap();
 }

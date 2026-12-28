@@ -12,6 +12,8 @@ Pour le contrôle des conteneurs, --threads est vérifié même si la sélection
 
 Le décodage complet avec `--decode-test` traite un fichier à la fois et refuse l’option explicite `--threads`, même avec une valeur numérique valide.
 
+Le décodage complet utilise un instantané du catalogue sans prendre le verrou d’écriture du dossier de données ni lire les conclusions enregistrées. Il reste donc disponible quand `conclusions.json` est illisible. Le contrôle des sommes des conteneurs continue d’utiliser le magasin de conclusions.
+
 Chaque lot enregistre ses verdicts dans `conclusions.json`. Le catalogue JSON ou SQLite conserve sa révision. Les verdicts deviennent obsolètes si la source change. Ce contrôle diffère de la vérification MD5 du FLAC décodé ou de l’analyse d’origine audio de FlacCompagnon. Il ne répare ni ne remplace les fichiers abîmés. Sauvegarder aussi les originaux.
 
 ## Syntaxe et arguments
