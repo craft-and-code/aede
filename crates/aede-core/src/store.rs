@@ -225,7 +225,7 @@ fn publish_new(temporary: &Path, path: &Path) -> io::Result<bool> {
 pub fn save(catalog: &Catalog, path: &Path) -> Result<(), StoreError> {
     let conclusions_path = conclusions::conclusions_path(path.parent().unwrap_or(Path::new(".")));
     let gathered = gather_conclusions(catalog, path, &conclusions_path)?;
-    save_catalog_before_publish(catalog, path, || {
+    save_catalog_before_publish(catalog, path, true, || {
         if let Some(gathered) = gathered {
             conclusions::save(&gathered, &conclusions_path)?;
         }
@@ -279,7 +279,7 @@ fn migrate_conclusions(catalog: &Catalog, path: &Path) -> Result<(), StoreError>
 
 /// Writes only the rebuildable catalog, for a restore that handles each store independently.
 pub fn save_catalog_only(catalog: &Catalog, path: &Path) -> Result<(), StoreError> {
-    save_catalog_before_publish(catalog, path, || Ok(()))
+    save_catalog_before_publish(catalog, path, false, || Ok(()))
 }
 
 /// Publish a catalogue policy edit, extracting legacy inline evidence only if necessary.
@@ -288,16 +288,17 @@ pub fn save_catalog_preserving_conclusions(
     catalog: &Catalog,
     path: &Path,
 ) -> Result<(), StoreError> {
-    save_catalog_before_publish(catalog, path, || migrate_conclusions(catalog, path))
+    save_catalog_before_publish(catalog, path, false, || migrate_conclusions(catalog, path))
 }
 
 fn save_catalog_before_publish(
     catalog: &Catalog,
     path: &Path,
+    scan: bool,
     before_publish: impl FnOnce() -> Result<(), StoreError>,
 ) -> Result<(), StoreError> {
     if sqlite::is_catalog(path) {
-        return sqlite::save_before_publish(path, Some(catalog), true, before_publish);
+        return sqlite::save_before_publish(path, Some(catalog), true, scan, before_publish);
     }
     let staged = crate::atomic_file::stage(path, to_json(catalog).to_string_compact().as_bytes())?;
     before_publish()?;

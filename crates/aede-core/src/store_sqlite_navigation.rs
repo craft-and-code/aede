@@ -62,6 +62,33 @@ pub(super) fn install(sql: &Connection) -> Result<(), StoreError> {
     Ok(())
 }
 
+/// Mirror the name variants and minimum length used by install().
+pub(in crate::store::sqlite) fn retitle(
+    sql: &Connection,
+    id: Id,
+    old: &str,
+    title: &str,
+) -> Result<(), StoreError> {
+    for name in std::iter::once(old).chain(title_base(old)) {
+        sql.execute(
+            "DELETE FROM browse_biography_name WHERE prefix=? AND kind='track' AND name=? AND id=?",
+            params![biography_key(&name.to_lowercase()), name, id],
+        )?;
+    }
+    for name in std::iter::once(title).chain(title_base(title)) {
+        sql.execute("INSERT OR IGNORE INTO browse_biography_name SELECT ?1,'track',?2,?3 WHERE length(?2)>=3",
+            params![biography_key(&name.to_lowercase()), name, id])?;
+    }
+    if sql.execute(
+        "UPDATE browse_track_navigation SET initial=? WHERE id=?",
+        params![initial(title) as u32, id],
+    )? != 1
+    {
+        return Err(StoreError::Invalid("missing track navigation row"));
+    }
+    Ok(())
+}
+
 impl Reader {
     /// Indexed track selection and optional histogram, in the same read transaction.
     pub fn tracks_filtered(

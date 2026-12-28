@@ -74,33 +74,10 @@ pub(super) fn write_indexes(connection: &Connection) -> Result<(), StoreError> {
     Ok(())
 }
 
-/// Install the derived indexes on catalogues written before indexed presentation.
-/// The caller holds the data directory writer lock.
-pub fn prepare(path: &Path) -> Result<(), StoreError> {
-    normalized::upgrade(path)?;
-    // Validate the publication before an older set of indexes can be changed.
-    let reader = match Reader::open(path) {
-        Err(StoreError::Sqlite(rusqlite::Error::SqliteFailure(code, _)))
-            if code.extended_code == rusqlite::ffi::SQLITE_READONLY_ROLLBACK =>
-        {
-            // An interrupted index transaction needs SQLite's own rollback.
-            // Only this writer-locked migration may open a recovery writer.
-            recover_rollback(path)?;
-            Reader::open(path)?
-        }
-        result => result?,
-    };
-    drop(reader);
-    let read = read_connection(path)?;
-    let (base, reference, facets, principal, genres, navigation, search): (
-        bool,
-        bool,
-        bool,
-        bool,
-        bool,
-        bool,
-        bool,
-    ) = read.query_row(
+type IndexStatus = (bool, bool, bool, bool, bool, bool, bool);
+
+fn index_status(read: &Connection) -> Result<IndexStatus, StoreError> {
+    let status: IndexStatus = read.query_row(
         "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='browse_label_release')
                   AND (SELECT count(*) FROM sqlite_schema WHERE type='index' AND name IN
                        ('browse_release_artist','browse_credit_artist','browse_credit_target',
@@ -133,6 +110,34 @@ pub fn prepare(path: &Path) -> Result<(), StoreError> {
             ))
         },
     )?;
+    Ok(status)
+}
+
+pub(super) fn indexes_complete(read: &Connection) -> Result<bool, StoreError> {
+    Ok(index_status(read)? == (true, true, true, true, true, true, true))
+}
+
+pub(super) use navigation::retitle;
+
+/// Install the derived indexes on catalogues written before indexed presentation.
+/// The caller holds the data directory writer lock.
+pub fn prepare(path: &Path) -> Result<(), StoreError> {
+    normalized::upgrade(path)?;
+    // Validate the publication before an older set of indexes can be changed.
+    let reader = match Reader::open(path) {
+        Err(StoreError::Sqlite(rusqlite::Error::SqliteFailure(code, _)))
+            if code.extended_code == rusqlite::ffi::SQLITE_READONLY_ROLLBACK =>
+        {
+            // An interrupted index transaction needs SQLite's own rollback.
+            // Only this writer-locked migration may open a recovery writer.
+            recover_rollback(path)?;
+            Reader::open(path)?
+        }
+        result => result?,
+    };
+    drop(reader);
+    let read = read_connection(path)?;
+    let (base, reference, facets, principal, genres, navigation, search) = index_status(&read)?;
     if base && reference && facets && principal && genres && navigation && search {
         return Ok(());
     }

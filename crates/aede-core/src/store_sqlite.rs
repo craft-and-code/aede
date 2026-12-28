@@ -11,6 +11,8 @@ use crate::text;
 
 #[path = "store_sqlite_browse.rs"]
 pub mod browse;
+#[path = "store_sqlite_incremental.rs"]
+mod incremental;
 
 /// Filename of the selected SQLite catalog in Aède's data directory.
 pub const FILE: &str = "catalog.sqlite3";
@@ -153,7 +155,7 @@ pub fn migrate(data_dir: &Path) -> Result<bool, StoreError> {
     } else {
         None
     };
-    save_before_publish(&database, catalog.as_ref(), false, || {
+    save_before_publish(&database, catalog.as_ref(), false, false, || {
         if let Some(catalog) = &catalog {
             super::migrate_conclusions(catalog, &database)?;
         }
@@ -172,13 +174,14 @@ pub(super) fn save(
     catalog: Option<&Catalog>,
     replace: bool,
 ) -> Result<(), StoreError> {
-    save_before_publish(path, catalog, replace, || Ok(()))
+    save_before_publish(path, catalog, replace, false, || Ok(()))
 }
 
 pub(super) fn save_before_publish(
     path: &Path,
     catalog: Option<&Catalog>,
     replace: bool,
+    scan: bool,
     before_publish: impl FnOnce() -> Result<(), StoreError>,
 ) -> Result<(), StoreError> {
     if replace && exists(path)? {
@@ -189,7 +192,18 @@ pub(super) fn save_before_publish(
     } else {
         0
     };
-    publish(path, catalog, replace, previous, false, before_publish)
+    publish(
+        path,
+        catalog,
+        replace,
+        previous,
+        if scan {
+            Publication::Scan
+        } else {
+            Publication::Full
+        },
+        before_publish,
+    )
 }
 
 fn previous_revision(path: &Path, allow_unreadable: bool) -> Result<i64, StoreError> {
@@ -223,7 +237,20 @@ fn previous_revision(path: &Path, allow_unreadable: bool) -> Result<i64, StoreEr
 pub(super) fn restore(path: &Path, catalog: &Catalog) -> Result<(), StoreError> {
     preflight_repair(path)?;
     let previous = previous_revision(path, true)?;
-    publish(path, Some(catalog), true, previous, true, || Ok(()))
+    publish(
+        path,
+        Some(catalog),
+        true,
+        previous,
+        Publication::Repair,
+        || Ok(()),
+    )
+}
+
+enum Publication {
+    Scan,
+    Full,
+    Repair,
 }
 
 fn publish(
@@ -231,7 +258,7 @@ fn publish(
     catalog: Option<&Catalog>,
     replace: bool,
     previous: i64,
-    repair: bool,
+    mode: Publication,
     before_publish: impl FnOnce() -> Result<(), StoreError>,
 ) -> Result<(), StoreError> {
     let existing = exists(path)?;
@@ -252,7 +279,7 @@ fn publish(
             }
             // Explicit repair may replace an unreadable catalogue, but not
             // while pending pages could later overwrite the replacement.
-            Err(_) if repair => require_no_journal(path)?,
+            Err(_) if matches!(mode, Publication::Repair) => require_no_journal(path)?,
             Err(error) => return Err(error),
         }
     }
@@ -266,16 +293,20 @@ fn publish(
                 .checked_add(1)
                 .ok_or(StoreError::Invalid("catalog revision overflow"))?,
         );
-    let output = crate::copy::TemporaryOutput::new(path).map_err(io::Error::other)?;
-    let mut file = std::fs::OpenOptions::new();
-    file.write(true).create_new(true);
-    #[cfg(unix)]
+    let staged = if existing
+        && replace
+        && previous > 0
+        && matches!(mode, Publication::Scan)
+        && let Some(catalog) = catalog
     {
-        use std::os::unix::fs::OpenOptionsExt;
-        file.mode(0o600);
-    }
-    drop(file.open(output.path())?);
-    {
+        incremental::stage(path, catalog, previous, revision)?
+    } else {
+        None
+    };
+    let output = if let Some(output) = staged {
+        output
+    } else {
+        let output = private_output(path)?;
         let mut connection = Connection::open(output.path())?;
         connection.pragma_update(None, "foreign_keys", true)?;
         let transaction = connection.transaction()?;
@@ -289,7 +320,8 @@ fn publish(
         normalized::validate(&transaction)?;
         transaction.commit()?;
         connection.close().map_err(|(_, error)| error)?;
-    }
+        output
+    };
     before_publish()?;
     if replace {
         output.publish()
@@ -298,6 +330,19 @@ fn publish(
     }
     .map_err(io::Error::other)?;
     Ok(())
+}
+
+fn private_output(path: &Path) -> Result<crate::copy::TemporaryOutput, StoreError> {
+    let output = crate::copy::TemporaryOutput::new(path).map_err(io::Error::other)?;
+    let mut file = std::fs::OpenOptions::new();
+    file.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        file.mode(0o600);
+    }
+    drop(file.open(output.path())?);
+    Ok(output)
 }
 
 fn write_catalog(
@@ -333,7 +378,7 @@ fn write_catalog(
     write_search(connection, catalog)
 }
 
-fn write_search(connection: &Connection, catalog: &Catalog) -> Result<(), StoreError> {
+fn track_credits(catalog: &Catalog) -> Vec<Vec<&str>> {
     let mut credits = vec![Vec::new(); catalog.tracks.len()];
     for credit in &catalog.credits {
         if credit.entity_kind == EntityKind::Track
@@ -345,17 +390,27 @@ fn write_search(connection: &Connection, catalog: &Catalog) -> Result<(), StoreE
             }
         }
     }
+    credits
+}
+
+fn search_text(catalog: &Catalog, track: &Track, credits: &[&str]) -> String {
+    let mut searchable = String::new();
+    for field in track_search_fields(catalog, track).chain(credits.iter().copied()) {
+        searchable.push_str(&text::normalize(field));
+        // Search must not join text across two separate fields.
+        searchable.push('\u{1f}');
+    }
+    searchable
+}
+
+fn write_search(connection: &Connection, catalog: &Catalog) -> Result<(), StoreError> {
+    let credits = track_credits(catalog);
     let mut insert = connection.prepare("INSERT INTO track_text VALUES(?,?)")?;
     for (ordinal, track) in catalog.tracks.iter().enumerate() {
         if track.id as usize != ordinal {
             return Err(StoreError::Invalid("track identifiers are not contiguous"));
         }
-        let mut searchable = String::new();
-        for field in track_search_fields(catalog, track).chain(credits[ordinal].iter().copied()) {
-            searchable.push_str(&text::normalize(field));
-            // Search must not join text across two separate fields.
-            searchable.push('\u{1f}');
-        }
+        let searchable = search_text(catalog, track, &credits[ordinal]);
         insert.execute(params![track.id, searchable])?;
     }
     rebuild_search_index(connection)
