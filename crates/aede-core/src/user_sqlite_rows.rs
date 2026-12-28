@@ -229,7 +229,7 @@ impl Table {
                 return Err(INVALID);
             }
             let raw: String = row.get(self.fields.len() + 2)?;
-            let Json::Obj(mut fields) = json::parse(&raw).map_err(StoreError::Parse)? else {
+            let Json::Obj(mut fields) = crate::json::parse(&raw).map_err(StoreError::Parse)? else {
                 return Err(INVALID);
             };
             if fields

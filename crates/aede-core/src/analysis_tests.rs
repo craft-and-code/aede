@@ -91,7 +91,7 @@ fn malformed_report_file_identity_cannot_fall_back_to_weaker_matching() {
 
 #[test]
 fn clipping_reports_reject_invalid_counters_without_losing_exact_values() {
-    let report = |clipping| {
+    let report = |clipping: &str| {
         format!(
             r#"{{"format":"flaccompagnon-report","report":{{"files":[{{"path":"/music/song.flac","clipping":{clipping}}}]}}}}"#
         )
