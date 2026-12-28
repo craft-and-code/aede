@@ -80,7 +80,7 @@ Pour une conversion WAV hors DSD sans durée connue, Aède estime celle-ci à pa
 
 Pour une conversion DSD vers WAV ou FLAC, si la durée manque, Aède estime la taille des données PCM à au moins deux fois celle du fichier source, en tenant compte de la conversion du DSD64 brut à la fréquence PCM choisie. Si la durée est connue et que le nombre de canaux manque, l’estimation compte six canaux.
 
-Les sondes et la vérification de chaque fichier refusent un dossier de destination qui a disparu. Lorsque le système indique l’espace disponible, le contrôle préalable lit la capacité du système de fichiers de destination, y compris pour un partage monté dont le nom contient des espaces.
+Les sondes et la vérification de chaque fichier refusent un dossier de destination qui a disparu. Les sous-dossiers sont créés un par un sous la destination existante, puis chaque fichier temporaire est créé dans un dossier parent existant. Lorsque le système indique l’espace disponible, le contrôle préalable lit la capacité du système de fichiers de destination, y compris pour un partage monté dont le nom contient des espaces.
 
 La sonde de compatibilité des noms utilise un dossier de destination existant. Si le volume disparaît, le chemin reste absent et la copie signale que la destination est indisponible.
 
@@ -93,6 +93,8 @@ La conversion d’une piste d’image utilise des fichiers temporaires privés. 
 Pour une piste copiée sans conversion, la vérification compare les octets encodés directement avec ceux de l’image. `--verify-existing` vérifie la copie déjà présente sans écrire d’export temporaire.
 
 À la reprise d’une copie depuis une image de données ou un SACD, Aède vérifie que la piste sélectionnée existe encore dans l’image source. Relancez le scan si l’image a changé.
+
+Avant de publier un export SACD ou de confirmer qu’une copie existante correspond, Aède revérifie l’image source après le contrôle ou la comparaison du fichier généré. La vérification d’un fichier converti depuis une image de données contrôle aussi la source après la comparaison. La conversion native de DSD vers PCM surveille le fichier source pendant le décodage. Sous Unix, ce contrôle tient compte de l’horodatage de changement de l’inode, même si la date de modification d’origine a été rétablie.
 
 Les sources audio et annexes doivent être des fichiers locaux ordinaires ; une entrée périmée pointant vers un FIFO ou périphérique est refusée même en aperçu. L’encodage utilise un chemin local canonique, sans interpréter le nom comme un protocole FFmpeg. Les appels directs de conversion publient aussi depuis un temporaire isolé et ne peuvent pas tronquer une source via une destination liée.
 

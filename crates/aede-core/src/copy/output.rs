@@ -70,6 +70,10 @@ fn new_publication_error(destination: &Path, error: std::io::Error) -> String {
 /// This is a local filesystem safety check, not protection against a process
 /// concurrently replacing directories while the command runs.
 pub fn validate_destination(base: &Path, relative: &Path) -> Result<(), String> {
+    inspect_destination(base, relative, false)
+}
+
+fn inspect_destination(base: &Path, relative: &Path, create_parents: bool) -> Result<(), String> {
     if relative.as_os_str().is_empty()
         || relative
             .components()
@@ -100,17 +104,34 @@ pub fn validate_destination(base: &Path, relative: &Path) -> Result<(), String> 
     let count = relative.components().count();
     for (index, part) in relative.components().enumerate() {
         path.push(part.as_os_str());
-        match std::fs::symlink_metadata(&path) {
+        let is_parent = index + 1 < count;
+        let mut metadata = std::fs::symlink_metadata(&path);
+        if create_parents
+            && is_parent
+            && metadata
+                .as_ref()
+                .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+        {
+            // Only create one level. A recursive create could recreate the
+            // destination itself if a removable volume disappeared.
+            match std::fs::create_dir(&path) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(error) => return Err(format!("{}: {error}", path.display())),
+            }
+            metadata = std::fs::symlink_metadata(&path);
+        }
+        match metadata {
             Ok(meta) if meta.file_type().is_symlink() => {
                 return Err(format!(
                     "{}: symbolic links are refused in a copy destination",
                     path.display()
                 ));
             }
-            Ok(meta) if index + 1 < count && !meta.is_dir() => {
+            Ok(meta) if is_parent && !meta.is_dir() => {
                 return Err(format!("{}: output parent is not a folder", path.display()));
             }
-            Ok(meta) if index + 1 == count && !meta.is_file() => {
+            Ok(meta) if !is_parent && !meta.is_file() => {
                 return Err(format!(
                     "{}: output is not an ordinary file",
                     path.display()
@@ -197,6 +218,12 @@ impl TemporaryOutput {
         Self::reserve(destination, true)
     }
 
+    /// Stage a planned file below an existing base, creating only subfolders.
+    pub fn new_below(base: &Path, relative: &Path) -> Result<Self, String> {
+        inspect_destination(base, relative, true)?;
+        Self::new_in_existing_parent(&base.join(relative))
+    }
+
     /// Stage a sidecar without recreating a folder that has become unavailable.
     pub(crate) fn new_in_existing_parent(destination: &Path) -> Result<Self, String> {
         Self::reserve(destination, false)
@@ -275,9 +302,12 @@ impl TemporaryOutput {
     /// replacement can instead use [`Self::publish`]. No partial final file
     /// is exposed and no check-then-rename fallback can destroy another file.
     pub fn publish_new(self) -> Result<(), String> {
+        self.link_new()
+            .map_err(|error| new_publication_error(&self.destination, error))
+    }
+
+    pub(crate) fn link_new(&self) -> std::io::Result<()> {
         std::fs::hard_link(&self.path, &self.destination)
-            .map_err(|error| new_publication_error(&self.destination, error))?;
-        Ok(())
     }
 }
 

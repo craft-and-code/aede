@@ -1045,6 +1045,48 @@ pub fn copy_one_checked(
     replace: bool,
     verify_existing: bool,
 ) -> Result<Wrote, String> {
+    copy_checked(
+        source,
+        destination,
+        expected_size,
+        verify,
+        replace,
+        verify_existing,
+        || TemporaryOutput::new(destination),
+    )
+}
+
+/// Copy a planned file below an existing destination base without recreating that base.
+pub fn copy_one_checked_below(
+    source: &Path,
+    base: &Path,
+    relative: &Path,
+    expected_size: u64,
+    verify: bool,
+    replace: bool,
+    verify_existing: bool,
+) -> Result<Wrote, String> {
+    validate_destination(base, relative)?;
+    copy_checked(
+        source,
+        &base.join(relative),
+        expected_size,
+        verify,
+        replace,
+        verify_existing,
+        || TemporaryOutput::new_below(base, relative),
+    )
+}
+
+fn copy_checked(
+    source: &Path,
+    destination: &Path,
+    expected_size: u64,
+    verify: bool,
+    replace: bool,
+    verify_existing: bool,
+    stage: impl FnOnce() -> Result<TemporaryOutput, String>,
+) -> Result<Wrote, String> {
     let source_snapshot = output::regular_source(source)?;
     let source_size = source_snapshot.len();
     if let (Ok(source_path), Ok(destination_path)) =
@@ -1092,7 +1134,7 @@ pub fn copy_one_checked(
             destination.display()
         ));
     }
-    let temporary = TemporaryOutput::new(destination)?;
+    let temporary = stage()?;
     let written = std::fs::copy(source, temporary.path())
         .map_err(|error| format!("{} → {}: {error}", source.display(), destination.display()))?;
     if written != expected_size {

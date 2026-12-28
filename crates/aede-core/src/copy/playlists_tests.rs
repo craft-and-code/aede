@@ -41,6 +41,29 @@ fn companion_remapping_keeps_explicit_relative_paths_with_uri_like_segments() {
 }
 
 #[test]
+fn companion_remapping_distinguishes_absolute_local_paths_from_url_schemes() {
+    let mapping = BTreeMap::from([
+        (
+            path_key("/music/Disc:/Archive/song.flac"),
+            PathBuf::from("first.flac"),
+        ),
+        (
+            path_key(r"C:\Music\Album\song.flac"),
+            PathBuf::from("second.flac"),
+        ),
+    ]);
+    let (rendered, omitted) = remap(
+        "/music/Disc://Archive/song.flac\nC://Music/Album/song.flac\nhttps://Archive/song.flac\n",
+        None,
+        Path::new("list.m3u"),
+        &mapping,
+    )
+    .unwrap();
+    assert_eq!(rendered, "first.flac\nsecond.flac\n");
+    assert_eq!(omitted, 1);
+}
+
+#[test]
 fn carriage_returns_outside_crlf_do_not_alias_selected_files() {
     let mapping = BTreeMap::from([(
         path_key("/music/Album/01.flac"),

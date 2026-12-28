@@ -156,6 +156,30 @@ fn a_complete_copy_can_resume_when_only_a_little_space_remains() {
 }
 
 #[test]
+fn an_existing_derivative_is_verified_only_with_a_current_source() {
+    let scratch =
+        copy::TemporaryOutput::new(&std::env::temp_dir().join("copy-verify-image")).unwrap();
+    let source = scratch.path().with_extension("iso");
+    let destination = scratch.path().with_extension("dff");
+    std::fs::write(scratch.path(), b"fresh derivative").unwrap();
+    std::fs::write(&destination, b"fresh derivative").unwrap();
+    std::fs::write(&source, b"source image").unwrap();
+    let snapshot = std::fs::metadata(&source).unwrap();
+    let confirm = || copy::validate_source_snapshot(&source, &snapshot);
+    assert!(matches!(
+        check_existing_derivative(scratch.path(), &destination, confirm, "different output"),
+        Ok(copy::Wrote::Skipped)
+    ));
+
+    std::fs::write(&source, b"changed source image").unwrap();
+    let error =
+        check_existing_derivative(scratch.path(), &destination, confirm, "different output")
+            .unwrap_err();
+    assert!(error.contains("source changed"), "{error}");
+    assert_eq!(std::fs::read(&destination).unwrap(), b"fresh derivative");
+}
+
+#[test]
 fn existing_encoded_comparisons_budget_concurrent_temporary_outputs() {
     let directory =
         std::env::temp_dir().join(format!("aede_copy_compare_space_{}", std::process::id()));

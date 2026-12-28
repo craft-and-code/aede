@@ -147,7 +147,8 @@ fn rewrite_spelling(component: &str) -> String {
 /// it would lose the track entirely; the middle of a long title is what nobody
 /// misses. Cut on a character boundary, never in the middle of one, or the
 /// result is not a string at all.
-fn shorten(component: &str) -> String {
+/// Fit a filename on a UTF-8 boundary while retaining its extension.
+pub(crate) fn shorten(component: &str) -> String {
     let (stem, extension) = split_extension(component);
     let room = MAX_COMPONENT.saturating_sub(extension.len());
     let mut end = room.min(stem.len());

@@ -44,6 +44,8 @@ Export destinations are checked before a command changes personal data. Aède re
 
 Reserved state names such as `USER.JSON` are protected even before `user.json` exists. The guard also reserves ambiguous ASCII case variants in not-yet-created state folders, without creating parents or probes. Existing paths keep their established canonical/platform comparison. Positional backup destinations use the same protection.
 
+An export or backup destination must include a filename. A path ending with a native directory separator is refused before any directories are created.
+
 Controls also cover parent components, so a report cannot create a directory where a future store must be a file. Numbered SQLite migration snapshots are reserved inside the data directory. Copy plans apply the same store, lock, snapshot and managed-photo protections before publishing any destination files, including with `--replace`.
 
 Control sequences in source text stay literal even when they resemble Aède's own ANSI colour codes. Disabling colour removes application styling rather than characters from a filename or tag. Application markers retain their colours when enabled; machine exports keep the original source values.

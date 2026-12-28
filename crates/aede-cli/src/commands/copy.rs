@@ -772,7 +772,7 @@ fn write_one(
                 target.display()
             ));
         }
-        let temporary = copy::TemporaryOutput::new(&target)?;
+        let temporary = copy::TemporaryOutput::new_below(destination, &item.relative)?;
         let mut file = std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -838,7 +838,7 @@ fn write_one(
                 Err("existing output differs from the selected image member".into())
             };
         }
-        let temporary = copy::TemporaryOutput::new(&target)?;
+        let temporary = copy::TemporaryOutput::new_below(destination, &item.relative)?;
         if item.convert.is_some() {
             let source =
                 aede_core::data_image::Materialized::open(&item.source, &member.path, member.size)
@@ -874,17 +874,22 @@ fn write_one(
                 return Err("written output differs from the selected image member".into());
             }
         }
+        copy::validate_destination(destination, &item.relative)?;
+        if verify_existing && !replace && existing.is_some() {
+            return check_existing_derivative(
+                temporary.path(),
+                &target,
+                || {
+                    source_guard
+                        .validate_source(&item.source)
+                        .map_err(|e| e.to_string())
+                },
+                "existing output differs from this selected image member and recipe",
+            );
+        }
         source_guard
             .validate_source(&item.source)
             .map_err(|e| e.to_string())?;
-        copy::validate_destination(destination, &item.relative)?;
-        if verify_existing && !replace && existing.is_some() {
-            return if copy::files_match(temporary.path(), &target)? {
-                Ok(copy::Wrote::Skipped)
-            } else {
-                Err("existing output differs from this selected image member and recipe".into())
-            };
-        }
         publish(temporary, replace)?;
         return Ok(copy::Wrote::Copied);
     }
@@ -907,7 +912,9 @@ fn write_one(
                 Err("existing SACD export differs; use --replace or --verify-existing".into())
             };
         }
-        let temporary = copy::TemporaryOutput::new(&target)?;
+        let source_stamp = std::fs::metadata(&item.source)
+            .map_err(|error| format!("{}: {error}", item.source.display()))?;
+        let temporary = copy::TemporaryOutput::new_below(destination, &item.relative)?;
         match item.convert {
             None => {
                 copy::export_sacd(&item.source, selection, temporary.path())?;
@@ -926,19 +933,22 @@ fn write_one(
         }
         copy::validate_destination(destination, &item.relative)?;
         if verify_existing && !replace && existing.is_some() {
-            return if copy::files_match(temporary.path(), &target)? {
-                Ok(copy::Wrote::Skipped)
-            } else {
-                Err("existing SACD export differs from the selected source".into())
-            };
+            return check_existing_derivative(
+                temporary.path(),
+                &target,
+                || copy::validate_source_snapshot(&item.source, &source_stamp),
+                "existing SACD export differs from the selected source",
+            );
         }
+        copy::validate_source_snapshot(&item.source, &source_stamp)?;
         publish(temporary, replace)?;
         return Ok(copy::Wrote::Copied);
     }
     let Some(format) = item.convert else {
-        return copy::copy_one_checked(
+        return copy::copy_one_checked_below(
             &item.source,
-            &target,
+            destination,
+            &item.relative,
             item.size,
             verify,
             replace,
@@ -976,7 +986,7 @@ fn write_one(
     } else {
         ffmpeg.ok_or("no encoder")?
     };
-    let temporary = copy::TemporaryOutput::new(&target)?;
+    let temporary = copy::TemporaryOutput::new_below(destination, &item.relative)?;
     transcode::convert_with_dsd_rate(
         ffmpeg,
         &item.source,
@@ -990,19 +1000,34 @@ fn write_one(
     }
     copy::validate_destination(destination, &item.relative)?;
     if verify_existing && !replace && target.exists() {
-        let matches = copy::files_match(temporary.path(), &target)?;
-        copy::validate_source_snapshot(&item.source, &source_stamp)?;
-        return match matches {
-            true => Ok(copy::Wrote::Skipped),
-            false => Err(format!(
+        return check_existing_derivative(
+            temporary.path(),
+            &target,
+            || copy::validate_source_snapshot(&item.source, &source_stamp),
+            &format!(
                 "{}: existing content differs from this source and encoding recipe; use --replace to refresh it",
                 target.display()
-            )),
-        };
+            ),
+        );
     }
     copy::validate_source_snapshot(&item.source, &source_stamp)?;
     publish(temporary, replace)?;
     Ok(copy::Wrote::Copied)
+}
+
+fn check_existing_derivative(
+    staged: &Path,
+    destination: &Path,
+    confirm_source: impl FnOnce() -> Result<(), String>,
+    mismatch: &str,
+) -> Result<copy::Wrote, String> {
+    let matches = copy::files_match(staged, destination)?;
+    confirm_source()?;
+    if matches {
+        Ok(copy::Wrote::Skipped)
+    } else {
+        Err(mismatch.to_owned())
+    }
 }
 
 /// The native DSD-to-WAV profile has no external encoder requirement.

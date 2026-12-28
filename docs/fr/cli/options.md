@@ -44,6 +44,8 @@ La destination d’export est contrôlée avant toute modification des données 
 
 Les noms d’état réservés comme `USER.JSON` sont protégés même avant la création de `user.json`. La garde réserve aussi les variantes de casse ASCII ambiguës dans les dossiers d’état pas encore créés, sans créer de parents ni de fichiers de test. Les chemins existants gardent leur comparaison canonique propre à la plateforme. Les destinations positionnelles de sauvegarde ont la même protection.
 
+La destination d’un export ou d’une sauvegarde doit inclure un nom de fichier. Un chemin terminé par un séparateur de dossier de la plateforme est refusé avant toute création de dossier.
+
 Le contrôle porte aussi sur les dossiers parents. Un rapport ne peut donc pas créer un dossier à la place d’un futur fichier de données. Les copies numérotées de migration SQLite sont réservées dans le dossier de données. La commande de copie applique les mêmes protections aux fichiers de données, aux verrous, aux copies de migration et aux photos gérées avant d’écrire les fichiers de destination, y compris avec `--replace`.
 
 Les séquences de contrôle des textes sources restent littérales même si elles ressemblent aux codes de couleur ANSI d’Aède. Désactiver les couleurs retire les styles de l’application, sans supprimer des caractères du nom d’un fichier ou d’un tag. Les marqueurs d’Aède gardent leurs couleurs lorsqu’elles sont activées ; les exports machine conservent les valeurs sources originales.

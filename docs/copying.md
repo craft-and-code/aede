@@ -85,11 +85,13 @@ For an original audio member copied without conversion, verification compares en
 
 A resumed image-member or SACD-track export first checks that the track selection still exists in the source image. Rerun the scan if the image changed.
 
+When publishing a SACD export or verifying it against an existing output, Aède checks the source again after validating or comparing the generated file. Converted data-image members also retain their source check through the final comparison. Native DSD-to-PCM conversion checks the source throughout decoding, including Unix status-change time, so restoring the modification timestamp does not hide an in-place edit.
+
 The operating system may serve the read-back from cache; it is not proof of durable media contents or a substitute for a later independent read. Copy verification is distinct from [container-integrity checking](integrity.md).
 
 ## What Aède Refuses to Do
 
-- Create a missing base destination: an unplugged player must not become a new internal-disk folder. Aède creates needed subfolders only inside an existing destination. Destination probes and per-item checks refuse a base path that has disappeared.
+- Create a missing base destination: an unplugged player must not become a new internal-disk folder. Aède creates needed subfolders one at a time beneath an existing destination, then stages each output in an existing parent directory.
 - Use a destination inside, equal to, or above a watched root: both overlap directions are refused after path canonicalization, including a path reached through a symbolic link.
 - Continue with an empty selection, a selection with no audio under a watched folder, conflicting selection/name options or invalid quality/format settings. The same selection checks apply to previews and playlist generation.
 - Begin a transfer whose planned space requirement exceeds the available space; conversion sizes remain estimates, so the disk can still fill during work.

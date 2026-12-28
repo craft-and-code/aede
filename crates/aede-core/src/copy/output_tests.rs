@@ -20,6 +20,28 @@ fn colon_in_copy_destination_components_is_only_admitted_on_unix_like_paths() {
 }
 
 #[test]
+fn planned_staging_never_recreates_a_removed_copy_base() {
+    let directory = crate::store_lock::test_support::Directory::new("copy_removed_base");
+    let base = directory.path().join("player");
+    let relative = Path::new("Artist/Album/track.flac");
+    std::fs::create_dir(&base).unwrap();
+    validate_destination(&base, relative).unwrap();
+    std::fs::remove_dir(&base).unwrap();
+
+    assert!(TemporaryOutput::new_below(&base, relative).is_err());
+    assert!(!base.exists());
+
+    std::fs::create_dir(&base).unwrap();
+    let output = TemporaryOutput::new_below(&base, relative).unwrap();
+    std::fs::write(output.path(), b"complete copy").unwrap();
+    output.publish().unwrap();
+    assert_eq!(
+        std::fs::read(base.join(relative)).unwrap(),
+        b"complete copy"
+    );
+}
+
+#[test]
 fn copy_comparison_cannot_accept_matching_prefixes_after_a_short_read() {
     struct ShortSource<'a> {
         destination: &'a Path,

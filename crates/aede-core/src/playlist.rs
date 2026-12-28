@@ -108,9 +108,15 @@ pub fn local_entry_path(entry: &str) -> Option<&Path> {
     Some(path)
 }
 
-/// An explicit relative path can contain a literal colon followed by separators.
+/// A URL scheme must start the entry. Native drive spelling takes precedence.
 pub(crate) fn looks_like_url(entry: &str) -> bool {
-    entry.contains("://") && !entry.starts_with("./") && !entry.starts_with("../")
+    let Some((scheme, _)) = entry.split_once("://") else {
+        return false;
+    };
+    let mut scheme = scheme.bytes();
+    !windows_absolute(entry)
+        && scheme.next().is_some_and(|byte| byte.is_ascii_alphabetic())
+        && scheme.all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'-' | b'.'))
 }
 
 pub(crate) fn file_scheme_tail(entry: &str) -> Option<&str> {
@@ -296,7 +302,7 @@ pub fn file_name(folder: &Path) -> String {
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or("playlist");
-    format!("{stem}.m3u")
+    crate::copy::names::shorten(&format!("{stem}.m3u"))
 }
 
 /// `true` when the file already holds exactly this, byte for byte.
@@ -338,8 +344,8 @@ fn require_output_folder(path: &Path) -> Result<(), String> {
 /// Replaces a playlist only after its complete text has been written and synced.
 ///
 /// Shares the exclusive temporary-output policy used by copying. A symbolic
-/// link or non-regular final path is refused; failed publication leaves the
-/// previous playlist intact and removes unfinished temporary output.
+/// link or non-regular final path is refused. Replacements retain permissions,
+/// and failed publication leaves the previous playlist intact.
 pub fn write_atomic(path: &Path, content: &str) -> Result<(), String> {
     write_atomic_with_sync(path, content, std::fs::File::sync_all)
 }
@@ -351,6 +357,7 @@ fn write_atomic_with_sync(
 ) -> Result<(), String> {
     use std::io::Write;
     require_output_folder(path)?;
+    let existing = crate::copy::regular_destination(path)?;
     let output = crate::copy::TemporaryOutput::new_in_existing_parent(path)?;
     let failure = |error| format!("{}: {error}", path.display());
     let mut file = std::fs::OpenOptions::new()
@@ -359,6 +366,10 @@ fn write_atomic_with_sync(
         .open(output.path())
         .map_err(failure)?;
     file.write_all(content.as_bytes()).map_err(failure)?;
+    if let Some(metadata) = existing {
+        file.set_permissions(metadata.permissions())
+            .map_err(failure)?;
+    }
     sync(&file).map_err(failure)?;
     drop(file);
     output.publish()
