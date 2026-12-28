@@ -121,6 +121,16 @@ fn existing_group_album_and_disc_reports_prevent_duplicate_copies_without_replac
 }
 
 #[test]
+fn an_album_whose_folder_is_gone_has_no_report_and_accepts_none() {
+    let f = Fixture::new();
+    std::fs::rename(f.root.join("Artist/Album0"), f.root.join("Moved album")).unwrap();
+
+    assert!(!has_report(&f.catalog, 0).unwrap());
+    let document = f.document(1);
+    assert!(plan(&f.catalog, &parse_report(&document).unwrap(), 0).is_err());
+}
+
+#[test]
 fn a_missing_sibling_album_does_not_block_status_or_archival_for_the_selected_album() {
     let f = Fixture::new();
     let sibling = f.root.join("Artist/Album1");

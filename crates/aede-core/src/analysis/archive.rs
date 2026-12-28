@@ -98,6 +98,11 @@ pub fn has_report(catalog: &Catalog, selected: Id) -> Result<bool, String> {
                 .ok_or("Album file unavailable.")
         })
         .collect::<Result<ExpectedFiles, _>>()?;
+    // A moved, deleted or unmounted album holds no report. That is an answer
+    // about this album, not a failure to read the library.
+    if !Path::new(&selection.folder).try_exists().unwrap_or(true) {
+        return Ok(false);
+    }
     existing_report(
         &report_folders(catalog, selection)?,
         &excluded_paths(catalog),
