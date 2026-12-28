@@ -47,9 +47,10 @@ const REFERENCE_INDEXES: &str = "
 const RELEASE_ADDED_KEY: &str = "(
     SELECT CASE WHEN count(*)=count(nullif(json_extract(f.metadata_json,'$.added_at'),0))
         THEN min(substr('00000000000000000000' || (f.metadata_json -> '$.added_at'),-20)) END
-    FROM json_each(r.payload,'$.track_ids') p
-    LEFT JOIN catalog_track t ON t.kind='track' AND t.ordinal=p.value
-    LEFT JOIN catalog_file f ON f.kind='file' AND f.ordinal=t.file_id
+    FROM release_track_ids p
+    LEFT JOIN track t ON t.ordinal=p.value
+    LEFT JOIN file f ON f.ordinal=t.file_id
+    WHERE p.owner=r.ordinal
 )";
 
 // Start from the indexed source path and seek only that file's tracks.
@@ -446,19 +447,33 @@ impl Reader {
     }
 
     fn get(&self, tables: &mut Tables, kind: &'static str, id: Id) -> Result<(), StoreError> {
-        if !tables
-            .get(kind)
-            .is_some_and(|table| table.contains_key(&id))
-        {
-            self.rows(
-                tables,
-                kind,
-                &format!(
+        self.get_many(tables, kind, [id])
+    }
+
+    // Keep one primary-key seek per missing row, preparing the projection only
+    // once per page and table. Already loaded rows need no SQL at all.
+    fn get_many(
+        &self,
+        tables: &mut Tables,
+        kind: &'static str,
+        ids: impl IntoIterator<Item = Id>,
+    ) -> Result<(), StoreError> {
+        let mut lookup = None;
+        for id in ids {
+            if tables
+                .get(kind)
+                .is_some_and(|table| table.contains_key(&id))
+            {
+                continue;
+            }
+            let statement = match &mut lookup {
+                Some(statement) => statement,
+                None => lookup.insert(self.sql.prepare(&format!(
                     "SELECT ordinal,payload FROM {} WHERE kind=? AND ordinal=?",
                     normalized::table(kind)?
-                ),
-                params![kind, id],
-            )?;
+                ))?),
+            };
+            Self::prepared_rows(tables, kind, statement, params![kind, id])?;
             if !tables[kind].contains_key(&id) {
                 return Err(StoreError::Invalid("missing SQLite projection dependency"));
             }
@@ -519,24 +534,18 @@ impl Reader {
         let mut tables = Tables::new();
         let release = self.release_reference(key)?;
         self.releases(&mut tables, release)?;
-        if let Some(release) = release {
-            self.embedded_cover(&mut tables, release)?;
-        }
+        self.embedded_covers(&mut tables, release)?;
         self.graph(tables)
     }
 
-    fn embedded_cover(&self, tables: &mut Tables, release: Id) -> Result<(), StoreError> {
-        if tables["release"][&release]
-            .field_str("cover_path")
-            .is_some()
-        {
-            return Ok(());
-        }
+    fn embedded_covers(
+        &self,
+        tables: &mut Tables,
+        releases: impl IntoIterator<Item = Id>,
+    ) -> Result<(), StoreError> {
         // Use the indexed release order and test eligibility before reading full track/file rows.
-        let candidate: Option<(Id, Id)> = self
-            .sql
-            .query_row(
-                "SELECT t.ordinal, f.ordinal
+        let mut lookup = self.sql.prepare(
+            "SELECT t.ordinal, f.ordinal
              FROM release_track_ids p
              CROSS JOIN track t ON t.ordinal=p.value
              CROSS JOIN file f ON f.ordinal=t.file_id
@@ -544,15 +553,26 @@ impl Reader {
                AND json_extract(t.metadata_json,'$.image_member') IS NULL
                AND json_extract(t.metadata_json,'$.sacd') IS NULL
              ORDER BY p.position LIMIT 1",
-                [release],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .optional()?;
-        if let Some((track, file)) = candidate {
-            self.get(tables, "track", track)?;
-            self.get(tables, "file", file)?;
+        )?;
+        let mut tracks = Vec::new();
+        let mut files = Vec::new();
+        for release in releases {
+            if tables["release"][&release]
+                .field_str("cover_path")
+                .is_some()
+            {
+                continue;
+            }
+            let candidate: Option<(Id, Id)> = lookup
+                .query_row([release], |row| Ok((row.get(0)?, row.get(1)?)))
+                .optional()?;
+            if let Some((track, file)) = candidate {
+                tracks.push(track);
+                files.push(file);
+            }
         }
-        Ok(())
+        self.get_many(tables, "track", tracks)?;
+        self.get_many(tables, "file", files)
     }
 
     /// Artwork location needs the artist and their principal release folders.
@@ -601,9 +621,7 @@ impl Reader {
             let ids: Vec<_> = ids.into_iter().skip(offset).take(limit).collect();
             let mut tables = Tables::new();
             tables.entry(kind).or_default();
-            for id in &ids {
-                self.get(&mut tables, kind, *id)?;
-            }
+            self.get_many(&mut tables, kind, ids.iter().copied())?;
             return Ok(SelectedRows::unsorted((tables, ids, total)));
         }
         if selection.plain() {
@@ -709,7 +727,8 @@ impl Reader {
             }
         }
         let release_filter = if album {
-            format!("AND (:artist IS NULL OR r.ordinal IN (
+            format!(
+                "AND (:artist IS NULL OR r.ordinal IN (
                SELECT ar.release FROM browse_artist_release ar WHERE ar.artist=:artist))
              AND (:genres IS NULL OR r.ordinal IN (
                 SELECT ar.release FROM catalog_genre g
@@ -723,8 +742,10 @@ impl Reader {
              AND (NOT :compilation OR r.is_compilation=1)
              AND (NOT :boxset OR (
                  SELECT count(DISTINCT max(coalesce(t.disc_no,1),1))
-                 FROM json_each(r.payload,'$.track_ids') p JOIN catalog_track t ON t.kind='track' AND t.ordinal=p.value
-             )>1)")
+                 FROM release_track_ids p CROSS JOIN track t ON t.ordinal=p.value
+                 WHERE p.owner=r.ordinal
+             )>1)"
+            )
         } else {
             "AND (NOT :principal OR r.ordinal IN (SELECT id FROM browse_principal_artist))
              AND (:origin_artists IS NULL OR r.ordinal IN (SELECT value FROM json_each(:origin_artists)))
@@ -956,9 +977,8 @@ impl Reader {
         let order = if selection.composers.is_some() {
             format!("{sort_key} {direction}, {order_name} {direction}, r.ordinal {direction}")
         } else if album && selection.by_added {
-            format!(
-                "{RELEASE_ADDED_KEY} IS NULL, {RELEASE_ADDED_KEY} {direction}, r.ordinal {direction}"
-            )
+            // NULLS LAST avoids evaluating the per-release aggregate twice.
+            format!("{RELEASE_ADDED_KEY} {direction} NULLS LAST, r.ordinal {direction}")
         } else if album && selection.picker_order {
             format!("aede_album_title(r.title,NULL) {direction}, r.ordinal {direction}")
         } else if selection.chronological {
@@ -1004,9 +1024,7 @@ impl Reader {
         }
         let mut tables = Tables::new();
         tables.entry(kind).or_default();
-        for id in &ids {
-            self.get(&mut tables, kind, *id)?;
-        }
+        self.get_many(&mut tables, kind, ids.iter().copied())?;
         Ok(SelectedRows {
             tables,
             ids,
@@ -1119,16 +1137,11 @@ impl Reader {
         tables: &mut Tables,
         ids: impl IntoIterator<Item = Id>,
     ) -> Result<(), StoreError> {
-        for id in ids {
-            self.get(tables, "release", id)?;
-            if let Some(group) = tables["release"][&id].field_u32("release_group_id") {
-                self.get(tables, "release_group", group)?;
-            }
-            if let Some(artist) = tables["release"][&id].field_u32("album_artist_id") {
-                self.get(tables, "artist", artist)?;
-            }
-        }
-        Ok(())
+        self.get_many(tables, "release", ids)?;
+        let groups = fields(tables, "release", "release_group_id");
+        let artists = fields(tables, "release", "album_artist_id");
+        self.get_many(tables, "release_group", groups)?;
+        self.get_many(tables, "artist", artists)
     }
 
     fn credit_target(
@@ -1137,17 +1150,29 @@ impl Reader {
         kind: EntityKind,
         id: Id,
     ) -> Result<(), StoreError> {
-        self.rows(tables, "credit", "SELECT ordinal,payload FROM catalog_credit WHERE kind='credit' AND entity_kind=? AND entity_id=?", params![kind.as_str(),id])
+        self.credit_targets(tables, kind, [id])
+    }
+
+    fn credit_targets(
+        &self,
+        tables: &mut Tables,
+        kind: EntityKind,
+        ids: impl IntoIterator<Item = Id>,
+    ) -> Result<(), StoreError> {
+        let mut lookup = self.sql.prepare("SELECT ordinal,payload FROM catalog_credit WHERE kind='credit' AND entity_kind=? AND entity_id=?")?;
+        for id in ids {
+            Self::prepared_rows(tables, "credit", &mut lookup, params![kind.as_str(), id])?;
+        }
+        Ok(())
     }
 
     fn genres(&self, tables: &mut Tables, releases: &[Id]) -> Result<(), StoreError> {
+        let mut lookup = self.sql.prepare("SELECT ordinal,payload FROM catalog_genre_link WHERE kind='genre_link' AND entity_kind='release' AND entity_id=?")?;
         for id in releases {
-            self.rows(tables, "genre_link", "SELECT ordinal,payload FROM catalog_genre_link WHERE kind='genre_link' AND entity_kind='release' AND entity_id=?", [id])?;
+            Self::prepared_rows(tables, "genre_link", &mut lookup, [id])?;
         }
-        for id in fields(tables, "genre_link", "genre_id") {
-            self.get(tables, "genre", id)?;
-        }
-        Ok(())
+        let genres = fields(tables, "genre_link", "genre_id");
+        self.get_many(tables, "genre", genres)
     }
 
     /// Read selected artists, their credited releases, genres and collaborations.
@@ -1222,9 +1247,7 @@ impl Reader {
         let releases: Vec<_> = releases.into_iter().collect();
         self.releases(&mut tables, releases.iter().copied())?;
         if selection.principal {
-            for &release in &releases {
-                self.embedded_cover(&mut tables, release)?;
-            }
+            self.embedded_covers(&mut tables, releases.iter().copied())?;
         }
         self.genres(&mut tables, &releases)?;
         for id in fields(&tables, "relation", "target_id") {
@@ -1283,17 +1306,12 @@ impl Reader {
                     .filter_map(Json::as_u32)
             })
             .collect();
-        for id in &ids {
-            self.credit_target(&mut tables, EntityKind::Release, *id)?;
-        }
-        for id in tracks {
-            self.get(&mut tables, "track", id)?;
-            self.credit_target(&mut tables, EntityKind::Track, id)?;
-        }
-        for id in fields(&tables, "track", "recording_id") {
-            self.get(&mut tables, "recording", id)?;
-            self.credit_target(&mut tables, EntityKind::Recording, id)?;
-        }
+        self.credit_targets(&mut tables, EntityKind::Release, ids.iter().copied())?;
+        self.get_many(&mut tables, "track", tracks.iter().copied())?;
+        self.credit_targets(&mut tables, EntityKind::Track, tracks)?;
+        let recordings = fields(&tables, "track", "recording_id");
+        self.get_many(&mut tables, "recording", recordings.iter().copied())?;
+        self.credit_targets(&mut tables, EntityKind::Recording, recordings)?;
         let works: BTreeSet<_> = tables
             .get("recording")
             .into_iter()
@@ -1306,12 +1324,9 @@ impl Reader {
                     .filter_map(Json::as_u32)
             })
             .collect();
-        for id in works {
-            self.credit_target(&mut tables, EntityKind::Work, id)?;
-        }
-        for id in fields(&tables, "credit", "artist_id") {
-            self.get(&mut tables, "artist", id)?;
-        }
+        self.credit_targets(&mut tables, EntityKind::Work, works)?;
+        let artists = fields(&tables, "credit", "artist_id");
+        self.get_many(&mut tables, "artist", artists)?;
         self.files(&mut tables)?;
         Ok(Window {
             ids,
@@ -1323,10 +1338,8 @@ impl Reader {
     }
 
     fn files(&self, tables: &mut Tables) -> Result<(), StoreError> {
-        for id in fields(tables, "track", "file_id") {
-            self.get(tables, "file", id)?;
-        }
-        Ok(())
+        let ids = fields(tables, "track", "file_id");
+        self.get_many(tables, "file", ids)
     }
 
     /// Read one indexed window of tracks, with current retained analyses for those files.
@@ -1348,9 +1361,7 @@ impl Reader {
         total: usize,
     ) -> Result<Window, StoreError> {
         let mut tables = Tables::new();
-        for id in &ids {
-            self.get(&mut tables, "track", *id)?;
-        }
+        self.get_many(&mut tables, "track", ids.iter().copied())?;
         self.files(&mut tables)?;
         let releases = fields(&tables, "track", "release_id");
         self.releases(&mut tables, releases)?;
