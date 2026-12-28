@@ -23,10 +23,8 @@ pub(super) fn regular_source(source: &Path) -> Result<std::fs::Metadata, String>
     Ok(metadata)
 }
 
-pub(super) fn validate_source_snapshot(
-    source: &Path,
-    before: &std::fs::Metadata,
-) -> Result<(), String> {
+/// Confirm that the regular source still matches a previously inspected snapshot.
+pub fn validate_source_snapshot(source: &Path, before: &std::fs::Metadata) -> Result<(), String> {
     let after = regular_source(source)?;
     if !crate::scan::same_file_snapshot(before, &after) {
         return Err(format!(
@@ -43,7 +41,7 @@ pub(super) fn validate_source_snapshot(
 /// replacement. No-write previews and existing-only resumes do not need it.
 pub fn validate_new_publication(base: &Path) -> Result<(), String> {
     let serial = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
-    let temporary = TemporaryOutput::new(
+    let temporary = TemporaryOutput::new_in_existing_parent(
         &base.join(format!(".aede-link-check-{}-{serial}", std::process::id())),
     )?;
     std::fs::write(temporary.path(), b"").map_err(|error| error.to_string())?;
@@ -80,6 +78,22 @@ pub fn validate_destination(base: &Path, relative: &Path) -> Result<(), String> 
         return Err(format!(
             "{}: output must be a relative file path",
             relative.display()
+        ));
+    }
+    // On Windows a colon can change how a component is interpreted when it
+    // is joined or opened, even if the whole path was lexically relative.
+    if cfg!(windows) && relative.as_os_str().as_encoded_bytes().contains(&b':') {
+        return Err(format!(
+            "{}: Windows copy names cannot contain a colon",
+            relative.display()
+        ));
+    }
+    let base_metadata =
+        std::fs::symlink_metadata(base).map_err(|error| format!("{}: {error}", base.display()))?;
+    if !base_metadata.is_dir() {
+        return Err(format!(
+            "{}: output base is not an ordinary folder",
+            base.display()
         ));
     }
     let mut path = base.to_path_buf();
@@ -119,7 +133,7 @@ pub fn validate_destination(base: &Path, relative: &Path) -> Result<(), String> 
 pub fn validate_filesystem_names(base: &Path, plan: &super::Plan) -> Result<(), String> {
     use std::collections::BTreeSet;
     let serial = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
-    let temporary = TemporaryOutput::new(
+    let temporary = TemporaryOutput::new_in_existing_parent(
         &base.join(format!(".aede-names-check-{}-{serial}", std::process::id())),
     )?;
     let tree = temporary.directory.join("tree");

@@ -30,9 +30,9 @@ const REPLACEMENT: char = '_';
 /// Windows device words remain reserved before an extension, including the
 /// Latin-1 superscript digit spellings of COM/LPT ports.
 const RESERVED: &[&str] = &[
-    "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
-    "COM9", "COM¹", "COM²", "COM³", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8",
-    "LPT9", "LPT¹", "LPT²", "LPT³",
+    "CON", "CONIN$", "CONOUT$", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5",
+    "COM6", "COM7", "COM8", "COM9", "COM¹", "COM²", "COM³", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5",
+    "LPT6", "LPT7", "LPT8", "LPT9", "LPT¹", "LPT²", "LPT³",
 ];
 
 /// Longest component the destination is assumed to accept.
@@ -125,11 +125,17 @@ fn rewrite_spelling(component: &str) -> String {
         };
     }
 
-    // Device names stay reserved before the first dot, even with several
-    // extensions or a suffix the collision counter would not call an extension.
+    // Portable matching treats spaces between a device word and the first
+    // dot as padding. Insert the replacement before that padding so later
+    // shortening cannot expose the device word again.
     let (stem, extension) = out.split_at(out.find('.').unwrap_or(out.len()));
-    if RESERVED.iter().any(|word| stem.eq_ignore_ascii_case(word)) {
-        out = format!("{stem}{REPLACEMENT}{extension}");
+    let device = stem.trim_end_matches(' ');
+    if RESERVED
+        .iter()
+        .any(|word| device.eq_ignore_ascii_case(word))
+    {
+        let padding = &stem[device.len()..];
+        out = format!("{device}{REPLACEMENT}{padding}{extension}");
     }
 
     out
@@ -223,9 +229,9 @@ fn unique(name: &str, taken: &mut BTreeSet<String>, portable: bool) -> String {
 /// not have to costs a few odd characters, one that fails to adapt names it
 /// should have costs the run.
 pub fn restricts_names(destination: &std::path::Path) -> bool {
-    // Isolate the probe so an existing file (including a symlink) is never
-    // opened, replaced or removed. Its filename retains the questioned '?'.
-    let Ok(temporary) = super::TemporaryOutput::new(&destination.join("aede-name-probe?.tmp"))
+    // Isolate the actual probe and keep the base missing if the player disappeared.
+    let Ok(temporary) =
+        super::TemporaryOutput::new_in_existing_parent(&destination.join("aede-name-probe.tmp"))
     else {
         return true;
     };

@@ -1,5 +1,62 @@
 use super::*;
 
+#[test]
+fn verifying_a_pcm_wave_refuses_an_incomplete_last_frame_despite_the_expected_duration() {
+    let directory = crate::store_lock::test_support::Directory::new("verify-wave-frame");
+    let path = directory.path().join("output.wav");
+    // One second of 8 kHz mono PCM16, with one optional stray payload byte
+    // and the required RIFF pad byte. Both headers announce the same duration.
+    let header = b"RIFF\0\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x40\x1f\0\0\x80\x3e\0\0\x02\0\x10\0data\0\0\0\0";
+    for extra in [0_u32, 1] {
+        let mut bytes = header.to_vec();
+        let payload = 16_000 + extra;
+        bytes.resize(44 + (payload + extra) as usize, 0);
+        bytes[4..8].copy_from_slice(&(36 + payload + extra).to_le_bytes());
+        bytes[40..44].copy_from_slice(&payload.to_le_bytes());
+        std::fs::write(&path, &bytes).unwrap();
+        assert_eq!(
+            crate::tags::read(&path).unwrap().properties.duration_ms,
+            Some(1_000)
+        );
+        let result = verify(&path, Some(1_000));
+        assert_eq!(result.is_err(), extra != 0, "{result:?}");
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    }
+}
+
+#[test]
+fn verifying_flac_refuses_a_truncated_output_even_when_its_first_block_decodes() {
+    let directory = crate::store_lock::test_support::Directory::new("verify-truncated-flac-copy");
+    let complete = directory.path().join("complete.flac");
+    let truncated = directory.path().join("truncated.flac");
+    let bytes = include_bytes!("../../tests/fixtures/track.flac");
+    std::fs::write(&complete, bytes).unwrap();
+    std::fs::write(&truncated, &bytes[..bytes.len() - 1]).unwrap();
+    let expected = crate::tags::read(&complete).unwrap().properties.duration_ms;
+    assert!(expected.is_some_and(|duration| duration > 0));
+    assert_eq!(
+        crate::tags::read(&truncated)
+            .unwrap()
+            .properties
+            .duration_ms,
+        expected
+    );
+
+    let mut decoder = aede_audio::decode::PcmStreamDecoder::open(&truncated).unwrap();
+    assert!(
+        decoder
+            .next_chunk_f64()
+            .unwrap()
+            .is_some_and(|block| !block.is_empty())
+    );
+    verify(&complete, expected).unwrap();
+    assert!(verify(&truncated, expected).is_err());
+    assert_eq!(
+        std::fs::read(&truncated).unwrap(),
+        &bytes[..bytes.len() - 1]
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn excessive_encoder_diagnostics_are_drained_and_bounded_without_publishing_output() {
@@ -691,6 +748,27 @@ fn a_lossless_encoder_reporting_lower_precision_is_refused() {
 }
 
 #[test]
+fn a_lossless_encoder_cannot_change_integer_pcm_to_float_or_the_reverse() {
+    let source = crate::tags::AudioProperties {
+        container: "wav".into(),
+        codec: "pcm".into(),
+        bit_depth: Some(32),
+        sample_rate: Some(48_000),
+        channels: Some(2),
+        lossless: true,
+        ..Default::default()
+    };
+    let floating = crate::tags::AudioProperties {
+        codec: "pcm_float".into(),
+        ..source.clone()
+    };
+    assert!(verify_lossless_properties(&source, &source).is_ok());
+    assert!(verify_lossless_properties(&floating, &floating).is_ok());
+    assert!(verify_lossless_properties(&floating, &source).is_err());
+    assert!(verify_lossless_properties(&source, &floating).is_err());
+}
+
+#[test]
 fn conversion_preserves_global_and_ogg_flac_stream_tags() {
     let Some(ffmpeg) = find_ffmpeg() else {
         assert!(
@@ -1065,6 +1143,18 @@ fn m0_audit_copy_verification_accepts_real_submillisecond_float_pcm_without_admi
         verify(&short, Some(40)).is_ok(),
         "allow small encoder delays and padding"
     );
-    assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 13);
+    let overlong = directory.path().join("overlong.wav");
+    let bytes = wav(16, 16_008);
+    std::fs::write(&overlong, &bytes).unwrap();
+    assert!(
+        verify(&overlong, Some(0)).is_err(),
+        "2001 ms cannot verify a submillisecond source"
+    );
+    assert!(
+        verify(&overlong, None).is_ok(),
+        "an unknown source duration has no comparison bound"
+    );
+    assert_eq!(std::fs::read(&overlong).unwrap(), bytes);
+    assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 14);
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }

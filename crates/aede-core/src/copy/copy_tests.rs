@@ -23,9 +23,17 @@ fn a_copied_empty_sidecar_skips_on_resume_without_accepting_stale_empty_audio() 
         Wrote::Skipped
     );
 
-    for resume_target in [&target, &temp.path().join("pending.log")] {
-        let error = copy_one(&source, resume_target, 128, false, false).unwrap_err();
-        assert!(error.contains("run aede scan"), "{error}");
+    for verify_existing in [false, true] {
+        assert_eq!(
+            copy_one_checked(&source, &target, 0, false, false, verify_existing).unwrap(),
+            Wrote::Skipped
+        );
+        for resume_target in [&target, &temp.path().join("pending.log")] {
+            let error =
+                copy_one_checked(&source, resume_target, 128, false, false, verify_existing)
+                    .unwrap_err();
+            assert!(error.contains("run aede scan"), "{error}");
+        }
     }
     assert!(std::fs::read(&target).unwrap().is_empty());
     assert!(!temp.path().join("pending.log").exists());
@@ -760,6 +768,43 @@ fn a_lossy_conversion_with_unknown_duration_budgets_the_source_size() {
 }
 
 #[test]
+fn dsd_conversion_estimates_use_source_size_when_duration_is_missing() {
+    use aede_audio::dsd::ListeningRate;
+
+    let mut catalog = catalog_of_codec("/m/a/01.dsf", "dsd", true);
+    let source = &mut catalog.files[0];
+    source.size = 50_000_000;
+    source.properties.bit_depth = Some(1);
+    source.properties.duration_ms = None;
+    source.properties.channels = Some(0);
+    let tracks = all_tracks(&catalog);
+    for (convert, rate, min_pcm_bytes) in [
+        (Target::Wav, ListeningRate::Hz88200, 100_000_000),
+        (Target::Wav, ListeningRate::Hz352800, 150_000_000),
+        (Target::Flac, ListeningRate::Hz352800, 150_000_000),
+    ] {
+        let recipe = Recipe {
+            extras: Extras::None,
+            convert: Some(convert),
+            dsd_pcm_rate: rate,
+            ..Default::default()
+        };
+        let planned = plan(&catalog, &tracks, &recipe);
+        assert!(planned.rejected.is_empty());
+        assert_eq!(planned.converted(), 1);
+        assert!(
+            planned.total_bytes() >= min_pcm_bytes,
+            "{convert:?} {rate:?}"
+        );
+        let mut known_duration = catalog.clone();
+        known_duration.files[0].properties.duration_ms = Some(1000);
+        let planned = plan(&known_duration, &tracks, &recipe);
+        assert!(planned.rejected.is_empty());
+        assert!(planned.total_bytes() > 100_000, "{convert:?}");
+    }
+}
+
+#[test]
 fn wave_plan_accounts_for_output_pcm_width_rate_and_channels() {
     for (codec, depth, width) in [("flac", 20, 3u64), ("pcm_float", 32, 4), ("fl64", 64, 8)] {
         let mut catalog = catalog_of_codec("/m/a/01.flac", codec, true);
@@ -789,6 +834,35 @@ fn wave_plan_accounts_for_output_pcm_width_rate_and_channels() {
             plan.total_bytes() < data_bytes + 2048,
             "{codec}: estimate the chosen width"
         );
+    }
+}
+
+#[test]
+fn wave_plan_uses_the_source_bitrate_if_the_duration_is_unknown() {
+    let mut catalog = catalog_of_codec("/m/a/01.flac", "flac", true);
+    let source = &mut catalog.files[0];
+    source.size = 1_000_000;
+    source.properties.duration_ms = None;
+    source.properties.sample_rate = Some(48_000);
+    source.properties.channels = Some(2);
+    source.properties.bit_depth = Some(24);
+    let tracks = all_tracks(&catalog);
+    let recipe = Recipe {
+        extras: Extras::None,
+        convert: Some(Target::Wav),
+        ..Default::default()
+    };
+    for (bitrate, expected) in [
+        (Some(320), 7_200_332),
+        (Some(4_000), 2_000_000),
+        (Some(0), 2_000_000),
+        (None, 2_000_000),
+    ] {
+        catalog.files[0].properties.bitrate_kbps = bitrate;
+        let output = plan(&catalog, &tracks, &recipe);
+        assert!(output.rejected.is_empty());
+        assert_eq!(output.converted(), 1);
+        assert_eq!(output.total_bytes(), expected, "source bitrate {bitrate:?}");
     }
 }
 
@@ -1110,6 +1184,55 @@ fn copy_extras_respect_catalogue_exclusions_and_keep_neighboring_folders() {
 }
 
 #[test]
+fn local_and_streamed_plans_refuse_missing_or_nonregular_catalogued_covers() {
+    let temp = crate::store_lock::test_support::Directory::new("cover-source-size");
+    let root = temp.path();
+    let album = root.join("Album");
+    std::fs::create_dir(&album).unwrap();
+    let audio = album.join("track.flac");
+    let cover = album.join("cover.png");
+    std::fs::write(&audio, b"audio").unwrap();
+    let mut catalog = catalog_of(
+        &[(audio.to_str().unwrap(), "Album")],
+        &[root.to_str().unwrap()],
+    );
+    catalog.releases[0].cover_path = Some(cover.to_str().unwrap().into());
+    let selection = all_tracks(&catalog);
+    let recipe = Recipe::default();
+    let plans = || {
+        [
+            plan(&catalog, &selection, &recipe),
+            plan_streamed_originals(&catalog, &selection, &recipe, &[]),
+        ]
+    };
+
+    for exists_as_directory in [false, true] {
+        if exists_as_directory {
+            std::fs::create_dir(&cover).unwrap();
+        }
+        for result in plans() {
+            assert_eq!(result.rejected.len(), 1, "{result:?}");
+            assert_eq!(result.rejected[0].source, cover);
+            assert_eq!(result.items.len(), 1, "{result:?}");
+            assert_eq!(result.items[0].source, audio);
+        }
+    }
+
+    std::fs::remove_dir(&cover).unwrap();
+    std::fs::write(&cover, b"").unwrap();
+    for result in plans() {
+        assert!(result.rejected.is_empty(), "{result:?}");
+        let item = result
+            .items
+            .iter()
+            .find(|item| item.source == cover)
+            .unwrap();
+        assert_eq!(item.kind, ItemKind::Cover);
+        assert_eq!(item.size, 0);
+    }
+}
+
+#[test]
 fn individually_excluded_companions_are_omitted_from_local_and_streamed_plans() {
     let temp = crate::store_lock::test_support::Directory::new("excluded-companion-files");
     let root = temp.path().canonicalize().unwrap();
@@ -1232,7 +1355,7 @@ fn companion_selection_skips_hidden_files_and_directories() {
         std::fs::write(album.join(file), b"fixture").unwrap();
     }
     for extras in [Extras::Images, Extras::All] {
-        let found = beside(album.to_str().unwrap(), extras, &[], false).unwrap();
+        let found = beside(album.to_str().unwrap(), extras, &|_| Ok(false), false).unwrap();
         let found: Vec<_> = found.iter().map(PathBuf::from).collect();
         assert_eq!(
             found,

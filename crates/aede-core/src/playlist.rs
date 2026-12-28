@@ -90,14 +90,14 @@ pub fn entry_lines(content: &str) -> impl Iterator<Item = (usize, &str)> {
 
 /// Interpret an entry as a native local path without opening it.
 /// A literal name starting like a foreign Windows root or `file:` needs an
-/// explicit relative prefix. Entries with `://` or unsupported controls are refused.
+/// explicit relative prefix. URL-like entries and unsupported controls are refused.
 pub fn local_entry_path(entry: &str) -> Option<&Path> {
     let path = Path::new(entry);
     // On Windows a drive without a root replaces the playlist directory on
     // join and resolves against that drive's process working directory.
     let drive_relative =
         !path.is_absolute() && matches!(path.components().next(), Some(Component::Prefix(_)));
-    if entry.contains("://")
+    if looks_like_url(entry)
         || file_scheme_tail(entry).is_some()
         || entry.contains(unsupported_control)
         || (windows_absolute(entry) && !path.is_absolute())
@@ -106,6 +106,11 @@ pub fn local_entry_path(entry: &str) -> Option<&Path> {
         return None;
     }
     Some(path)
+}
+
+/// An explicit relative path can contain a literal colon followed by separators.
+pub(crate) fn looks_like_url(entry: &str) -> bool {
+    entry.contains("://") && !entry.starts_with("./") && !entry.starts_with("../")
 }
 
 pub(crate) fn file_scheme_tail(entry: &str) -> Option<&str> {

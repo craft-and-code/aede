@@ -25,21 +25,31 @@ Selected tracks outside the watched roots are listed as skipped. Their folders a
 
 All companion modes respect exclusions on individual files and entire folders, including when a catalogued cover resolves through a link into an excluded folder. Companion discovery for `images` and `all` also skips files and folders whose names start with a dot, including thumbnail caches. A selected companion path that cannot be represented in UTF-8 is reported before copying starts.
 
+Local copy also omits Aède's active stores, migration snapshots and managed photographs from companion files. Ordinary album companions remain eligible when the data directory is inside the music library.
+
+Local and streamed plans report missing or non-regular companions during preparation. A genuine empty file still appears in the plan with a size of zero bytes.
+
 ## Navigating Fragile Filesystems
 
 Destination name restrictions depend on the filesystem and mount. Aède probes the destination and can adapt forbidden characters, trailing names and reserved device names. `--safe-names` forces adaptation; `--raw-names` keeps original characters and may fail on a restrictive destination. Collision counters can still distinguish otherwise equivalent names. Those two options are incompatible.
 
 Portable adaptation recognizes reserved device words before the first dot, including multiple or long suffixes (`CON.foo.bar` becomes `CON_.foo.bar`). Shortening at a Unicode boundary also rechecks newly exposed trailing spaces/dots and bare reserved words, while keeping the conservative 255-byte component limit and recognized extensions.
 
+Portable names also adapt the console device names `CONIN$` and `CONOUT$`. Spaces between a reserved name and the first dot do not exempt it from adaptation. For example, `NUL .flac` becomes `NUL_ .flac`. [CPython’s portable Windows name rules](https://github.com/python/cpython/blob/main/Lib/ntpath.py)
+
 Reserved device spellings also include `COM¹`, `COM²`, `COM³`, `LPT¹`, `LPT²` and `LPT³`, following [Windows naming conventions](https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file). Safe adaptation protects them before extensions and after shortening, without treating other superscript digits or longer ordinary names as devices. Destination playlists use the adapted paths.
 
 Adapted names are listed. Files and folders share conservative matching keys that fold case, common composed/decomposed accents and punctuation. Deterministic counters distinguish collisions rather than merging source folders or selected tracks. A real transfer also tests the planned namespace in an isolated directory on the destination; aliases outside those matching rules or unsupported names are refused before changing real outputs.
+
+The name probe uses an existing destination directory. If the destination disappears, the probe leaves the path missing and the transfer reports the unavailable destination.
 
 Image-member exports retain the same directory separation as ordinary files. Distinct images keep their internal albums separate even when they share the same filename or internal folder names. An image and a real `<image>.files` folder also keep separate output directories while sharing their actual parent folder.
 
 The rename preview lists path and extension changes for audio members, based on their original names within the projected `<image>.files` tree.
 
 `--dry-run` creates no probe or temporary output. Without an explicit name option it conservatively plans adapted names; pass `--safe-names` or `--raw-names` to use the same explicit policy for both preview and transfer.
+
+On Windows, copy destination names with a colon are refused even with `--raw-names`. Use `--safe-names` to adapt such names, for instance when an image contains names from another filesystem.
 
 ## Ensuring It Arrives Intact
 
@@ -55,6 +65,8 @@ Audio sources and requested companions must be ordinary local files; stale catal
 
 A successful byte comparison also checks that the files read still match their opened snapshots. A change detected during comparison is reported as an error.
 
+If a source planned as nonempty is now zero bytes, the transfer asks for a new scan even when `--verify-existing` finds an empty destination.
+
 Verification requires matching bytes through the full expected length. A short read cannot confirm a copy even if both reads have returned identical bytes so far.
 
 The byte comparison retries reads interrupted by the operating system, including the final end-of-file check.
@@ -64,6 +76,8 @@ If Aède detects that a regular source changed while it was being copied or enco
 Byte comparisons open only ordinary files and check both inputs before comparing their sizes. A directory is reported as an invalid input.
 
 For converted outputs, `--verify-existing` produces a fresh temporary encode using the current recipe and compares its bytes with the existing output. A different encoder version or nondeterministic metadata can produce different bytes despite equivalent audio; a mismatch requires an explicit replacement. This mode needs temporary space and the applicable encoder; native DSD-to-WAV comparison needs no FFmpeg.
+
+With `--verify` or `--verify-existing`, a newly encoded native FLAC is decoded through the end before publication or comparison. This catches a truncated stream even if its header still reports the expected duration.
 
 Converting a track from a data image uses private temporary files. Checking an existing conversion or replacing it with `--replace` works on a destination without hard links.
 
@@ -75,7 +89,7 @@ The operating system may serve the read-back from cache; it is not proof of dura
 
 ## What Aède Refuses to Do
 
-- Create a missing base destination: an unplugged player must not become a new internal-disk folder. Aède creates needed subfolders only inside an existing destination.
+- Create a missing base destination: an unplugged player must not become a new internal-disk folder. Aède creates needed subfolders only inside an existing destination. Destination probes and per-item checks refuse a base path that has disappeared.
 - Use a destination inside, equal to, or above a watched root: both overlap directions are refused after path canonicalization, including a path reached through a symbolic link.
 - Continue with an empty selection, a selection with no audio under a watched folder, conflicting selection/name options or invalid quality/format settings. The same selection checks apply to previews and playlist generation.
 - Begin a transfer whose planned space requirement exceeds the available space; conversion sizes remain estimates, so the disk can still fill during work.
@@ -84,7 +98,13 @@ Both recorded root paths and their current resolved locations remain protected. 
 
 The space estimate counts pending writes, excludes skipped files, and includes temporary encodes needed by `--verify-existing`. For lossy conversions with no positive duration in the catalogue, it uses the encoded source size as a fallback estimate. Failures while enumerating requested sidecars are reported and prevent the transfer; an unreadable folder is never treated as an empty folder.
 
+For WAV conversion from a non-DSD source without a known duration, Aède estimates the playback time from the encoded source size and its known bitrate, then uses the output sample rate, channel count and PCM sample width. The resulting estimate is at least twice the encoded source size.
+
+For DSD conversion to WAV or FLAC, a missing duration uses a PCM estimate of at least twice the source size, allowing for the expansion of raw DSD64 at the selected PCM rate. With a known duration and an unavailable channel count, the estimate uses six channels.
+
 When the system reports available space, the preflight reads the capacity of the destination filesystem, including mounted shares whose names contain spaces.
+
+If numbers in a share or mount name make the system report ambiguous, the preflight leaves available space unknown. The filesystem still enforces the actual limit during copying.
 
 Conversion estimates are capped only after their final byte count is calculated.
 
@@ -111,6 +131,8 @@ WAV conversion accepts integer PCM up to 32 bits and floating-point PCM at 32 or
 
 Except for the explicit filtered DSD profile below, conversion to a lossless target requires known source PCM precision; an unknown depth is refused before encoding rather than silently quantized. Explicit conversion to a lossy target remains available. Integer sources above 24 bits require FFmpeg's 32-bit FLAC encoding support; an incapable encoder is refused. Newly encoded lossless files are checked for preserved precision, sample rate and channel count before publication, even without `--verify`.
 
+The lossless conversion check also preserves whether the source uses integer or floating-point samples. A matching bit depth alone cannot establish that the samples were preserved.
+
 Floating-point WavPack sources have no advertised integer PCM precision, so their FLAC/WAV conversion is refused. The same refusal applies when the first audio block's representation cannot be established within 64 WavPack block headers. Copying the source unchanged or choosing an explicit lossy target remains available.
 
 FFmpeg must be installed for actual conversions except native DSD-to-WAV export. By default, a resume skips nonempty converted outputs and reports empty ones without calling the encoder. Other files in the plan can still be copied. A missing converted output, `--replace` or `--verify-existing` requires the applicable encoder. Conversion workers use an automatic parallel count by default, while a plain copy defaults to one worker. `--threads N` can override it. A conversion dry-run plans the work without encoding.
@@ -127,6 +149,10 @@ Before conversion, sizes are estimates. With `--verify`, Aède checks the newly 
 
 An encode may be at most two seconds longer than its source. For shorter outputs, the tolerance is half the source duration, rounded up to a millisecond and limited to 250 ms through two seconds.
 
+A measured source duration rounded to 0 ms still applies the upper limit. The comparison is skipped when the source duration is unknown.
+
+Verification of encoded PCM WAV also checks the RIFF chunk boundaries and PCM frame alignment. An incomplete final frame is refused even when the displayed duration matches the source.
+
 ### A Final Note on Data Philosophy
 
 Converted destination files may receive tags copied by the encoder; library originals never do. An exported derivative and the source archive have different roles. Keep originals backed up separately.
@@ -141,13 +167,17 @@ Bulk copies omit the local owner's unchecked tracks with the same retained-annot
 
 A destination path containing a control character other than a literal tab is refused when building or remapping a playlist. With `--safe-names`, control characters in destination names become underscores. Unsupported controls in playlist comments and titles become spaces.
 
+Generated and remapped playlists are published after the selected audio is copied or accepted as already present. If an audio transfer fails, existing destination playlists stay in place and new ones wait for a successful resume.
+
 Both LF and CRLF line endings are accepted. A path containing a carriage return outside the line ending is counted as omitted.
 
 For Windows paths, a copied playlist first uses the exact spelling. Ordinary drive and network-share paths can match their verbatim equivalents when the names keep the same spelling. A case-insensitive match is accepted when only one selected source matches. Ambiguous entries are omitted and counted.
 
 Windows source aliases are compared before any portable shortening. A Unicode component can exceed the 255-byte output budget and still identify the same Windows source. [Windows path rules](https://learn.microsoft.com/en-us/windows/win32/fileio/maximum-file-path-limitation)
 
-Parent components in a Windows playlist stay within its drive root or UNC share. An entry such as `\track.flac` starts from the root of the playlist's drive or share. Drive-relative entries such as `C:track.flac`, which depend on a working directory, are omitted.
+Parent components in a Windows playlist stay within its drive root or UNC share. Explicit verbatim paths such as `\\?\C:\Music\..\track.flac` are omitted if they contain `.` or `..` components. An entry such as `\track.flac` starts from the root of the playlist's drive or share. Drive-relative entries such as `C:track.flac`, which depend on a working directory, are omitted.
+
+An entry with the native verbatim prefix `\\?\` is also omitted if it contains a forward slash. Ordinary drive and share spellings still accept ordinary separator handling.
 
 Each source M3U/M3U8 companion must be a regular UTF-8 file no larger than 16 MiB, the same input limit used by CLI playback. A playlist that is oversized, unreadable or observed to change during reading stops preparation before copying.
 
@@ -156,6 +186,8 @@ Comparing a generated or remapped playlist with an existing destination, or veri
 Relative entries beginning with whitespace, `#` or `file:` receive an explicit `./` prefix so playlist readers preserve the literal filename instead of trimming it or reading a comment. Audio names, source playlists, order and repeated occurrences are unchanged.
 
 Copying omits `file:/` URIs from companion playlists, regardless of the scheme's letter case. Use `./file:/…` to name a native folder literally called `file:` when the source filesystem allows it.
+
+An explicit `./` or `../` also keeps a path local when it contains `://`, such as `./file://Archive/track.flac` with a repeated separator.
 
 Known-relative entries that resemble an absolute Windows path, such as a native `C:` folder producing `C:/01.flac`, also receive `./`. Album/artist playlist generation and copied companion output use this rule; genuine absolute Windows, UNC and verbatim paths retain their original spelling. Regenerate existing playlists to update older ambiguous entries.
 

@@ -104,6 +104,14 @@ fn free_space_keeps_the_available_column_on_named_network_volumes() {
             "//nas/Archive 2025 1024 768 256 75% /Volumes/Archive 2025",
             Some(256 * 1024),
         ),
+        (
+            "//nas/Archive 20 19 1 95% Collection 1024 768 256 75% /Volumes/Archive",
+            None,
+        ),
+        (
+            "/dev/disk1 1024 768 256 75% /Volumes/Archive 20 19 1 95% Collection",
+            None,
+        ),
         ("/dev/disk1 1024 1030 -6 101% /Volumes/Full", Some(0)),
         ("/dev/disk1 1024 768 unknown 75% /Volumes/Player", None),
         (
@@ -257,6 +265,64 @@ fn generated_playlists_can_be_verified_published_and_resumed_without_an_encoder(
 }
 
 #[test]
+fn copy_publishes_playlists_only_after_the_audio_can_be_copied_or_resumed() {
+    let scratch = copy::TemporaryOutput::new(&std::env::temp_dir().join("copy-playlists")).unwrap();
+    let root = scratch.path().parent().unwrap();
+    let destination = root.join("destination");
+    std::fs::create_dir(&destination).unwrap();
+    let original_playlist = destination.join("companion.m3u8");
+    std::fs::write(&original_playlist, "old.flac\n").unwrap();
+    let ready = root.join("ready.flac");
+    let missing = root.join("missing.flac");
+    std::fs::write(&ready, b"ready").unwrap();
+
+    let audio = |source: &Path, relative: &str| Item {
+        image_member: None,
+        sacd: None,
+        source: source.into(),
+        relative: relative.into(),
+        size: 5,
+        kind: ItemKind::Audio,
+        convert: None,
+        contents: None,
+    };
+    let playlist = |relative: &str| Item {
+        kind: ItemKind::Other,
+        contents: Some("ready.flac\nmissing.flac\n".into()),
+        ..audio(Path::new(relative), relative)
+    };
+    let plan = Plan {
+        items: vec![
+            audio(&ready, "ready.flac"),
+            playlist("companion.m3u8"),
+            playlist("aede-selection.m3u8"),
+            audio(&missing, "missing.flac"),
+        ],
+        ..Default::default()
+    };
+    let options = args(&["copy", "/out", "--replace"]);
+    assert!(run(&plan, &destination, &options, &recipe(None), None, 2).is_err());
+    assert_eq!(
+        std::fs::read(destination.join("ready.flac")).unwrap(),
+        b"ready"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&original_playlist).unwrap(),
+        "old.flac\n"
+    );
+    assert!(!destination.join("aede-selection.m3u8").exists());
+
+    std::fs::write(&missing, b"found").unwrap();
+    run(&plan, &destination, &options, &recipe(None), None, 2).unwrap();
+    for name in ["companion.m3u8", "aede-selection.m3u8"] {
+        assert_eq!(
+            std::fs::read_to_string(destination.join(name)).unwrap(),
+            "ready.flac\nmissing.flac\n"
+        );
+    }
+}
+
+#[test]
 fn complete_encoded_outputs_resume_without_an_available_encoder() {
     let nonce = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -293,6 +359,54 @@ fn complete_encoded_outputs_resume_without_an_available_encoder() {
         copy::Wrote::Skipped
     );
     assert_eq!(std::fs::read(&target).unwrap(), b"existing encoded file");
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn a_pending_conversion_refuses_a_source_that_is_now_lossy() {
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let directory = std::env::temp_dir().join(format!(
+        "aede_copy_changed_codec_{}_{nonce}",
+        std::process::id()
+    ));
+    std::fs::create_dir(&directory).unwrap();
+    let source = directory.join("source.flac");
+    let lossy = include_bytes!("../../../aede-core/tests/fixtures/track.mp3");
+    std::fs::write(&source, lossy).unwrap();
+    let item = Item {
+        image_member: None,
+        sacd: None,
+        source,
+        relative: PathBuf::from("output.opus"),
+        size: 1000,
+        kind: ItemKind::Audio,
+        convert: Some(Target::Opus),
+        contents: None,
+    };
+    let target = directory.join(&item.relative);
+    std::fs::write(&target, b"existing output").unwrap();
+    let policy = recipe(item.convert);
+    let unavailable_encoder = directory.join("unused-test-encoder");
+
+    for (replace, verify_existing) in [(true, false), (false, true)] {
+        let error = write_one(
+            &item,
+            &directory,
+            false,
+            replace,
+            verify_existing,
+            &policy,
+            unavailable_encoder.to_str(),
+        )
+        .unwrap_err();
+        assert!(error.contains("source is no longer lossless"), "{error}");
+        assert_eq!(std::fs::read(&target).unwrap(), b"existing output");
+        assert_eq!(std::fs::read(&item.source).unwrap(), lossy);
+    }
+    assert_eq!(std::fs::read_dir(&directory).unwrap().count(), 2);
     std::fs::remove_dir_all(directory).unwrap();
 }
 

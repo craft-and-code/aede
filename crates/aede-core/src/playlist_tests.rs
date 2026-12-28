@@ -50,6 +50,16 @@ fn local_m3u_paths_keep_native_names_with_colons_or_backslashes() {
 }
 
 #[test]
+fn explicit_relative_m3u_paths_can_contain_url_like_segments() {
+    for entry in ["./https://Archive/song.flac", "../file://Archive/song.flac"] {
+        assert_eq!(local_entry_path(entry), Some(Path::new(entry)), "{entry}");
+    }
+    for entry in ["https://Archive/song.flac", "file://Archive/song.flac"] {
+        assert!(local_entry_path(entry).is_none(), "{entry}");
+    }
+}
+
+#[test]
 fn playlist_text_input_preserves_the_exact_limit_and_refuses_excess_bytes() {
     let directory = crate::store_lock::test_support::Directory::new("playlist_text_limit");
     let path = directory.path().join("selection.m3u8");

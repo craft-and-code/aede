@@ -30,6 +30,10 @@ Les pistes sélectionnées hors des dossiers surveillés sont signalées et igno
 
 Tous les modes de copie des annexes respectent les exclusions de fichiers et de dossiers, y compris si une pochette du catalogue mène à un dossier exclu par un lien. La recherche d’annexes avec `images` et `all` ignore aussi les fichiers et dossiers dont le nom commence par un point, notamment les caches de vignettes. Si le chemin d’un fichier annexe demandé ne peut pas être représenté en UTF-8, la copie s’arrête pendant la préparation.
 
+La copie locale écarte aussi des annexes les magasins actifs, les sauvegardes de migration et les photos gérées par Aède. Les annexes ordinaires de l’album restent disponibles même si le dossier de données se trouve dans la bibliothèque.
+
+Les plans de copie locale et en réseau signalent dès la préparation les annexes manquantes ou qui ne sont plus des fichiers ordinaires. Un véritable fichier vide figure toujours dans le plan avec une taille de zéro octet.
+
 <div id="navigating-fragile-filesystems" data-legacy-anchor></div>
 
 ## Noms et systèmes de fichiers
@@ -38,6 +42,8 @@ Aède teste la destination pour ses restrictions et peut adapter caractères, fi
 
 L’adaptation portable reconnaît les mots réservés avant le premier point, même avec plusieurs suffixes ou un suffixe long (`CON.foo.bar` devient `CON_.foo.bar`). Le raccourcissement à une frontière Unicode revérifie les espaces/points finaux et mots réservés qu’il peut exposer, en conservant la limite prudente de 255 octets par composant et les extensions reconnues.
 
+L’adaptation couvre aussi les noms de console `CONIN$` et `CONOUT$`. Les espaces entre un nom réservé et le premier point ne le rendent pas ordinaire. Par exemple, `NUL .flac` devient `NUL_ .flac`. [Règles de nommage Windows de CPython](https://github.com/python/cpython/blob/main/Lib/ntpath.py)
+
 Les noms réservés comprennent aussi `COM¹`, `COM²`, `COM³`, `LPT¹`, `LPT²` et `LPT³`, selon les [conventions de nommage Windows](https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file). L’adaptation les protège avant les extensions et après raccourcissement, sans transformer les autres chiffres en exposant ou les noms ordinaires plus longs en périphériques. Les playlists de destination utilisent les chemins adaptés.
 
 Les noms adaptés sont listés. Des compteurs déterministes distinguent les collisions de fichiers et de dossiers par une comparaison conservatrice des majuscules, accents composés/décomposés courants et ponctuation. Deux albums distincts ne sont pas fusionnés après adaptation. Une copie réelle teste aussi les chemins prévus dans un dossier isolé sur la destination ; les autres équivalences ou noms refusés entraînent une erreur avant de modifier les résultats réels.
@@ -45,6 +51,8 @@ Les noms adaptés sont listés. Des compteurs déterministes distinguent les col
 L’export de membres d’images conserve la même séparation des dossiers que la copie de fichiers ordinaires. Deux images distinctes gardent leurs albums internes séparés, même si elles portent le même nom ou contiennent des dossiers de mêmes noms. Une image et un vrai dossier `<image>.files` gardent aussi des dossiers de sortie distincts, tout en partageant leur véritable dossier parent.
 
 L’aperçu des renommages liste les changements de chemin et d’extension des fichiers audio d’une image, à partir de leur nom d’origine dans l’arborescence prévue sous `<image>.files`.
+
+Sous Windows, les noms de destination contenant un deux-points sont refusés, y compris avec `--raw-names`. L’option `--safe-names` adapte ces noms, par exemple pour les fichiers d’une image issue d’un autre système de fichiers.
 
 <div id="ensuring-it-arrives-intact" data-legacy-anchor></div>
 
@@ -58,6 +66,8 @@ Chaque sortie utilise un dossier temporaire privé créé exclusivement. Les anc
 
 Après une comparaison d’octets, Aède vérifie aussi que les fichiers relus correspondent toujours à leur état à l’ouverture. Toute modification détectée pendant la comparaison est signalée comme une erreur.
 
+Si une source prévue non vide est passée à zéro octet, Aède demande un nouveau scan, même si `--verify-existing` trouve une destination vide.
+
 Aède reprend une lecture interrompue par le système, y compris lors de la vérification de fin de fichier.
 
 La comparaison des octets exige deux fichiers ordinaires et les contrôle avant de comparer leurs tailles. Un dossier est signalé comme une entrée invalide.
@@ -66,7 +76,15 @@ Un fichier prévu à zéro octet doit encore être vide au moment de la copie. S
 
 L’espace estimé compte seulement les écritures restantes et les encodages temporaires nécessaires à `--verify-existing`. Pour une conversion avec perte dont la durée est inconnue ou arrondie à zéro, l’estimation utilise la taille du fichier source. Une erreur de lecture des fichiers annexes demandés bloque le transfert ; un dossier illisible n’est pas considéré comme vide.
 
-Lorsque le système indique l’espace disponible, le contrôle préalable lit la capacité du système de fichiers de destination, y compris pour un partage monté dont le nom contient des espaces.
+Pour une conversion WAV hors DSD sans durée connue, Aède estime celle-ci à partir de la taille et du débit de la source, puis utilise la fréquence d’échantillonnage, le nombre de canaux et la taille d’un échantillon PCM en sortie. L’estimation est au moins égale au double de la taille de la source encodée.
+
+Pour une conversion DSD vers WAV ou FLAC, si la durée manque, Aède estime la taille des données PCM à au moins deux fois celle du fichier source, en tenant compte de la conversion du DSD64 brut à la fréquence PCM choisie. Si la durée est connue et que le nombre de canaux manque, l’estimation compte six canaux.
+
+Les sondes et la vérification de chaque fichier refusent un dossier de destination qui a disparu. Lorsque le système indique l’espace disponible, le contrôle préalable lit la capacité du système de fichiers de destination, y compris pour un partage monté dont le nom contient des espaces.
+
+La sonde de compatibilité des noms utilise un dossier de destination existant. Si le volume disparaît, le chemin reste absent et la copie signale que la destination est indisponible.
+
+Si des chiffres dans le nom du partage ou du point de montage rendent ce relevé ambigu, l’espace disponible reste indéterminé. Le système de fichiers applique sa limite réelle pendant la copie.
 
 Les estimations de conversion sont plafonnées uniquement après le calcul du nombre final d’octets.
 
@@ -122,6 +140,8 @@ Les diagnostics de l’encodeur sont lus entièrement, mais seule une fin de tai
 
 Une conversion qui ne produit aucun fichier ou produit un fichier de zéro octet échoue avant la publication, même si FFmpeg signale un succès.
 
+Avant la publication d’une conversion sans perte, Aède vérifie que le résultat utilise la même représentation PCM que la source, entière ou flottante. Une profondeur en bits identique ne suffit pas à établir que les échantillons sont préservés.
+
 Les métadonnées traversent selon les limites du conteneur/FFmpeg, depuis le conteneur et la première piste audio (dont les commentaires Ogg-FLAC). Si une clé existe dans les deux, la valeur du conteneur est prioritaire. Images intégrées possibles dans les chemins MP3/AAC/FLAC choisis ; limitations WAV/Vorbis/Opus. WAV ne conserve pas tous les crédits/champs personnalisés. Les images annexes restent indépendamment sélectionnables.
 
 La conversion audio conserve les pochettes intégrées dans les formats qui les acceptent. Les pistes vidéo ordinaires sont écartées.
@@ -129,6 +149,10 @@ La conversion audio conserve les pochettes intégrées dans les formats qui les 
 Avec `--verify`, Aède contrôle la durée lisible du résultat encodé et la compare à la durée source si elle est connue. Un FLAC doit aussi contenir un bloc audio décodable, même si son en-tête indique une durée positive. Les sorties PCM/WAV et FLAC de moins d’une milliseconde passent par un décodage natif borné pour vérifier la présence d’échantillons. Un résultat arrondi à zéro ne peut pas valider une source de plus d’une milliseconde. Ces contrôles ne comparent pas tous les échantillons décodés.
 
 Un résultat encodé peut dépasser la durée source de deux secondes au maximum. S’il est plus court que la source, l’écart toléré correspond à la moitié de la durée source, arrondie à la milliseconde supérieure et comprise entre 250 ms et deux secondes.
+
+La limite supérieure s’applique aussi si la durée mesurée de la source est arrondie à 0 ms. La comparaison est omise si la durée source est inconnue.
+
+La vérification d’un WAV PCM converti contrôle aussi les limites des blocs RIFF et l’alignement des trames PCM. Une dernière trame incomplète entraîne un refus même si la durée affichée correspond à la source.
 
 <div id="a-final-note-on-data-philosophy" data-legacy-anchor></div>
 
@@ -141,6 +165,8 @@ Voir [copy](cli/copy.md) pour toutes les options, [backup](cli/backup.md) pour l
 ## Reprise contrôlée et playlists
 
 `--verify-existing` compare les copies déjà présentes avec leur source. Pour une conversion, un nouvel encodage temporaire est comparé au fichier existant : une version d’encodeur ou des métadonnées non déterministes peuvent changer les octets malgré un audio équivalent. Un écart conserve le fichier existant et signale une erreur ; `--replace` autorise explicitement sa réécriture. FFmpeg et de l’espace temporaire sont nécessaires pour comparer une conversion.
+
+Avec `--verify` ou `--verify-existing`, Aède décode un nouveau FLAC natif jusqu’à la fin avant de le publier ou de le comparer. Un flux tronqué est ainsi détecté même si son en-tête indique encore la durée attendue.
 
 La vérification compare les octets jusqu’à la taille attendue. Une lecture qui s’arrête trop tôt invalide la comparaison même si les octets lus sont identiques.
 
@@ -156,7 +182,9 @@ Pour les chemins Windows, la copie cherche d’abord la graphie exacte. Les chem
 
 Les chemins sources équivalents sont comparés avant le raccourcissement portable. Un composant Unicode peut dépasser la limite de sortie de 255 octets et désigner la même source sous Windows. [Règles des chemins Windows](https://learn.microsoft.com/fr-fr/windows/win32/fileio/maximum-file-path-limitation)
 
-Dans une playlist Windows, `..` reste dans les limites du lecteur ou du partage UNC. Une entrée comme `\track.flac` part de la racine du lecteur ou du partage de la playlist. Les entrées comme `C:track.flac`, qui dépendent d’un dossier courant, sont omises.
+Dans une playlist Windows, `..` reste dans les limites du lecteur ou du partage UNC. Les chemins verbatim explicites comme `\\?\C:\Music\..\track.flac` sont omis lorsqu’ils contiennent un composant `.` ou `..`. Une entrée comme `\track.flac` part de la racine du lecteur ou du partage de la playlist. Les entrées comme `C:track.flac`, qui dépendent d’un dossier courant, sont omises.
+
+Une entrée portant le préfixe verbatim natif `\\?\` est aussi omise si elle contient une barre oblique `/`. Les chemins usuels de lecteurs et de partages gardent leur traitement habituel des séparateurs.
 
 Chaque M3U/M3U8 compagnon doit être un fichier ordinaire UTF-8 de 16 Mio au maximum, comme pour la lecture en ligne de commande. Un fichier trop volumineux, illisible ou dont une modification est détectée pendant la lecture interrompt la préparation avant toute copie.
 
@@ -164,7 +192,11 @@ La comparaison d’une playlist générée ou adaptée avec la destination exist
 
 Un chemin relatif commençant par un espace, `#` ou `file:` reçoit le préfixe explicite `./` pour que le lecteur conserve le nom exact au lieu de le tronquer ou de lire un commentaire. Les noms audio, listes sources, ordre et répétitions restent inchangés.
 
+Les playlists générées ou adaptées sont publiées une fois les pistes sélectionnées copiées ou reconnues comme déjà présentes. Si le transfert d’une piste échoue, les playlists déjà en place sont conservées et les nouvelles attendent une reprise réussie.
+
 La copie omet les URI `file:/` des playlists qui accompagnent les fichiers, quelle que soit la casse du préfixe. La forme `./file:/…` désigne un dossier natif nommé `file:` lorsque le système de fichiers l’autorise.
+
+Un préfixe explicite `./` ou `../` désigne aussi un chemin local qui contient `://`, par exemple `./file://Archive/track.flac` avec un séparateur répété.
 
 Les entrées connues comme relatives qui ressemblent à un chemin absolu Windows, par exemple un dossier natif `C:` produisant `C:/01.flac`, reçoivent aussi `./`. La génération des playlists d’albums/artistes et les listes accompagnant une copie suivent cette règle ; les vrais chemins absolus Windows, UNC et verbatim conservent leur orthographe. Régénérer les playlists existantes pour actualiser les anciennes entrées ambiguës.
 

@@ -348,8 +348,7 @@ pub fn validate_conversion(
     properties: &crate::tags::AudioProperties,
     target: Target,
 ) -> Result<(), String> {
-    if target == Target::Flac && matches!(properties.codec.as_str(), "pcm_float" | "fl32" | "fl64")
-    {
+    if target == Target::Flac && floating_pcm(properties) {
         return Err("FLAC cannot preserve arbitrary floating-point PCM; use WAV or copy the source unchanged".into());
     }
     if target.lossless() && properties.bit_depth.is_none_or(|bits| bits == 0) {
@@ -592,12 +591,14 @@ fn verify_lossless_properties(
                 .into(),
         );
     }
-    if matches!(source.codec.as_str(), "pcm_float" | "fl32" | "fl64")
-        && !matches!(written.codec.as_str(), "pcm_float" | "fl32" | "fl64")
-    {
-        return Err("lossless encoder quantized floating-point PCM to integer samples".into());
+    if floating_pcm(source) != floating_pcm(written) {
+        return Err("lossless encoder changed the PCM sample representation".into());
     }
     Ok(())
+}
+
+fn floating_pcm(properties: &crate::tags::AudioProperties) -> bool {
+    matches!(properties.codec.as_str(), "pcm_float" | "fl32" | "fl64")
 }
 
 /// Uses enough PCM precision for the source rather than forcing CD precision.
@@ -610,7 +611,7 @@ fn wav_codec(source: &Path) -> Result<&'static str, String> {
 }
 
 fn wav_encoding(properties: &crate::tags::AudioProperties) -> Result<(&'static str, u8), String> {
-    if matches!(properties.codec.as_str(), "pcm_float" | "fl32" | "fl64") {
+    if floating_pcm(properties) {
         return match properties.bit_depth {
             Some(32) => Ok(("pcm_f32le", 4)),
             Some(64) => Ok(("pcm_f64le", 8)),
@@ -625,15 +626,29 @@ fn wav_encoding(properties: &crate::tags::AudioProperties) -> Result<(&'static s
     }
 }
 
-pub(super) fn estimated_wave_size(properties: &crate::tags::AudioProperties) -> Option<u64> {
+pub(super) fn estimated_wave_size(
+    properties: &crate::tags::AudioProperties,
+    encoded_size: u64,
+) -> Option<u64> {
     let rate = properties.sample_rate.filter(|&rate| rate > 0)?;
     let channels = properties.channels.filter(|&channels| channels > 0)?;
     let (_, bytes_per_sample) = wav_encoding(properties).ok()?;
+    let duration = if let Some(duration) = properties.duration_ms {
+        u128::from(duration)
+    } else {
+        let bitrate = properties.bitrate_kbps.filter(|&bitrate| bitrate > 0)?;
+        (u128::from(encoded_size) * 8).div_ceil(u128::from(bitrate))
+    };
     // The catalogue can round down to whole milliseconds. WAV still needs
     // every output sample slot regardless of how well the source compresses.
-    let duration = u128::from(properties.duration_ms?) + 1;
-    let frames = (duration * u128::from(rate)).div_ceil(1000);
+    let frames = ((duration + 1) * u128::from(rate)).div_ceil(1000);
     let bytes = frames * u128::from(channels) * u128::from(bytes_per_sample) + 44;
+    let bytes = if properties.duration_ms.is_some() {
+        bytes
+    } else {
+        // The bitrate can be nominal. Keep the generic WAV estimate as a floor.
+        bytes.max(u128::from(encoded_size) * 2)
+    };
     Some(u64::try_from(bytes).unwrap_or(u64::MAX))
 }
 
@@ -658,23 +673,30 @@ pub fn verify(destination: &Path, expected_ms: Option<u64>) -> Result<(), String
     let Some(written) = tags.properties.duration_ms else {
         return Err("what was written has no readable duration".into());
     };
-    let expected = expected_ms.filter(|ms| *ms > 0);
     if written == 0 {
         if !matches!(tags.properties.codec.as_str(), "pcm" | "pcm_float" | "flac") {
             return Err("what was written holds no audio".into());
         }
-        if let Some(expected) = expected.filter(|ms| *ms > 1) {
+        if let Some(expected) = expected_ms.filter(|ms| *ms > 1) {
             return Err(format!(
                 "encoded audio lasts less than 1 ms, outside the tolerance for a source of {expected} ms"
             ));
         }
         verify_pcm_audio(destination, true)?;
     } else if tags.properties.container == "flac" {
-        // STREAMINFO can still advertise the full duration when the encode
-        // never wrote its first audio frame.
+        // STREAMINFO can still advertise the full duration when the last
+        // frames are missing. Reach EOF so the decoder verifies the stream.
         verify_pcm_audio(destination, false)?;
+    } else if tags.properties.container == "wav"
+        && matches!(tags.properties.codec.as_str(), "pcm" | "pcm_float")
+    {
+        // The metadata duration can round an incomplete final frame away.
+        // Native opening validates chunk extents and frame alignment.
+        aede_audio::decode::PcmStreamDecoder::open(destination)
+            .map_err(|error| format!("what was written cannot be decoded: {error}"))?;
     }
-    let Some(expected) = expected else {
+    // Zero can be a measured duration rounded down from real samples.
+    let Some(expected) = expected_ms else {
         return Ok(());
     };
     // Applying the full two-second shortfall to short tracks could accept
@@ -692,8 +714,8 @@ pub fn verify(destination: &Path, expected_ms: Option<u64>) -> Result<(), String
     Ok(())
 }
 
-// For fractional durations verify the complete bounded PCM programme. For a
-// positive FLAC duration, one decoded block establishes that audio is present.
+// Drain the decoder so late corruption and incomplete declared streams are detected.
+// A file claiming a submillisecond duration may contain only that much PCM.
 fn verify_pcm_audio(destination: &Path, submillisecond: bool) -> Result<(), String> {
     let mut decoder = aede_audio::decode::PcmStreamDecoder::open(destination)
         .map_err(|e| format!("what was written cannot be decoded: {e}"))?;
@@ -701,10 +723,7 @@ fn verify_pcm_audio(destination: &Path, submillisecond: bool) -> Result<(), Stri
     let mut frames = 0u64;
     while let Some(block) = decoder.next_chunk_f64().map_err(|e| e.to_string())? {
         frames += (block.len() / decoder.channels) as u64;
-        if !submillisecond && frames > 0 {
-            return Ok(());
-        }
-        if frames >= limit {
+        if submillisecond && frames >= limit {
             return Err("written PCM disagrees with its submillisecond duration".into());
         }
     }

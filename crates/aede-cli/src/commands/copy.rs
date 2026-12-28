@@ -13,7 +13,7 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use aede_core::copy::transcode::{self, Quality, Target};
 use aede_core::copy::{self, Extras, Item, ItemKind, Plan, Recipe};
@@ -86,7 +86,10 @@ pub fn copy(args: &Args) -> Res {
         quality: chosen_quality,
     };
 
-    let mut plan = copy::plan(&catalog, &tracks, &recipe);
+    let protected = ReservedOutputPaths::new(&data_dir(args))?;
+    let mut plan = copy::plan_with_companion_filter(&catalog, &tracks, &recipe, |path| {
+        protected.conflict(path).map(|conflict| conflict.is_some())
+    });
     if let Some(failure) = plan.rejected.first() {
         let source = failure
             .source
@@ -107,7 +110,6 @@ pub fn copy(args: &Args) -> Res {
     } else {
         plan.remap_playlists()?
     };
-    let protected = ReservedOutputPaths::new(&data_dir(args))?;
     let overlaps_protected = protected.overlaps(&destination);
     for item in &plan.items {
         copy::validate_destination(&destination, &item.relative)?;
@@ -540,9 +542,9 @@ fn free_space(destination: &Path) -> Option<u64> {
 
 fn parse_available_space(output: &str) -> Option<u64> {
     let columns: Vec<_> = output.lines().nth(1)?.split_ascii_whitespace().collect();
-    // Both the filesystem and mount names can contain spaces. Locate the
-    // numeric columns before Capacity without counting words in either name.
-    let available = columns.windows(6).find_map(|columns| {
+    // Both names can contain spaces and look like numeric columns. Only a
+    // unique match gives us a space estimate to refuse a copy on.
+    let mut candidates = columns.windows(6).filter_map(|columns| {
         let [_, blocks, used, available, capacity, _] = columns else {
             return None;
         };
@@ -550,7 +552,11 @@ fn parse_available_space(output: &str) -> Option<u64> {
         used.parse::<u64>().ok()?;
         capacity.strip_suffix('%')?.parse::<u64>().ok()?;
         available.parse::<i128>().ok()
-    })?;
+    });
+    let available = candidates.next()?;
+    if candidates.next().is_some() {
+        return None;
+    }
     u64::try_from(available.max(0)).ok()?.checked_mul(1024)
 }
 
@@ -599,13 +605,47 @@ fn run(
     let interactive = ui::is_interactive();
     let total = plan.items.len();
 
+    let (playlists, mut transfers): (Vec<_>, Vec<_>) =
+        plan.items.iter().partition(|item| item.contents.is_some());
+    let transfer_count = transfers.len();
     // Taken in reverse so that popping from the back walks the plan forwards,
     // which is what makes the progress line agree with the folder tree being
     // filled — a run that jumps about looks like it is doing something else.
-    let queue: Mutex<Vec<&Item>> = Mutex::new(plan.items.iter().rev().collect());
+    transfers.reverse();
+    let queue = Mutex::new(transfers);
     let counts = Mutex::new((0usize, 0usize)); // copied, skipped
     let failures: Mutex<Vec<(PathBuf, String)>> = Mutex::new(Vec::new());
+    let audio_failed = AtomicBool::new(false);
     let done = AtomicUsize::new(0);
+    let transfer = |item: &Item| {
+        match write_one(
+            item,
+            destination,
+            verify,
+            replace,
+            verify_existing,
+            recipe,
+            ffmpeg,
+        ) {
+            Ok(copy::Wrote::Copied) => {
+                counts.lock().unwrap_or_else(|e| e.into_inner()).0 += 1;
+            }
+            Ok(copy::Wrote::Skipped) => {
+                counts.lock().unwrap_or_else(|e| e.into_inner()).1 += 1;
+            }
+            // Partial transfers keep completed files so a later copy can resume.
+            Err(reason) => {
+                if item.kind == ItemKind::Audio {
+                    audio_failed.store(true, Ordering::Relaxed);
+                }
+                failures
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .push((item.source.clone(), reason));
+            }
+        }
+        done.fetch_add(1, Ordering::Relaxed);
+    };
 
     std::thread::scope(|scope| {
         for _ in 0..threads {
@@ -613,30 +653,7 @@ fn run(
                 // A poisoned lock must not strand the rest of the plan:
                 // one file that panicked is not a reason to stop copying.
                 while let Some(item) = super::take_queued(&queue) {
-                    match write_one(
-                        item,
-                        destination,
-                        verify,
-                        replace,
-                        verify_existing,
-                        recipe,
-                        ffmpeg,
-                    ) {
-                        Ok(copy::Wrote::Copied) => {
-                            counts.lock().unwrap_or_else(|e| e.into_inner()).0 += 1;
-                        }
-                        Ok(copy::Wrote::Skipped) => {
-                            counts.lock().unwrap_or_else(|e| e.into_inner()).1 += 1;
-                        }
-                        // One unreadable file does not end the run: the other
-                        // nine hundred are still worth copying, and the report
-                        // names every failure.
-                        Err(reason) => failures
-                            .lock()
-                            .unwrap_or_else(|e| e.into_inner())
-                            .push((item.source.clone(), reason)),
-                    }
-                    done.fetch_add(1, Ordering::Relaxed);
+                    transfer(item);
                 }
             });
         }
@@ -644,7 +661,7 @@ fn run(
             return;
         }
         let mut last = usize::MAX;
-        while done.load(Ordering::Relaxed) < total {
+        while done.load(Ordering::Relaxed) < transfer_count {
             let current = done.load(Ordering::Relaxed);
             if current != last && current.is_multiple_of(REDRAW_EVERY) {
                 last = current;
@@ -654,6 +671,23 @@ fn run(
             std::thread::sleep(std::time::Duration::from_millis(60));
         }
     });
+    // A playlist describes the complete selection. Keep the previous playlist
+    // after an audio failure so a later resume can publish the complete version.
+    if audio_failed.load(Ordering::Relaxed) {
+        failures
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .extend(playlists.into_iter().map(|item| {
+                (
+                    item.relative.clone(),
+                    "playlist was not updated because the audio transfer is incomplete".into(),
+                )
+            }));
+    } else {
+        for item in playlists {
+            transfer(item);
+        }
+    }
     if interactive {
         println!("\r  {total}/{total}   ");
     }
@@ -925,7 +959,19 @@ fn write_one(
             target.display()
         ));
     }
-    let ffmpeg = if native_wave(item)? {
+    let source_stamp = std::fs::metadata(&item.source)
+        .map_err(|error| format!("{}: {error}", item.source.display()))?;
+    let properties = aede_core::tags::read(&item.source)
+        .map_err(|error| format!("{}: {error}", item.source.display()))?
+        .properties;
+    if !properties.lossless {
+        return Err(format!(
+            "{}: source is no longer lossless; run aede scan and retry",
+            item.source.display()
+        ));
+    }
+    copy::validate_source_snapshot(&item.source, &source_stamp)?;
+    let ffmpeg = if format == Target::Wav && properties.codec == "dsd" {
         ffmpeg.unwrap_or("")
     } else {
         ffmpeg.ok_or("no encoder")?
@@ -940,11 +986,13 @@ fn write_one(
         recipe.dsd_pcm_rate,
     )?;
     if verify || verify_existing {
-        transcode::verify(temporary.path(), source_duration(&item.source))?;
+        transcode::verify(temporary.path(), properties.duration_ms)?;
     }
     copy::validate_destination(destination, &item.relative)?;
     if verify_existing && !replace && target.exists() {
-        return match copy::files_match(temporary.path(), &target)? {
+        let matches = copy::files_match(temporary.path(), &target)?;
+        copy::validate_source_snapshot(&item.source, &source_stamp)?;
+        return match matches {
             true => Ok(copy::Wrote::Skipped),
             false => Err(format!(
                 "{}: existing content differs from this source and encoding recipe; use --replace to refresh it",
@@ -952,6 +1000,7 @@ fn write_one(
             )),
         };
     }
+    copy::validate_source_snapshot(&item.source, &source_stamp)?;
     publish(temporary, replace)?;
     Ok(copy::Wrote::Copied)
 }
@@ -986,16 +1035,6 @@ fn publish(temporary: copy::TemporaryOutput, replace: bool) -> Result<(), String
     } else {
         temporary.publish_new()
     }
-}
-
-/// How long the source plays, read from the file rather than from the catalog.
-///
-/// The catalog would be quicker, and wrong the day the file changed without a
-/// scan: a verification that trusts a stale figure verifies nothing.
-fn source_duration(source: &Path) -> Option<u64> {
-    aede_core::tags::read(source)
-        .ok()
-        .and_then(|tags| tags.properties.duration_ms)
 }
 
 #[cfg(test)]

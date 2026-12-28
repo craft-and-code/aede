@@ -247,6 +247,18 @@ impl ReservedOutputPaths {
     }
 
     pub(super) fn check(&self, path: &Path, subject: &str) -> Res {
+        if let Some(reason) = self.conflict(path)? {
+            return Err(format!(
+                "{}: {subject} {reason}",
+                ui::literal(&path.to_string_lossy())
+            )
+            .into());
+        }
+        Ok(())
+    }
+
+    /// Identify paths reserved for engine state, whether used as export destinations or companion sources.
+    pub(super) fn conflict(&self, path: &Path) -> io::Result<Option<&'static str>> {
         let destination = resolved_path(path)?;
         for component in destination.ancestors() {
             // A future store must stay a filename even when an output has
@@ -256,25 +268,13 @@ impl ReservedOutputPaths {
                 .iter()
                 .any(|file| reserved_alias(component, file))
             {
-                return Err(format!(
-                    "{}: {subject} cannot write to an active Aède store or writer lock",
-                    ui::literal(&path.to_string_lossy())
-                )
-                .into());
+                return Ok(Some("cannot write to an active Aède store or writer lock"));
             }
             if reserved_alias(component, &self.photographs) {
-                return Err(format!(
-                    "{}: {subject} cannot write into Aède's managed photographs",
-                    ui::literal(&path.to_string_lossy())
-                )
-                .into());
+                return Ok(Some("cannot write into Aède's managed photographs"));
             }
             if reserved_alias(component, &self.eac) {
-                return Err(format!(
-                    "{}: {subject} cannot write into Aède's EAC observation directory",
-                    ui::literal(&path.to_string_lossy())
-                )
-                .into());
+                return Ok(Some("cannot write into Aède's EAC observation directory"));
             }
             if component
                 .parent()
@@ -286,15 +286,11 @@ impl ReservedOutputPaths {
                     || aede_core::user::sqlite::reserved(&expected))
                     && reserved_alias(component, &self.directory.join(expected))
                 {
-                    return Err(format!(
-                        "{}: {subject} cannot write to a SQLite migration backup",
-                        ui::literal(&path.to_string_lossy())
-                    )
-                    .into());
+                    return Ok(Some("cannot write to a SQLite migration backup"));
                 }
             }
         }
-        Ok(())
+        Ok(None)
     }
 }
 
