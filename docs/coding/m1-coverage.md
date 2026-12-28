@@ -44,6 +44,20 @@ These are reviewed scenarios and boundaries. Individual files and callers outsid
 
 All 33 focused Aède tests and the three Phémios frontend tests passed. No new defect was confirmed on these paths. Live provider and interactive client acceptance remain tracked below.
 
+## Live validation on macOS (2026-12-28)
+
+| User path | Observed result |
+| --- | --- |
+| Open an enriched artist, album and track in Phémios | The native development executable with the frontend built from the same working tree opened a disposable catalogue. The artist page showed the biography, country and discography, including missing titles. The album showed its retrieved cover and the two tracks with synchronized lyrics. |
+| Identify a track and review or write its tags | The AcoustID service returned seven candidates with its documented temporary application key. In Phémios, the user-facing flow selected a recording, listed MusicBrainz editions, selected an edition and track position, and presented the exact changes for confirmation. A write to one disposable FLAC kept the encoded audio SHA-256 identical, backed up the prior tags and invalidated the acoustic draft. The source FLAC retained its prior edition ID. |
+| Preview Fanart.tv artwork | A native development probe used the retained key through Phémios's protected configuration and normal credential attachment. A test account received a valid PNG artist-logo candidate from the Aède preview endpoint. Previewing requires an explicit request and an accepted candidate before publication. |
+| Fetch the public sources directly | MusicBrainz stored four artist or album claims and four recording-credit results, and returned a discography after a delayed retry. Wikidata and Wikipedia supplied two portraits and two biographies. Cover Art Archive supplied both missing covers and LRCLIB supplied two synchronized lyrics sidecars. The label pass hit the provider's rate limit on both attempts, so the subsequent Discogs pass did not finish. An additional contributor portrait lookup was also rate-limited after the two artist portraits were saved. |
+
+The locked offline Aède gate passed, including 5,830 Rust tests, four doctests, six patched Vorbis tests and the optimized build. Phémios passed 168 Node tooling tests, 3,762 frontend tests and 192 native App tests, plus its frontend and native development builds. One frontend test and nine Aède cases were skipped or ignored by their suites.
+
+The bulk lyrics path omits the provider marker on an exact timed LRCLIB hit. Version-choice and fallback results already attach a marker. The missing metadata does not prevent display or synchronization of the sidecar.
+
 ## Still open
 
-- Acceptance remains open with a real OpenSubsonic client, interactive Phémios, fresh provider responses, the AcoustID user-key transition and other target platforms. The delegated CLI built without `fetch` still needs an end-to-end capability check.
+- Acceptance remains open for actual OpenSubsonic clients and other target platforms. The delegated CLI built without `fetch` still needs an end-to-end capability check.
+- Retry the MusicBrainz label and Wikimedia contributor-portrait requests after the rate limits clear, then complete a direct Discogs label check. Test AcoustID with the user-key requirement announced for 2027-01-01. The temporary application key exercise establishes the current lookup path.
