@@ -227,6 +227,7 @@ fn member_playback_and_waveform_match_the_independent_encoded_original() {
             std::time::Duration::from_secs(5),
             None,
             Some(flac),
+            None,
         )
         .unwrap();
         let reference =

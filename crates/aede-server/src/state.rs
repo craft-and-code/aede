@@ -61,6 +61,7 @@ pub(super) struct ApiState {
     pub(super) audio_features: Arc<crate::audio_features::FeatureState>,
     pub(super) missing_covers: Arc<crate::missing_cover_cache::CoverService>,
     pub(super) inspection_slots: Arc<Semaphore>,
+    pub(super) waveforms: Arc<crate::waveform::Admission>,
     #[cfg(feature = "fetch")]
     pub(super) tag_musicbrainz: Arc<crate::file_tags::musicbrainz::Provider>,
     pub(super) playback_preparation_slots: Arc<Semaphore>,

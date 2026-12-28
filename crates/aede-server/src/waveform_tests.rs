@@ -452,3 +452,52 @@ fn waveform_cache_reuses_all_positive_admitted_source_clocks() {
         assert!(failures.is_empty(), "{}", failures.join("\n"));
     });
 }
+
+#[test]
+fn waveform_work_never_takes_the_last_inspection_worker() {
+    test_runtime().block_on(async {
+        let fixture = Fixture::new();
+        let track = install_wav(&fixture, 16_001).await;
+        let (address, server) = start_server(fixture.0.clone()).await;
+        let path = format!("/api/v1/waveform?ref={}", encoded(&track.reference));
+        let get = || http(address, "GET", &path, Some(ADMIN_TOKEN), "");
+
+        // One long decode is running: a second one is refused, not queued beside it.
+        let decoding = fixture.0.waveforms.slot.try_acquire().unwrap();
+        let (status, body, _) = get();
+        assert_eq!(status, 503, "{body}");
+        assert_eq!(body["error"]["code"], "waveform_busy");
+        assert_eq!(fixture.0.inspection_slots.available_permits(), 2);
+        drop(decoding);
+        assert_eq!(get().0, 200);
+
+        // A finished drawing needs no decoder and stays available meanwhile.
+        let _decoding = fixture.0.waveforms.slot.try_acquire().unwrap();
+        assert_eq!(get().0, 200);
+        server.abort();
+    });
+}
+
+#[test]
+fn a_source_over_budget_is_not_decoded_again_until_it_changes() {
+    test_runtime().block_on(async {
+        let mut fixture = Fixture::new();
+        fixture.0.waveforms = Arc::new(Admission {
+            budget: Duration::ZERO,
+            ..Admission::default()
+        });
+        let track = install_wav(&fixture, 16_001).await;
+        let (address, server) = start_server(fixture.0.clone()).await;
+        let path = format!("/api/v1/waveform?ref={}", encoded(&track.reference));
+        let get = || http(address, "GET", &path, Some(ADMIN_TOKEN), "");
+        assert_eq!(get().0, 409);
+        assert_eq!(fixture.0.waveforms.refused().len(), 1);
+
+        // Asking again must not even need the decoder.
+        let _decoding = fixture.0.waveforms.slot.try_acquire().unwrap();
+        let (status, body, _) = get();
+        assert_eq!(status, 409, "{body}");
+        assert_eq!(body["error"]["code"], "waveform_unavailable");
+        server.abort();
+    });
+}

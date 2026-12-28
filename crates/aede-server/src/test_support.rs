@@ -139,6 +139,7 @@ pub(crate) fn sample_state() -> ApiState {
         audio_features: Arc::new(crate::audio_features::FeatureState::default()),
         missing_covers: Arc::new(crate::missing_cover_cache::CoverService::default()),
         inspection_slots: Arc::new(Semaphore::new(2)),
+        waveforms: Default::default(),
         #[cfg(feature = "fetch")]
         tag_musicbrainz: Arc::new(Default::default()),
         playback_preparation_slots: Arc::new(Semaphore::new(2)),

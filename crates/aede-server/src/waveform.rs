@@ -22,6 +22,44 @@ struct View {
     bucket_frames: u64,
     peaks: Vec<f32>,
 }
+/// Waveforms decorate the timeline; browsing and sessions share their workers.
+/// One decode at a time always leaves the other inspection worker to them.
+pub(super) struct Admission {
+    slot: Semaphore,
+    budget: Duration,
+    /// Source versions that did not fit the budget. Clients ask again after
+    /// every reconnection, and repeating the attempt would keep the CPU busy.
+    refused: std::sync::Mutex<std::collections::HashSet<u64>>,
+}
+impl Default for Admission {
+    fn default() -> Self {
+        Self {
+            slot: Semaphore::new(1),
+            budget: Duration::from_secs(60),
+            refused: Default::default(),
+        }
+    }
+}
+impl Admission {
+    const REMEMBERED: usize = 4_096;
+    fn refused(&self) -> std::sync::MutexGuard<'_, std::collections::HashSet<u64>> {
+        self.refused.lock().unwrap_or_else(|held| held.into_inner())
+    }
+    fn refuse(&self, source: u64) {
+        let mut refused = self.refused();
+        if refused.len() >= Self::REMEMBERED {
+            refused.clear();
+        }
+        refused.insert(source);
+    }
+}
+fn busy() -> ApiError {
+    error(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "waveform_busy",
+        "waveform workers busy",
+    )
+}
 pub(super) fn routes() -> Router<ApiState> {
     Router::new().route("/api/v1/waveform", get(read))
 }
@@ -60,12 +98,13 @@ async fn read(
         {
             frames.hash(&mut hash);
         }
+        let version = hash.finish();
         let cache_dir = state.data_dir.join("waveforms");
         let path = cache_dir.join(format!(
             "v1-{}-{}-{:016x}.json",
             aede_core::PCM_DECODER_PROVENANCE,
             aede_core::PCM_ADMISSION_REVISION,
-            hash.finish()
+            version
         ));
         if let Ok(metadata) = fs::symlink_metadata(&path)
             && metadata.is_file()
@@ -78,15 +117,25 @@ async fn read(
         {
             return Ok(Json(view));
         }
+        const UNDECODED: &str = "audio could not be decoded within waveform budget";
+        if state.waveforms.refused().contains(&version) {
+            return Err(failure(UNDECODED));
+        }
+        // Keep the slot until the decode ends, even if its caller gave up waiting.
+        let _slot = state.waveforms.slot.try_acquire().map_err(|_| busy())?;
         let decoded = waveform::decode_catalogue(
             &source.path,
-            Duration::from_secs(60),
+            state.waveforms.budget,
             source.sacd,
             source.image_member.as_ref(),
+            source.file.properties.duration_ms,
         )
         .map_err(|message| {
             eprintln!("waveform decode failed: {message}");
-            failure("audio could not be decoded within waveform budget")
+            if message == waveform::OVER_BUDGET {
+                state.waveforms.refuse(version);
+            }
+            failure(UNDECODED)
         })?;
         revalidate(source)?;
         let view = View {
@@ -123,13 +172,7 @@ pub(super) async fn inspect<T: Send + 'static>(
         .inspection_slots
         .clone()
         .try_acquire_owned()
-        .map_err(|_| {
-            error(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "waveform_busy",
-                "waveform workers busy",
-            )
-        })?;
+        .map_err(|_| busy())?;
     tokio::task::spawn_blocking(move || {
         let _permit = permit;
         let source = runtime::track_source(&state, &requested, |catalog| {

@@ -19,15 +19,31 @@ pub fn decode_selected(
     budget: Duration,
     selection: Option<crate::sacd::Selection>,
 ) -> Result<Waveform, String> {
-    decode_catalogue(path, budget, selection, None)
+    decode_catalogue(path, budget, selection, None, None)
+}
+
+/// The failure that another attempt at the same source would repeat.
+pub const OVER_BUDGET: &str = "waveform decode budget exceeded";
+
+/// Long enough to measure a source's real pace, short enough to give up early.
+const TRIAL: Duration = Duration::from_secs(3);
+
+/// Whether decoding at the pace so far would still end within the budget.
+fn within_reach(elapsed: Duration, budget: Duration, decoded_ms: u64, expected_ms: u64) -> bool {
+    elapsed < TRIAL
+        || elapsed.as_millis() * u128::from(expected_ms)
+            <= budget.as_millis() * u128::from(decoded_ms)
 }
 
 /// Decode one exact data-image member or native SACD selection.
+/// With a known duration, a source too slow for the budget is abandoned after a
+/// short trial: a two-hour concert must not hold a worker for the whole minute.
 pub fn decode_catalogue(
     path: &Path,
     budget: Duration,
     selection: Option<crate::sacd::Selection>,
     member: Option<&crate::data_image::Entry>,
+    expected_ms: Option<u64>,
 ) -> Result<Waveform, String> {
     let start = Instant::now();
     if selection.is_some() && member.is_some() {
@@ -62,13 +78,17 @@ pub fn decode_catalogue(
         envelope
             .push_interleaved(&display_samples, usize::from(format.channels()))
             .map_err(|error| error.to_string())?;
+        let decoded_ms = envelope.frames() * 1_000 / u64::from(format.sample_rate());
+        if expected_ms.is_some_and(|ms| !within_reach(start.elapsed(), budget, decoded_ms, ms)) {
+            return Err(OVER_BUDGET.into());
+        }
         if start.elapsed() > budget || envelope.frames() > u64::from(format.sample_rate()) * 86400 {
-            return Err("waveform decode budget exceeded".into());
+            return Err(OVER_BUDGET.into());
         }
     }
     // EOF/header validation can also consume the remaining time budget.
     if start.elapsed() > budget {
-        return Err("waveform decode budget exceeded".into());
+        return Err(OVER_BUDGET.into());
     }
     if envelope.frames() == 0 {
         return Err("empty audio source".into());

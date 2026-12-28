@@ -83,3 +83,20 @@ fn the_final_pcm_packet_cannot_cross_the_one_day_waveform_limit() {
     assert!(decode(path, Duration::from_secs(5)).is_err());
     assert_eq!(std::fs::read(path).unwrap(), original);
 }
+
+#[test]
+fn a_source_too_slow_for_its_budget_is_abandoned_after_a_short_trial() {
+    let seconds = Duration::from_secs;
+    let (minute, concert) = (seconds(60), 9_000_000);
+    // Seventy times real time finishes a song but not a two-and-a-half-hour concert.
+    assert!(within_reach(seconds(3), minute, 210_000, 300_000));
+    assert!(!within_reach(seconds(3), minute, 210_000, concert));
+    assert!(
+        within_reach(seconds(2), minute, 0, concert),
+        "no verdict before the trial"
+    );
+    assert!(
+        !within_reach(seconds(4), minute, 0, 1),
+        "a stalled source is not in reach"
+    );
+}
