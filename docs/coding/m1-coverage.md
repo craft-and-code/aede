@@ -34,6 +34,16 @@ These are reviewed scenarios and boundaries. Individual files and callers outsid
 | Label logo searches | Local MusicBrainz selectors, verified redirects, retained reviews and the fallback through tagged editions. | A rejected label identity cannot be rediscovered through a local tag or the label credit of an edition. A different exact local ID remains usable. |
 | Lyrics edition timing | MusicBrainz length lookup when the local audio lacks a usable duration and the same recording appears on more than one disc. | A local disc number of zero follows the catalogue's first-disc convention. A positive disc number still selects the exact medium. |
 
+## Focused revalidation (2026-12-28)
+
+| User path | Evidence on the validated engine |
+| --- | --- |
+| Identify a track and review the claim | Focused AcoustID and CLI review fixtures cover replacement of audio after fingerprinting, retained reviews when a provider answer fails, and persistent acceptance, rejection and undo. |
+| Preview enrichment before making a request | The combined fetch dry run checks offline, read-only behaviour. Scoped artwork fixtures cover preservation of guest credits and exact local contributor choices. |
+| Open a suggested artist and album | Nine core cases cover separate relationship and similarity rankings, private omissions, and current acoustic evidence. A disposable four-album catalogue exercised the optimized CLI: a shared performer produced a linked artist, a shared genre produced a similar artist, both exact album references opened, and the catalogue matched its pre-read bytes. The workspace gate also exercised HTTP, both OpenSubsonic artist-info methods and the MCP relay. Three Phémios development tests checked the same response contract, including source identity and stale results. |
+
+All 33 focused Aède tests and the three Phémios frontend tests passed. No new defect was confirmed on these paths. Live provider and interactive client acceptance remain tracked below.
+
 ## Still open
 
 - Acceptance remains open with a real OpenSubsonic client, interactive Phémios, fresh provider responses, the AcoustID user-key transition and other target platforms. The delegated CLI built without `fetch` still needs an end-to-end capability check.
