@@ -60,6 +60,8 @@ mod search;
 
 #[path = "personal_album_selection.rs"]
 mod album_selection;
+#[path = "personal_artist_discovery.rs"]
+mod artist_discovery;
 #[path = "personal_folders.rs"]
 mod folders;
 #[path = "personal_track_discovery.rs"]
@@ -136,6 +138,10 @@ pub(super) fn account_routes() -> Router<ApiState> {
         .merge(physical::routes())
         .merge(radio_note::routes())
         .merge(preferred_editions::routes())
+        .route(
+            "/api/me/v1/presentation/artist-discovery",
+            get(artist_discovery::read),
+        )
         .route(
             "/api/me/v1/presentation/track-discovery",
             get(track_discovery::read),

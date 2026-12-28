@@ -150,6 +150,8 @@ fn malformed_local_edition_ids_do_not_hide_a_valid_owned_release_group() {
             &params,
             &Index::new(catalog).unwrap(),
             &Sources::default(),
+            &aede_core::user::AlbumSelection::new(&Default::default(), "alice"),
+            &fixture.0,
         )
         .unwrap()
     };
@@ -177,7 +179,16 @@ fn cached_information_is_sparse_without_trusted_prose_and_never_uses_private_cre
     let index = Index::new(catalog).unwrap();
     let wanted = opaque_id(catalog, EntityKind::Artist, 0).unwrap();
     let params = Parameters::from_pairs(&[("id", &wanted)]);
-    let empty = dispatch("getArtistInfo2", &params, &index, &Sources::default()).unwrap();
+    let selection = aede_core::user::AlbumSelection::new(&Default::default(), "alice");
+    let empty = dispatch(
+        "getArtistInfo2",
+        &params,
+        &index,
+        &Sources::default(),
+        &selection,
+        &fixture.0,
+    )
+    .unwrap();
     assert!(empty["artistInfo2"].get("biography").is_none());
     assert_eq!(empty["artistInfo2"]["similarArtist"], json!([]));
     let entity = EntityRef::of(catalog, EntityKind::Artist, 0).unwrap();
@@ -204,9 +215,96 @@ fn cached_information_is_sparse_without_trusted_prose_and_never_uses_private_cre
             }),
         });
         assert!(
-            dispatch("getArtistInfo2", &params, &index, &sources).unwrap()["artistInfo2"]
+            dispatch(
+                "getArtistInfo2",
+                &params,
+                &index,
+                &sources,
+                &selection,
+                &fixture.0
+            )
+            .unwrap()["artistInfo2"]
                 .get("biography")
                 .is_none()
         );
     }
+}
+
+#[test]
+fn artist_discovery_exposes_one_visible_neighbour_through_both_protocols() {
+    use crate::accounts_test_support::{http, login};
+    use crate::test_support::{encoded, start_server, test_runtime};
+    use aede_core::{
+        model::{self, ScannedFile},
+        tags::RawTags,
+    };
+    let fixture = Fixture::new();
+    let runtime = test_runtime();
+    let files = ["North", "West", "East"]
+        .into_iter()
+        .map(|name| {
+            let mut tags = RawTags::default();
+            for (k, v) in [
+                ("artist", name),
+                ("title", name),
+                ("album", name),
+                ("genre", "Space Rock"),
+            ] {
+                tags.insert(k, v)
+            }
+            ScannedFile {
+                path: format!("/library/{name}/song.flac"),
+                size: 1,
+                mtime: 1,
+                tags,
+                folder_cover: None,
+                sidecar: None,
+                integrity: None,
+                fingerprint: None,
+            }
+        })
+        .collect();
+    let catalog = model::build(files, vec!["/library".into()], 1, &[]);
+    let seed = EntityRef::of(&catalog, EntityKind::Artist, 0)
+        .unwrap()
+        .to_token();
+    let opaque = opaque_id(&catalog, EntityKind::Artist, 0).unwrap();
+    aede_core::store::save_catalog_only(
+        &catalog,
+        &aede_core::store::catalog_path(&fixture.0.data_dir),
+    )
+    .unwrap();
+    *fixture.0.catalog.blocking_write() = Some(catalog);
+    let api_key = key(&fixture, "alice");
+    let (address, server) = runtime.block_on(start_server(fixture.0.clone()));
+    let route = format!(
+        "/api/me/v1/presentation/artist-discovery?ref={}",
+        encoded(&seed)
+    );
+    assert_eq!(http(address, "GET", &route, None, "").0, 401);
+    let session = login(address, "alice");
+    let (status, result, _) = http(address, "GET", &route, Some(&session), "");
+    assert_eq!(status, 200, "{result}");
+    assert_eq!(result["reference"], seed);
+    assert_eq!(result["similar"].as_array().unwrap().len(), 2);
+    assert_eq!(result["similar"][0]["cover_available"], false);
+    assert_eq!(result["linked"], json!([]));
+    let invalid = "/api/me/v1/presentation/artist-discovery?ref=track:wrong";
+    assert_eq!(http(address, "GET", invalid, Some(&session), "").0, 400);
+    for (method, node) in [
+        ("getArtistInfo", "artistInfo"),
+        ("getArtistInfo2", "artistInfo2"),
+    ] {
+        let body = json_request(
+            address,
+            &format!("/rest/{method}?apiKey={api_key}&v=1.16.1&c=test&f=json&id={opaque}&count=1"),
+        );
+        let rows = &body["subsonic-response"][node]["similarArtist"];
+        assert_eq!(rows.as_array().unwrap().len(), 1, "{body}");
+        assert_eq!(rows[0]["name"], result["similar"][0]["name"]);
+        assert_ne!(rows[0]["id"], opaque);
+        assert!(rows[0]["id"].is_string());
+        assert!(!rows[0].to_string().contains("/library/"));
+    }
+    server.abort();
 }
