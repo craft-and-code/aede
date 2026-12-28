@@ -169,6 +169,7 @@ pub fn prepare(path: &Path) -> Result<(), StoreError> {
 pub struct Reader {
     sql: Connection,
     header: Json,
+    track_count: usize,
     /// Publication identifier, including changes made in the same scan second.
     pub revision: i64,
     /// Catalogue scan timestamp.
@@ -337,6 +338,7 @@ impl Reader {
     /// Open a ready SQLite catalogue without decoding its graph.
     pub fn open(path: &Path) -> Result<Option<Self>, StoreError> {
         let sql = read_connection(path)?;
+        sql.execute_batch("BEGIN")?;
         if sql.pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0))? != SCHEMA_VERSION {
             return Ok(None);
         }
@@ -350,35 +352,23 @@ impl Reader {
                     .map(|name| text::normalize(&name)))
             },
         )?;
-        sql.execute_batch("BEGIN")?;
-        let Some((payload, count)) = catalog_header(&sql)? else {
+        let Some(header) = indexed_header(&sql, SCHEMA_VERSION)? else {
             return Ok(None);
         };
-        let header = json::parse(&payload).map_err(StoreError::Parse)?;
-        let format = header.field_u32("format_version").unwrap_or_default();
-        if !(1..=super::super::FORMAT_VERSION).contains(&format) {
-            return Err(StoreError::Version {
-                found: format,
-                expected: super::super::FORMAT_VERSION,
-            });
-        }
-        let (revision, scanned_at) = header_clock(&sql, header.field_u64("scanned_at"))?;
-        let reader = Self {
+        Ok(Some(Self {
             sql,
-            header,
-            revision,
-            scanned_at,
-        };
-        if sql_count(reader.count("track")?)? != count {
-            return Err(StoreError::Invalid(
-                "SQLite track count differs from catalog",
-            ));
-        }
-        Ok(Some(reader))
+            header: header.payload,
+            track_count: header.track_count,
+            revision: header.revision,
+            scanned_at: header.scanned_at,
+        }))
     }
 
     /// Count a dense table by seeking its final primary key.
     pub fn count(&self, table: &str) -> Result<usize, StoreError> {
+        if table == "track" {
+            return Ok(self.track_count);
+        }
         Ok(self
             .sql
             .query_row(
@@ -1350,8 +1340,8 @@ impl Reader {
         limit: usize,
         query: &str,
     ) -> Result<Window, StoreError> {
-        let page = track_window_on(&self.sql, offset, limit, query)?;
-        self.project_tracks(data_dir, page.ids, page.total)
+        let (ids, total) = track_window_on(&self.sql, self.track_count, offset, limit, query)?;
+        self.project_tracks(data_dir, ids, total)
     }
 
     fn project_tracks(

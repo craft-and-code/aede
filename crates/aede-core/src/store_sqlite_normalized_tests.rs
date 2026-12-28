@@ -804,6 +804,25 @@ fn negative_catalogue_revision_is_refused_by_full_and_indexed_readers() {
 }
 
 #[test]
+fn direct_track_windows_refuse_inconsistent_publication_metadata() {
+    for corruption in [
+        "UPDATE catalog_header SET scanned_at=scanned_at+1",
+        "UPDATE catalog_header SET payload=json_set(payload,'$.format_version',999)",
+        "UPDATE catalog_header SET track_count=1",
+    ] {
+        let dir = Directory::new("track_window_metadata");
+        let path = dir.path().join(FILE);
+        save(&path, Some(&tests::sample()), false).unwrap();
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch(corruption)
+            .unwrap();
+        assert!(browse::Reader::open(&path).is_err());
+        assert!(track_window(&path, 0, 1, "échos").is_err(), "{corruption}");
+    }
+}
+
+#[test]
 fn upgrade_regenerates_missing_legacy_track_search_tables() {
     let dir = Directory::new("upgrade_legacy_search");
     let path = dir.path().join(FILE);

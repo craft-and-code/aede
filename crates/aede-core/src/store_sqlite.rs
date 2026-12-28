@@ -478,6 +478,49 @@ fn catalog_header(connection: &Connection) -> Result<Option<(String, i64)>, Stor
     Ok(header)
 }
 
+struct IndexedHeader {
+    payload: Json,
+    revision: i64,
+    scanned_at: u64,
+    track_count: usize,
+}
+
+// Both public page readers must validate the same pinned publication, even for
+// filtered pages whose match count replaces the catalogue total.
+fn indexed_header(sql: &Connection, schema: u32) -> Result<Option<IndexedHeader>, StoreError> {
+    let Some((payload, count)) = catalog_header(sql)? else {
+        return Ok(None);
+    };
+    let payload = json::parse(&payload).map_err(StoreError::Parse)?;
+    let format = payload.field_u32("format_version").unwrap_or_default();
+    if !(1..=super::FORMAT_VERSION).contains(&format) {
+        return Err(StoreError::Version {
+            found: format,
+            expected: super::FORMAT_VERSION,
+        });
+    }
+    let (revision, scanned_at) = header_clock(sql, payload.field_u64("scanned_at"))?;
+    let last = if schema == 1 {
+        "SELECT max(ordinal) FROM catalog_row WHERE kind='track'"
+    } else {
+        "SELECT max(ordinal) FROM track"
+    };
+    let last: Option<Id> = sql.query_row(last, [], |row| row.get(0))?;
+    if last.map_or(0, |id| i64::from(id) + 1) != count {
+        return Err(StoreError::Invalid(
+            "SQLite track count differs from catalog",
+        ));
+    }
+    let track_count =
+        usize::try_from(count).map_err(|_| StoreError::Invalid("invalid SQLite track count"))?;
+    Ok(Some(IndexedHeader {
+        payload,
+        revision,
+        scanned_at,
+        track_count,
+    }))
+}
+
 /// Text fields shared by the JSON search and the SQLite index.
 pub fn track_search_fields<'a>(
     catalog: &'a Catalog,
@@ -552,26 +595,33 @@ pub fn track_window(
     limit: usize,
     query: &str,
 ) -> Result<TrackWindow, StoreError> {
-    track_window_on(&read_connection(path)?, offset, limit, query)
+    let sql = read_connection(path)?;
+    sql.execute_batch("BEGIN")?;
+    let schema = sql.pragma_query_value(None, "user_version", |r| r.get(0))?;
+    let header = indexed_header(&sql, schema)?
+        .ok_or(StoreError::Invalid("missing SQLite catalog header"))?;
+    let (ids, total) = track_window_on(&sql, header.track_count, offset, limit, query)?;
+    Ok(TrackWindow {
+        ids,
+        total,
+        scanned_at: header.scanned_at,
+        revision: header.revision,
+    })
 }
 
 fn track_window_on(
     connection: &Connection,
+    mut total: usize,
     offset: usize,
     limit: usize,
     query: &str,
-) -> Result<TrackWindow, StoreError> {
+) -> Result<(Vec<Id>, usize), StoreError> {
     if !(1..=200).contains(&limit) || query.len() > 1024 {
         return Err(StoreError::Invalid("invalid SQLite track window"));
     }
     let offset = i64::try_from(offset).unwrap_or(i64::MAX);
     let limit =
         i64::try_from(limit).map_err(|_| StoreError::Invalid("invalid track page limit"))?;
-    let (scanned_at, revision, mut total): (i64, i64, i64) = connection.query_row(
-        "SELECT scanned_at,revision,track_count FROM catalog_header WHERE singleton=1",
-        [],
-        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-    )?;
     let query = text::SearchText::new(query);
     let mut ids = Vec::new();
     if let Some(term) = &query {
@@ -588,11 +638,13 @@ fn track_window_on(
         } else {
             "track_text WHERE instr(searchable,?1)>0 AND ?2 IS NOT NULL".into()
         };
-        total = connection.query_row(
+        let matches: i64 = connection.query_row(
             &format!("SELECT count(*) FROM {from}"),
             params![needle, phrase],
             |row| row.get(0),
         )?;
+        total = usize::try_from(matches)
+            .map_err(|_| StoreError::Invalid("invalid SQLite track count"))?;
         let mut page = connection.prepare(&format!(
             "SELECT track_text.id FROM {from} ORDER BY track_text.id LIMIT ?3 OFFSET ?4"
         ))?;
@@ -606,8 +658,6 @@ fn track_window_on(
             ids.push(row?);
         }
     }
-    let total =
-        usize::try_from(total).map_err(|_| StoreError::Invalid("invalid SQLite track count"))?;
     // Only the unfiltered catalogue has dense IDs. A missing index row cannot
     // shift a page to its neighbour or return that neighbour twice.
     if ids.len() != (limit as usize).min(total.saturating_sub(offset as usize))
@@ -621,13 +671,7 @@ fn track_window_on(
             "SQLite track index differs from catalog",
         ));
     }
-    Ok(TrackWindow {
-        ids,
-        total,
-        scanned_at: u64::try_from(scanned_at)
-            .map_err(|_| StoreError::Invalid("invalid SQLite scan date"))?,
-        revision: catalogue_revision(revision)?,
-    })
+    Ok((ids, total))
 }
 
 #[cfg(test)]
