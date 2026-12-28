@@ -75,26 +75,8 @@ fn regular(metadata: &Metadata) -> bool {
     metadata.is_file() && !metadata.file_type().is_symlink()
 }
 
-fn same_file(left: &Metadata, right: &Metadata) -> bool {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt as _;
-        left.dev() == right.dev() && left.ino() == right.ino()
-    }
-    #[cfg(not(unix))]
-    {
-        // Stable descriptor IDs are not available through the supported
-        // Windows standard-library API. Retain precise metadata checks.
-        left.len() == right.len()
-            && matches!((left.modified(), right.modified()), (Ok(left), Ok(right)) if left == right)
-    }
-}
-
 fn unchanged(before: &Metadata, after: &Metadata) -> bool {
-    regular(after)
-        && same_file(before, after)
-        && before.len() == after.len()
-        && matches!((before.modified(), after.modified()), (Ok(before), Ok(after)) if before == after)
+    regular(after) && after.modified().is_ok() && crate::scan::same_file_snapshot(before, after)
 }
 
 fn audio_matches(source: &CurrentTrack<'_>, metadata: &Metadata) -> bool {
@@ -298,8 +280,8 @@ fn read_catalogued(
             .transpose()?
             .flatten()
     };
-    if !audio_matches(
-        &source,
+    if !unchanged(
+        &opened,
         &audio.metadata().map_err(|_| ReadError::SourceChanged)?,
     ) || !unchanged(
         &opened,

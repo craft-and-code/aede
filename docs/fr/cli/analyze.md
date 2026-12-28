@@ -4,6 +4,8 @@ analyze lance le moteur Rust de [FlacCompagnon](https://craft-and-code.github.io
 
 Les pistes inchangées avec un rapport valable sont réutilisées. --force relance les mesures choisies. --json crée un rapport dans chaque dossier d’album ; --json-layout artist l’enregistre dans le dossier parent d’artiste. Un rapport existant non réutilisable/remplaçable peut nécessiter --force. L’écriture exige les droits à côté de la musique ; aucun tag audio n’est modifié.
 
+Si les mesures réutilisables sont réparties entre plusieurs rapports, Aède complète le rapport de destination même lorsque toutes les pistes sélectionnées disposent déjà de mesures.
+
 --show-results affiche les mesures par piste. --threads contrôle les analyses parallèles. Les rapports d’artiste peuvent couvrir plusieurs albums ; scanner leur dossier ou les importer pour rattacher les résultats. Le résultat daté le plus récent gagne en cas de recouvrement. Supprimer un rapport n’efface pas les mesures déjà importées ; modifier l’audio les rend obsolètes. Certains résultats peuvent être enregistrés avant un échec : le travail terminé est gardé et l’erreur récapitulée.
 
 Les mesures réutilisées gardent leur date d’origine, y compris dans les rapports JSON réécrits et lors des scans suivants. Chaque entrée écrite par Aède contient une chaîne décimale exacte `aede_result_at_ns` ; les rapports sans ce champ utilisent leur date de modification. L’affichage de progression et de résultats neutralise les caractères de contrôle du terminal sans modifier les mesures conservées ni les exports JSON. Voir le [contrat des rapports](../../imported-analyses.md#re-running-an-analysis-and-keeping-its-results).

@@ -1,5 +1,11 @@
 # Aède — Current state
 
+M0, M0.5 and M0.6 verification (2026-12-28). The locked offline workspace passes 5,830 Rust tests and four doctests, with nine ignored cases, on Apple Silicon macOS with Rust 1.100.1, local loopback fixtures and FFmpeg conversion coverage. The patched Vorbis suite passes six tests separately and the optimized build passes. The Phémios development checkout passes 192 native App tests against the rebuilt engine, including managed startup and transfers. See [the catalogue, diagnosis and storage review](m0-review.md) for two deferred presentation and tag-reading issues.
+
+Personal edits (2026-12-28). The [`aede-annotations` crate](../../crates/aede-annotations/README.md) shares favourite, rating, note and label edits with Zénodote. Aède keeps its user store format and catalogue reconciliation. See [annotation design](../design/annotations.md#shared-editing-rules).
+
+Catalogue search (2026-12-28). The new [`aede-query` crate](../../crates/aede-query/README.md) supplies a shared grammar and text matching to Aède and Zénodote. The public Aède parser, music field resolution, saved document support and evaluation stay in `aede-core`. See [query design](../design/querying.md) for the boundary.
+
 SQLite storage audit (2026-12-28). Single annotation reads and writes can use indexed evidence with full reconciliation for ambiguous or supervised cases. Scans can publish bounded metadata changes through a checked SQLite copy and rebuild when full-text postings are damaged. Personal SQLite is an independent opt-in for existing JSON stores, with a reversible [CLI migration](../cli/migrate-sqlite.md). Portable backups can replace a damaged personal SQLite table and retain their existing JSON format.
 
 The locked offline workspace passes 5,679 tests and four doctests, with nine ignored cases, on Apple Silicon macOS with Rust 1.100.1 and required FFmpeg conversion coverage. The patched Vorbis suite passes six tests separately.

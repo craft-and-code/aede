@@ -606,6 +606,60 @@ fn reused_measurements_keep_unknown_source_fields_in_the_store_and_rewritten_rep
 }
 
 #[test]
+fn cached_measurements_complete_an_existing_report_without_decoding_again() {
+    let dir = std::env::temp_dir().join(format!(
+        "aede-analysis-complete-destination-{}",
+        std::process::id()
+    ));
+    let album = dir.join("Album");
+    std::fs::create_dir_all(&album).unwrap();
+    let audio = include_bytes!("../../../aede-core/tests/fixtures/track.flac");
+    for name in ["01.flac", "02.flac"] {
+        std::fs::write(album.join(name), audio).unwrap();
+    }
+    let (catalog, _) = scan::scan(
+        std::slice::from_ref(&album),
+        None,
+        &scan::ScanOptions::default(),
+        |_| {},
+    )
+    .unwrap();
+    store::save(&catalog, &store::catalog_path(&dir)).unwrap();
+    let args = Args::parse([
+        "analyze".to_string(),
+        "--json".to_string(),
+        "--data".to_string(),
+        dir.to_str().unwrap().to_string(),
+    ]);
+    analyze_with_progress(&args, |_, _, _| {}).unwrap();
+
+    let destination = report_path(&album);
+    let complete = std::fs::read_to_string(&destination).unwrap();
+    let alternative = album.join("complete-cache.json");
+    std::fs::write(&alternative, &complete).unwrap();
+    use aede_core::json::{self, Json};
+    let mut partial = json::parse(&complete).unwrap();
+    let mut report = partial.get("report").unwrap().clone();
+    let mut rows = report.get("files").unwrap().as_arr().unwrap().to_vec();
+    assert_eq!(rows.len(), 2);
+    rows.pop();
+    report.set("files", Json::Arr(rows));
+    partial.set("report", report);
+    std::fs::write(&destination, partial.to_string_compact()).unwrap();
+
+    analyze_with_progress(&args, |_, _, _| panic!("both measurements are reusable")).unwrap();
+    let records = analysis::read_report(&destination).unwrap().files;
+    assert_eq!(records.len(), 2);
+    let original = analysis::parse_report(&complete).unwrap().files;
+    for (record, previous) in records.iter().zip(original) {
+        assert_eq!(Path::new(&record.path), Path::new(&previous.path));
+        assert_eq!(record.result_at_ns, previous.result_at_ns);
+    }
+    assert_eq!(std::fs::read_to_string(alternative).unwrap(), complete);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn human_analysis_output_renders_report_and_path_controls_literally() {
     let folder = std::env::temp_dir().join(format!("aede-analysis-literal-{}", std::process::id()));
     std::fs::create_dir_all(&folder).unwrap();

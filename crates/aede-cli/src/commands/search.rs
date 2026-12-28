@@ -21,7 +21,9 @@ use aede_core::musicbrainz::{id_key, same_id};
 use aede_core::{sources, text};
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{Res, announce_window, load, selection_output, sources_held};
+use super::{
+    Res, announce_window, load, navigation::entity_command, selection_output, sources_held,
+};
 use crate::args::{Args, Window};
 use crate::ui::{self, Table};
 
@@ -102,27 +104,6 @@ pub fn search(args: &Args) -> Res {
     // export has its own rows: paging mixed graph hits first could leave a
     // playlist empty merely because albums occupied the chosen page.
     let hits = catalog.search(&query, usize::MAX);
-    let sources = sources_held(args)?;
-    let sourced_parents = sourced_parent_works(&catalog, &sources, &query);
-    let mut sourced_contributors: Vec<SourcedContributor> =
-        contributors::sourced(&catalog, &sources)
-            .into_iter()
-            .filter(|person| {
-                same_id(&person.mbid, &query) || contributors::matches_name(person, &query, false)
-            })
-            .collect();
-    sourced_contributors.sort_by(|left, right| {
-        (
-            !same_id(&left.mbid, &query),
-            aede_core::text::normalize(&left.name),
-            id_key(&left.mbid),
-        )
-            .cmp(&(
-                !same_id(&right.mbid, &query),
-                aede_core::text::normalize(&right.name),
-                id_key(&right.mbid),
-            ))
-    });
 
     // Kept apart from the hits above rather than merged into them: a hit found
     // in a comment was found by another route, and the reader has to be able to
@@ -158,21 +139,6 @@ pub fn search(args: &Args) -> Res {
     if let Some(message) = args.output_conflict(&["m3u", "csv", "json"]) {
         return Err(message.into());
     }
-    // A command with a JSON shape of its own answers first: `search --json`
-    // reports the hits — artists and albums included — which is a better answer
-    // than the flat track table the shared selection path would give.
-    if args.has("json") {
-        return print_json(
-            &catalog,
-            &hits,
-            &sourced_contributors,
-            &sourced_parents,
-            &in_comments,
-            &in_lyrics,
-            &in_notes,
-            args,
-        );
-    }
     if args.has("csv") || args.has("m3u") {
         // A track note can contribute a playable result as long as its
         // reference still resolves. Notes on other entities have their own view.
@@ -195,6 +161,41 @@ pub fn search(args: &Args) -> Res {
         if let Some(result) = selection_output(&catalog, &ids, args) {
             return result;
         }
+    }
+
+    // Only the human and structured result lists include source-only rows.
+    let sources = sources_held(args)?;
+    let sourced_parents = sourced_parent_works(&catalog, &sources, &query);
+    let mut sourced_contributors: Vec<SourcedContributor> =
+        contributors::sourced(&catalog, &sources)
+            .into_iter()
+            .filter(|person| {
+                same_id(&person.mbid, &query) || contributors::matches_name(person, &query, false)
+            })
+            .collect();
+    sourced_contributors.sort_by(|left, right| {
+        (
+            !same_id(&left.mbid, &query),
+            text::normalize(&left.name),
+            id_key(&left.mbid),
+        )
+            .cmp(&(
+                !same_id(&right.mbid, &query),
+                text::normalize(&right.name),
+                id_key(&right.mbid),
+            ))
+    });
+    if args.has("json") {
+        return print_json(
+            &catalog,
+            &hits,
+            &sourced_contributors,
+            &sourced_parents,
+            &in_comments,
+            &in_lyrics,
+            &in_notes,
+            args,
+        );
     }
     super::refuse_output_without_a_format(args)?;
 
@@ -247,8 +248,7 @@ pub fn search(args: &Args) -> Res {
         );
         let mut table = Table::new(&["Name", "MusicBrainz ID", "Recordings", "Open"])
             .align(2, crate::ui::Align::Right)
-            .limit(0, 30)
-            .limit(3, 65);
+            .limit(0, 30);
         for person in sourced_contributors
             .iter()
             .skip(window.offset)
@@ -258,10 +258,7 @@ pub fn search(args: &Args) -> Res {
                 ui::literal(&person.name),
                 ui::literal(&person.mbid),
                 person.recording_ids.len().to_string(),
-                ui::literal(&format!(
-                    "aede artist {}",
-                    super::navigation::shell_arg(&person.mbid)
-                )),
+                ui::literal(&entity_command("artist", &person.mbid)),
             ]);
         }
         print!("{}", table.render());
@@ -275,8 +272,7 @@ pub fn search(args: &Args) -> Res {
         );
         let mut table = Table::new(&["Work", "MusicBrainz ID", "Parts", "Open"])
             .align(2, crate::ui::Align::Right)
-            .limit(0, 34)
-            .limit(3, 65);
+            .limit(0, 34);
         for work in sourced_parents
             .iter()
             .skip(window.offset)
@@ -286,10 +282,7 @@ pub fn search(args: &Args) -> Res {
                 ui::literal(&work.title),
                 ui::literal(&work.mbid),
                 work.part_ids.len().to_string(),
-                ui::literal(&format!(
-                    "aede work {}",
-                    super::navigation::shell_arg(&work.mbid)
-                )),
+                ui::literal(&entity_command("work", &work.mbid)),
             ]);
         }
         print!("{}", table.render());
@@ -398,10 +391,7 @@ fn print_json(
             .into(),
         );
         row.set("found_in", "source_credit".into());
-        row.set(
-            "open",
-            format!("aede artist {}", super::navigation::shell_arg(&person.mbid)).into(),
-        );
+        row.set("open", entity_command("artist", &person.mbid).into());
         rows.push(row);
     }
     for work in sourced_parents
@@ -419,10 +409,7 @@ fn print_json(
             format!("{} locally held parts · sourced", work.part_ids.len()).into(),
         );
         row.set("found_in", "source_work_part".into());
-        row.set(
-            "open",
-            format!("aede work {}", super::navigation::shell_arg(&work.mbid)).into(),
-        );
+        row.set("open", entity_command("work", &work.mbid).into());
         rows.push(row);
     }
     for &(id, comment) in in_comments.iter().skip(window.offset).take(window.limit) {

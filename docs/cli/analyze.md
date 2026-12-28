@@ -4,6 +4,8 @@ analyze runs [FlacCompagnon](https://craft-and-code.github.io/FlacCompagnon/)’
 
 Unchanged tracks with valid reports are reused. --force measures selected albums again. --json creates report files in album folders; --json-layout artist instead saves in the parent artist folder. A pre-existing report that cannot be safely reused/replaced can require --force. Report creation requires write permission beside music; analysis never modifies audio tags.
 
+If reusable measurements are split across reports, the requested destination is completed even when every selected track can be reused.
+
 --show-results prints track measurements. --threads controls album-analysis workers. Imported artist reports can cover several albums; scan the report’s folder or import it to attach results. Newer dated results win for overlapping files. Deleting a report does not erase measurements already imported; changing audio makes them stale. Some album analyses/report writes may succeed before another fails: the command retains completed results and returns an error summary.
 
 Reused measurements keep their original dates, including in rewritten JSON reports and on later scans. Each Aède-written entry carries an additive exact `aede_result_at_ns` decimal string; reports without it use their file modification time. Human progress/results escape terminal control characters without changing retained measurements or JSON exports. See the [report contract](../imported-analyses.md#re-running-an-analysis-and-keeping-its-results).

@@ -15,9 +15,13 @@ L’absence de contrôle ne dit pas qu’un format ne peut jamais contenir de so
 
 Le contrôle FLAC compare aussi les échantillons des trames vérifiées au total STREAMINFO connu : perdre des trames entières est ainsi détecté malgré les CRC valides des trames restantes. Un total nul reste inconnu selon le [RFC 9639 §8.2](https://www.rfc-editor.org/rfc/rfc9639.html#section-8.2), sans verdict MD5 audio décodé ajouté. `check --full` actualise les anciens verdicts conservés.
 
+Le contrôle vérifie aussi le numéro de chaque trame ou la position de son premier échantillon, même si le nombre total d’échantillons est inconnu. Il détecte ainsi les trames déplacées ou répétées dont les CRC restent valides. [RFC 9639 §9.1.5](https://www.rfc-editor.org/rfc/rfc9639.html#section-9.1.5)
+
 Le contrôle Ogg exige des pages consécutives et des marqueurs de début/fin pour chaque flux logique observé, y compris les flux chaînés ou multiplexés. La continuation d’un paquet entre deux pages doit correspondre aux longueurs de ses segments, et la dernière page doit terminer tout paquet en cours. Des pages entières manquantes ou répétées ne passent plus simplement parce que les CRC restants correspondent. Ces frontières viennent du [RFC 3533 §4](https://www.rfc-editor.org/rfc/rfc3533.html#section-4). Utiliser `check --full` pour actualiser les anciens verdicts Ogg.
 
 Chaque page doit aussi utiliser la version Ogg 0 et laisser les indicateurs réservés à zéro. Un CRC valide ne suffit pas à valider l’en-tête.
+
+Une page de début de flux doit contenir le début d’un paquet d’identification non vide. Une page de fin vide peut clore un flux dont le dernier paquet est complet. [RFC 3533 §3](https://www.rfc-editor.org/rfc/rfc3533.html#section-3)
 
 Pour la compatibilité avec d’anciens outils de tags, Aède accepte une unique balise ID3v1 finale complète de 128 octets après un flux Ogg clos. Elle ne compte pas comme page audio. Les balises tronquées, trop longues ou non reconnues restent endommagées ; une balise ne peut pas clore un flux inachevé.
 
@@ -92,6 +96,14 @@ Ce contrôle ne certifie pas tous les octets du conteneur. Le contenu des métad
 La somme s’accumule pendant le décodage puis est comparée à STREAMINFO lorsque la source entière atteint sa fin. Ce n’est pas une comparaison continue entre Aède et la sortie audio, et aucun signal de retour du DAC n’est haché. La sortie DSP diffère volontairement de la référence source. Les adaptateurs exacts, le comptage des trames et les contrôles d’erreur de sortie établissent des faits logiciels distincts ; une capture numérique est nécessaire pour valider l’identité des échantillons d’une route physique. Un MD5 source vérifié ne prouve pas que le mélangeur du système, le pilote, le récepteur ou le DAC a laissé l’audio transmis inchangé.
 
 [check](cli/check.md) détaille syntaxe, fils de travail et verdicts ; [copy](cli/copy.md) décrit la relecture des destinations nouvellement écrites, aux règles différentes.
+
+## Journaux d’extraction et observations conservées
+
+La vérification EAC d’un album compte chaque journal une seule fois quand plusieurs chemins du catalogue désignent le même dossier de disque. Un journal placé à côté d’un disque privilégie les titres de ce dossier physique, même si le scan les a trouvés via un alias. Si un journal reconnu apparaît, disparaît ou change pendant la vérification, le rapport précédent et ses références sont conservés. Relancez la vérification sur la liste de journaux actualisée.
+
+Une observation conservée prend le nombre d’octets dans l’état du fichier qui a servi à vérifier la lecture. Le stockage d’intégrité refuse les clés JSON répétées et les premières observations dont l’empreinte diffère de la référence qu’elles déclarent établir.
+
+Les observations et les références d’extraction conservent les chemins exacts du catalogue, y compris les tabulations et les retours à la ligne des noms de fichiers natifs. À la reprise d’une vérification, Aède réévalue les dossiers surveillés et les exclusions avant de réutiliser un résultat, même si l’état du fichier est identique.
 
 ## Preuves partagées par périmètre
 

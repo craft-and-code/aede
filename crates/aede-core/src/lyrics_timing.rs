@@ -14,6 +14,7 @@ const CAPACITY: usize = 4096;
 struct FileStamp {
     length: u64,
     modified: SystemTime,
+    created: Option<SystemTime>,
     #[cfg(unix)]
     identity: (u64, u64, i64, i64),
 }
@@ -25,6 +26,7 @@ impl FileStamp {
         Some(Self {
             length: metadata.len(),
             modified: metadata.modified().ok()?,
+            created: metadata.created().ok(),
             #[cfg(unix)]
             identity: (
                 metadata.dev(),

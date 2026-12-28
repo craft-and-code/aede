@@ -166,6 +166,35 @@ fn complete_lyrics_require_precise_current_audio_metadata_and_regular_sources() 
 
 #[cfg(unix)]
 #[test]
+fn complete_lyrics_detect_in_place_edits_with_a_restored_mtime() {
+    let fixture = Fixture::new();
+    let first = "Original words";
+    let replacement = "Replaced words";
+    assert_eq!(first.len(), replacement.len());
+    fs::write(&fixture.sidecar, first).unwrap();
+    let file = File::options()
+        .read(true)
+        .write(true)
+        .open(&fixture.sidecar)
+        .unwrap();
+    let before = file.metadata().unwrap();
+    let time = fs::FileTimes::new().set_modified(before.modified().unwrap());
+    for _ in 0..=100 {
+        fs::write(&fixture.sidecar, replacement).unwrap();
+        file.set_times(time).unwrap();
+        if !crate::scan::same_file_snapshot(&before, &file.metadata().unwrap()) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let after = file.metadata().unwrap();
+    assert_eq!(before.modified().unwrap(), after.modified().unwrap());
+    assert_eq!(before.len(), after.len());
+    assert!(!unchanged(&before, &after));
+}
+
+#[cfg(unix)]
+#[test]
 fn complete_lyrics_refuse_pre_epoch_audio_instead_of_accepting_zero_identity() {
     let fixture = Fixture::new();
     let modified = std::time::UNIX_EPOCH - std::time::Duration::from_secs(1);

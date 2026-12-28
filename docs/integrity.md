@@ -12,9 +12,13 @@ An unsupported checksum result does not mean that the format can never contain a
 
 FLAC checks also compare verified frame samples with a known STREAMINFO total, catching loss of whole frames whose surviving CRCs still match. A zero total remains unknown, as defined in [RFC 9639 §8.2](https://www.rfc-editor.org/rfc/rfc9639.html#section-8.2); this adds no decoded-audio MD5 verdict. Use `check --full` to refresh earlier stored verdicts under the stronger check.
 
+The check also verifies each frame number or starting sample position, including when the total sample count is unknown. That detects reordered or repeated frames whose checksums still match. [RFC 9639 §9.1.5](https://www.rfc-editor.org/rfc/rfc9639.html#section-9.1.5)
+
 Ogg checks require consecutive pages and beginning/end markers for every observed logical stream, including chained or multiplexed streams. Packet continuation between pages must agree with the segment lengths, and the final page must complete any pending packet. Missing or repeated whole pages cannot pass merely because surviving CRCs match. These boundaries come from [RFC 3533 §4](https://www.rfc-editor.org/rfc/rfc3533.html#section-4). Use `check --full` to refresh earlier Ogg verdicts.
 
 Each page must also use Ogg version 0 with the reserved header flags unset. A matching CRC alone cannot establish that the header is valid.
+
+A beginning-of-stream page must carry the start of a nonempty identification packet. An empty end page can still close a stream whose last packet is complete. [RFC 3533 §3](https://www.rfc-editor.org/rfc/rfc3533.html#section-3)
 
 For compatibility with legacy taggers, Aède accepts one complete 128-byte ID3v1 trailer after a closed Ogg stream. It is not counted as an audio page. Short, overlong or unrecognized trailers remain damaged, and a trailer cannot close an unfinished stream.
 
@@ -131,6 +135,14 @@ mixer, driver, receiver or DAC left the submitted audio unchanged.
 For command syntax, threads, stored verdicts and practical limits see [check](cli/check.md). For read-back of newly copied destination files see [copy](cli/copy.md); it has different verification semantics.
 
 For an explicit complete decoding test without playback, use [`check --decode-test`](cli/check.md#full-decode-test). This is separate from persisted container CRC verification.
+
+## Rip journals and retained observations
+
+Album EAC verification counts each journal once when several catalogue paths reach the same disc folder. A journal beside a disc prefers the tracks in that physical folder, even when they were scanned through a directory alias. If a recognized journal appears, disappears or changes during verification, the operation keeps the previous report and references. Rerun verification against the updated journal set.
+
+A retained file observation records the byte count from the same source snapshot used to confirm the read. The integrity store refuses repeated JSON object keys and first observations whose digest differs from the reference they claim to establish.
+
+Retained observations and rip references preserve exact catalogue paths, including literal tabs and line breaks in native filenames. Resuming a check reevaluates watched roots and exclusions before reusing a completed observation, even if its file snapshot is unchanged.
 
 ## Scoped shared playback evidence
 

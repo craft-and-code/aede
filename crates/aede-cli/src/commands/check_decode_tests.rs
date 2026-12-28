@@ -1,7 +1,11 @@
 use super::*;
 
 fn verify(path: &Path, flac: bool) -> Result<Verification, String> {
-    verify_source(path, |path, _| decode_file(path, flac))
+    let properties = aede_core::tags::AudioProperties {
+        codec: if flac { "flac".into() } else { String::new() },
+        ..Default::default()
+    };
+    verify_source(path, |path, _| decode_file(path, &properties))
 }
 
 fn fixture() -> PathBuf {
@@ -84,6 +88,20 @@ fn non_flac_decoding_does_not_invent_a_reference_md5() {
 }
 
 #[test]
+fn matroska_flac_can_complete_a_decode_without_an_md5_verdict() {
+    let bytes = include_bytes!("../../../aede-audio/tests/fixtures/format-parity/stereo-flac.mka");
+    let source = source_with_extension(bytes, "mka");
+    let tags = aede_core::tags::read(&source.0).unwrap();
+    assert_eq!(tags.properties.codec, "flac");
+    assert_eq!(tags.properties.container, "matroska");
+
+    let result = verify_source(&source.0, |path, _| decode_file(path, &tags.properties)).unwrap();
+    assert!(!result.hash);
+    assert_eq!(result.method, "Rust · decoded without MD5 verification");
+    assert_eq!(std::fs::read(&source.0).unwrap(), bytes);
+}
+
+#[test]
 fn a_wave_header_without_pcm_cannot_receive_a_successful_decode_verdict() {
     let bytes = b"RIFF\x24\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x40\x1f\0\0\x80\x3e\0\0\x02\0\x10\0data\0\0\0\0";
     let wav = source_with_extension(bytes, "wav");
@@ -119,6 +137,25 @@ fn replacing_the_decoded_file_with_the_same_length_and_mtime_invalidates_the_ver
         result.err().as_deref(),
         Some("source changed during verification")
     );
+}
+
+#[test]
+fn a_decode_error_preserves_its_reason_only_if_the_source_stayed_available() {
+    let unchanged = source(b"corrupt");
+    let reference = "decoded FLAC audio does not match its STREAMINFO MD5";
+    let error = verify_source(&unchanged.0, |_, _| Err(reference.into()))
+        .err()
+        .unwrap();
+    assert_eq!(error, reference);
+
+    let removed = source(b"corrupt");
+    let error = verify_source(&removed.0, |path, _| {
+        std::fs::remove_file(path).unwrap();
+        Err(reference.into())
+    })
+    .err()
+    .unwrap();
+    assert_eq!(error, "source changed during verification");
 }
 
 #[test]

@@ -2881,6 +2881,7 @@ fn compare_name_sets(
 ///
 /// A bare year compares at year precision. An ISO year and month also agrees
 /// with a full date in that month. Two full dates still compare day by day.
+/// Compact year-month and year-month-day tags use the same precision.
 pub fn verdict_date(theirs: &str, yours: Option<&str>) -> Verdict {
     let Some(yours) = yours.map(str::trim).filter(|y| !y.is_empty()) else {
         return Verdict::NothingToCompare;
@@ -2890,6 +2891,30 @@ pub fn verdict_date(theirs: &str, yours: Option<&str>) -> Verdict {
     fn year(text: &str) -> Option<&str> {
         let head = text.get(..4)?;
         head.chars().all(|c| c.is_ascii_digit()).then_some(head)
+    }
+    fn valid_part(value: &str, max: u8) -> bool {
+        value.len() == 2
+            && value.bytes().all(|byte| byte.is_ascii_digit())
+            && value
+                .parse::<u8>()
+                .is_ok_and(|value| (1..=max).contains(&value))
+    }
+    fn expanded(date: &str) -> Cow<'_, str> {
+        if !matches!(date.len(), 6 | 8) || !date.bytes().all(|byte| byte.is_ascii_digit()) {
+            return Cow::Borrowed(date);
+        }
+        let (year, rest) = date.split_at(4);
+        let (month, day) = rest.split_at(2);
+        if !valid_part(month, 12) {
+            return Cow::Borrowed(date);
+        }
+        if day.is_empty() {
+            Cow::Owned(format!("{year}-{month}"))
+        } else if valid_part(day, 31) {
+            Cow::Owned(format!("{year}-{month}-{day}"))
+        } else {
+            Cow::Borrowed(date)
+        }
     }
     fn same_month(month: &str, date: &str) -> bool {
         let Some(number) = month.get(4..).and_then(|part| part.strip_prefix('-')) else {
@@ -2901,28 +2926,22 @@ pub fn verdict_date(theirs: &str, yours: Option<&str>) -> Verdict {
         else {
             return false;
         };
-        let valid = |value: &str, max| {
-            value.len() == 2
-                && value.bytes().all(|byte| byte.is_ascii_digit())
-                && value
-                    .parse::<u8>()
-                    .is_ok_and(|value| (1..=max).contains(&value))
-        };
-        valid(number, 12) && valid(day, 31)
+        valid_part(number, 12) && valid_part(day, 31)
     }
-    let (Some(mine), Some(other)) = (year(theirs), year(yours)) else {
+    let (left, right) = (expanded(theirs), expanded(yours));
+    let (Some(mine), Some(other)) = (year(&left), year(&right)) else {
         return verdict(theirs, Some(yours));
     };
 
     // One side is a bare year: that is the precision of the comparison, not a
     // difference of opinion about the date.
-    let bare = theirs.len() == 4 || yours.len() == 4;
+    let bare = left.len() == 4 || right.len() == 4;
     let same = match bare {
         true => mine == other,
         false => {
-            same_month(theirs, yours)
-                || same_month(yours, theirs)
-                || crate::text::normalize(theirs) == crate::text::normalize(yours)
+            same_month(&left, &right)
+                || same_month(&right, &left)
+                || crate::text::normalize(&left) == crate::text::normalize(&right)
         }
     };
     match same {

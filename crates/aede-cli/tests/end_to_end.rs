@@ -475,6 +475,35 @@ fn roots_no_scan_requires_a_folder_change() {
     assert!(!ok && err.contains("--no-scan requires"), "{out}{err}");
 }
 
+#[test]
+fn removing_a_nested_exclusion_reports_the_parent_policy_that_still_applies() {
+    let sandbox = Sandbox::new("roots_nested_exclusion");
+    let root = sandbox.dir.join("music");
+    std::fs::create_dir(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    let parent = root.join("exclude-parent");
+    let child = parent.join("child");
+    let parent_text = parent.to_str().unwrap();
+    let child_text = child.to_str().unwrap();
+    let data = aede_core::store::catalog_path(&sandbox.dir);
+    for deferred in [false, true] {
+        let mut catalog =
+            aede_core::model::build(Vec::new(), vec![root.to_str().unwrap().into()], 1, &[]);
+        catalog.excluded = vec![parent_text.into(), child_text.into()];
+        aede_core::store::save_catalog_only(&catalog, &data).unwrap();
+        let mut flags = vec!["roots", "--exclude", child_text, "--remove"];
+        if deferred {
+            flags.push("--no-scan");
+        }
+        let (out, err, ok) = sandbox.run(&flags);
+        assert!(ok, "{out}{err}");
+        assert!(out.contains("remains excluded by"), "{out}");
+        assert!(!out.contains("will be read again"), "{out}");
+        let actual = aede_core::store::load_catalog_only(&data).unwrap().unwrap();
+        assert_eq!(actual.excluded, [parent_text]);
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn a_delegated_writer_finishes_after_its_cli_disconnects() {
@@ -5346,6 +5375,25 @@ fn resetting_asks_before_removing_the_catalog() {
 }
 
 #[test]
+fn reset_can_remove_a_snapshot_without_readable_independent_conclusions() {
+    let sandbox = Sandbox::new("reset_damaged_conclusions");
+    let (_, err, ok) = sandbox.run(&["scan", library().to_str().unwrap()]);
+    assert!(ok, "{err}");
+    let path = aede_core::conclusions::conclusions_path(&sandbox.dir);
+    let damaged = b"{ interrupted document";
+    std::fs::write(&path, damaged).unwrap();
+    let (out, err, ok) = sandbox.run(&["reset", "--yes"]);
+    assert!(ok, "{out}\n{err}");
+    assert!(out.contains("catalog removed"), "{out}");
+    assert!(
+        err.contains("conclusions") && err.contains("left untouched"),
+        "{err}"
+    );
+    assert!(!aede_core::store::catalog_path(&sandbox.dir).exists());
+    assert_eq!(std::fs::read(&path).unwrap(), damaged);
+}
+
+#[test]
 fn an_album_query_does_not_pick_one_answer_in_silence() {
     let sandbox = Sandbox::new("album_match");
     let root = temporary_path("aede_e2e_album_match");
@@ -9163,7 +9211,7 @@ fn a_merge_the_owner_states_survives_a_scan_and_can_be_taken_back() {
     assert!(ok, "stdout: {out}\nstderr: {err}");
     assert!(out.contains("possibly one artist"), "{out}");
     assert!(
-        out.contains("aede merge \"O. Osbourne\" \"Ozzy Osbourne\""),
+        out.contains("aede merge -- 'O. Osbourne' 'Ozzy Osbourne'"),
         "the suggestion is the command: {out}"
     );
     let (before, _, _) = sandbox.run(&["artists"]);

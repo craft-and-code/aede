@@ -4,6 +4,8 @@ search retrouve les artistes, albums, pistes, enregistrements, œuvres, groupes 
 
 La recherche retrouve un artiste par son nom principal ou par un de ses alias enregistrés. Chaque artiste apparaît une seule fois sous son nom dans le catalogue.
 
+Un identifiant MusicBrainz exact retrouve aussi les entrées locales qui le portent. Les UUID sont comparés sans tenir compte de la casse. Les anciens identifiants opaques conservent leur orthographe. Les commandes proposées pour les résultats issus des sources conservent l’identifiant complet, même s’il commence par un tiret.
+
 Commentaires, notes et paroles sont optionnels via --comments, --notes, --lyrics. Les paroles montrent les lignes trouvées plutôt que toute la chanson. --json garde l’origine found_in des textes. Il lit les informations mémorisées/annexes sans télécharger biographies ni paroles manquantes.
 
 Les notes personnelles restent accessibles dans la recherche lorsque leur cible est absente du catalogue. En JSON, chaque résultat de note contient sa `reference` enregistrée et `id: null` si cette référence ne peut pas être résolue.
@@ -12,7 +14,7 @@ Les notes personnelles restent accessibles dans la recherche lorsque leur cible 
 
 Une recherche composée uniquement de signes ou de ponctuation trouve les commentaires, notes, paroles et titres d’œuvres parentes issues des sources contenant exactement ces caractères. La recherche de texte ignore la casse et les accents.
 
-Les exports CSV et M3U réunissent les pistes trouvées par leur nom, leurs commentaires, leurs paroles ou leurs notes personnelles, selon les options de recherche. Une note ajoute une ligne uniquement si elle désigne une piste présente dans le catalogue. Les exports retirent les doublons avant d’appliquer `--offset` et `--limit`. JSON et l’affichage humain paginent chaque catégorie de résultat séparément ; JSON garde les origines et respecte --output, y compris avec un tableau vide lorsqu’aucun résultat ne correspond. query convient aux intervalles, OU, exclusions et rôles relationnels.
+Les exports CSV et M3U réunissent les pistes locales trouvées par leur nom, leur identifiant d’enregistrement, leurs commentaires, leurs paroles ou leurs notes personnelles, selon les options de recherche. Ils ne lisent pas le fichier des sources externes. Une note ajoute une ligne uniquement si elle désigne une piste présente dans le catalogue. Les exports retirent les doublons avant d’appliquer `--offset` et `--limit`. JSON et l’affichage humain paginent chaque catégorie de résultat séparément ; JSON garde les origines et respecte --output, y compris avec un tableau vide lorsqu’aucun résultat ne correspond. query convient aux intervalles, OU, exclusions et rôles relationnels.
 
 ## Syntaxe et arguments
 

@@ -364,7 +364,24 @@ fn analyze_with_progress(args: &Args, progress: impl Fn(usize, usize, &Path) + S
         // incomplete replacement after cache validation changed mid-run.
         if let (Some(data_root), Some(before)) = (&data_root, destination_before)
             && changed_cache == 0
-            && (changed || album_loudness_changed || !destination.exists())
+            && (changed
+                || album_loudness_changed
+                || !snapshots.get(&destination).is_some_and(|snapshot| {
+                    snapshot.as_ref().is_ok_and(|rows| {
+                        let mut missing: std::collections::BTreeSet<_> =
+                            paths.iter().map(PathBuf::as_path).collect();
+                        for file in rows.iter().map(|row| &row.analysis) {
+                            let path = Path::new(&file.path);
+                            if missing.contains(path) && reusable(file, path) {
+                                missing.remove(path);
+                            }
+                            if missing.is_empty() {
+                                break;
+                            }
+                        }
+                        missing.is_empty()
+                    })
+                }))
         {
             let written = validate_report_destination(&destination, data_root)
                 .map_err(|error| error.to_string())

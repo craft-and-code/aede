@@ -49,6 +49,8 @@ Only recognized metadata headers are removed. A line such as `[Narrator: A spoke
 
 The static reader checks for an ordinary file before opening it and checks the opened descriptor again. A catalogued sidecar replaced by a FIFO is refused instead of waiting for a writer; symbolic links to ordinary files remain readable. These checks do not guarantee protection against a concurrent replacement between the metadata check and opening the path.
 
+Complete reads also compare the metadata snapshots of the audio file and the sidecar before returning. On Unix this includes the inode status-change time, so restoring the modification time during an edit does not hide that edit from the read.
+
 **Where they live follows the rule the rest of the catalog follows.** Tag lyrics
 are already in it, because raw tags are kept per file. A sidecar is not in the
 file, so storing its text as though it were a tag would make the catalog lie

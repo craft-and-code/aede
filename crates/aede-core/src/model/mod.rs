@@ -204,6 +204,11 @@ impl AudioFile {
             .and_then(|v| v.first())
             .map(|s| s.as_str())
     }
+
+    /// First usable text value of a tag, including in retained metadata.
+    pub fn first_nonblank_tag(&self, key: &str) -> Option<&str> {
+        crate::tags::first_text_value(self.tags.get(key)?)
+    }
 }
 
 /// Person or group. The person/group distinction will come from MusicBrainz.

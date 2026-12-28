@@ -84,6 +84,8 @@ Relation rule 14 derives a single structural link in each direction for a repeat
 
 Relation rule 15 rejects inferred duplicate and other-edition links when two corresponding tracks have disjoint known main performer credits and no common valid recording UUID. Full catalogue loads rederive older links, and a normal scan republishes the indexed relation projection.
 
+Relation rule 16 compares encodings on the same paired tracks used to establish the edition match. Tracks sharing a title and position can still differ by duration or recording identity. Swapped encodings on those tracks identify another edition. Full catalogue loads rederive older links, and a normal scan republishes the indexed relation projection.
+
 Blank recording identifiers fall back to the local placement for graph navigation and indexed user references. For owned-edition matching and cached release types, a valid catalogue group UUID takes precedence over an opaque edition tag. A valid UUID from the edition still takes precedence, and opaque legacy keys remain usable when neither candidate is a UUID.
 
 Symbol-only genres and labels use their trimmed literal spelling for interning and direct lookup. This keeps distinct track and edition memberships and references through JSON and SQLite. A normal scan rebuilds existing facets from retained raw tags.
@@ -236,6 +238,8 @@ The writing and production rankings count edition-level credits across that edit
 
 CLI name search uses retained artist aliases when ranking hits. Multiple matching aliases still produce one result under the canonical catalogue name.
 
+An exact MusicBrainz identifier also finds local catalogue entries. Canonical recording search compares local path references literally, retaining case-distinct file names. Track-only search exports run without loading the external source store. Continuations for source-only results keep full shell-quoted identifiers.
+
 The relationship inventory uses literal substring matching when a name filter consists only of punctuation or symbols. A blank filter still lists the inventory, and edge ID prefixes keep their existing matching rules.
 
 Waiting references match a requested private label with the same exact comparison as the notes and relationship listings. Symbol-only labels stay distinct, and lettered labels retain their case- and accent-insensitive lookup.
@@ -281,6 +285,8 @@ Catalogue saves prepare the new JSON or SQLite file before changing independent 
 Portable integrity parts pass the same 64 MiB serialization check as the persistent store. A refused part is reported before restoration and preserves current references independently of the catalogue. Backup staging requires an existing parent directory and never recreates a missing one.
 
 Orphaned SQLite recovery files keep ordinary catalogue operations from using the legacy JSON snapshot. JSON-to-SQLite migration stages the database before extracting independent conclusions, and a failed preparation leaves the inline evidence in the original JSON. Sources and rules imports check their file snapshots around a length-bounded read and refuse detected changes before merging.
+
+Legacy JSON and SQLite catalogue readers refuse repeated object keys, including in SQLite headers and row metadata read through indexed pages. A later field cannot silently replace an earlier value.
 
 Schema-1 upgrades skip occupied snapshot names, including dangling links. SQLite preparation checks all artist and composer facet objects alongside the base and reference indexes. It rebuilds incomplete facet tables and dependent artist genres together, keeping the catalogue revision. Restore preflight and automatic rollback recovery preserve pending recovery pages when the main file lacks the Aède application identifier.
 
@@ -355,6 +361,8 @@ Human album, artist and release-group tables follow the same selected-programme 
 Genre rankings, completeness and CLI tables use the same direct-track/edition-membership union as queries. A borrowed per-link expansion visits each assertion once and expands edition membership directly, without rescanning all assertions per genre. Duplicate track memberships count once; empty editions and other entity kinds add no implied tracks.
 
 CLI statistics report physical audio files and track placements separately. Album-artist totals include local co-credits and the primary album-artist fallback. The rankings project local recording credits onto their placements and local work credits onto the placements of their recordings. Writers and producers count once per track across the applicable credit levels. The performer ranking admits track and recording credits. Engineering and mixing appear in the role breakdown. `artists --role` measures only the selected credits, expanding edition, recording and work placements before calculating counts, durations and physical bytes.
+
+`artists --query` uses that same credit-to-track projection when selecting artists. A role filter requires the projected credit itself to carry the requested role. The artist tables on genre and label pages include performing credits on tracks and recordings. Each artist counts once per selected track.
 
 Root summaries count every retained physical source in byte totals, including files without track placements. Individual rows deduplicate image-backed sources per folder; whole-catalogue totals count them once even for overlapping roots. The unwatched row also covers retained files with no tracks.
 
@@ -560,3 +568,8 @@ The engine refinements above retain the existing request and response shapes. Th
 ## Verification and limits
 
 The regression suite covers real encoded fixtures plus structural synthetic controls, malformed files, owner isolation, exact output bytes and failure-preserving publication. Existing meaningful tests are retained. Benchmarks above isolate their named workloads; they do not establish full-app startup, peak RSS, arbitrary concurrent filesystems, target-NAS capacity or physical audio output. Full/feature-specific procedures are in [engineering rules](engineering-rules.md) and [current state](current-state.md).
+
+### Low-priority follow-up
+
+- An isolated legacy catalogue with zero-valued sample rate, bit depth, channel count and bitrate produces those zeros in `track --json`. The same track returns `null` for those fields in `query --json`, which treats legacy zeros as unknown. Align the detailed JSON when reviewing that output's compatibility with existing consumers.
+- The artist-tag splitter removes leading and trailing hyphens, including when a hyphen is part of the credited stage name. Review the distinction between an artist name and a list separator alongside identity preservation on rescan.

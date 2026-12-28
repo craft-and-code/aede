@@ -200,11 +200,18 @@ fn print_album(
     for &label_id in &release.label_ids {
         navigation.entity(catalog, "Label", EntityKind::Label, label_id);
     }
-    if !labels.is_empty() {
-        let mut line = labels.join(", ");
-        if let Some(cat) = &release.catalog_number {
-            line.push_str(&format!(" — {cat}"));
-        }
+    let catalogue_number = release
+        .catalog_number
+        .as_deref()
+        .map(str::trim)
+        .filter(|number| !number.is_empty());
+    let label_line = match (labels.is_empty(), catalogue_number) {
+        (false, Some(number)) => Some(format!("{} — {number}", labels.join(", "))),
+        (false, None) => Some(labels.join(", ")),
+        (true, Some(number)) => Some(format!("Catalogue number: {number}")),
+        (true, None) => None,
+    };
+    if let Some(line) = label_line {
         println!("  {}", ui::dim(&ui::literal(&line)));
     }
     let genres: Vec<String> = catalog
@@ -355,7 +362,7 @@ fn print_album(
         let file = catalog.file_of_track(track);
         let tagged_work = file
             .as_deref()
-            .and_then(|file| file.first_tag("grouping"))
+            .and_then(|file| file.first_nonblank_tag("grouping"))
             .unwrap_or("");
         let tagged_movement = file
             .as_deref()
@@ -517,16 +524,16 @@ fn print_album(
     navigation
 }
 
-/// The number as it should be read: `7` on one disc, `2-07` across several.
+/// A plain track number on disc one of a single-disc album, with a disc prefix otherwise.
 fn track_number(track: &aede_core::model::Track, discs: usize) -> String {
     let Some(number) = track.track_no else {
         return "—".to_string();
     };
-    match discs > 1 {
-        // Zero-padded on a multi-disc set so the column lines up: `2-7` beside
-        // `2-11` reads as two different widths of the same thing.
-        true => format!("{}-{number:02}", track.disc_no.unwrap_or(1).max(1)),
-        false => number.to_string(),
+    let disc = track.disc_no.unwrap_or(1).max(1);
+    if discs > 1 || disc > 1 {
+        format!("{disc}-{number:02}")
+    } else {
+        number.to_string()
     }
 }
 

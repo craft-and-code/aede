@@ -142,6 +142,72 @@ mod fixtures {
 }
 
 #[test]
+fn source_continuations_keep_option_like_and_long_identifiers_literal() {
+    use fixtures::CHILD;
+
+    let person = format!("-writer-{}", "x".repeat(75));
+    let parent = format!("-cycle-{}", "y".repeat(75));
+    let (catalog, held) = fixtures::library([CHILD; 2], [&parent; 2], [&person; 2]);
+    let scratch = fixtures::Scratch::new();
+    aede_core::store::save_catalog_only(&catalog, &aede_core::store::catalog_path(&scratch.0))
+        .unwrap();
+    sources::save(&held, &sources::sources_path(&scratch.0)).unwrap();
+    let output = scratch.0.join("result.json");
+    for (query, command, id) in [
+        ("Example Writer", "artist", person),
+        (fixtures::TITLE, "work", parent),
+    ] {
+        let args = Args::parse([
+            "search".into(),
+            query.into(),
+            "--json".into(),
+            format!("--data={}", scratch.0.display()),
+            format!("--output={}", output.display()),
+        ]);
+        search(&args).unwrap();
+        let result = aede_core::json::parse(&std::fs::read_to_string(&output).unwrap()).unwrap();
+        let row = result
+            .as_arr()
+            .unwrap()
+            .iter()
+            .find(|row| row.field_str("musicbrainz_id").as_deref() == Some(id.as_str()))
+            .unwrap();
+        assert_eq!(
+            row.field_str("open").unwrap(),
+            format!("aede {command} -- '{id}'")
+        );
+    }
+}
+
+#[test]
+fn local_track_search_exports_do_not_depend_on_the_external_source_store() {
+    use fixtures::{CHILD, PARENT, PERSON};
+
+    let scratch = fixtures::Scratch::new();
+    let (catalog, _) = fixtures::library([CHILD; 2], [PARENT; 2], [PERSON; 2]);
+    aede_core::store::save_catalog_only(&catalog, &aede_core::store::catalog_path(&scratch.0))
+        .unwrap();
+    let stored_sources = sources::sources_path(&scratch.0);
+    let unreadable = b"{broken";
+    std::fs::write(&stored_sources, unreadable).unwrap();
+    for (format, expected) in [("--csv", "Track 0"), ("--m3u", "/music/0.flac")] {
+        let output = scratch.0.join("selection.txt");
+        let args = Args::parse([
+            "search".into(),
+            "Track 0".into(),
+            format.into(),
+            format!("--data={}", scratch.0.display()),
+            format!("--output={}", output.display()),
+        ]);
+        search(&args).unwrap();
+        let result = std::fs::read_to_string(output).unwrap();
+        assert!(result.contains(expected), "{result}");
+        assert!(!result.contains("/music/1.flac"), "{result}");
+        assert_eq!(std::fs::read(&stored_sources).unwrap(), unreadable);
+    }
+}
+
+#[test]
 fn prose_search_matches_punctuation_literally_in_comments_notes_and_lyrics() {
     use aede_core::user::{self, EntityRef, UserData};
     use fixtures::{CHILD, PARENT, PERSON};

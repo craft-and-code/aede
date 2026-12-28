@@ -407,6 +407,20 @@ fn a_completed_recording_on_another_placement_clears_the_incomplete_credit_diagn
             .iter()
             .any(|issue| { issue.kind == IssueKind::IncompleteSourceCredits })
     );
+    sources.set(SourceRecord {
+        key: catalog.files[1].path.clone(),
+        ..sources.records[0].clone()
+    });
+    let issues = diagnose(&catalog, &sources);
+    let issue = issues
+        .iter()
+        .find(|issue| issue.kind == IssueKind::IncompleteSourceCredits)
+        .unwrap();
+    assert!(issue.detail.starts_with("1 recording is"));
+    assert_eq!(
+        issue.files,
+        ["/music/first/track.flac", "/music/reissue/track.flac"]
+    );
 
     for (id, recording, complete, confidence, review, incomplete) in [
         (local, local, true, Confidence::Identified, None, false),
@@ -818,6 +832,85 @@ fn a_year_against_a_full_date_is_not_reported() {
         !issues.iter().any(|i| i.kind == IssueKind::SourceDisagrees),
         "agreement at two precisions is agreement: {issues:?}"
     );
+}
+
+#[test]
+fn compact_release_dates_compare_at_their_shared_precision() {
+    for (tag, external, disagrees) in [
+        ("195908", "1959-08-17", false),
+        ("19590817", "1959-08-17", false),
+        ("1959-08-17", "195908", false),
+        ("19590817", "1959-08-18", true),
+        ("195908", "1959-09-17", true),
+        ("195917", "1959-12-17", true),
+    ] {
+        let catalog = catalog_with("Columbia", tag);
+        let sources = said(
+            &catalog,
+            ReleaseFacts {
+                first_released: Some(external.into()),
+                ..Default::default()
+            },
+        );
+        let issues = diagnose(&catalog, &sources);
+        let issue = issues
+            .iter()
+            .find(|issue| issue.kind == IssueKind::SourceDisagrees);
+        assert_eq!(issue.is_some(), disagrees, "{tag} / {external}: {issues:?}");
+        if let Some(issue) = issue {
+            assert!(issue.detail.contains(&format!("the tags say \"{tag}\"")));
+        }
+    }
+}
+
+#[test]
+fn a_release_date_disagreement_points_to_the_file_with_that_date() {
+    use crate::model::{ScannedFile, build};
+    use crate::tags::RawTags;
+
+    let base = catalog_with("Columbia", "1959");
+    let first = "/music/edition/first.flac";
+    let dated = "/music/edition/second.flac";
+    let files = [(first, "1", "1962"), (dated, "2", "1959")]
+        .into_iter()
+        .map(|(path, index, date)| {
+            let mut tags = RawTags {
+                fields: base.files[0].tags.clone(),
+                ..Default::default()
+            };
+            tags.fields.insert("date".into(), vec![date.into()]);
+            tags.fields.insert("tracknumber".into(), vec![index.into()]);
+            ScannedFile {
+                path: path.into(),
+                size: 10,
+                mtime: 1,
+                tags,
+                folder_cover: None,
+                sidecar: None,
+                integrity: None,
+                fingerprint: None,
+            }
+        })
+        .collect();
+    let mut catalog = build(files, base.roots.clone(), 1, &[]);
+    let sources = said(
+        &catalog,
+        ReleaseFacts {
+            first_released: Some("1962".into()),
+            ..Default::default()
+        },
+    );
+    assert_eq!(catalog.releases[0].date.as_deref(), Some("1959"));
+    let diagnostics = |catalog: &Catalog| {
+        diagnose(catalog, &sources)
+            .into_iter()
+            .find(|issue| issue.kind == IssueKind::SourceDisagrees)
+            .unwrap()
+    };
+    assert_eq!(diagnostics(&catalog).files, [dated]);
+
+    catalog.releases[0].date = Some("1958".into());
+    assert!(diagnostics(&catalog).files.is_empty());
 }
 
 #[test]

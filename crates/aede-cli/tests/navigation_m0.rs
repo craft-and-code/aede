@@ -483,6 +483,69 @@ fn album_keeps_a_grouping_tag_without_a_movement() {
 }
 
 #[test]
+fn album_shows_its_catalogue_number_even_without_a_label() {
+    use aede_core::store;
+
+    let mut library = Library::new("Jazz");
+    for release in &mut library.catalog.releases {
+        match release.title.as_str() {
+            "Needle Album 1" => {
+                release.label_ids.clear();
+                release.catalog_number = Some("CAT-001".into());
+            }
+            "Needle Album 2" => release.catalog_number = Some("CAT-002".into()),
+            _ => {}
+        }
+    }
+    store::save_catalog_only(&library.catalog, &store::catalog_path(&library.dir)).unwrap();
+
+    let unlabelled = library.success(&["album", "Needle Album 1"]);
+    assert!(
+        unlabelled.contains("Catalogue number: CAT-001"),
+        "{unlabelled}"
+    );
+    let labelled = library.success(&["album", "Needle Album 2"]);
+    assert!(labelled.contains("Label 2 — CAT-002"), "{labelled}");
+}
+
+#[test]
+fn classical_tags_skip_blank_values_on_album_and_track_pages() {
+    use aede_core::store;
+
+    let mut library = Library::new("Jazz");
+    let (tracks, _) = library.catalog.find_tracks("Needle 11");
+    let file_id = tracks[0].file_id;
+    let file = library
+        .catalog
+        .files
+        .iter_mut()
+        .find(|file| file.id == file_id)
+        .unwrap();
+    for (key, value) in [
+        ("grouping", "Evening suite"),
+        ("movement", "Overture"),
+        ("movementnumber", "1"),
+        ("movementtotal", "3"),
+    ] {
+        file.tags
+            .insert(key.into(), vec![String::new(), "  ".into(), value.into()]);
+    }
+    store::save_catalog_only(&library.catalog, &store::catalog_path(&library.dir)).unwrap();
+
+    for args in [["album", "Needle Album 1"], ["track", "Needle 11"]] {
+        let page = library.success(&args);
+        assert!(page.contains("Evening suite"), "{page}");
+        assert!(page.contains("1/3 · Overture"), "{page}");
+    }
+    let rows = json::parse(&library.success(&["track", "Needle 11", "--json"])).unwrap();
+    let row = &rows.as_arr().unwrap()[0];
+    assert_eq!(row.field_str("work_tag").as_deref(), Some("Evening suite"));
+    assert_eq!(row.field_str("movement_tag").as_deref(), Some("Overture"));
+    assert_eq!(row.field_str("movement_number").as_deref(), Some("1"));
+    assert_eq!(row.field_str("movement_total").as_deref(), Some("3"));
+}
+
+#[test]
 fn track_exports_honour_explicit_lyrics_or_refuse_the_format() {
     let mut library = Library::new("Jazz");
     let sidecar = library.dir.join("words.lrc");
@@ -925,6 +988,105 @@ fn artist_role_totals_use_only_the_tracks_and_editions_linked_by_that_role() {
         assert_eq!(guest_row.field_u64("tracks"), Some(tracks), "{output}");
         assert_eq!(guest_row.field_u64("albums"), Some(albums), "{output}");
         assert_eq!(guest_row.field_u64("size_bytes"), Some(tracks), "{output}");
+    }
+}
+
+#[test]
+fn artist_query_and_role_totals_follow_recording_and_work_credits() {
+    use aede_core::{
+        model::{Artist, Credit, EntityKind, Work},
+        store,
+    };
+
+    let mut library = Library::new("Jazz");
+    let recording = library.catalog.tracks[0].recording_id;
+    let other_recording = library.catalog.tracks[2].recording_id;
+    library.catalog.recordings[recording as usize]
+        .work_ids
+        .push(0);
+    library.catalog.recordings[other_recording as usize]
+        .work_ids
+        .push(1);
+    for (id, recording_id) in [(0, recording), (1, other_recording)] {
+        library.catalog.works.push(Work {
+            id,
+            title: format!("Work {id}"),
+            key: format!("work {id}"),
+            mbid: format!("12345678-1234-4234-8234-{id:012}"),
+            recording_ids: vec![recording_id],
+        });
+    }
+
+    let template = library.catalog.credits[0].clone();
+    for (name, entity_kind, entity_id) in [
+        ("Matched composer", EntityKind::Work, 0),
+        ("Matched musician", EntityKind::Recording, recording),
+        ("Other composer", EntityKind::Work, 1),
+    ] {
+        let artist_id = library.catalog.artists.len() as u32;
+        library.catalog.artists.push(Artist {
+            id: artist_id,
+            name: name.into(),
+            key: aede_core::text::normalize(name),
+            sort_name: name.into(),
+            ..Default::default()
+        });
+        library.catalog.credits.push(Credit {
+            artist_id,
+            entity_kind,
+            entity_id,
+            role: if entity_kind == EntityKind::Work {
+                "composer".into()
+            } else {
+                "performer".into()
+            },
+            ..template.clone()
+        });
+    }
+    store::save_catalog_only(&library.catalog, &store::catalog_path(&library.dir)).unwrap();
+
+    let output = library.success(&["artists", "--query", "title:=\"Needle 11\"", "--json"]);
+    let listing = json::parse(&output).unwrap();
+    let names: Vec<_> = listing
+        .as_arr()
+        .unwrap()
+        .iter()
+        .map(|row| row.field_str("artist").unwrap())
+        .collect();
+    assert!(
+        names.iter().any(|name| name == "Matched composer"),
+        "{output}"
+    );
+    assert!(
+        names.iter().any(|name| name == "Matched musician"),
+        "{output}"
+    );
+    assert!(
+        !names.iter().any(|name| name == "Other composer"),
+        "{output}"
+    );
+
+    for (role, name) in [
+        ("composer", "Matched composer"),
+        ("performer", "Matched musician"),
+    ] {
+        let output = library.success(&[
+            "artists",
+            "--query",
+            "title:=\"Needle 11\"",
+            "--role",
+            role,
+            "--json",
+        ]);
+        let result = json::parse(&output).unwrap();
+        let row = result
+            .as_arr()
+            .unwrap()
+            .iter()
+            .find(|row| row.field_str("artist").as_deref() == Some(name))
+            .unwrap();
+        assert_eq!(row.field_u64("tracks"), Some(1), "{output}");
+        assert_eq!(row.field_u64("albums"), Some(1), "{output}");
     }
 }
 
