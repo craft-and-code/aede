@@ -60,7 +60,7 @@ mod identity;
 /// Optional per-owner SQLite storage and explicit format switches.
 #[path = "user_sqlite.rs"]
 pub mod sqlite;
-pub(crate) use identity::{ReferenceIndex, legacy_release_parent_key};
+pub(crate) use identity::{ReferenceIndex, legacy_release_parent_key, personal_targets};
 #[path = "user_preferences.rs"]
 mod preferences;
 pub use preferences::{ClientPreference, valid_preference};

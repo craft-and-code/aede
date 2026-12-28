@@ -861,6 +861,44 @@ fn indexed_history_preserves_pending_editions_and_exact_discography_trophies() {
     let mut data = UserData::default();
     crate::listen_later::set(&catalog, &mut data, "alice", &alpha, true, 1).unwrap();
 
+    let read = reader
+        .annotation_target_evidence(&data, "alice", &gamma_one, None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(read.files.len(), 1);
+    assert_eq!(gamma_one.resolve(&read), gamma_one.resolve(&catalog));
+    let mut annotated = UserData::default();
+    annotated.entry("bob", &beta_one, 4).loved = true;
+    let write = reader
+        .annotation_target_evidence(&annotated, "alice", &gamma_one, Some(directory.path()))
+        .unwrap()
+        .unwrap();
+    assert_eq!(write.files.len(), 2);
+    assert_eq!(
+        write.releases.len(),
+        3,
+        "include sibling releases for trophies"
+    );
+    let mut full = annotated.clone();
+    crate::user::reconcile(&mut full, &catalog);
+    crate::user::reconcile(&mut annotated, &write);
+    assert_eq!(
+        crate::user::to_json(&full),
+        crate::user::to_json(&annotated)
+    );
+    let mut missing = full.clone();
+    missing.track_identities[0].path = "/old/moved.flac".into();
+    missing.annotations[0]
+        .target
+        .key
+        .clone_from(&missing.track_identities[0].path);
+    assert!(
+        reader
+            .annotation_target_evidence(&missing, "bob", &beta_one, None)
+            .unwrap()
+            .is_none()
+    );
+
     let evidence = reader
         .history_evidence(
             std::slice::from_ref(&alpha_one),
@@ -1211,4 +1249,30 @@ fn embedded_cover_lookup_skips_image_members_and_loads_only_the_selected_source(
         .unwrap();
     assert_eq!(principal.catalog.files.len(), 1);
     assert!(principal.catalog.track(ordinary).is_some());
+}
+
+#[test]
+fn annotation_write_cannot_make_an_ambiguous_artist_reference_unique() {
+    use crate::user::{EntityRef, UserData};
+    let directory = Directory::new("annotation_ambiguous_artist");
+    let path = directory.path().join(FILE);
+    let mut catalog = sample();
+    let mbid = "f7e02a3d-b6ac-4179-bb15-ec9ad327e0cf";
+    catalog.artists[0].mbid = Some(mbid.into());
+    catalog.artists[1].mbid = Some(mbid.into());
+    let alias = EntityRef::new(EntityKind::Artist, format!("mbid:{mbid}"));
+    let artist = EntityRef::of(&catalog, EntityKind::Artist, catalog.artists[0].id).unwrap();
+    assert!(alias.resolve(&catalog).is_none());
+    let mut data = UserData::default();
+    data.entry("alice", &alias, 1).note = Some("Unresolved credit".into());
+    save(&path, Some(&catalog), false).unwrap();
+    let reader = browse::Reader::open(&path).unwrap().unwrap();
+    assert!(
+        reader
+            .annotation_target_evidence(&data, "bob", &artist, Some(directory.path()))
+            .unwrap()
+            .is_none()
+    );
+    crate::user::reconcile(&mut data, &catalog);
+    assert!(data.find("alice", &alias).is_some());
 }

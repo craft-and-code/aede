@@ -235,7 +235,7 @@ impl UserData {
     }
 }
 
-fn personal_targets(data: &UserData) -> impl Iterator<Item = (&str, &EntityRef)> {
+pub(crate) fn personal_targets(data: &UserData) -> impl Iterator<Item = (&str, &EntityRef)> {
     data.annotations
         .iter()
         .map(|a| (a.owner.as_str(), &a.target))

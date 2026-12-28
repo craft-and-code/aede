@@ -318,20 +318,7 @@ impl Reader {
         ))
     }
 
-    /// Load the current sources and all catalogue facts needed to record this owner's history.
-    /// Track progress needs each pending edition's complete membership. Album and discography
-    /// trophies also need principal artists' other editions, even when none of their tracks qualify.
-    pub fn history_evidence(
-        &self,
-        tracks: &[EntityRef],
-        completed: &[EntityRef],
-        pending: &[EntityRef],
-    ) -> Result<Catalog, StoreError> {
-        let mut tables = Tables::new();
-        self.track_source_rows(&mut tables, tracks.iter().chain(completed).chain(pending))?;
-        let candidates = fields(&tables, "track", "release_id");
-        self.releases(&mut tables, candidates)?;
-
+    pub(super) fn include_discographies(&self, tables: &mut Tables) -> Result<(), StoreError> {
         // Only these editions could become complete. A missing evidence track must
         // still count against completion, so preserve every edition's full track IDs.
         let artists: BTreeSet<_> = tables
@@ -352,8 +339,27 @@ impl Reader {
              AND album_artist_id=?",
         )?;
         for artist in artists {
-            Self::prepared_rows(&mut tables, "release", &mut discography, [artist])?;
+            Self::prepared_rows(tables, "release", &mut discography, [artist])?;
         }
+
+        Ok(())
+    }
+
+    /// Load the current sources and all catalogue facts needed to record this owner's history.
+    /// Track progress needs each pending edition's complete membership. Album and discography
+    /// trophies also need principal artists' other editions, even when none of their tracks qualify.
+    pub fn history_evidence(
+        &self,
+        tracks: &[EntityRef],
+        completed: &[EntityRef],
+        pending: &[EntityRef],
+    ) -> Result<Catalog, StoreError> {
+        let mut tables = Tables::new();
+        self.track_source_rows(&mut tables, tracks.iter().chain(completed).chain(pending))?;
+        let candidates = fields(&tables, "track", "release_id");
+        self.releases(&mut tables, candidates)?;
+
+        self.include_discographies(&mut tables)?;
 
         let mut releases = BTreeSet::new();
         for target in pending
