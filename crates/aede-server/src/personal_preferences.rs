@@ -33,11 +33,10 @@ fn snapshot(data: &UserData, owner: &str) -> Result<View, ApiError> {
 }
 fn locked(state: &ApiState, owner: &PersonalOwner, patch: Option<Patch>) -> Result<View, ApiError> {
     let _guard = if patch.is_some() {
-        StoreLock::try_acquire(&state.data_dir)
+        personal_write_lock(state)?
     } else {
-        StoreLock::try_read(&state.data_dir)
-    }
-    .map_err(personal_lock_failure)?;
+        StoreLock::try_read(&state.data_dir).map_err(personal_lock_failure)?
+    };
     owner.recheck(state)?;
     let path = user::user_path(&state.data_dir);
     let mut data = user::load(&path)

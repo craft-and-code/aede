@@ -2170,7 +2170,7 @@ pub(super) fn playback_read_lock(data_dir: &Path, wait: Duration) -> std::io::Re
     wait_for_store_lock(wait, || StoreLock::try_read(data_dir))
 }
 
-fn wait_for_store_lock(
+pub(super) fn wait_for_store_lock(
     wait: Duration,
     acquire: impl Fn() -> std::io::Result<StoreLock>,
 ) -> std::io::Result<StoreLock> {

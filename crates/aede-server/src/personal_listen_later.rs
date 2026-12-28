@@ -26,7 +26,7 @@ fn clear_pending(
     state: &ApiState,
     owner: &PersonalOwner,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let _guard = StoreLock::try_acquire(&state.data_dir).map_err(personal_lock_failure)?;
+    let _guard = personal_write_lock(state)?;
     owner.recheck(state)?;
     let mut data = read_personal(&state.data_dir)?;
     let changed = data.listen_later.clear_pending_for(&owner.id);
