@@ -27,6 +27,13 @@ mod alac;
 pub use alac::{AlacConfiguration, declared_pcm_frames, read_alac_configuration};
 #[path = "decode_aac_config.rs"]
 mod aac_config;
+#[path = "decode_ac3.rs"]
+mod ac3;
+#[path = "decode_ac3_matroska.rs"]
+mod ac3_matroska;
+#[path = "decode_ac3_mp4.rs"]
+mod ac3_mp4;
+pub use ac3::is_enhanced_ac3;
 #[path = "decode_adts.rs"]
 mod adts;
 pub use aac_config::{
@@ -172,6 +179,8 @@ pub fn make_decoder(
                     &codec_parameters(parameters)?,
                     options,
                 )?) as Box<dyn Decoder>)
+            } else if parameters.codec == symphonia::core::codecs::CODEC_TYPE_EAC3 {
+                Ok(Box::new(ac3::Ac3Decoder::try_new(parameters, options)?) as Box<dyn Decoder>)
             } else if parameters.codec == symphonia::core::codecs::CODEC_TYPE_AAC {
                 let inner = Box::new(aac_native::NativeDecoder::try_new(parameters, options)?);
                 Ok(Box::new(aac_trim::TrimDecoder::new(inner)) as Box<dyn Decoder>)
@@ -529,6 +538,7 @@ struct SymphoniaDecoder {
     strict_codec: Option<&'static str>,
     native_flac: bool,
     seek_origin: Option<u64>,
+    direct_ac3: bool,
     expected_frames: Option<u64>,
     digest_reference: Option<[u8; 16]>,
     decoder_eof: bool,
@@ -561,6 +571,7 @@ impl SymphoniaDecoder {
             format,
             track_id,
             params: parameters,
+            direct_ac3,
             ..
         } = probe_file_impl::probe_file_with_options(
             file,
@@ -586,11 +597,17 @@ impl SymphoniaDecoder {
             symphonia::core::codecs::CODEC_TYPE_FLAC => Some("FLAC"),
             symphonia::core::codecs::CODEC_TYPE_ALAC => Some("ALAC"),
             symphonia::core::codecs::CODEC_TYPE_AAC => Some("AAC"),
+            symphonia::core::codecs::CODEC_TYPE_EAC3 => Some("AC-3"),
             _ => None,
         };
         let expected_frames = if strict_codec == Some("ALAC") {
             declared_pcm_frames(&parameters).map_err(|e| DecodeError(e.to_string()))?
-        } else if matches!(strict_codec, Some("FLAC" | "AAC")) {
+        } else if matches!(strict_codec, Some("FLAC" | "AAC"))
+            // Without a declared trim, container timing is only approximate.
+            || strict_codec == Some("AC-3")
+                && parameters.time_base
+                    == Some(symphonia::core::units::TimeBase::new(1, sample_rate))
+        {
             parameters.n_frames
         } else {
             guard::exact_pcm_frames(&parameters)
@@ -620,6 +637,7 @@ impl SymphoniaDecoder {
             strict_codec,
             native_flac: native_flac && strict_codec == Some("FLAC"),
             seek_origin: None,
+            direct_ac3,
             digest_reference,
             decoder_eof: false,
             digest_verdict: crate::integrity::Verdict::Pending,

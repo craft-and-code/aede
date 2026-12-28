@@ -10,14 +10,14 @@ The primary readers handle these containers:
 | --- | --- | --- | --- |
 | FLAC | FLAC | Vorbis Comment, leading ID3v2 | STREAMINFO |
 | MP3 | MPEG 1/2/2.5 layers I–III | ID3v2.2/2.3/2.4, ID3v1 | Xing / VBRI / constant bitrate |
-| MP4 | ALAC, AAC | iTunes atoms, freeform `----` | `mvhd` |
+| MP4 | ALAC, AAC, AC-3, E-AC-3 | iTunes atoms, freeform `----` | `mvhd` |
 | Ogg | Vorbis, Opus, FLAC | Vorbis Comment, FLAC picture indication | FLAC STREAMINFO or codec-specific granule timing |
 | DSF / DFF | Raw DSD, DST in DFF | Bounded ID3 | Source bits or counted DST frames |
 | SACD ISO | Raw DSD or DST | Declared album/track text | Timed track list |
 | Blu-ray folder | LPCM | None; the folder names the album | Playlist chapters |
 | WAV | PCM | `LIST/INFO`, `id3 ` chunk | `fmt ` + `data` |
 | AIFF / AIFC | PCM | `NAME`/`AUTH`, `ID3 ` chunk | `COMM` |
-| Matroska / WebM | FLAC, ALAC, AAC, PCM, Vorbis, Opus, MPEG audio | Segment title, Matroska tags | Source clock / container duration |
+| Matroska / WebM | FLAC, ALAC, AAC, AC-3, E-AC-3, PCM, Vorbis, Opus, MPEG audio | Segment title, Matroska tags | Source clock / container duration |
 
 Extensions: `.flac`, `.mp3`, `.m4a`, `.m4b`, `.mp4`, `.alac`, `.ogg`, `.oga`, `.opus`, `.wav`, `.wave`, `.aif`, `.aiff`, `.aifc`, `.mka`, `.mkv`, `.webm`, `.weba`, `.dsf`, `.dff`, `.iso`. A `BDMV` folder is read through its playlists; see [Blu-ray folders](cli/scan.md#blu-ray-folders).
 

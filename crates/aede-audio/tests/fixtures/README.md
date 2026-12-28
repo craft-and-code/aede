@@ -26,3 +26,7 @@ The [native ALAC corpus](native-alac/README.md) adds original ALAC16 mono/44.1 k
 ## Blu-ray programmes
 
 `bluray/generate.sh` encodes synthetic tones as Blu-ray PCM clips with FFmpeg and decodes them again as independent references. `bluray/generate-playlists.py` writes the playlists used by catalogue tests. The tests need neither tool.
+
+## AC-3 and E-AC-3
+
+`ac3/generate.sh` encodes synthetic tones with FFmpeg in every supported speaker layout, and decodes some of them as independent 16-bit references. The tests need no codec executable.

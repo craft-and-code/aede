@@ -43,7 +43,8 @@ fn value(bytes: &[u8], at: &mut usize) -> Result<(u64, usize)> {
     *at += width;
     Ok((v, width))
 }
-fn packets(bytes: &[u8]) -> Result<Vec<&[u8]>> {
+/// Split one block into its laced packets.
+pub(super) fn packets(bytes: &[u8]) -> Result<Vec<&[u8]>> {
     let mut at = 0;
     value(bytes, &mut at)?;
     let flags = *bytes.get(at + 2).ok_or(INVALID)?;
@@ -217,6 +218,10 @@ pub(super) fn configure(
     }
     let opus = params.codec == CODEC_TYPE_OPUS;
     let aac = params.codec == CODEC_TYPE_AAC;
+    if params.codec == CODEC_TYPE_EAC3 {
+        // Its own admission applies the declared delay and padding.
+        return Ok((inner, params));
+    }
     let blocks = layout.blocks.get(&selected).ok_or(INVALID)?;
     let delay_ns = *layout.delays.get(&selected).unwrap_or(&0);
     if !opus

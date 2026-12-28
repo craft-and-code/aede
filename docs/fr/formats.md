@@ -15,14 +15,14 @@ Les lecteurs principaux prennent en charge :
 | --- | --- | --- | --- |
 | FLAC | FLAC | Vorbis Comment, ID3v2 initial | STREAMINFO |
 | MP3 | MPEG 1/2/2.5 couches I–III | ID3v2.2/2.3/2.4, ID3v1 | Xing / VBRI / débit constant |
-| MP4 | ALAC, AAC | Atomes iTunes, champs libres `----` | `mvhd` |
+| MP4 | ALAC, AAC, AC-3, E-AC-3 | Atomes iTunes, champs libres `----` | `mvhd` |
 | Ogg | Vorbis, Opus, FLAC | Vorbis Comment, indication de pochette FLAC | STREAMINFO FLAC ou chronologie des granules selon le codec |
 | DSF / DFF | DSD brut, DST dans DFF | ID3 borné | Bits source ou nombre de trames DST |
 | ISO SACD | DSD brut ou DST | Texte déclaré du disque et des pistes | Table des durées |
 | Dossier Blu-ray | LPCM | Aucun ; le dossier nomme l’album | Chapitres de la playlist |
 | WAV | PCM | `LIST/INFO`, bloc `id3 ` | `fmt ` + `data` |
 | AIFF / AIFC | PCM | `NAME`/`AUTH`, bloc `ID3 ` | `COMM` |
-| Matroska / WebM | FLAC, ALAC, AAC, PCM, Vorbis, Opus, MPEG audio | Titre du segment, tags Matroska | Horloge source / durée du conteneur |
+| Matroska / WebM | FLAC, ALAC, AAC, AC-3, E-AC-3, PCM, Vorbis, Opus, MPEG audio | Titre du segment, tags Matroska | Horloge source / durée du conteneur |
 
 Extensions : `.flac`, `.mp3`, `.m4a`, `.m4b`, `.mp4`, `.alac`, `.ogg`, `.oga`, `.opus`, `.wav`, `.wave`, `.aif`, `.aiff`, `.aifc`, `.mka`, `.mkv`, `.webm`, `.weba`, `.dsf`, `.dff`, `.iso`. Un dossier `BDMV` est lu à partir de ses playlists ; voir [les dossiers Blu-ray](cli/scan.md#blu-ray-folders).
 

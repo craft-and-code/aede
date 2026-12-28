@@ -66,11 +66,12 @@ impl AudioProperties {
             return None;
         }
         // The MP4 reader also preserves unrecognised sample-description codes.
-        // Only its positively identified AAC and Opus codecs establish lossiness.
+        // Only its positively identified lossy codecs establish lossiness.
         if !self.lossless
             && self.container.eq_ignore_ascii_case("mp4")
-            && !codec.eq_ignore_ascii_case("aac")
-            && !codec.eq_ignore_ascii_case("opus")
+            && !["aac", "opus", "ac3", "eac3"]
+                .iter()
+                .any(|known| codec.eq_ignore_ascii_case(known))
         {
             return None;
         }

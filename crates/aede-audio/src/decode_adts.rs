@@ -202,6 +202,7 @@ pub(super) fn open(mut file: File, layout: Layout) -> std::result::Result<Probed
         track_id: 0,
         params,
         container_title: None,
+        direct_ac3: false,
     })
 }
 struct Reader {

@@ -250,6 +250,8 @@ fn read_stsd(data: &[u8], tags: &mut RawTags) {
             tags.properties.codec = "aac".into();
             tags.properties.lossless = false;
         }
+        b"ac-3" => tags.properties.codec = "ac3".into(),
+        b"ec-3" => tags.properties.codec = "eac3".into(),
         b"Opus" => {
             tags.properties.codec = "opus".into();
             tags.properties.lossless = false;
@@ -325,6 +327,18 @@ fn read_stsd(data: &[u8], tags: &mut RawTags) {
             read_alac_cookie(cookie, tags);
             break;
         }
+        if (kind == b"dac3" && format == *b"ac-3") || (kind == b"dec3" && format == *b"ec-3") {
+            let Some(config) = c.take(payload_len) else {
+                break;
+            };
+            // The sample entry often says stereo whatever the stream carries.
+            let independent = if kind == b"dec3" { 2 } else { 0 };
+            if let Some((rate, channels)) = ac3_configuration(config, independent) {
+                tags.properties.sample_rate = Some(rate);
+                tags.properties.channels = Some(channels);
+            }
+            break;
+        }
         if kind == b"esds" && format == *b"mp4a" {
             let Some(config) = c.take(payload_len) else {
                 break;
@@ -348,6 +362,19 @@ fn read_stsd(data: &[u8], tags: &mut RawTags) {
         }
         c.skip(payload_len);
     }
+}
+
+/// Rate and speaker count from ETSI TS 102 366 annex F `dac3`/`dec3` boxes.
+/// `at` is where the first substream's fields begin.
+pub(super) fn ac3_configuration(config: &[u8], at: usize) -> Option<(u32, u16)> {
+    let bytes = config.get(at..at + 3)?;
+    let bits = u32::from_be_bytes([0, bytes[0], bytes[1], bytes[2]]);
+    let rate = *[48_000, 44_100, 32_000].get((bits >> 22) as usize)?;
+    // E-AC-3 inserts two bits between the stream identification and its mode.
+    let mode_at = if at == 0 { 11 } else { 9 };
+    let lfe = bits >> (mode_at - 1) & 1;
+    let channels = [2, 1, 2, 3, 3, 4, 4, 5][(bits >> mode_at & 7) as usize];
+    Some((rate, channels + lfe as u16))
 }
 
 // The 16.16 sample-entry field cannot represent rates above 65535 Hz. Read

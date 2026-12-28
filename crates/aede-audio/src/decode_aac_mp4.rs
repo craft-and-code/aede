@@ -7,7 +7,7 @@ use symphonia::core::{
     errors::{Error, Result},
 };
 #[path = "decode_aac_mp4_boxes.rs"]
-mod boxes;
+pub(super) mod boxes;
 use boxes::{Atom, Reader, wide, word};
 const UNSUPPORTED: Error =
     Error::Unsupported("AAC requires one explicit full-track edit and an unambiguous PCM timeline");

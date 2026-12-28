@@ -6,7 +6,7 @@ use std::{
     panic::{AssertUnwindSafe, catch_unwind},
 };
 use symphonia::core::{
-    codecs::{CODEC_TYPE_AAC, CodecParameters},
+    codecs::{CODEC_TYPE_AAC, CODEC_TYPE_EAC3, CodecParameters},
     formats::{FormatOptions, FormatReader},
     io::MediaSourceStream,
     meta::MetadataOptions,
@@ -23,6 +23,8 @@ pub struct ProbedFile {
     pub params: CodecParameters,
     /// Optional segment title carried outside Matroska tag revisions.
     pub container_title: Option<String>,
+    /// Whether the reader can move to a frame without a progressive decode.
+    pub(super) direct_ac3: bool,
 }
 /// Probe an opened regular file. Gapless mode admits explicit AAC MP4 edits;
 /// header-only callers retain unqualified metadata without constructing a codec.
@@ -56,6 +58,17 @@ pub(super) fn probe_file_with_options(
     {
         return super::adts::open(file, layout);
     }
+    if start == 0
+        && let Some(opened) = super::ac3_matroska::open(&file).map_err(error)?
+    {
+        return Ok(ProbedFile {
+            format: Box::new(opened.reader),
+            track_id: 0,
+            params: opened.params,
+            container_title: opened.title,
+            direct_ac3: true,
+        });
+    }
     file.seek(SeekFrom::Start(start)).map_err(error)?;
     let mut signature = [0; 4];
     let speaker_metadata = match file.read_exact(&mut signature) {
@@ -80,10 +93,30 @@ pub(super) fn probe_file_with_options(
     .map_err(|_| error("audio probe panicked"))?
     .map_err(error)?;
     let mut format = probed.format;
+    let known = |format: &dyn FormatReader| {
+        let mut tracks = format.tracks().iter();
+        tracks
+            .find(|t| t.codec_params.codec != symphonia::core::codecs::CODEC_TYPE_NULL)
+            .map(|track| track.id)
+    };
+    // The MP4 demuxer leaves AC-3 unnamed; look for it only when nothing else plays.
+    let unnamed_ac3 = match (known(&*format), &keeper) {
+        (None, Ok(keeper)) => {
+            let mut keeper = keeper.try_clone().map_err(error)?;
+            let saved = keeper.stream_position().map_err(error)?;
+            let found = super::ac3_mp4::track(&mut keeper);
+            keeper.seek(SeekFrom::Start(saved)).map_err(error)?;
+            found.map_err(error)?
+        }
+        _ => None,
+    };
+    let selected = known(&*format)
+        .or(unnamed_ac3.map(|(id, _)| id))
+        .ok_or_else(|| error("no default track"))?;
     let track = format
         .tracks()
         .iter()
-        .find(|t| t.codec_params.codec != symphonia::core::codecs::CODEC_TYPE_NULL)
+        .find(|track| track.id == selected)
         .ok_or_else(|| error("no default track"))?;
     let track_id = track.id;
     let original = track.codec_params.clone();
@@ -97,6 +130,7 @@ pub(super) fn probe_file_with_options(
     }
     if let Some(layout) = matroska {
         let container_title = layout.title.clone();
+        let ac3_trim = layout.ac3_trim(track_id)?;
         let mut keeper = keeper.map_err(error)?;
         let saved = keeper.stream_position().map_err(error)?;
         let configured = super::matroska_packets::configure(
@@ -108,12 +142,20 @@ pub(super) fn probe_file_with_options(
         );
         keeper.seek(SeekFrom::Start(saved)).map_err(error)?;
         (format, params) = configured.map_err(error)?;
+        if params.codec == CODEC_TYPE_EAC3 {
+            (format, params) =
+                super::ac3::admit(format, track_id, params, ac3_trim).map_err(error)?;
+        }
         return Ok(ProbedFile {
             format,
             track_id,
             params,
             container_title,
+            direct_ac3: false,
         });
+    }
+    if let Some((_, trim)) = unnamed_ac3 {
+        (format, params) = super::ac3::admit(format, track_id, params, trim).map_err(error)?;
     }
     if options.enable_gapless && original.codec == CODEC_TYPE_AAC && original.extra_data.is_some() {
         let mut keeper = keeper.map_err(error)?;
@@ -155,6 +197,7 @@ pub(super) fn probe_file_with_options(
         track_id,
         params,
         container_title: None,
+        direct_ac3: false,
     })
 }
 fn error(error: impl std::fmt::Display) -> DecodeError {

@@ -6,12 +6,12 @@ use std::{
 use symphonia::core::errors::{Error, Result};
 
 #[derive(Clone, Copy)]
-pub(super) struct Atom {
+pub(in super::super) struct Atom {
     pub kind: [u8; 4],
     pub body: u64,
     pub end: u64,
 }
-pub(super) struct Reader<'a> {
+pub(in super::super) struct Reader<'a> {
     pub file: &'a mut File,
     pub length: u64,
     remaining: usize,
@@ -96,7 +96,7 @@ impl<'a> Reader<'a> {
         self.bytes(atom.body, length)
     }
 }
-pub(super) fn word(data: &[u8], at: usize) -> Result<u32> {
+pub(in super::super) fn word(data: &[u8], at: usize) -> Result<u32> {
     Ok(u32::from_be_bytes(
         data.get(at..at + 4)
             .ok_or(Error::DecodeError("truncated MP4 word"))?
@@ -104,7 +104,7 @@ pub(super) fn word(data: &[u8], at: usize) -> Result<u32> {
             .map_err(|_| Error::DecodeError("truncated MP4 word"))?,
     ))
 }
-pub(super) fn wide(data: &[u8], at: usize) -> Result<u64> {
+pub(in super::super) fn wide(data: &[u8], at: usize) -> Result<u64> {
     Ok(u64::from_be_bytes(
         data.get(at..at + 8)
             .ok_or(Error::DecodeError("truncated MP4 wide word"))?

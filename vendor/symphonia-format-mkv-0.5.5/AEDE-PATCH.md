@@ -12,4 +12,6 @@ The PCM integer mappings also recognize unsigned eight-bit samples for both
 `A_PCM/INT/LIT` and `A_PCM/INT/BIG`, as required by the Matroska codec mappings.
 Byte order does not change a one-byte sample. Owned eight-bit PCM references
 cover recognition, normalization, exact length and unchanged source bytes.
+`A_AC3` and `A_EAC3` map to Symphonia's shared AC-3 identity. The shared decoder
+takes the syntax, speakers and clock from the first frame, not the container.
 No other demuxer behavior or dependency version changes in this patch.

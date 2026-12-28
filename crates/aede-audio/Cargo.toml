@@ -25,7 +25,7 @@ loudness = ["decode", "dsp", "aede-dsp/loudness"]
 loudness-json = ["loudness", "dep:serde_json"]
 # Optional existing JSON codec; typed DSP and decode-only consumers stay independent.
 profiles-json = ["dsp", "dep:serde_json", "dep:aede-presets"]
-decode = ["dep:symphonia", "dep:symphonia-bundle-flac", "dep:symphonia-format-mkv", "dep:symphonia-codec-vorbis", "dep:audiopus", "dep:audiopus_sys", "dep:ape-decoder", "dep:rusty_aac", "dep:dst-decoder", "dep:cc"]
+decode = ["dep:symphonia", "dep:symphonia-bundle-flac", "dep:symphonia-format-mkv", "dep:symphonia-codec-vorbis", "dep:audiopus", "dep:audiopus_sys", "dep:ape-decoder", "dep:rusty_aac", "dep:dst-decoder", "dep:openjoc-eac3", "dep:cc"]
 # File-handle based original PCM16 and exact APE seeking for CUE clients.
 ape-pcm16 = ["decode"]
 queue = ["dep:rtrb", "dsp"]
@@ -63,6 +63,8 @@ cpal = { version = "0.18.1", optional = true }
 ape-decoder = { version = "=0.3.2", optional = true }
 # Approved profile extension beyond Symphonia's AAC-LC decoder; scalar Rust only.
 rusty_aac = { version = "=1.1.0", default-features = false, optional = true }
+# Approved clean-room AC-3/E-AC-3 frame decoder; scalar Rust without unsafe code.
+openjoc-eac3 = { version = "=0.23.0", optional = true }
 
 # Approved scalar-only DST decompression, shared by DSDIFF and SACD.
 dst-decoder = { version = "=0.1.2", path = "../../vendor/dst-decoder-0.1.2", default-features = false, optional = true }
