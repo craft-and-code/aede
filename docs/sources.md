@@ -518,7 +518,7 @@ By default, properly tagged files or files already holding a MusicBrainz ID are 
       /music/Original/01.flac
 ```
 
-Local matching uses fingerprints previously generated with Chromaprint’s `fpcalc`. An AcoustID API key in `AEDE_ACOUSTID_KEY` is required for the separate online identification step.
+Local matching uses fingerprints previously generated with Chromaprint’s `fpcalc`. An AcoustID API key in `AEDE_ACOUSTID_KEY` is required for the separate online identification step. From 2027, AcoustID also requires a personal user key in `AEDE_ACOUSTID_USER_KEY`.
 
 ## What MusicBrainz Does Not Contain
 

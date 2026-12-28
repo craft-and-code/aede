@@ -14,6 +14,7 @@ pub mod accounts;
 pub mod achievements;
 pub mod acoustic;
 pub mod acoustid;
+pub mod acoustid_submission;
 pub mod analysis;
 pub mod artist_merge;
 pub mod artwork;

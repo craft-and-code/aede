@@ -37,6 +37,9 @@ struct CommandRequest {
     stdin_terminal: bool,
     stdout_terminal: bool,
     acoustid_key: Option<String>,
+    /// Absent in a request from an older client.
+    #[serde(default)]
+    acoustid_user_key: Option<String>,
     fanarttv_key: Option<String>,
     no_color: Option<String>,
     #[serde(default)]
@@ -372,6 +375,7 @@ fn handle_command(
     }
     for (name, value) in [
         ("AEDE_ACOUSTID_KEY", request.acoustid_key),
+        ("AEDE_ACOUSTID_USER_KEY", request.acoustid_user_key),
         ("AEDE_FANARTTV_KEY", request.fanarttv_key),
         ("NO_COLOR", request.no_color),
     ] {
@@ -718,6 +722,7 @@ pub fn delegate_command(
             stdin_terminal: io::stdin().is_terminal(),
             stdout_terminal: io::stdout().is_terminal(),
             acoustid_key: std::env::var("AEDE_ACOUSTID_KEY").ok(),
+            acoustid_user_key: std::env::var("AEDE_ACOUSTID_USER_KEY").ok(),
             fanarttv_key: std::env::var("AEDE_FANARTTV_KEY").ok(),
             no_color: std::env::var("NO_COLOR").ok(),
             cancel_task_id: None,
@@ -793,6 +798,7 @@ pub fn cancel_task(data_dir: &Path, task_id: u64) -> Result<CancelOutcome, Box<d
             stdin_terminal: false,
             stdout_terminal: false,
             acoustid_key: None,
+            acoustid_user_key: None,
             fanarttv_key: None,
             no_color: None,
             cancel_task_id: Some(task_id),

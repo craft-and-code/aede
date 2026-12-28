@@ -119,7 +119,12 @@ pub fn run(
     // Only a live lookup needs an application key. Fetch reads it once so
     // the pass can also run with a fake transport and independent credentials.
     let key = asked.key.as_deref().ok_or_else(acoustid::no_key)?;
-    let secrets = [key.to_owned()];
+    let user = asked.user_key.as_deref();
+    let secrets: Vec<_> = [Some(key), user]
+        .into_iter()
+        .flatten()
+        .map(str::to_owned)
+        .collect();
 
     let (mut named, mut unknown, mut failed) = (0usize, 0usize, 0usize);
     let mut invalid_response = None;
@@ -143,14 +148,24 @@ pub fn run(
             continue;
         };
 
-        let url = acoustid::lookup_url(key, &target.fingerprint.data, target.fingerprint.seconds);
+        let url = acoustid::lookup_url(
+            key,
+            user,
+            &target.fingerprint.data,
+            target.fingerprint.seconds,
+        );
         let answer = match ask_with_backoff(transport, &url, backoff)
             .map_err(|why| private_refusal(why, &secrets))
         {
             Ok(answer) => answer,
             Err(why @ Refusal::AuthorizationRejected(_)) => {
                 println!();
-                return Err(format!("AcoustID refused: {why}. Check the configured key.").into());
+                let advice = if user.is_none() {
+                    acoustid::no_user_key()
+                } else {
+                    "Check the configured keys.".into()
+                };
+                return Err(format!("AcoustID refused: {why}. {advice}").into());
             }
             Err(why) if why.must_stop() => return Err(why.into()),
             Err(why) if defer(&mut pending, target, retried, &why) => {

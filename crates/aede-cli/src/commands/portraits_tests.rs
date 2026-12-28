@@ -236,6 +236,7 @@ fn path_shaped_source_identifiers_cannot_choose_a_portrait_destination() {
                 langs: vec!["en".into()],
                 key: None,
                 portrait_key: None,
+                user_key: None,
             },
         )
         .unwrap();
@@ -1064,6 +1065,7 @@ fn portrait_asked(again: bool) -> crate::commands::fetch::Asked<'static> {
         langs: vec!["en".into()],
         key: None,
         portrait_key: None,
+        user_key: None,
     }
 }
 

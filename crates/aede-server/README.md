@@ -198,7 +198,7 @@ Other fields: `full: bool`, `threads: integer` (0–64; 0 chooses automatically)
 
 ### Fetch parameters
 
-All booleans default to false. `targets: string[]` contains artist/album names or server-side folders, just like positional CLI arguments (at most 64 nonempty strings, 4096 bytes each). Use absolute paths for unambiguous folder selection. The server environment supplies default external-service keys. Authenticated administrators can provide bounded `service_keys: {fanarttv?: string, acoustid?: string}` for one fetch job; these keys are neither persisted nor included in task metadata. The CLI callback passes them in the child environment and redacts captured output. A request cannot select other environment variables, the data folder or executable arguments. Status advertises `fetch_service_keys` only with the administrative profile; HTTPS administration requires a named administrator session.
+All booleans default to false. `targets: string[]` contains artist/album names or server-side folders, just like positional CLI arguments (at most 64 nonempty strings, 4096 bytes each). Use absolute paths for unambiguous folder selection. The server environment supplies default external-service keys. Authenticated administrators can provide bounded `service_keys: {fanarttv?: string, acoustid?: string, acoustid_user?: string}` for one fetch job; these keys are neither persisted nor included in task metadata. The CLI callback passes them in the child environment and redacts captured output. A request cannot select other environment variables, the data folder or executable arguments. Status advertises `fetch_service_keys` only with the administrative profile; HTTPS administration requires a named administrator session.
 
 Pass flags: `summaries,discography,covers,lyrics,identify,credits,recordings,portraits,logos,labels,fanart`. With no pass flags, `{}` runs the ordinary CLI MusicBrainz identification pass; it is **not** a no-op. Selection and dependencies follow [fetch help](../../docs/sources.md).
 
@@ -449,6 +449,7 @@ The optional `library_tools_v1` capability exposes explicit administrator mainte
 | --- | --- |
 | `/api/admin/v1/library-tools/credits` | GET paged exact-scope credits; POST add, exclude or restore |
 | `/api/admin/v1/library-tools/artist-merges` | GET shared filing choices; POST set or remove a rule for the next scan |
+| `/api/admin/v1/library-tools/acoustid` | GET tracks that may be added to AcoustID; POST sends the chosen ones |
 | `/api/admin/v1/library-tools/disc-names` | GET entered names for an SACD or Blu-ray edition; POST replaces them for the next scan |
 | `/api/admin/v1/library-tools/integrity` | GET dated paged integrity evidence; POST explicit missing/all/resume check |
 | `/api/admin/v1/library-tools/integrity/duplicates` | GET retained whole-file, exact PCM or acoustic duplicate groups |

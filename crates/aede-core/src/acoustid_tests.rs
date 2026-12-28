@@ -288,7 +288,7 @@ fn a_fingerprint_survives_the_query_string_it_is_put_into() {
     // Base64 carries `+` and `/`, and both mean something else in a query
     // string: a fingerprint sent raw comes back "not found" for a file the
     // service knows perfectly well.
-    let url = lookup_url("KEY123", "AQAA+bc/de=", 183);
+    let url = lookup_url("KEY123", None, "AQAA+bc/de=", 183);
     assert!(url.starts_with(WEB_SERVICE));
     assert!(url.contains("client=KEY123"));
     assert!(url.contains("duration=183"));
@@ -325,4 +325,10 @@ fn interactive_candidates_keep_distinct_recordings_in_confidence_order() {
     assert_eq!(values[0], best(&response).unwrap());
     assert_eq!(values[1].recording, "b1a9c0de-2222-4222-8222-222222222222");
     assert!(candidates(&json(r#"{"status":"error","results":[]}"#)).is_empty());
+}
+
+#[test]
+fn a_personal_key_is_added_to_the_lookup_only_when_one_is_set() {
+    assert!(!lookup_url("KEY", None, "AQAA", 10).contains("user="));
+    assert!(lookup_url("KEY", Some("a+b"), "AQAA", 10).contains("&user=a%2Bb&"));
 }

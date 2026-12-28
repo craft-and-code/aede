@@ -24,12 +24,24 @@ pub fn of_checked(
     program: &std::path::Path,
     path: &std::path::Path,
     timeout: Duration,
+    current: impl FnMut() -> Result<(), String>,
+) -> Result<Fingerprint, String> {
+    // Zero asks fpcalc for the complete input.
+    of_first_seconds(program, path, 0, timeout, current)
+}
+
+/// [`of_checked`] over the first `length` seconds. The reported duration stays that of the file.
+pub fn of_first_seconds(
+    program: &std::path::Path,
+    path: &std::path::Path,
+    length: u32,
+    timeout: Duration,
     mut current: impl FnMut() -> Result<(), String>,
 ) -> Result<Fingerprint, String> {
     current()?;
     let path = local_file(path)?;
     let mut child = Command::new(program)
-        .args(["-length", "0"])
+        .args(["-length", &length.to_string()])
         .arg(path)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

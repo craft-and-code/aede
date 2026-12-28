@@ -489,7 +489,7 @@ Par défaut, les fichiers correctement renseignés ou possédant déjà un ident
       /music/Original/01.flac
 ```
 
-La comparaison locale utilise les empreintes déjà calculées par l’outil `fpcalc` de Chromaprint. La clé d’API AcoustID dans `AEDE_ACOUSTID_KEY` est requise pour l’identification en ligne.
+La comparaison locale utilise les empreintes déjà calculées par l’outil `fpcalc` de Chromaprint. La clé d’API AcoustID dans `AEDE_ACOUSTID_KEY` est requise pour l’identification en ligne. À partir de 2027, AcoustID exige aussi une clé utilisateur personnelle dans `AEDE_ACOUSTID_USER_KEY`.
 
 <div id="what-musicbrainz-does-not-contain" data-legacy-anchor></div>
 

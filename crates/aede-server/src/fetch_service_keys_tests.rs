@@ -2,13 +2,14 @@ use super::*;
 #[test]
 fn job_credentials_are_bounded_and_debug_never_contains_their_values() {
     let keys: FetchServiceKeys = serde_json::from_str(
-        r#"{"fanarttv":"fictional-fanart-key","acoustid":"fictional-acoustid-key"}"#,
+        r#"{"fanarttv":"fictional-fanart-key","acoustid":"fictional-acoustid-key","acoustid_user":"fictional-user-key"}"#,
     )
     .unwrap();
     assert!(keys.valid());
     let debug = format!("{keys:?}");
     assert!(!debug.contains("fictional-fanart-key"));
     assert!(!debug.contains("fictional-acoustid-key"));
+    assert!(!debug.contains("fictional-user-key"));
     assert!(debug.contains("true"));
     for key in [
         "".into(),

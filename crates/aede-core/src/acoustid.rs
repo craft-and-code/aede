@@ -63,7 +63,22 @@ pub const KEY_VARIABLE: &str = "AEDE_ACOUSTID_KEY";
 /// that `AEDE_ACOUSTID_KEY=""` and no variable at all mean the same thing
 /// wherever the question is asked.
 pub fn key() -> Option<String> {
-    std::env::var(KEY_VARIABLE)
+    environment(KEY_VARIABLE)
+}
+
+/// The environment variable holding the personal user key.
+///
+/// AcoustID requires it for every contribution, and for lookups from 1 January 2027. It belongs to
+/// a person, never to the program.
+pub const USER_KEY_VARIABLE: &str = "AEDE_ACOUSTID_USER_KEY";
+
+/// The user key this machine holds, read at the edge like [`key`].
+pub fn user_key() -> Option<String> {
+    environment(USER_KEY_VARIABLE)
+}
+
+fn environment(name: &str) -> Option<String> {
+    std::env::var(name)
         .ok()
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty())
@@ -90,9 +105,12 @@ const META: &str = "recordings+releasegroups";
 /// The fingerprint is base64 and carries `+` and `/`, both of which mean
 /// something else in a query string, so it is escaped — a fingerprint sent raw
 /// comes back as "not found" for a file the service knows perfectly well.
-pub fn lookup_url(key: &str, fingerprint: &str, seconds: u32) -> String {
+pub fn lookup_url(key: &str, user: Option<&str>, fingerprint: &str, seconds: u32) -> String {
+    let user = user.map_or_else(String::new, |user| {
+        format!("&user={}", encode_component(user))
+    });
     format!(
-        "{WEB_SERVICE}?client={}&meta={META}&duration={seconds}&fingerprint={}",
+        "{WEB_SERVICE}?client={}{user}&meta={META}&duration={seconds}&fingerprint={}",
         encode_component(key),
         encode_component(fingerprint)
     )
@@ -299,6 +317,14 @@ pub fn refused(response: &Json) -> Option<String> {
     checked_candidates(response)
         .err()
         .map(|failure| failure.to_string())
+}
+
+/// What to tell somebody whose lookups were refused while no user key was set.
+pub fn no_user_key() -> String {
+    format!(
+        "AcoustID requires a personal user key for lookups from 1 January 2027, and none is set. \
+         Get one at https://acoustid.org/api-key and set {USER_KEY_VARIABLE}."
+    )
 }
 
 /// What to tell somebody who has no application key.

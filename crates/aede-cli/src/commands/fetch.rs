@@ -180,6 +180,12 @@ impl Ask for Http {
     fn get_json(&mut self, url: &str) -> Result<Json, Refusal> {
         if url.starts_with("https://api.discogs.com/") {
             self.discogs.get_json(url).map_err(http_refusal)
+        } else if url.starts_with(aede_core::acoustid::WEB_SERVICE) && !url.contains("&user=") {
+            // The service answers 400 to every lookup without a user key, not to this file alone.
+            self.general.get_json(url).map_err(|error| match error {
+                aede_core::http::Error::Status(400) => Refusal::AuthorizationRejected(400),
+                other => http_refusal(other),
+            })
         } else {
             self.general.get_json(url).map_err(http_refusal)
         }
@@ -608,6 +614,8 @@ pub(super) struct Asked<'a> {
     /// every thread, so a pass that reaches for it cannot be handed a different
     /// answer by a test. Gathered at the edge, like everything else in here.
     pub key: Option<String>,
+    /// The personal AcoustID key, from `AEDE_ACOUSTID_USER_KEY`, gathered like [`Asked::key`].
+    pub user_key: Option<String>,
     /// The Fanart.tv key, from `AEDE_FANARTTV_KEY`, when this machine has one.
     ///
     /// Gathered here for the same reason [`Asked::key`] is — see
@@ -1639,6 +1647,7 @@ fn run_with_identification_policy(
         again: args.has("full"),
         dry_run: args.has("dry-run"),
         key: aede_core::acoustid::key(),
+        user_key: aede_core::acoustid::user_key(),
         portrait_key: aede_core::fanarttv::key(),
         // `--lang` is a statement of intent and the locale is a guess about
         // one, so the option wins. Neither is read anywhere but here.

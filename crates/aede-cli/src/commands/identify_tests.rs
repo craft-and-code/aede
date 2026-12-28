@@ -115,6 +115,7 @@ fn with_key(
         images: false,
         fanart: Default::default(),
         key: key.map(str::to_string),
+        user_key: None,
         portrait_key: None,
         langs: vec!["en".to_string()],
         size_requested: false,
@@ -359,7 +360,8 @@ fn m1_audit_acoustic_receipts_follow_both_fingerprint_data_and_duration() {
             } else {
                 fingerprint.seconds += 1;
             }
-            let expected = acoustid::lookup_url("TESTKEY", &fingerprint.data, fingerprint.seconds);
+            let expected =
+                acoustid::lookup_url("TESTKEY", None, &fingerprint.data, fingerprint.seconds);
             let raw = fingerprint.data.clone();
             let mut failed = Canned {
                 answers: vec![Err(Refusal::Failed("temporary fixture failure".into()))],
@@ -824,6 +826,11 @@ fn a_bad_key_stops_the_run_instead_of_condemning_the_whole_library() {
         )
         .expect_err("it must stop");
         assert!(error.to_string().contains(message), "{error}");
+        assert_eq!(
+            error.to_string().contains("AEDE_ACOUSTID_USER_KEY"),
+            message != "invalid API key",
+            "a refused lookup without a user key says which key is missing: {error}"
+        );
         assert_eq!(transport.asked.len(), 1);
         assert!(layer.records.is_empty());
     }

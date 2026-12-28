@@ -118,7 +118,7 @@ A MusicBrainz rejection under the current artist reference blocks link completio
 
 Release type fields are checked in name searches, exact group/edition lookups and discography browsing: unreadable primary/secondary types cannot become a studio album by default. A failed refresh preserves the earlier answer and its review. The same check reopens an unreadable cached discography; unknown future type names remain readable. AcoustID recording metadata likewise requires valid MusicBrainz UUIDs, preserving existing evidence and reviews on failure rather than storing an unusable match or a miss.
 
-The [AcoustID service documentation](https://acoustid.org/webservice#api-keys) announces a user key requirement for lookups from 2027-01-01. This client currently supports the application key through `AEDE_ACOUSTID_KEY`; user-key configuration/connection still requires a compatibility update.
+The [AcoustID service documentation](https://acoustid.org/webservice#api-keys) announces a user key requirement for lookups from 2027-01-01. Set the application key in `AEDE_ACOUSTID_KEY` and your personal user key, from [your AcoustID account](https://acoustid.org/api-key), in `AEDE_ACOUSTID_USER_KEY`. Without a user key, a refused lookup says which key is missing.
 
 ## Syntax and arguments
 
@@ -140,7 +140,7 @@ An optional `--artist-ref REF` narrows `--summaries` alone to one exact local ar
 | `--summaries` | Fetch Wikipedia introductory prose via Wikidata, with language, attribution and licence. |
 | `--discography` | Fetch MusicBrainz releases credited to artists; missing compares these with the local catalog. |
 | `--covers` | Fetch missing front covers from Cover Art Archive; local images are never replaced. |
-| `--identify` | Ask AcoustID about stored fingerprints; first compute them with fingerprint. Requires AEDE_ACOUSTID_KEY. |
+| `--identify` | Ask AcoustID about stored fingerprints; first compute them with fingerprint. Requires AEDE_ACOUSTID_KEY, and AEDE_ACOUSTID_USER_KEY from 2027. |
 | `--credits` | Fetch recording, composition and exact-edition MusicBrainz credits and explicit work/part relationships using known IDs. |
 | `--credit-ref REF` | Restrict `--credits` to one exact track or edition; no positional targets or other passes. |
 | `--lyrics-choice ID` | For one exact audio file with `--lyrics` alone: 0 searches versions; a positive LRCLIB ID selects and revalidates that version. A unique compatible version with known duration can be saved during search. |

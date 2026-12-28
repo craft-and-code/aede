@@ -316,11 +316,16 @@ fn run_one(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let mut secrets: Vec<String> = ["AEDE_ACOUSTID_KEY", "AEDE_FANARTTV_KEY", "AEDE_ADMIN_TOKEN"]
-        .into_iter()
-        .filter_map(|key| std::env::var(key).ok())
-        .filter(|value| !value.is_empty())
-        .collect();
+    let mut secrets: Vec<String> = [
+        "AEDE_ACOUSTID_KEY",
+        "AEDE_ACOUSTID_USER_KEY",
+        "AEDE_FANARTTV_KEY",
+        "AEDE_ADMIN_TOKEN",
+    ]
+    .into_iter()
+    .filter_map(|key| std::env::var(key).ok())
+    .filter(|value| !value.is_empty())
+    .collect();
     secrets.extend(service_environment(&mut command, &request));
     let (check, progress) = match request {
         JobRequest::Check(check) => (Some(check), None),
@@ -353,6 +358,7 @@ fn service_environment(command: &mut Command, request: &JobRequest) -> Vec<Strin
         for (name, key) in [
             ("AEDE_FANARTTV_KEY", &keys.fanarttv),
             ("AEDE_ACOUSTID_KEY", &keys.acoustid),
+            ("AEDE_ACOUSTID_USER_KEY", &keys.acoustid_user),
         ] {
             if let Some(secret) = key {
                 command.env(name, secret);

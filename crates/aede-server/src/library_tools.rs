@@ -7,6 +7,9 @@ use aede_core::{
 };
 use serde_json::{Value, json as value};
 use std::hash::{Hash, Hasher};
+#[cfg(feature = "fetch")]
+#[path = "library_tools_acoustid.rs"]
+mod acoustid;
 #[path = "library_tools_credits.rs"]
 mod credits;
 #[path = "library_tools_disc_names.rs"]
@@ -24,7 +27,10 @@ mod merges;
 mod tests;
 
 pub(super) fn routes() -> Router<ApiState> {
-    Router::new()
+    let routes = Router::new();
+    #[cfg(feature = "fetch")]
+    let routes = routes.merge(acoustid::routes());
+    routes
         .merge(credits::routes())
         .merge(merges::routes())
         .merge(disc_names::routes())

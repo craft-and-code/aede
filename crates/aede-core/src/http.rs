@@ -318,6 +318,37 @@ impl Client {
         read_json_body(response.body_mut())
     }
 
+    /// Like [`Client::post_form_json`], for a service that explains a refusal in its answer: any
+    /// status is returned with its JSON body.
+    pub fn post_form_json_status(
+        &mut self,
+        url: &str,
+        fields: &[(&str, &str)],
+        headers: &[(&str, &str)],
+    ) -> Result<(u16, Json), Error> {
+        self.wait_turn();
+        let mut request = self
+            .agent
+            .post(url)
+            .config()
+            .max_redirects(0)
+            .http_status_as_error(false)
+            .build()
+            .header("User-Agent", &self.user_agent)
+            .header("Accept", "application/json");
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        let response = request.send_form(fields.iter().copied());
+        self.last = Some(Instant::now());
+        let mut response = response.map_err(from_ureq)?;
+        let status = response.status().as_u16();
+        read_json_body(response.body_mut())
+            .map(|body| (status, body))
+            // A refusal without an explanation is still a refusal.
+            .map_err(|error| if status == 200 { error } else { status_error(status) })
+    }
+
     /// Use an explicit authorization header with a fixed provider client.
     pub(crate) fn get_json_with_auth(
         &mut self,
@@ -434,13 +465,20 @@ fn read_limited(reader: impl std::io::Read, limit: u64) -> Result<Vec<u8>, Error
 }
 
 /// Preserves HTTP status meaning while hiding the dependency's error types.
+fn status_error(code: u16) -> Error {
+    if code == 503 {
+        Error::RateLimited
+    } else {
+        Error::Status(code)
+    }
+}
+
 fn from_ureq(error: ureq::Error) -> Error {
     match error {
         // 503 is what MusicBrainz answers when the rate is exceeded, and it
         // answers it to everything until the rate drops — so it has to be told
         // apart from an ordinary failure, which a retry could survive.
-        ureq::Error::StatusCode(503) => Error::RateLimited,
-        ureq::Error::StatusCode(code) => Error::Status(code),
+        ureq::Error::StatusCode(code) => status_error(code),
         other => Error::Network(other.to_string()),
     }
 }

@@ -358,6 +358,7 @@ fn test_request(command: &str, cancel_task_id: Option<u64>) -> CommandRequest {
         stdin_terminal: false,
         stdout_terminal: false,
         acoustid_key: None,
+        acoustid_user_key: None,
         fanarttv_key: None,
         no_color: None,
         cancel_task_id,

@@ -368,6 +368,7 @@ fn client_service_keys_are_child_only_and_redacted_from_captured_output() {
         service_keys: Some(aede_server::FetchServiceKeys {
             fanarttv: Some("client-fictional-key".into()),
             acoustid: None,
+            acoustid_user: Some("private-user".into()),
         }),
         dry_run: true,
         ..Default::default()
@@ -380,7 +381,10 @@ fn client_service_keys_are_child_only_and_redacted_from_captured_output() {
     assert!(!format!("{job:?}").contains("client-fictional-key"));
     let mut command = Command::new("sh");
     command
-        .args(["-c", "printf '%s' \"$AEDE_FANARTTV_KEY\""])
+        .args([
+            "-c",
+            "printf '%s|%s' \"$AEDE_FANARTTV_KEY\" \"$AEDE_ACOUSTID_USER_KEY\"",
+        ])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -388,7 +392,7 @@ fn client_service_keys_are_child_only_and_redacted_from_captured_output() {
     let secrets = service_environment(&mut command, &job);
     let output = execute(command, Arc::new(AtomicBool::new(false)), &secrets).unwrap();
     assert_eq!(output.exit_code, 0);
-    assert_eq!(output.stdout, "[redacted]");
+    assert_eq!(output.stdout, "[redacted]|[redacted]");
     assert_eq!(std::env::var("AEDE_FANARTTV_KEY").ok(), before);
 }
 

@@ -213,6 +213,8 @@ pub(super) async fn status(State(state): State<ApiState>) -> Json<Status> {
         capabilities.push("file_tag_pictures_v1");
         if cfg!(feature = "fetch") {
             capabilities.push("file_tags_identify_v1");
+            capabilities.push("acoustid_contribution_v1");
+            capabilities.push("acoustid_user_key_v1");
         }
         capabilities.push("library_integrity_v1");
         capabilities.push("library_maintenance_v1");

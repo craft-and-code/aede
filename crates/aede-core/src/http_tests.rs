@@ -441,3 +441,35 @@ fn explicit_provider_key_headers_do_not_follow_redirects_or_enter_the_url() {
         std::io::ErrorKind::WouldBlock
     );
 }
+
+#[test]
+fn a_refusal_is_returned_with_the_reason_the_service_gives() {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = std::thread::spawn(move || {
+        for (status, body) in [("400 Bad Request", "{\"code\":6}"), ("500 Error", "<html>")] {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut bytes = [0; 4096];
+            let mut text = String::new();
+            while !text.contains("a=b") {
+                let length = stream.read(&mut bytes).unwrap();
+                assert!(length > 0);
+                text.push_str(&String::from_utf8_lossy(&bytes[..length]));
+            }
+            write!(
+                stream,
+                "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+        }
+    });
+    let mut client = Client::new("Aede fixture", Duration::ZERO);
+    let mut ask =
+        || client.post_form_json_status(&format!("http://{address}/"), &[("a", "b")], &[]);
+    let (status, answer) = ask().unwrap();
+    assert_eq!((status, answer.field_f64("code")), (400, Some(6.0)));
+    assert_eq!(ask(), Err(Error::Status(500)));
+    server.join().unwrap();
+}
