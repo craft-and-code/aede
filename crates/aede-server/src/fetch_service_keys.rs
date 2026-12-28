@@ -9,6 +9,8 @@ pub struct FetchServiceKeys {
     pub fanarttv: Option<String>,
     /// AcoustID application key; absent retains the server's configured key.
     pub acoustid: Option<String>,
+    /// AcoustID account key; absent retains the server's configured key.
+    pub acoustid_user: Option<String>,
 }
 impl std::fmt::Debug for FetchServiceKeys {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -16,16 +18,21 @@ impl std::fmt::Debug for FetchServiceKeys {
             .debug_struct("FetchServiceKeys")
             .field("fanarttv_configured", &self.fanarttv.is_some())
             .field("acoustid_configured", &self.acoustid.is_some())
+            .field("acoustid_user_configured", &self.acoustid_user.is_some())
             .finish()
     }
 }
 impl FetchServiceKeys {
     pub(super) fn valid(&self) -> bool {
-        [&self.fanarttv, &self.acoustid].into_iter().all(|value| {
-            value.as_ref().is_none_or(|key| {
-                !key.trim().is_empty() && key.len() <= 1024 && !key.chars().any(char::is_control)
+        [&self.fanarttv, &self.acoustid, &self.acoustid_user]
+            .into_iter()
+            .all(|value| {
+                value.as_ref().is_none_or(|key| {
+                    !key.trim().is_empty()
+                        && key.len() <= 1024
+                        && !key.chars().any(char::is_control)
+                })
             })
-        })
     }
 }
 #[cfg(test)]

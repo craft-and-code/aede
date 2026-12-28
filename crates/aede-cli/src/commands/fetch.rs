@@ -41,6 +41,14 @@ pub trait Ask {
     /// Fetches a URL and parses the answer, or says why it could not.
     fn get_json(&mut self, url: &str) -> Result<Json, Refusal>;
 
+    /// Submit a form with AcoustID credentials in headers.
+    fn acoustid_lookup(
+        &mut self,
+        _lookup: &aede_core::acoustid::Lookup<'_>,
+    ) -> Result<Json, Refusal> {
+        Err(Refusal::Failed("AcoustID transport unavailable".into()))
+    }
+
     /// Fetches a URL and hands back what came, unread.
     ///
     /// For the one thing this program downloads that is not an answer: an
@@ -177,6 +185,13 @@ fn http_refusal(error: aede_core::http::Error) -> Refusal {
 
 #[cfg(feature = "fetch")]
 impl Ask for Http {
+    fn acoustid_lookup(
+        &mut self,
+        lookup: &aede_core::acoustid::Lookup<'_>,
+    ) -> Result<Json, Refusal> {
+        self.general.acoustid_lookup(lookup).map_err(http_refusal)
+    }
+
     fn get_json(&mut self, url: &str) -> Result<Json, Refusal> {
         if url.starts_with("https://api.discogs.com/") {
             self.discogs.get_json(url).map_err(http_refusal)
@@ -608,6 +623,8 @@ pub(super) struct Asked<'a> {
     /// every thread, so a pass that reaches for it cannot be handed a different
     /// answer by a test. Gathered at the edge, like everything else in here.
     pub key: Option<String>,
+    /// AcoustID user key, kept separate from the application key.
+    pub acoustid_user_key: Option<String>,
     /// The Fanart.tv key, from `AEDE_FANARTTV_KEY`, when this machine has one.
     ///
     /// Gathered here for the same reason [`Asked::key`] is — see
@@ -1639,6 +1656,7 @@ fn run_with_identification_policy(
         again: args.has("full"),
         dry_run: args.has("dry-run"),
         key: aede_core::acoustid::key(),
+        acoustid_user_key: aede_core::acoustid::user_key(),
         portrait_key: aede_core::fanarttv::key(),
         // `--lang` is a statement of intent and the locale is a guess about
         // one, so the option wins. Neither is read anywhere but here.
@@ -2170,7 +2188,7 @@ pub(super) fn ask_bytes(
     request_with_backoff(|| transport.get_bytes(url), backoff)
 }
 
-fn request_with_backoff<T>(
+pub(super) fn request_with_backoff<T>(
     mut request: impl FnMut() -> Result<T, Refusal>,
     backoff: &[std::time::Duration],
 ) -> Result<T, Refusal> {

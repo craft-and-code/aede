@@ -57,7 +57,11 @@ The locked offline Aède gate passed, including 5,830 Rust tests, four doctests,
 
 The bulk lyrics path omits the provider marker on an exact timed LRCLIB hit. Version-choice and fallback results already attach a marker. The missing metadata does not prevent display or synchronization of the sidecar.
 
+On the next direct attempt, MusicBrainz stored both label identities. Discogs refused the linked Blackened label biography with HTTP 401. The contributor-portrait retry remained rate-limited.
+
+The two-key Phémios build retained both keys across a restart. The first lookup surfaced AcoustID's explicit refusal of the user key. After replacing the key, the same native tag-editor lookup identified Metallica's “Battery” and opened its MusicBrainz editions, including the 1986 release of `Master of Puppets`. A separate Phémios enrichment task delegated to the Aède CLI identified all four fingerprinted tracks in the disposable catalogue.
+
 ## Still open
 
 - Acceptance remains open for actual OpenSubsonic clients and other target platforms. The delegated CLI built without `fetch` still needs an end-to-end capability check.
-- Retry the MusicBrainz label and Wikimedia contributor-portrait requests after the rate limits clear, then complete a direct Discogs label check. Test AcoustID with the user-key requirement announced for 2027-01-01. The temporary application key exercise establishes the current lookup path.
+- Retry the Wikimedia contributor portrait after its rate limit clears. Discogs label biography acceptance requires a successful provider response. AcoustID's mandatory user-key policy starts on 2027-01-01.

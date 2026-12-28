@@ -20,7 +20,7 @@ Un lien Discogs exploitable conservé dans une preuve MusicBrainz fiable de labe
 
 Les réponses et images locales existantes sont réutilisées ; --full redemande les réponses, sans écraser les images locales. --dry-run liste les demandes sans les envoyer. Un gros traitement peut demander confirmation ; --yes l’accepte. Les réponses terminées sont sauvegardées progressivement : une reprise les réutilise. Avec le serveur Unix local, le travail survit à la déconnexion de la CLI et s’arrête via cancel.
 
-Les identifiants MusicBrainz connus permettent des crédits précis d’enregistrement/œuvre/édition ; propositions approximatives et conflits restent des preuves séparées pour review. Les passes secondaires de discographie, résumés et images suivent seulement une identité exacte ou explicitement acceptée ; les propositions rejetées sont ignorées. Accepter une correspondance conserve son score initial. --credits et --recordings sont équivalents ; les demandes de crédits d’enregistrement correspondent aux noms d’artistes, aux titres d’albums et aux titres de pistes. --identify utilise les empreintes et AEDE_ACOUSTID_KEY ; --fanart/--logos exigent AEDE_FANARTTV_KEY. Garder les clés dans l’environnement, jamais une page publique ni URL.
+Les identifiants MusicBrainz connus permettent des crédits précis d’enregistrement/œuvre/édition ; propositions approximatives et conflits restent des preuves séparées pour review. Les passes secondaires de discographie, résumés et images suivent seulement une identité exacte ou explicitement acceptée ; les propositions rejetées sont ignorées. Accepter une correspondance conserve son score initial. --credits et --recordings sont équivalents ; les demandes de crédits d’enregistrement correspondent aux noms d’artistes, aux titres d’albums et aux titres de pistes. --identify utilise les empreintes et les clés AcoustID ; --fanart/--logos exigent AEDE_FANARTTV_KEY. Garder les clés dans l’environnement, jamais une page publique ni URL.
 
 `aede fetch --credits --credit-ref REF --yes` limite l’enrichissement à une piste ou une édition précise. Une piste couvre son enregistrement et son œuvre ; une édition couvre aussi ses enregistrements identifiés. Les réponses terminées déjà conservées sont réutilisées.
 
@@ -114,7 +114,7 @@ Un refus MusicBrainz enregistré sous la référence actuelle empêche de compl�
 
 Les types de parution sont vérifiés dans les recherches par nom, les recherches exactes de groupes/éditions et les discographies : des types principal ou secondaires illisibles ne deviennent pas un album studio par défaut. Une actualisation en échec conserve la réponse précédente et sa décision de revue. Le même contrôle permet de redemander une discographie en cache illisible ; les futurs noms de types restent lisibles. Les métadonnées d’enregistrement AcoustID exigent aussi des UUID MusicBrainz valides ; un échec conserve les preuves et décisions existantes, sans enregistrer une correspondance inutilisable ni une absence.
 
-La [documentation du service AcoustID](https://acoustid.org/webservice#api-keys) annonce une clé utilisateur obligatoire pour les recherches à partir du 1er janvier 2027. Ce client gère actuellement la clé d’application via `AEDE_ACOUSTID_KEY` ; la configuration ou connexion d’une clé utilisateur nécessite encore une adaptation.
+Renseignez la clé d’application dans `AEDE_ACOUSTID_KEY` et la clé personnelle affichée sur [votre compte AcoustID](https://acoustid.org/api-key) dans `AEDE_ACOUSTID_USER_KEY`. La clé personnelle est réutilisable dans plusieurs applications. AcoustID exige les deux clés pour les recherches à partir du 1er janvier 2027. Aède les envoie dans les en-têtes HTTPS et place l’empreinte et la durée dans le corps de la requête. [Documentation du service AcoustID](https://acoustid.org/webservice#api-keys).
 
 ## Syntaxe et arguments
 
@@ -134,7 +134,7 @@ Zéro ou plusieurs dossiers existants ou noms. Citer les noms composés. Un chem
 | `--summaries` | Récupérer le texte introductif Wikipedia via Wikidata, avec langue, attribution et licence. |
 | `--discography` | Récupérer les parutions MusicBrainz des artistes ; missing les compare au catalogue local. |
 | `--covers` | Récupérer les pochettes manquantes depuis Cover Art Archive ; les images locales ne sont jamais remplacées. |
-| `--identify` | Interroger AcoustID avec les empreintes mémorisées ; les calculer d’abord avec fingerprint. Nécessite AEDE_ACOUSTID_KEY. |
+| `--identify` | Interroger AcoustID avec les empreintes mémorisées ; les calculer d’abord avec fingerprint. Utilise `AEDE_ACOUSTID_KEY` et `AEDE_ACOUSTID_USER_KEY`. |
 | `--credits` | Récupérer les crédits MusicBrainz d’enregistrement, composition et édition exacte, ainsi que les relations œuvre/partie à partir des identifiants connus. |
 | `--credit-ref REF` | Limiter `--credits` à une piste ou une édition précise, sans cible positionnelle ni autre passe. |
 | `--recordings` | Ancienne écriture de --credits ; comportement identique. |

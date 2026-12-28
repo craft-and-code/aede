@@ -274,8 +274,8 @@ fn an_error_answered_with_two_hundred_is_still_an_error() {
     // A bad key answers `200 OK` with `"status": "error"`. A client reading
     // only the HTTP code would file "this file is unknown" for every file in
     // the library, and the reader would conclude their music is unidentifiable.
-    let bad = json(r#"{"status":"error","error":{"code":4,"message":"invalid API key"}}"#);
-    assert_eq!(refused(&bad).as_deref(), Some("invalid API key"));
+    let bad = json(r#"{"status":"error","error":{"message":"lookup refused"}}"#);
+    assert_eq!(refused(&bad).as_deref(), Some("lookup refused"));
     assert_eq!(best(&bad), None);
 
     // An answer with no status at all is not trusted either.
@@ -284,26 +284,43 @@ fn an_error_answered_with_two_hundred_is_still_an_error() {
 }
 
 #[test]
-fn a_fingerprint_survives_the_query_string_it_is_put_into() {
-    // Base64 carries `+` and `/`, and both mean something else in a query
-    // string: a fingerprint sent raw comes back "not found" for a file the
-    // service knows perfectly well.
-    let url = lookup_url("KEY123", "AQAA+bc/de=", 183);
-    assert!(url.starts_with(WEB_SERVICE));
-    assert!(url.contains("client=KEY123"));
-    assert!(url.contains("duration=183"));
-    assert!(
-        url.contains("fingerprint=AQAA%2Bbc%2Fde%3D"),
-        "the fingerprint must be escaped: {url}"
+fn a_lookup_carries_the_two_keys_only_in_headers() {
+    let lookup = Lookup::new("application-fixture", Some("user-fixture"), "AQ+/=", 183);
+    assert_eq!(
+        lookup.fields(),
+        [
+            ("meta", "recordings releasegroups"),
+            ("duration", "183"),
+            ("fingerprint", "AQ+/=")
+        ]
     );
-    assert!(!url.contains("AQAA+bc/de="), "and not sent raw: {url}");
+    assert_eq!(
+        lookup.headers(),
+        [
+            ("Acoustid-App-Key", "application-fixture"),
+            ("Acoustid-User-Key", "user-fixture")
+        ]
+    );
+    assert_eq!(
+        Lookup::new("application-fixture", None, "AQ+/=", 183).headers(),
+        [("Acoustid-App-Key", "application-fixture")]
+    );
+}
 
-    // Without `meta` the answer carries the service's own identifiers and
-    // nothing else — true, and useless for naming a file.
-    // The `+` between the two values is left as the service's documentation
-    // writes it: escaping it would be a guess made against something that
-    // cannot be tried from here.
-    assert!(url.contains("meta=recordings+releasegroups"), "{url}");
+#[test]
+fn credential_errors_cannot_be_taken_for_empty_results_or_echo_provider_details() {
+    for (code, expected) in [
+        (4, LookupFailure::InvalidApplicationKey),
+        (6, LookupFailure::InvalidUserKey),
+        (21, LookupFailure::UserKeyRequired),
+    ] {
+        let response = json(&format!(
+            r#"{{"status":"error","error":{{"code":{code},"message":"provider detail"}}}}"#
+        ));
+        let actual = checked_candidates(&response).unwrap_err();
+        assert_eq!(actual, expected);
+        assert!(!actual.to_string().contains("provider detail"));
+    }
 }
 
 #[test]

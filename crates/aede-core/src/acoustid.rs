@@ -1,7 +1,7 @@
 //! AcoustID: what a recording is, asked of its sound.
 //!
 //! Deliberately **no network**, like [`crate::musicbrainz`] and
-//! [`crate::coverart`]: this module builds the address to ask and reads the
+//! [`crate::coverart`]: this module prepares the lookup and reads the
 //! answer somebody else fetched. Reaching it is the client's job.
 //!
 //! # What it answers, and what it cannot
@@ -33,7 +33,6 @@
 //! writer; a fingerprint result cannot authorize publication.
 
 use crate::json::Json;
-use crate::url::encode_component;
 
 /// The name records from this service carry in `sources.json`.
 pub const SOURCE: &str = "acoustid";
@@ -45,9 +44,12 @@ pub const WEB_SERVICE: &str = "https://api.acoustid.org/v2/lookup";
 ///
 /// AcoustID requires one and Aède ships none, for a reason worth stating:
 /// a key baked into an open-source binary is a key every copy of the program
-/// shares, and the quota with it. Registering takes a minute and the key is
-/// free — [`no_key`] says where.
+/// shares. If that key is disabled, lookups stop for all those copies.
+/// See [`no_key`] to register an application key.
 pub const KEY_VARIABLE: &str = "AEDE_ACOUSTID_KEY";
+
+/// Environment variable holding the account's AcoustID user key.
+pub const USER_KEY_VARIABLE: &str = "AEDE_ACOUSTID_USER_KEY";
 
 /// The key this machine holds, when it holds one.
 ///
@@ -63,8 +65,18 @@ pub const KEY_VARIABLE: &str = "AEDE_ACOUSTID_KEY";
 /// that `AEDE_ACOUSTID_KEY=""` and no variable at all mean the same thing
 /// wherever the question is asked.
 pub fn key() -> Option<String> {
-    std::env::var(KEY_VARIABLE)
+    configured_key(KEY_VARIABLE)
+}
+
+/// Read the optional user key from the process environment.
+pub fn user_key() -> Option<String> {
+    configured_key(USER_KEY_VARIABLE)
+}
+
+fn configured_key(variable: &str) -> Option<String> {
+    std::env::var(variable)
         .ok()
+        .filter(|value| value.len() <= 1024 && !value.chars().any(char::is_control))
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty())
 }
@@ -83,19 +95,49 @@ pub const REQUEST_INTERVAL: std::time::Duration = std::time::Duration::from_mill
 /// full answer. `recordings` brings the MusicBrainz identifier, the title and
 /// the artists; `releasegroups` brings the album, which is what makes the
 /// answer readable next to a tag.
-const META: &str = "recordings+releasegroups";
+const META: &str = "recordings releasegroups";
 
-/// Where to ask about one fingerprint.
-///
-/// The fingerprint is base64 and carries `+` and `/`, both of which mean
-/// something else in a query string, so it is escaped — a fingerprint sent raw
-/// comes back as "not found" for a file the service knows perfectly well.
-pub fn lookup_url(key: &str, fingerprint: &str, seconds: u32) -> String {
-    format!(
-        "{WEB_SERVICE}?client={}&meta={META}&duration={seconds}&fingerprint={}",
-        encode_component(key),
-        encode_component(fingerprint)
-    )
+/// An exact fingerprint lookup with credentials kept out of its URL and form body.
+pub struct Lookup<'a> {
+    application_key: &'a str,
+    user_key: Option<&'a str>,
+    fingerprint: &'a str,
+    duration: String,
+}
+
+impl<'a> Lookup<'a> {
+    /// Prepare a lookup. Omitting the user key retains the provider's legacy policy.
+    pub fn new(
+        application_key: &'a str,
+        user_key: Option<&'a str>,
+        fingerprint: &'a str,
+        seconds: u32,
+    ) -> Self {
+        Self {
+            application_key,
+            user_key,
+            fingerprint,
+            duration: seconds.to_string(),
+        }
+    }
+
+    /// Pass these raw values to the HTTP form encoder.
+    pub fn fields(&self) -> [(&str, &str); 3] {
+        [
+            ("meta", META),
+            ("duration", &self.duration),
+            ("fingerprint", self.fingerprint),
+        ]
+    }
+
+    /// Send only to the AcoustID endpoint and never follow a redirect with these headers.
+    pub fn headers(&self) -> Vec<(&str, &str)> {
+        let mut headers = vec![("Acoustid-App-Key", self.application_key)];
+        if let Some(key) = self.user_key {
+            headers.push(("Acoustid-User-Key", key));
+        }
+        headers
+    }
 }
 
 /// Internal cache identity for the exact duration and fingerprint submitted.
@@ -159,6 +201,12 @@ pub fn candidates(response: &Json) -> Vec<Heard> {
 pub enum LookupFailure {
     /// AcoustID explicitly refused the request.
     Provider(String),
+    /// The provider does not recognize the application key.
+    InvalidApplicationKey,
+    /// The provider does not recognize the account key.
+    InvalidUserKey,
+    /// The provider requires a key identifying the listener's account.
+    UserKeyRequired,
     /// The response cannot establish a candidate or an absence.
     Malformed(&'static str),
 }
@@ -167,6 +215,9 @@ impl std::fmt::Display for LookupFailure {
     fn fmt(&self, output: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Provider(message) => output.write_str(message),
+            Self::InvalidApplicationKey => output.write_str("AcoustID refused the application key. Check AEDE_ACOUSTID_KEY or the AcoustID application key in Phémios."),
+            Self::InvalidUserKey => output.write_str("AcoustID refused the user key. Check the key on https://acoustid.org/api-key and configure AEDE_ACOUSTID_USER_KEY or the AcoustID user key in Phémios."),
+            Self::UserKeyRequired => output.write_str("AcoustID requires a user key. Copy it from https://acoustid.org/api-key and configure AEDE_ACOUSTID_USER_KEY or the AcoustID user key in Phémios."),
             Self::Malformed(message) => output.write_str(message),
         }
     }
@@ -177,6 +228,15 @@ pub fn checked_candidates(response: &Json) -> Result<Vec<Heard>, LookupFailure> 
     match response.get("status").and_then(Json::as_str) {
         Some("ok") => {}
         Some("error") => {
+            match response
+                .get("error")
+                .and_then(|error| error.field_u32("code"))
+            {
+                Some(4) => return Err(LookupFailure::InvalidApplicationKey),
+                Some(6) => return Err(LookupFailure::InvalidUserKey),
+                Some(21) => return Err(LookupFailure::UserKeyRequired),
+                _ => {}
+            }
             return Err(LookupFailure::Provider(
                 response
                     .get("error")
@@ -314,7 +374,7 @@ Identifying by sound needs an AcoustID application key, and none is set.
 AcoustID is free and asks every program using it to register, so that a
 misbehaving one can be stopped without stopping everyone. Aède ships no key
 of its own on purpose: a key inside an open-source program is a key every
-copy shares, and the quota with it.
+copy shares. Disabling it would stop lookups for all those copies.
 
   1. Register at https://acoustid.org/new-application
   2. export {KEY_VARIABLE}=<the key it gives you>
