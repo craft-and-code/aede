@@ -90,7 +90,8 @@ pub fn prepare(path: &Path) -> Result<(), StoreError> {
     };
     drop(reader);
     let read = read_connection(path)?;
-    let (base, reference, facets, principal, genres, navigation): (
+    let (base, reference, facets, principal, genres, navigation, search): (
+        bool,
         bool,
         bool,
         bool,
@@ -114,7 +115,9 @@ pub fn prepare(path: &Path) -> Result<(), StoreError> {
                  WHERE (type='table' AND name IN
                         ('browse_track_navigation','browse_track_bins','browse_biography_name'))
                     OR (type='index' AND name IN
-                        ('browse_track_year_initial','browse_file_path','browse_track_file','browse_artist_mbid')))=7",
+                        ('browse_track_year_initial','browse_file_path','browse_track_file','browse_artist_mbid')))=7,
+                (SELECT count(*) FROM sqlite_schema WHERE type='table' AND name IN
+                    ('track_text','track_search'))=2",
         [],
         |row| {
             Ok((
@@ -124,15 +127,19 @@ pub fn prepare(path: &Path) -> Result<(), StoreError> {
                 row.get(3)?,
                 row.get(4)?,
                 row.get(5)?,
+                row.get(6)?,
             ))
         },
     )?;
-    if base && reference && facets && principal && genres && navigation {
+    if base && reference && facets && principal && genres && navigation && search {
         return Ok(());
     }
     drop(read);
     let mut write = connection(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
     let transaction = write.transaction()?;
+    if !search {
+        repair_search(&transaction)?;
+    }
     if !base {
         transaction.execute_batch(INDEXES)?;
     }

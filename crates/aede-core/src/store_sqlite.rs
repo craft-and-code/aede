@@ -19,7 +19,12 @@ const MIGRATION_BACKUP_SUFFIX: &str = ".sqlite3.bak";
 const MIGRATION_BACKUP_LIMIT: u16 = 1000;
 const APPLICATION_ID: u32 = 0x4145_4445;
 const SCHEMA_VERSION: u32 = 2;
-const SCHEMA: &str = include_str!("../schema.sql");
+const SCHEMA: &str = concat!(
+    include_str!("../schema.sql"),
+    "\n",
+    include_str!("../track_search.sql")
+);
+const SEARCH_SCHEMA: &str = include_str!("../track_search.sql");
 #[cfg(test)]
 #[path = "store_sqlite_legacy_tests.rs"]
 pub(super) mod legacy_tests;
@@ -353,11 +358,33 @@ fn write_search(connection: &Connection, catalog: &Catalog) -> Result<(), StoreE
         }
         insert.execute(params![track.id, searchable])?;
     }
+    rebuild_search_index(connection)
+}
+
+fn rebuild_search_index(connection: &Connection) -> Result<(), StoreError> {
     connection.execute(
         "INSERT INTO track_search(track_search) VALUES ('rebuild')",
         [],
     )?;
     Ok(())
+}
+
+fn has_search_text(connection: &Connection) -> rusqlite::Result<bool> {
+    connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='track_text')",
+        [],
+        |row| row.get(0),
+    )
+}
+
+fn repair_search(connection: &Connection) -> Result<(), StoreError> {
+    let has_text = has_search_text(connection)?;
+    connection.execute_batch(SEARCH_SCHEMA)?;
+    if !has_text && let Some(catalog) = load_on(connection)? {
+        return write_search(connection, &catalog);
+    }
+    // Missing FTS alone needs only the external content, not a full graph load.
+    rebuild_search_index(connection)
 }
 
 fn sql_count(count: usize) -> Result<i64, StoreError> {
@@ -439,15 +466,14 @@ fn catalog_header(connection: &Connection) -> Result<Option<(String, i64)>, Stor
             |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)),
         )
         .optional()?;
-    if header.is_none() {
-        let has_rows: bool = connection.query_row(
-            "SELECT EXISTS(SELECT 1 FROM catalog_row) OR EXISTS(SELECT 1 FROM track_text)",
-            [],
-            |row| row.get(0),
-        )?;
-        if has_rows {
-            return Err(StoreError::Invalid("SQLite catalog has rows but no header"));
-        }
+    if header.is_none()
+        && (connection
+            .prepare("SELECT 1 FROM catalog_row")?
+            .exists([])?
+            || (has_search_text(connection)?
+                && connection.prepare("SELECT 1 FROM track_text")?.exists([])?))
+    {
+        return Err(StoreError::Invalid("SQLite catalog has rows but no header"));
     }
     Ok(header)
 }
