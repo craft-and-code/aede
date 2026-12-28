@@ -47,7 +47,7 @@ Unknown/duplicate parameters and unsupported combinations are refused. `/status`
 
 Catalog `q`, `name` and `mbid` values accept at most 2048 UTF-8 bytes after URL decoding and before normalization. Stable references, including `ref` and reference filters, accept at most 16384 UTF-8 bytes. Selectors that accept either a name or a reference apply the 2048-byte limit to names and the 16384-byte limit to recognized reference-kind prefixes; references must still have the kind required by the route. Oversized values return `400 invalid_query`.
 
-Catalog lists and entity details, including the original `/artists`, `/releases`, `/tracks`, `/recordings` and `/entities`, share two blocking workers with navigation, inspection and personal operations. Catalog/navigation/inspection saturation returns `429 inspection_busy`; personal saturation returns `503 personal_busy`. `/status` and `/library` read snapshot metadata and counts in constant time outside this worker budget. Authentication and transport admission still apply.
+Catalog lists and entity details, including the original `/artists`, `/releases`, `/tracks`, `/recordings` and `/entities`, share two blocking workers with navigation, inspection and personal operations. Catalog/navigation/inspection saturation returns `429 inspection_busy`; personal saturation returns `503 personal_busy`. A request first waits up to five seconds, in arrival order, for a worker, so a short burst of small reads is served rather than refused. `/status` and `/library` read snapshot metadata and counts in constant time outside this worker budget. Authentication and transport admission still apply.
 
 ## Read errors
 

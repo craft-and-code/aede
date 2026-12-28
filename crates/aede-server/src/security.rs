@@ -225,9 +225,10 @@ pub(super) async fn enforce_remote_request_budget(
             .await
             .unwrap_or_else(|_| request_timeout());
     }
-    let permit = match state.remote_request_slots.clone().try_acquire_owned() {
-        Ok(permit) => permit,
-        Err(_) => {
+    let arrived = tokio::time::Instant::now();
+    let permit = match inspection::queued(state.remote_request_slots.clone()).await {
+        Some(permit) => permit,
+        None => {
             return error(
                 StatusCode::SERVICE_UNAVAILABLE,
                 "request_limit",
@@ -244,7 +245,8 @@ pub(super) async fn enforce_remote_request_budget(
         let _permit = permit;
         runtime.block_on(next.run(request))
     });
-    match tokio::time::timeout(Duration::from_secs(15), task).await {
+    // Time spent waiting for a worker counts towards the response deadline.
+    match tokio::time::timeout_at(arrived + Duration::from_secs(15), task).await {
         Ok(Ok(response)) => response,
         Ok(Err(_)) => error(
             StatusCode::SERVICE_UNAVAILABLE,

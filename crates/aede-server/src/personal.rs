@@ -156,21 +156,28 @@ fn spawn_personal<T: Send + 'static>(
     slots: Arc<Semaphore>,
     work: impl FnOnce() -> Result<T, ApiError> + Send + 'static,
 ) -> Result<tokio::task::JoinHandle<Result<T, ApiError>>, ApiError> {
-    let permit = slots.try_acquire_owned().map_err(|_| personal_busy())?;
-    Ok(spawn_personal_admitted(permit, work))
+    // The task owns the wait: like the work itself, it does not depend on the
+    // HTTP client staying connected.
+    Ok(tokio::spawn(async move {
+        let permit = read_personal_slot(&slots).await?;
+        match spawn_personal_admitted(permit, work).await {
+            Ok(result) => result,
+            // Let the caller see a failed worker exactly as if it had awaited it.
+            Err(failure) => match failure.try_into_panic() {
+                Ok(panic) => std::panic::resume_unwind(panic),
+                Err(_) => Err(personal_busy()),
+            },
+        }
+    }))
 }
 
-/// Short read bursts can wait asynchronously for the same bounded worker pool.
+/// Short bursts can wait asynchronously for the same bounded worker pool.
 async fn read_personal_slot(
     slots: &Arc<Semaphore>,
 ) -> Result<tokio::sync::OwnedSemaphorePermit, ApiError> {
-    tokio::time::timeout(
-        std::time::Duration::from_millis(300),
-        slots.clone().acquire_owned(),
-    )
-    .await
-    .map_err(|_| personal_busy())?
-    .map_err(|_| personal_busy())
+    inspection::queued(slots.clone())
+        .await
+        .ok_or_else(personal_busy)
 }
 
 fn personal_busy() -> ApiError {

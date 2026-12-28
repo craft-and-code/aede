@@ -351,6 +351,74 @@ fn remote_https_enforces_the_configured_origin_and_keeps_wss_working() {
 }
 
 #[test]
+fn a_short_burst_waits_for_a_worker_instead_of_being_refused() {
+    let runtime = test_support::test_runtime();
+    runtime.block_on(async {
+        let certificate = Arc::new(CertificateFixture::new());
+        let fixture = accounts_test_support::Fixture::new();
+        install_wav(&fixture, 24_000).await;
+        let accounts = fixture.accounts();
+        let (principal, _) =
+            auth::start_session(&fixture.0, &accounts, accounts.find("alice").unwrap()).unwrap();
+        let session = format!(
+            "Authorization: Bearer {}\r\nConnection: close",
+            auth::session_token(&principal)
+        );
+        let (address, server) = start_tls(fixture.0.clone(), &certificate).await;
+        // Request admission, then catalogue and personal reads behind it.
+        for (slots, path) in [
+            (&fixture.0.remote_request_slots, "/api/v1/status"),
+            (&fixture.0.inspection_slots, "/api/v1/search?q=echo"),
+            (&fixture.0.inspection_slots, "/api/me/v1/annotations"),
+        ] {
+            let busy = slots.clone().try_acquire_many_owned(2).unwrap();
+            let release = tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(80)).await;
+                drop(busy);
+            });
+            let message = request("GET", path, AUTHORITY, None, None, "")
+                .replace("Connection: close", &session);
+            let response = https_request(address, &certificate, &message).await;
+            assert!(
+                status(&response).starts_with("HTTP/1.1 200"),
+                "{path}: {response}"
+            );
+            release.await.unwrap();
+            assert_eq!(slots.available_permits(), 2, "{path}");
+        }
+        // Opening the application asks for far more pages at once than there are workers.
+        let burst: Vec<_> = [
+            "/api/auth/v1/session",
+            "/api/v1/status",
+            "/api/v1/library",
+            "/api/v1/search?q=echo",
+            "/api/me/v1/annotations",
+            "/api/me/v1/folders",
+        ]
+        .iter()
+        .cycle()
+        .take(18)
+        .map(|path| {
+            let certificate = certificate.clone();
+            let message = request("GET", path, AUTHORITY, None, None, "")
+                .replace("Connection: close", &session);
+            tokio::spawn(async move { https_request(address, &certificate, &message).await })
+        })
+        .collect();
+        for answer in burst {
+            let response = answer.await.unwrap();
+            assert!(status(&response).starts_with("HTTP/1.1 200"), "{response}");
+        }
+        fixture.0.shutdown.send(()).unwrap();
+        tokio::time::timeout(Duration::from_secs(3), server)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+    });
+}
+
+#[test]
 fn remote_https_refuses_work_when_the_admission_budget_is_full() {
     let runtime = test_support::test_runtime();
     runtime.block_on(async {
