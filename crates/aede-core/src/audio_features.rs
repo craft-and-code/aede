@@ -102,3 +102,24 @@ mod tests;
 #[cfg(test)]
 #[path = "audio_features_budget_tests.rs"]
 mod budget_tests;
+
+/// Check that a cached measurement still describes the regular original file.
+pub fn original_matches(input: &InputIdentity) -> bool {
+    let path = Path::new(&input.path);
+    if !path.is_absolute()
+        || path
+            .components()
+            .any(|part| matches!(part, std::path::Component::ParentDir))
+    {
+        return false;
+    }
+    std::fs::symlink_metadata(path).is_ok_and(|metadata| {
+        !metadata.file_type().is_symlink()
+            && crate::user::PlaybackSource {
+                size: input.size,
+                mtime: input.modified,
+                mtime_ns: Some(input.nanos),
+            }
+            .matches_metadata(&metadata)
+    })
+}
