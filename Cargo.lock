@@ -17,6 +17,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "aede-annotations"
+version = "0.1.0"
+
+[[package]]
 name = "aede-audio"
 version = "0.8.0"
 dependencies = [
@@ -71,9 +75,11 @@ name = "aede-core"
 version = "0.8.0"
 dependencies = [
  "aede-accounts",
+ "aede-annotations",
  "aede-audio",
  "aede-dsp",
  "aede-moods",
+ "aede-query",
  "flaccompagnon-core",
  "hadris-iso",
  "hadris-udf",
@@ -146,6 +152,10 @@ dependencies = [
  "serde",
  "serde_json",
 ]
+
+[[package]]
+name = "aede-query"
+version = "0.1.0"
 
 [[package]]
 name = "aede-server"

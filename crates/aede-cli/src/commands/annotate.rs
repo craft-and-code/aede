@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 use std::error::Error;
 
 use aede_core::model::{Catalog, EntityKind, Id};
-use aede_core::user::{self, Annotation, EntityRef, LOCAL_USER, Play, UserData};
+use aede_core::user::{self, Annotation, Edit, EntityRef, LOCAL_USER, Play, UserData, labels_of};
 use aede_core::{clock, store, text};
 
 use super::{Res, data_dir, load};
@@ -282,13 +282,10 @@ pub fn love(args: &Args) -> Res {
     let wanted = !args.has("remove");
     let owner = owner(args);
     let changed = data
-        .find(&owner, &reference)
-        .is_some_and(|entry| entry.loved)
-        != wanted;
+        .entry(&owner, &reference, now)
+        .edit(Edit::Favourite(wanted), now)?
+        .changed;
     if changed {
-        let entry = data.entry(&owner, &reference, now);
-        entry.loved = wanted;
-        entry.mark_updated(now);
         write(args, &mut data, &catalog)?;
     }
 
@@ -329,10 +326,11 @@ pub fn rate(args: &Args) -> Res {
     };
 
     let owner = owner(args);
-    if data.find(&owner, &reference).and_then(|entry| entry.rating) != stars {
-        let entry = data.entry(&owner, &reference, now);
-        entry.rating = stars;
-        entry.mark_updated(now);
+    if data
+        .entry(&owner, &reference, now)
+        .edit(Edit::Rating(stars), now)?
+        .changed
+    {
         write(args, &mut data, &catalog)?;
     }
 
@@ -442,37 +440,22 @@ pub fn note(args: &Args) -> Res {
         ),
         (None, None) => None,
     };
-    // Typed or read, empty is not a note: writing it anyway would create a
-    // record that looks noted — a heading, a timestamp — over nothing at
-    // all, the same wrong answer `tag`'s trailing comma is refused for.
-    if let Some(text) = &written
-        && text.trim().is_empty()
-    {
-        return Err(
-            "a note with nothing written in it is not a note: pass real text, \
-             or --remove to take one away"
-                .into(),
-        );
-    }
-
     let entry = data.entry(&owner, &reference, now);
     match (written, args.has("remove")) {
         (Some(text), _) => {
-            // Appending keeps a note growing without retyping it, with a blank
-            // line between what was there and what is added: two thoughts a
-            // month apart are not one paragraph.
-            let note = match (args.has("append"), entry.note.as_deref()) {
-                (true, Some(existing)) if !existing.trim().is_empty() => {
-                    format!("{existing}\n\n{text}")
-                }
-                _ => text,
-            };
-            if entry.note.as_deref() == Some(note.as_str()) {
+            if !entry
+                .edit(
+                    Edit::Note {
+                        text,
+                        append: args.has("append"),
+                    },
+                    now,
+                )?
+                .changed
+            {
                 println!("{} note on {name} already up to date", ui::dim("—"));
                 return Ok(());
             }
-            entry.note = Some(note);
-            entry.mark_updated(now);
             write(args, &mut data, &catalog)?;
             println!(
                 "{} {} on {name}",
@@ -486,8 +469,7 @@ pub fn note(args: &Args) -> Res {
         }
         (None, true) => {
             let had = entry.note.as_deref().is_some_and(|n| !n.trim().is_empty());
-            if entry.note.take().is_some() {
-                entry.mark_updated(now);
+            if entry.edit(Edit::ClearNote, now)?.changed {
                 write(args, &mut data, &catalog)?;
             }
             println!(
@@ -565,20 +547,6 @@ fn split_tags(rest: &[String]) -> (Vec<String>, Vec<String>) {
     (rest[..first].to_vec(), labels_of(&rest[first..]))
 }
 
-/// The labels a run of words holds, however the commas were spaced.
-///
-/// Empty pieces are dropped rather than stored: a trailing comma is a slip, and
-/// a tag whose name is nothing would be invisible on every screen that shows it
-/// while still matching `tag:` in a query.
-fn labels_of(words: &[String]) -> Vec<String> {
-    words
-        .join(" ")
-        .split(',')
-        .map(|label| label.trim().to_string())
-        .filter(|label| !label.is_empty())
-        .collect()
-}
-
 pub(super) fn has_label(labels: &BTreeSet<String>, wanted: &str) -> bool {
     let matches = label_matcher(wanted);
     labels.iter().any(|label| matches(label))
@@ -641,19 +609,17 @@ pub fn tag(args: &Args) -> Res {
     let entry = data.entry(&owner(args), &reference, now);
     let name = ui::literal(&reference.display_name(&catalog));
 
+    let edit = if labels.is_empty() {
+        Edit::ClearTags
+    } else {
+        Edit::Tags {
+            labels: &labels,
+            remove: removing,
+        }
+    };
+    let changed = entry.edit(edit, now)?.labels;
     if removing {
-        // Nothing named means all of them. Collected first: a set cannot be
-        // iterated while it is being emptied, and the message has to name what
-        // went — "every tag removed" is unverifiable, and the whole point of
-        // this branch is that the user did not type the list.
-        let taken: Vec<String> = match labels.is_empty() {
-            true => std::mem::take(&mut entry.tags).into_iter().collect(),
-            false => labels
-                .iter()
-                .filter(|label| entry.tags.remove(*label))
-                .cloned()
-                .collect(),
-        };
+        let taken = changed;
         let missed: Vec<&String> = labels
             .iter()
             .filter(|label| !taken.contains(label))
@@ -668,7 +634,6 @@ pub fn tag(args: &Args) -> Res {
                 }
             );
         } else {
-            entry.mark_updated(now);
             write(args, &mut data, &catalog)?;
             println!(
                 "{} {name} no longer carries {}",
@@ -689,11 +654,7 @@ pub fn tag(args: &Args) -> Res {
             );
         }
     } else {
-        let added: Vec<String> = labels
-            .iter()
-            .filter(|label| entry.tags.insert((*label).clone()))
-            .cloned()
-            .collect();
+        let added = changed;
         if added.is_empty() {
             println!(
                 "{} {name} already carried {}",
@@ -701,7 +662,6 @@ pub fn tag(args: &Args) -> Res {
                 quoted(&labels)
             );
         } else {
-            entry.mark_updated(now);
             write(args, &mut data, &catalog)?;
             println!("{} {name} is tagged {}", ui::green("→"), quoted(&added));
             let already: Vec<String> = labels

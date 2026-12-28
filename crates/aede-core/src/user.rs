@@ -24,6 +24,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::model::{Catalog, EntityKind, Id, Release};
 use crate::text;
+pub use aede_annotations::{Change, Edit, labels_of};
 
 #[path = "user_waiting.rs"]
 mod waiting;
@@ -405,9 +406,24 @@ impl Default for EntityRef {
 }
 
 impl Annotation {
+    /// Apply a common personal edit without touching playback or release preferences.
+    pub fn edit(&mut self, edit: Edit<'_>, now: u64) -> Result<Change, &'static str> {
+        let change = aede_annotations::Fields {
+            loved: &mut self.loved,
+            rating: &mut self.rating,
+            note: &mut self.note,
+            tags: &mut self.tags,
+        }
+        .apply(edit)?;
+        if change.changed {
+            self.mark_updated(now);
+        }
+        Ok(change)
+    }
+
     /// Stamp an edit without letting a backward clock make older imports newer.
     pub fn mark_updated(&mut self, now: u64) {
-        self.updated_at = self.updated_at.max(self.created_at).max(now);
+        self.updated_at = aede_annotations::updated_at(self.created_at, self.updated_at, now);
     }
 
     /// `true` when the record says nothing at all and can be dropped.
@@ -416,20 +432,11 @@ impl Annotation {
     /// leave an empty one that a listing would then have to filter out — and
     /// that an export would carry for ever.
     pub fn is_empty(&self) -> bool {
-        // A note of `Some("")` says nothing, the same as `None` — the
-        // difference between the two is an implementation detail (typed
-        // empty text, an empty `--file`, a round trip through export and
-        // import) that nobody looking at this record should have to know
-        // about. Treating it as content would keep a record alive, and
-        // therefore visible, for having said nothing at all.
-        !self.loved
-            && !self.album_hidden
+        !self.album_hidden
             && self.excluded_videos.is_empty()
             && !self.preferred_edition
             && self.album_dsp.is_none()
-            && self.rating.is_none()
-            && self.note.as_deref().is_none_or(|n| n.trim().is_empty())
-            && self.tags.is_empty()
+            && aede_annotations::is_empty(self.loved, self.rating, self.note.as_deref(), &self.tags)
     }
 }
 

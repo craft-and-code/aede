@@ -1,0 +1,8 @@
+[package]
+name = "aede-query"
+version = "0.1.0"
+description = "Shared catalogue query grammar, comparisons and text matching"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true

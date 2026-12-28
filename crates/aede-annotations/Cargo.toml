@@ -1,0 +1,8 @@
+[package]
+name = "aede-annotations"
+version = "0.1.0"
+description = "Shared rules for favourites, star ratings, notes and personal tags"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
