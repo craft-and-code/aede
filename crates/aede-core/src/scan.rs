@@ -142,8 +142,8 @@ pub enum Progress {
 ///
 /// Only ordinary files are opened as audio. Roots and directory entries are
 /// traversed in native path order so followed directory aliases choose the
-/// same spelling. A root that cannot be represented exactly as UTF-8 is an
-/// invalid input; unrepresentable entries are reported and skipped.
+/// same spelling. Roots and exclusions must be nonempty UTF-8 paths without
+/// NUL bytes. Unrepresentable directory entries are reported and skipped.
 ///
 /// Fresh reads compare filesystem metadata before and after tag parsing. An
 /// observed rewrite is reported as temporary unavailability rather than
@@ -168,8 +168,8 @@ pub fn scan(
     traversal_roots.dedup();
 
     // --- 1. Traversal ------------------------------------------------------
-    let mut walker = Walker::new(options);
-    walker.mark_unavailable(&traversal_roots);
+    let mut walker = Walker::new(options, &traversal_roots);
+    walker.mark_unavailable();
     for &root in &traversal_roots {
         walker.walk(root, true)?;
     }
@@ -541,12 +541,19 @@ fn persistent_paths(paths: &[PathBuf]) -> std::io::Result<Vec<String>> {
     paths
         .iter()
         .map(|path| {
-            path.to_str().map(str::to_owned).ok_or_else(|| {
+            let spelling = path.to_str().ok_or_else(|| {
                 std::io::Error::new(
                     std::io::ErrorKind::InvalidInput,
                     format!("{path:?}: path is not valid UTF-8"),
                 )
-            })
+            })?;
+            if !crate::store::valid_file_path(spelling) {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    format!("{path:?}: path is empty or contains a NUL byte"),
+                ));
+            }
+            Ok(spelling.to_owned())
         })
         .collect()
 }
@@ -795,9 +802,22 @@ fn import_reports(
     failures: &mut Vec<(String, String)>,
 ) -> usize {
     let mut count = 0;
+    let mut admitted = HashSet::new();
     let now = now_seconds();
     for path in found {
-        match analysis::read_report(path) {
+        let identity = match path.canonicalize() {
+            Ok(identity) => identity,
+            Err(error) => {
+                failures.push((path.to_string_lossy().into_owned(), error.to_string()));
+                continue;
+            }
+        };
+        if admitted.contains(&identity) {
+            continue;
+        }
+        let result = analysis::read_report(&identity);
+        admitted.insert(identity);
+        match result {
             Ok(report) => {
                 count += 1;
                 analysis::merge_into(catalog, report.files, now);
@@ -835,6 +855,7 @@ fn cover_for(covers: &HashMap<PathBuf, PathBuf>, file: &Path) -> Option<String> 
 
 struct Walker<'a> {
     options: &'a ScanOptions,
+    roots: &'a [&'a PathBuf],
     audio_files: Vec<PathBuf>,
     /// Analysis reports met on the way, to be taken in at the end.
     reports: Vec<PathBuf>,
@@ -854,6 +875,8 @@ struct Walker<'a> {
     enumerated: HashSet<PathBuf>,
     /// Explicit offline policy, including resolved targets for followed aliases.
     /// Kept separately from traversal roots, which callers may deduplicate.
+    offline_targets: BTreeSet<PathBuf>,
+    /// Offline paths reached by the walk, including any published alias spellings.
     offline: HashSet<PathBuf>,
     exclusions: retained_exclusions::Exclusions<'a>,
 }
@@ -861,9 +884,10 @@ struct Walker<'a> {
 const VOLUME_UNAVAILABLE: &str = "watched volume is not mounted";
 
 impl<'a> Walker<'a> {
-    fn new(options: &'a ScanOptions) -> Self {
+    fn new(options: &'a ScanOptions, roots: &'a [&'a PathBuf]) -> Self {
         Walker {
             options,
+            roots,
             audio_files: Vec::new(),
             reports: Vec::new(),
             folder_covers: HashMap::new(),
@@ -873,12 +897,13 @@ impl<'a> Walker<'a> {
             failures: Vec::new(),
             inaccessible: HashSet::new(),
             enumerated: HashSet::new(),
+            offline_targets: BTreeSet::new(),
             offline: HashSet::new(),
             exclusions: retained_exclusions::Exclusions::new(&options.excluded),
         }
     }
 
-    fn mark_unavailable(&mut self, roots: &[&PathBuf]) {
+    fn mark_unavailable(&mut self) {
         // A mountpoint can be absent while the aliases in its parent path
         // still resolve. Use both spellings when intersecting the scan roots.
         let mut offline = BTreeSet::new();
@@ -890,7 +915,7 @@ impl<'a> Walker<'a> {
         }
         let mut blocked = BTreeSet::new();
         for unavailable in &offline {
-            for root in roots {
+            for root in self.roots {
                 if unavailable.starts_with(root.as_path()) {
                     blocked.insert(unavailable.clone());
                 } else if root.starts_with(unavailable) {
@@ -906,7 +931,7 @@ impl<'a> Walker<'a> {
             // An absent nested mountpoint will never appear in read_dir.
             // Register its selected scope before walking so absence cannot
             // erase its old files or retain an unselected parent's siblings.
-            self.failure(&path, VOLUME_UNAVAILABLE);
+            self.offline_failure(&path);
             self.offline.insert(path);
             // A second spelling needs its own retention scope if it was also
             // watched. Merely marking it offline would skip its failure record.
@@ -914,14 +939,15 @@ impl<'a> Walker<'a> {
         }
         // A followed link can reach a volume outside every lexical root. Keep
         // its identity for traversal checks without retaining unvisited paths.
-        self.offline.extend(offline);
+        self.offline.extend(offline.iter().cloned());
+        self.offline_targets = offline;
     }
 
     fn mark_unavailable_below_alias(&mut self, alias: &Path, canonical: &Path) {
         // A missing mountpoint below this link has no directory entry to walk.
         // Record its published spelling so the cached subtree survives.
         let blocked: Vec<PathBuf> = self
-            .offline
+            .offline_targets
             .iter()
             .filter_map(|path| {
                 let relative = path.strip_prefix(canonical).ok()?;
@@ -931,7 +957,7 @@ impl<'a> Walker<'a> {
             .collect();
         for path in blocked {
             if !self.is_reported_offline(&path) {
-                self.failure(&path, VOLUME_UNAVAILABLE);
+                self.offline_failure(&path);
                 self.offline.insert(path);
             }
         }
@@ -953,6 +979,15 @@ impl<'a> Walker<'a> {
             .unwrap_or_else(|| format!("{path:?}"));
         self.failures.push((spelling, reason.into()));
         self.inaccessible.insert(path.to_path_buf());
+    }
+
+    fn offline_failure(&mut self, path: &Path) {
+        if !self.options.skip_hidden || self.roots.iter().any(|root| visible_below(path, root)) {
+            self.failure(path, VOLUME_UNAVAILABLE);
+        } else {
+            // A separately watched child can still need this retention boundary.
+            self.inaccessible.insert(path.to_path_buf());
+        }
     }
 
     /// `true` when a path names or sits inside an excluded folder.
@@ -988,10 +1023,12 @@ impl<'a> Walker<'a> {
         if self.is_offline(dir) || self.is_offline(&canonical) {
             // Previous files can use either spelling. Preserve the path the
             // walk reached without opening the declared offline target.
-            self.failure(dir, VOLUME_UNAVAILABLE);
+            self.offline_failure(dir);
             return Ok(());
         }
-        if check_alias && canonical != dir && !self.visited.contains(&canonical) {
+        if check_alias && canonical != dir {
+            // The first physical walk does not cover the previous catalogue
+            // spelling of an offline subtree reached through a second alias.
             self.mark_unavailable_below_alias(dir, &canonical);
         }
         // Check the physical directory entry before following any final link.
@@ -1080,7 +1117,7 @@ impl<'a> Walker<'a> {
                     continue;
                 }
                 if self.is_offline(&identity) {
-                    self.failure(&path, VOLUME_UNAVAILABLE);
+                    self.offline_failure(&path);
                     continue;
                 }
             }
@@ -1103,7 +1140,7 @@ impl<'a> Walker<'a> {
                 // not library audio regardless of their filename extension.
                 continue;
             } else if self.is_offline(&path) {
-                self.failure(&path, VOLUME_UNAVAILABLE);
+                self.offline_failure(&path);
             } else if tags::is_audio_path(&path) {
                 self.audio_files.push(path);
             } else if path
@@ -1111,13 +1148,21 @@ impl<'a> Walker<'a> {
                 .is_some_and(|ext| ext.eq_ignore_ascii_case("cue"))
             {
                 self.cue_sheets.push(path);
-            } else if name.to_ascii_lowercase().ends_with(".json")
-                && analysis::looks_like_a_report(&path)
-            {
+            } else if name.to_ascii_lowercase().ends_with(".json") {
                 // Someone may analyse a folder before ever scanning it, and
                 // leave the report sitting in it. Picking it up here is what
                 // makes the order of the two operations irrelevant.
-                self.reports.push(path);
+                // The bounded probe opens regular files without following a
+                // final link. Resolve only links the walk has already admitted.
+                let recognised = if followed_link {
+                    path.canonicalize()
+                        .is_ok_and(|target| analysis::looks_like_a_report(&target))
+                } else {
+                    analysis::looks_like_a_report(&path)
+                };
+                if recognised {
+                    self.reports.push(path);
+                }
             } else if crate::lyrics::is_sidecar(&name) {
                 // Noted while the folder is open rather than looked for later:
                 // the walk already has the names in hand, and asking the

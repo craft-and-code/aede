@@ -64,9 +64,13 @@ Les métadonnées Xing, VBRI et LAME doivent tenir dans la première trame MPEG 
 
 Pour un MP3 à débit constant, un en-tête `Info` dont le compteur de trames est absent ou nul laisse la durée être estimée à partir de la taille des données si la première trame est complète. Un compteur exploitable reste prioritaire. Utilisez `scan --full` pour actualiser les métadonnées déjà en cache. [Implémentation de l’en-tête `Info` dans LAME](https://android.googlesource.com/platform/external/lame/%2B/refs/heads/jumper-stable-alt/libmp3lame/VbrTag.c)
 
+Les en-têtes Xing, Info, VBRI et leurs extensions gapless sont lus uniquement en couche III. Les couches I et II gardent leur propre débit et leur durée estimée à partir de la taille, même si leurs données contiennent les mêmes marqueurs. Utiliser `scan --full` pour actualiser les entrées en cache. [Lecteur audio MPEG de FFmpeg](https://www.ffmpeg.org/doxygen/trunk/mp3dec_8c_source.html)
+
 La désynchronisation ID3v2.3 est annulée sur le tag entier ; en ID3v2.4, elle l’est sur chaque trame après consommation de sa taille encodée, pour conserver la frontière des trames suivantes. L’identité de groupe et l’éventuel indicateur de longueur sont retirés avant le décodage du texte. Les jours/mois ID3 historiques `TDAT`/`TDA` sont conservés dans `recordingdaymonth`, séparément des valeurs `date` contenant une année.
 
 Le lecteur ID3v1 natif utilise Latin-1 lorsque les octets du texte ne forment pas un UTF-8 valide ; les tags UTF-8 existants et la priorité des valeurs ID3v2 sont préservés. Les commentaires et paroles non synchronisées séparent le descripteur du corps : un corps vide ou sans séparation valide ne devient pas le texte du descripteur. Le champ ID3v2.3 `TCON` conserve les parenthèses initiales littérales échappées par `((`, y compris après un genre numérique, conformément à la [spécification des trames ID3v2.3](https://mutagen-specs.readthedocs.io/en/latest/id3/id3v2.3.0.html). Utiliser `scan --full` pour relire les tags déjà en cache.
+
+Un genre entre parenthèses comme `(Live)` reste intact, y compris après un ancien code numérique de genre. [Valeurs de genre ID3v2.4](https://mutagen-specs.readthedocs.io/en/latest/id3/id3v2.4.0-frames.html#tcon)
 
 Quand ID3v2 ne fournit aucun commentaire, le lecteur natif utilise celui d’ID3v1 ou d’ID3v1.1. Le commentaire ID3v1.1 est plus court et l’octet réservé au numéro de piste reste séparé. Le catalogue peut reprendre ce numéro si ID3v2 ne fournit aucune position exploitable, notamment s’il indique seulement un total. `scan --full` récupère ces commentaires ou numéros de piste dans un catalogue existant. [Spécification ID3v1](https://id3.org/ID3v1)
 
@@ -83,6 +87,8 @@ Les noms de labels et leurs identifiants MusicBrainz gardent leurs positions d�
 Les lecteurs de métadonnées, l’extraction des images intégrées et les vérificateurs natifs d’intégrité/résolution refusent les sources audio non ordinaires avant leur ouverture, notamment les FIFO déjà présentes ; les liens vers des fichiers ordinaires restent acceptés. Le descripteur ouvert est vérifié à nouveau, mais cette séquence métadonnées/ouverture n’empêche pas un remplacement concurrent du chemin.
 
 Les propriétés MP4 proviennent des pistes audio, sans remplacement par une piste vidéo. Le WAV PCM extensible distingue les bits utiles de la largeur de stockage ; les codecs AIFC compressés non pris en charge n’ont pas de précision PCM ni de durée déduites.
+
+Le débit WAV en kbit/s est calculé à partir du débit en octets déclaré, même si sa valeur en bits par seconde dépasse 32 bits. Utiliser `scan --full` pour actualiser une ancienne entrée du catalogue.
 
 Un WAV qui contient plusieurs blocs `fmt ` ou `data` est signalé comme mal formé. Lorsque les deux blocs sont présents une seule fois, la durée se calcule à partir de la taille des données et du débit en octets, quel que soit leur ordre.
 

@@ -10,6 +10,8 @@ A graph export refuses an unavailable conclusions, sources or personal-data stor
 
 Track technical fields describe the selected programme, including an audio member inside an image. Album format/rate/depth summaries combine those programmes. Paths, byte counts and integrity describe their physical source files; each shared image counts once in an album's byte total. The same rules apply to raw JSON/CSV query tables.
 
+The year in a track row comes from the track's own tags when available, including tracks outside an album. The album year is used as a fallback. Album rows continue to report the edition year.
+
 A stored zero for sample rate, bit depth, channel count or bitrate is unknown. Its track cell is empty in CSV and `null` in JSON. Album summaries list only positive sample rates and bit depths. Album labels, album genres and primary track artists each list an identity once, in its first recorded position.
 
 Without a known album artist, the album-artist field is empty in CSV and `null` in raw JSON tables. Album and track rows use “Various Artists” for compilations without a named album artist.
@@ -59,7 +61,7 @@ When standard output is redirected to a file and a write fails, Aède reports an
 
 The Aède data directory's `eac` subtree is reserved for retained rip observations, including when a directory alias reaches it.
 
-An unavailable target of a symbolic link used by the conclusions store still counts as a reserved path. A structural JSON export can write to a separate destination while that target is unavailable.
+A broken link to a separate store leaves its own path and any resolvable target reserved. Structural JSON can still be exported to an independent file.
 
 An output path containing `..` must pass through existing directories. A missing component or a regular file before `..` is refused before creating output folders. The same check applies to positional backup destinations.
 

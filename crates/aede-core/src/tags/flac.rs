@@ -162,7 +162,19 @@ pub(super) fn read_streaminfo(body: &[u8], tags: &mut RawTags) -> Result<(), Tag
 /// Format: `vendor_len` (u32 LE) + vendor, then `count` (u32 LE) followed by
 /// that many entries of `len` (u32 LE) + `KEY=value` in UTF-8.
 pub(crate) fn parse_vorbis_comment(body: &[u8], tags: &mut RawTags) {
-    tags.finish_label_pairs();
+    tags.finish_positional_pairs();
+    for_each_vorbis_comment(body, |key, value| {
+        if key.eq_ignore_ascii_case("metadata_block_picture") {
+            if !tags.has_embedded_art {
+                tags.has_embedded_art = comment_picture(value).is_some();
+            }
+        } else {
+            tags.insert(key, value);
+        }
+    });
+}
+
+pub(super) fn for_each_vorbis_comment(body: &[u8], mut visit: impl FnMut(&str, &str)) {
     let mut c = Cursor::new(body);
     let Some(vendor_len) = c.u32_le() else { return };
     c.skip(vendor_len as usize);
@@ -179,20 +191,19 @@ pub(crate) fn parse_vorbis_comment(body: &[u8], tags: &mut RawTags) {
             return;
         };
         if let Some((key, value)) = entry.split_once('=') {
-            if key.eq_ignore_ascii_case("metadata_block_picture") {
-                if !tags.has_embedded_art {
-                    tags.has_embedded_art = lofty::picture::Picture::from_flac_bytes(
-                        value.as_bytes(),
-                        true,
-                        lofty::config::ParsingMode::Strict,
-                    )
-                    .is_ok_and(|(picture, _)| crate::artwork::is_embedded_picture(&picture));
-                }
-                continue;
-            }
-            tags.insert(key, value);
+            visit(key, value);
         }
     }
+}
+
+pub(super) fn comment_picture(value: &str) -> Option<lofty::picture::Picture> {
+    let (picture, _) = lofty::picture::Picture::from_flac_bytes(
+        value.as_bytes(),
+        true,
+        lofty::config::ParsingMode::Strict,
+    )
+    .ok()?;
+    crate::artwork::is_embedded_picture(&picture).then_some(picture)
 }
 
 #[cfg(test)]

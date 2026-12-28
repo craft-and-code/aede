@@ -85,13 +85,13 @@ pub(super) fn require_no_journal(path: &Path) -> Result<(), StoreError> {
 pub(crate) fn preflight_repair(path: &Path) -> Result<(), StoreError> {
     // Only the main file can identify the database before its pending pages
     // are opened. Preserve an unrecognised database and its recovery files.
-    if !exists(path)? || !has_catalogue_header(path) {
+    if !exists(path)? || !has_application_header(path, APPLICATION_ID) {
         return require_no_journal(path);
     }
     Ok(())
 }
 
-fn has_catalogue_header(path: &Path) -> bool {
+pub(crate) fn has_application_header(path: &Path, application_id: u32) -> bool {
     use std::io::Read;
 
     // SQLite stores the big-endian application ID at byte offset 68.
@@ -100,11 +100,11 @@ fn has_catalogue_header(path: &Path) -> bool {
         .and_then(|mut file| file.read_exact(&mut header))
         .is_ok()
         && header.starts_with(b"SQLite format 3\0")
-        && header[68..] == APPLICATION_ID.to_be_bytes()
+        && header[68..] == application_id.to_be_bytes()
 }
 
 fn recover_rollback(path: &Path) -> Result<(), StoreError> {
-    if !has_catalogue_header(path) {
+    if !has_application_header(path, APPLICATION_ID) {
         return Err(StoreError::Invalid(
             "cannot recover a SQLite journal without an Aède catalog header",
         ));
@@ -151,11 +151,7 @@ pub fn migrate(data_dir: &Path) -> Result<bool, StoreError> {
     // Refuse a known recovery conflict before initializing the independent conclusions.
     require_no_journal(&database)?;
     let legacy = data_dir.join(CATALOG_FILE);
-    let catalog = if exists(&legacy)? {
-        super::load_catalog_only(&legacy)?
-    } else {
-        None
-    };
+    let catalog = super::load_snapshot_part(&legacy, super::load_catalog_only)?;
     save_before_publish(&database, catalog.as_ref(), false, false, || {
         if let Some(catalog) = &catalog {
             super::migrate_conclusions(catalog, &database)?;
@@ -461,7 +457,8 @@ fn load_on(connection: &Connection) -> Result<Option<Catalog>, StoreError> {
     let Some((payload, count)) = catalog_header(connection)? else {
         return Ok(None);
     };
-    let Json::Obj(mut catalog) = json::parse(&payload).map_err(StoreError::Parse)? else {
+    let Json::Obj(mut catalog) = json::parse_unique_keys(&payload).map_err(StoreError::Parse)?
+    else {
         return Err(StoreError::Invalid("invalid SQLite catalog header"));
     };
     header_clock(connection, catalog.get("scanned_at").and_then(Json::as_u64))?;
@@ -480,7 +477,7 @@ fn load_on(connection: &Connection) -> Result<Option<Catalog>, StoreError> {
                 "SQLite catalog rows are not contiguous",
             ));
         }
-        table.push(json::parse(&payload).map_err(StoreError::Parse)?);
+        table.push(json::parse_unique_keys(&payload).map_err(StoreError::Parse)?);
     }
     let catalog = super::from_json(&Json::Obj(catalog))?;
     if sql_count(catalog.tracks.len())? != count {
@@ -547,7 +544,7 @@ fn indexed_header(sql: &Connection, schema: u32) -> Result<Option<IndexedHeader>
     let Some((payload, count)) = catalog_header(sql)? else {
         return Ok(None);
     };
-    let payload = json::parse(&payload).map_err(StoreError::Parse)?;
+    let payload = json::parse_unique_keys(&payload).map_err(StoreError::Parse)?;
     let format = payload.field_u32("format_version").unwrap_or_default();
     if !(1..=super::FORMAT_VERSION).contains(&format) {
         return Err(StoreError::Version {
@@ -555,6 +552,7 @@ fn indexed_header(sql: &Connection, schema: u32) -> Result<Option<IndexedHeader>
             expected: super::FORMAT_VERSION,
         });
     }
+    super::validate_catalogue_folder_paths(&payload)?;
     let (revision, scanned_at) = header_clock(sql, payload.field_u64("scanned_at"))?;
     let last = if schema == 1 {
         "SELECT max(ordinal) FROM catalog_row WHERE kind='track'"

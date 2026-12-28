@@ -6,10 +6,16 @@ fn a_failed_flush_leaves_the_previous_store_intact() {
     let path = directory.path().join("user.json");
     std::fs::write(&path, b"original bytes").unwrap();
 
-    let error = stage_with_sync(&path, b"replacement bytes", TemporaryOutput::new, |_| {
-        assert_eq!(std::fs::read(&path).unwrap(), b"original bytes");
-        Err(io::Error::other("deferred write failed"))
-    })
+    let error = stage_with_sync(
+        &path,
+        b"replacement bytes",
+        true,
+        TemporaryOutput::new,
+        |_| {
+            assert_eq!(std::fs::read(&path).unwrap(), b"original bytes");
+            Err(io::Error::other("deferred write failed"))
+        },
+    )
     .err()
     .unwrap();
     assert_eq!(error.to_string(), "deferred write failed");
@@ -26,11 +32,11 @@ fn writing_in_an_existing_parent_cannot_recreate_a_removed_directory() {
     let parent = directory.path().join("backup-volume");
     let path = parent.join("catalogue.aede");
     std::fs::create_dir(&parent).unwrap();
-    write_in_existing_parent(&path, b"complete backup").unwrap();
+    write_in_existing_parent(&path, b"complete backup", true).unwrap();
     assert_eq!(std::fs::read(&path).unwrap(), b"complete backup");
 
     std::fs::remove_dir_all(&parent).unwrap();
-    assert!(write_in_existing_parent(&path, b"new backup").is_err());
+    assert!(write_in_existing_parent(&path, b"new backup", true).is_err());
     assert!(!parent.exists());
 }
 

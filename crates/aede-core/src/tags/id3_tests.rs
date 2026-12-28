@@ -36,10 +36,38 @@ fn utf16_frame_with_bom() {
 
 #[test]
 fn multiple_values_v24() {
-    let body = text_frame("TPE1", 3, b"Miles Davis\0John Coltrane");
+    let mut body = text_frame("TPE1", 3, b"Miles Davis\0John Coltrane");
+    body.extend(text_frame("TCON", 3, b"(Live)\0Jazz"));
     let mut tags = RawTags::default();
     parse_frames(&body, 4, false, &mut tags);
     assert_eq!(tags.all("artist"), ["Miles Davis", "John Coltrane"]);
+    assert_eq!(tags.all("genre"), ["(Live)", "Jazz"]);
+}
+
+#[test]
+fn id3_utf16_values_retain_the_frame_byte_order_when_only_the_first_has_a_bom() {
+    let text = "Écho d’été 🎵";
+    for big_endian in [false, true] {
+        let bom = if big_endian {
+            [0xfe, 0xff]
+        } else {
+            [0xff, 0xfe]
+        };
+        let mut content = b"fra".to_vec();
+        content.extend_from_slice(&bom);
+        for value in ["Version française", "\0", text] {
+            for unit in value.encode_utf16() {
+                content.extend_from_slice(&if big_endian {
+                    unit.to_be_bytes()
+                } else {
+                    unit.to_le_bytes()
+                });
+            }
+        }
+        let mut tags = RawTags::default();
+        parse_frames(&text_frame("USLT", 1, &content), 4, false, &mut tags);
+        assert_eq!(tags.first("lyrics"), Some(text));
+    }
 }
 
 #[test]
@@ -586,6 +614,9 @@ fn m0_audit_id3_genre_escapes_keep_literal_local_genres() {
         ("(55)((I think...)", vec!["Dream", "(I think...)"]),
         ("(17)", vec!["Rock"]),
         ("(RX)(CR)", vec!["Remix", "Cover"]),
+        ("(Live)", vec!["(Live)"]),
+        ("(Local Scene) Metal", vec!["(Local Scene) Metal"]),
+        ("(17)(Live)", vec!["Rock", "(Live)"]),
         ("Post-Rock", vec!["Post-Rock"]),
         ("(17)Rock", vec!["Rock"]),
         ("(8)(32)", vec!["Jazz", "Classical"]),

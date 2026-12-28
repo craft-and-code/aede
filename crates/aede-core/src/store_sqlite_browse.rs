@@ -439,7 +439,7 @@ impl Reader {
             let id = row.get(0)?;
             if let std::collections::btree_map::Entry::Vacant(entry) = table.entry(id) {
                 let payload: String = row.get(1)?;
-                let parsed = json::parse(&payload).map_err(StoreError::Parse)?;
+                let parsed = json::parse_unique_keys(&payload).map_err(StoreError::Parse)?;
                 if parsed.field_u32("id").is_some_and(|value| value != id) {
                     return Err(StoreError::Invalid(
                         "SQLite row identifier differs from its position",

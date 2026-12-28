@@ -63,7 +63,7 @@ pub fn backup(args: &Args) -> Res {
     // running the command again, so it asks — through the shared prompt, since
     // a second confirmation worded slightly differently is how a reader learns
     // to stop reading them.
-    if path.exists() {
+    let replace = if path.exists() {
         println!(
             "  {} already exists",
             ui::yellow(&ui::literal(&path.display().to_string()))
@@ -71,7 +71,10 @@ pub fn backup(args: &Args) -> Res {
         if !super::confirmed(args, "overwrite it")? {
             return Err("nothing was written".into());
         }
-    }
+        true
+    } else {
+        args.has("yes")
+    };
 
     // Read straight off the disk rather than through the loaders that refuse a
     // missing catalog: a data folder with notes and no catalog is a perfectly
@@ -96,7 +99,12 @@ pub fn backup(args: &Args) -> Res {
         .into());
     }
 
-    backup::write(&made, &path)?;
+    if replace {
+        super::export::preflight_path(args, &path, "backup")?;
+        backup::write(&made, &path)?;
+    } else {
+        backup::write_new(&made, &path)?;
+    }
     let size = std::fs::metadata(&path)?.len();
     println!(
         "{} {} ({})",
@@ -133,15 +141,7 @@ pub fn restore(args: &Args) -> Res {
 
     // Said before the question is asked, not after it is answered: a reader
     // agreeing to "replace files" has agreed to nothing they can picture.
-    let into: [_; STORE_FILE_COUNT] = [
-        store::catalog_path(&data),
-        conclusions::conclusions_path(&data),
-        user::user_path(&data),
-        sources::sources_path(&data),
-        accounts::accounts_path(&data),
-        parental::path(&data),
-        aede_core::integrity_store::path(&data),
-    ];
+    let into = restore_paths(&held, &data)?;
     preflight_restore(&held, &path, &data, &into)?;
     let mut writing = 0usize;
     // Photographs are several managed files, not a single store destination.
@@ -157,7 +157,13 @@ pub fn restore(args: &Args) -> Res {
                     Some(_) => "nothing there yet",
                     None => "managed photograph files",
                 };
-                println!("  {name:<18} {what} — {}", ui::dim(here));
+                let destination = path
+                    .map(|path| format!(" at {}", ui::literal(&path.display().to_string())))
+                    .unwrap_or_default();
+                println!(
+                    "  {name:<18} {what} — {}",
+                    ui::dim(&format!("{here}{destination}"))
+                );
             }
             // Nothing is written, so nothing is lost: the file on disk stays as
             // it is whether the backup is silent about it or holds something
@@ -191,6 +197,26 @@ pub fn restore(args: &Args) -> Res {
     }
     println!("  {}", ui::dim("your audio was not touched"));
     Ok(())
+}
+
+fn restore_paths(
+    held: &Backup,
+    data: &std::path::Path,
+) -> Result<[std::path::PathBuf; STORE_FILE_COUNT], store::StoreError> {
+    let personal = if held.user.held().is_some() {
+        user::sqlite::active_path(data)?
+    } else {
+        user::user_path(data)
+    };
+    Ok([
+        store::catalog_path(data),
+        conclusions::conclusions_path(data),
+        personal,
+        sources::sources_path(data),
+        accounts::accounts_path(data),
+        parental::path(data),
+        aede_core::integrity_store::path(data),
+    ])
 }
 
 /// Rejects known-invalid destinations before any store can be replaced.

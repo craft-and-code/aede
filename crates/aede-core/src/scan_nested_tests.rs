@@ -90,6 +90,41 @@ fn offline_retention_respects_hidden_entries_and_explicitly_watched_hidden_folde
 }
 
 #[test]
+fn an_unavailable_hidden_folder_is_reported_only_when_it_is_in_scope() {
+    let sandbox = canonical_sandbox();
+    let visible = sandbox.track("library/visible.flac");
+    let hidden = sandbox.track("library/.archive/watched.flac");
+    let root = sandbox.0.join("library");
+    let archive = root.join(".archive");
+    let all = ScanOptions {
+        skip_hidden: false,
+        ..Default::default()
+    };
+    let (previous, _) = scan(std::slice::from_ref(&root), None, &all, |_| {}).unwrap();
+    std::fs::rename(&archive, sandbox.0.join("detached")).unwrap();
+
+    for (roots, skip_hidden, expected_warning) in [
+        (vec![root.clone()], true, false),
+        (vec![root.clone()], false, true),
+        (vec![root.clone(), archive.clone()], true, true),
+    ] {
+        let options = ScanOptions {
+            skip_hidden,
+            unavailable_roots: vec![archive.clone()],
+            ..Default::default()
+        };
+        let (catalog, report) = scan(&roots, Some(&previous), &options, |_| {}).unwrap();
+        if expected_warning {
+            assert_unavailable(&report, &archive);
+            assert_paths(&catalog, &[hidden.clone(), visible.clone()]);
+        } else {
+            assert!(report.failures.is_empty(), "{:?}", report.failures);
+            assert_paths(&catalog, std::slice::from_ref(&visible));
+        }
+    }
+}
+
+#[test]
 fn accessible_child_declared_offline_is_not_read_and_its_neighbor_is_scanned() {
     let sandbox = canonical_sandbox();
     let retained = sandbox.track("parent/child/retained.flac");
@@ -504,4 +539,46 @@ fn an_offline_volume_reached_only_under_a_link_can_be_absent() {
     assert_eq!(report.preserved, 1);
     assert_eq!(report.removed, 0);
     assert_unavailable(&report, &alias.join("volume"));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_new_earlier_alias_cannot_drop_cached_paths_under_an_offline_volume() {
+    let sandbox = canonical_sandbox();
+    sandbox.track("external/volume/retained.flac");
+    let neighbor = sandbox.track("library/live.flac");
+    let root = sandbox.0.join("library");
+    let external = sandbox.0.join("external");
+    let volume = external.join("volume");
+    let previous_alias = root.join("z-link");
+    let earlier_alias = root.join("a-link");
+    std::os::unix::fs::symlink(&external, &previous_alias).unwrap();
+    let options = ScanOptions {
+        follow_symlinks: true,
+        ..Default::default()
+    };
+    let (previous, _) = scan(std::slice::from_ref(&root), None, &options, |_| {}).unwrap();
+    let retained = previous_alias.join("volume/retained.flac");
+    assert_paths(&previous, &[retained.clone(), neighbor.clone()]);
+
+    std::fs::rename(&volume, sandbox.0.join("detached-volume")).unwrap();
+    std::os::unix::fs::symlink(&external, &earlier_alias).unwrap();
+    sandbox.track("external/new.flac");
+    let options = ScanOptions {
+        unavailable_roots: vec![volume],
+        ..options
+    };
+    let (catalog, report) = scan(&[root], Some(&previous), &options, |_| {}).unwrap();
+    assert_paths(
+        &catalog,
+        &[retained.clone(), neighbor, earlier_alias.join("new.flac")],
+    );
+    assert_cached_file(&previous, &catalog, &retained);
+    assert_eq!(report.preserved, 1);
+    assert_eq!(report.removed, 0);
+    assert_eq!(report.failures.len(), 2);
+    for (failure, alias) in report.failures.iter().zip([earlier_alias, previous_alias]) {
+        assert_eq!(Path::new(&failure.0), alias.join("volume"));
+        assert!(failure.1.contains("not mounted"));
+    }
 }

@@ -12,6 +12,8 @@ Le sous-dossier `eac` des données Aède est réservé aux observations d’extr
 
 Les champs techniques d’une piste décrivent le programme sélectionné, y compris un morceau dans une image disque. Les résumés de format, fréquence et profondeur des albums combinent ces programmes. Chemins, tailles et intégrité décrivent les fichiers physiques sources ; chaque image partagée compte une seule fois dans la taille d’un album. Les tableaux bruts JSON/CSV des requêtes suivent les mêmes règles.
 
+L’année d’une piste est tirée de ses propres tags lorsqu’ils contiennent une date exploitable, y compris pour un titre hors album. À défaut, l’année de l’album est utilisée. Une ligne d’album indique l’année de l’édition.
+
 Une fréquence d’échantillonnage, une profondeur en bits, un nombre de canaux ou un débit à zéro représente une valeur indéterminée. La cellule de piste est vide en CSV et vaut `null` en JSON. Les résumés d’albums affichent seulement les fréquences et les profondeurs strictement positives. Chaque label, genre d’album et artiste principal de piste apparaît une seule fois, à sa première position enregistrée.
 
 Si l’artiste d’album est inconnu, le champ est vide en CSV et vaut `null` en JSON. Les compilations identifiées sans artiste d’album nommé portent le libellé « Various Artists ».
@@ -59,7 +61,7 @@ Choisir un chemin de rapport distinct des stores actifs. Les exports refusent le
 
 Si une écriture échoue quand la sortie standard est redirigée vers un fichier, Aède signale l’erreur et renvoie un code d’échec. Utilisez `--output` pour remplacer atomiquement un fichier de rapport.
 
-Si le fichier des conclusions est un lien symbolique dont la cible est indisponible, cette cible reste réservée. L’export JSON structurel peut être écrit vers une destination distincte.
+Si un lien vers un fichier d’état est cassé, son chemin et toute cible que l’on peut résoudre restent réservés. L’export JSON structurel reste possible vers un fichier indépendant.
 
 Un chemin de sortie contenant `..` doit passer par des dossiers existants. Un composant absent ou un fichier ordinaire avant `..` entraîne un refus avant la création de dossiers. La même vérification s’applique aux destinations de sauvegarde données en argument.
 

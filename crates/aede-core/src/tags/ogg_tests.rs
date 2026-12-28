@@ -486,6 +486,56 @@ fn ogg_flac_cover_discovery_requires_complete_packets_and_nonempty_picture_data(
 }
 
 #[test]
+fn ogg_flac_extraction_reads_embedded_vorbis_picture_comments() {
+    use lofty::picture::{MimeType, Picture, PictureInformation, PictureType};
+
+    let original = include_bytes!("../../../aede-audio/tests/fixtures/ogg-flac/mono16.oga");
+    let pages = parse_pages(original);
+    let mut identification = reassemble_packets(&pages, pages[0].serial, 1, false).remove(0);
+    identification[7..9].copy_from_slice(&1u16.to_be_bytes());
+
+    let png = include_bytes!("../../tests/fixtures/images/rgba.png");
+    let encode = |mime, bytes: &[u8]| {
+        Picture::unchecked(bytes.to_vec())
+            .mime_type(mime)
+            .pic_type(PictureType::CoverFront)
+            .build()
+            .as_flac_bytes(PictureInformation::default(), true)
+    };
+    let embedded = encode(MimeType::Png, png);
+    let linked = encode(
+        MimeType::Unknown("-->".to_owned()),
+        b"https://example.invalid/cover.png",
+    );
+    let mut comment = 0u32.to_le_bytes().to_vec();
+    comment.extend_from_slice(&3u32.to_le_bytes());
+    for data in [b"invalid base64!".as_slice(), &linked, &embedded] {
+        let name = b"MeTaDaTa_Block_Picture=";
+        comment.extend_from_slice(&((name.len() + data.len()) as u32).to_le_bytes());
+        comment.extend_from_slice(name);
+        comment.extend_from_slice(data);
+    }
+    let mut packet = vec![0x84];
+    packet.extend_from_slice(&(comment.len() as u32).to_be_bytes()[1..]);
+    packet.extend(comment);
+    let mut lacing: Vec<_> = packet.chunks(255).collect();
+    if packet.len().is_multiple_of(255) {
+        lacing.push(&[]);
+    }
+    let file = [
+        page(7, 0, false, &[&identification]),
+        page(7, 0, false, &lacing),
+    ]
+    .concat();
+    let fixture = super::super::test_support::BinaryFile::new("oga", &file);
+    assert!(fixture.read().unwrap().has_embedded_art);
+    assert_eq!(
+        crate::artwork::pictures(fixture.path()).unwrap(),
+        [(crate::coverart::Kind::Front, png.to_vec())]
+    );
+}
+
+#[test]
 fn ogg_flac_mapping_rejects_inconsistent_identification_without_invented_properties() {
     let bytes = include_bytes!("../../../aede-audio/tests/fixtures/ogg-flac/mono16.oga");
     let pages = parse_pages(bytes);

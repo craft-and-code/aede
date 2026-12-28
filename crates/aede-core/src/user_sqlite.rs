@@ -19,6 +19,7 @@ mod tests;
 pub const FILE: &str = "personal.sqlite3";
 const APP: u32 = 0x4145_5053;
 const VERSION: u32 = 1;
+const JOURNAL: &str = "personal.sqlite3-journal";
 const MARKER: &str = "{\"format_version\":4294967295,\"storage\":\"personal.sqlite3\"}\n";
 const INVALID: StoreError = StoreError::Invalid("invalid personal SQLite data");
 const CONFLICT: StoreError = StoreError::Invalid(
@@ -29,7 +30,7 @@ const CONFLICT: StoreError = StoreError::Invalid(
 pub fn reserved(name: &str) -> bool {
     matches!(
         name,
-        FILE | "personal.sqlite3-journal" | "personal.sqlite3-wal" | "personal.sqlite3-shm"
+        FILE | JOURNAL | "personal.sqlite3-wal" | "personal.sqlite3-shm"
     ) || name.starts_with("personal-before-") && name.ends_with(".bak")
 }
 
@@ -49,14 +50,8 @@ fn database(selector: &Path) -> Result<Option<PathBuf>, StoreError> {
     let present = exists(&path)?;
     // Only the ordinary rollback journal is supported. Never install a new
     // main file below a journal or on top of a symlink.
-    for name in [
-        "personal.sqlite3-wal",
-        "personal.sqlite3-shm",
-        "personal.sqlite3-journal",
-    ] {
-        if exists(&selector.with_file_name(name))?
-            && (!present || name != "personal.sqlite3-journal")
-        {
+    for name in ["personal.sqlite3-wal", "personal.sqlite3-shm", JOURNAL] {
+        if exists(&selector.with_file_name(name))? && (!present || name != JOURNAL) {
             return Err(StoreError::Invalid(
                 "unexpected personal SQLite recovery file",
             ));
@@ -87,16 +82,30 @@ pub(super) fn selected(selector: &Path) -> Result<Option<PathBuf>, StoreError> {
     Ok(db)
 }
 
-pub(crate) fn preflight_restore(dir: &Path) -> Result<(), StoreError> {
-    if let Some(path) = selected(&super::user_path(dir))? {
-        // Discover pending recovery and incompatible schemas before restoring
-        // any independent account, catalogue or photograph.
-        drop(open(&path, true)?);
-        if exists(&dir.join("personal.sqlite3-journal"))? {
-            return Err(CONFLICT);
-        }
+/// Active personal data file, excluding the legacy selector when SQLite is selected.
+pub fn active_path(dir: &Path) -> Result<PathBuf, StoreError> {
+    let selector = super::user_path(dir);
+    Ok(selected(&selector)?.unwrap_or(selector))
+}
+
+fn pending_restore_recovery(path: &Path) -> Result<bool, StoreError> {
+    let pending = exists(&path.with_file_name(JOURNAL))?;
+    if pending && !crate::store::sqlite::has_application_header(path, APP) {
+        return Err(StoreError::Invalid(
+            "personal SQLite journal cannot be recovered without an Aède personal-store header",
+        ));
     }
-    Ok(())
+    Ok(pending)
+}
+
+pub(crate) fn preflight_restore(dir: &Path) -> Result<PathBuf, StoreError> {
+    let path = active_path(dir)?;
+    // Opening a database with write access can recover its journal. The
+    // preview checks ownership from the header and leaves recovery to staging.
+    if path.file_name().is_some_and(|name| name == FILE) && !pending_restore_recovery(&path)? {
+        drop(open(&path, false)?);
+    }
+    Ok(path)
 }
 
 fn open(path: &Path, write: bool) -> Result<Connection, StoreError> {
@@ -165,8 +174,9 @@ fn private_stage(path: &Path, bytes: &[u8]) -> Result<TemporaryOutput, StoreErro
 
 pub(super) fn stage(path: &Path, document: Json) -> Result<TemporaryOutput, StoreError> {
     if exists(path)? {
+        pending_restore_recovery(path)?;
         drop(open(path, true)?);
-        if exists(&path.with_file_name("personal.sqlite3-journal"))? {
+        if exists(&path.with_file_name(JOURNAL))? {
             return Err(CONFLICT);
         }
     }

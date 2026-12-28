@@ -6,6 +6,31 @@ use crate::tags::RawTags;
 use crate::store_lock::test_support as persistence_test_support;
 
 #[test]
+fn legacy_catalogue_refuses_conflicting_object_keys() {
+    let dir = crate::store_lock::test_support::Directory::new("catalogue_duplicate_keys");
+    let path = dir.path().join(CATALOG_FILE);
+    let catalogue = example_catalog();
+    let canonical = to_json(&catalogue).to_string_compact();
+    assert!(canonical.contains(r#""roots":"#));
+    assert!(canonical.contains(r#""title":"#));
+    std::fs::write(&path, &canonical).unwrap();
+    assert!(load_catalog_only(&path).unwrap().is_some());
+
+    for (field, prefix) in [
+        (r#""roots":"#, r#""roots":["/unexpected"],"#),
+        (r#""title":"#, r#""titl\u0065":"Discarded","#),
+    ] {
+        let ambiguous = canonical.replacen(field, &format!("{prefix}{field}"), 1);
+        std::fs::write(&path, &ambiguous).unwrap();
+        assert!(matches!(
+            load_catalog_only(&path),
+            Err(StoreError::Parse(_))
+        ));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), ambiguous);
+    }
+}
+
+#[test]
 fn a_blank_retained_fingerprint_is_read_as_unmeasured() {
     let mut row = Json::obj();
     row.set("seconds", 180u32.into());
@@ -700,6 +725,30 @@ fn malformed_catalog_tables_are_refused_instead_of_loaded_as_empty() {
 }
 
 #[test]
+fn legacy_json_refuses_invalid_root_and_exclusion_paths() {
+    let sandbox = StoreSandbox::new();
+    let path = sandbox.0.join(CATALOG_FILE);
+    for field in ["roots", "excluded"] {
+        for invalid in ["", "/music/invalid\0folder"] {
+            let mut document = to_json(&example_catalog());
+            document.set(
+                field,
+                Json::Arr(vec!["/music/Archive".into(), invalid.into()]),
+            );
+            let bytes = document.to_string_compact();
+            std::fs::write(&path, &bytes).unwrap();
+            assert!(matches!(
+                load_catalog_only(&path),
+                Err(StoreError::Invalid(
+                    "invalid catalogue root or exclusion path"
+                ))
+            ));
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), bytes);
+        }
+    }
+}
+
+#[test]
 fn invalid_graph_identifiers_and_foreign_references_cannot_be_published() {
     let corruptions: &[fn(&mut Catalog)] = &[
         |catalog| catalog.labels[0].id = 99,
@@ -1047,6 +1096,40 @@ fn a_failed_json_migration_preserves_legacy_conclusions_until_a_retry() {
     assert!(loaded.files[0].integrity.is_some());
 }
 
+#[cfg(unix)]
+#[test]
+fn json_migration_reads_a_catalogue_link_when_its_target_becomes_available() {
+    let sandbox = StoreSandbox::new();
+    let legacy = sandbox.0.join(CATALOG_FILE);
+    let target = sandbox.0.join("library.json");
+    let sqlite_path = sandbox.0.join(sqlite::FILE);
+    let evidence = conclusions::conclusions_path(&sandbox.0);
+    std::os::unix::fs::symlink("library.json", &legacy).unwrap();
+
+    assert!(sqlite::migrate(&sandbox.0).is_err());
+    assert!(!sqlite_path.exists());
+    assert!(!evidence.exists());
+    assert_eq!(
+        std::fs::read_link(&legacy).unwrap(),
+        PathBuf::from("library.json")
+    );
+
+    let original = legacy_catalog_with_conclusions().to_string_compact();
+    std::fs::write(&target, &original).unwrap();
+    let before = load_catalog_only(&legacy).unwrap().unwrap();
+    assert!(sqlite::migrate(&sandbox.0).unwrap());
+    let after = load(&sqlite_path).unwrap().unwrap();
+
+    assert_eq!(to_json(&after), to_json(&before));
+    assert!(after.files[0].integrity.is_some());
+    assert!(evidence.exists());
+    assert_eq!(
+        std::fs::read_link(&legacy).unwrap(),
+        PathBuf::from("library.json")
+    );
+    assert_eq!(std::fs::read_to_string(target).unwrap(), original);
+}
+
 #[test]
 fn an_orphaned_sqlite_journal_prevents_fallback_to_the_legacy_catalogue() {
     let sandbox = StoreSandbox::new();
@@ -1368,6 +1451,43 @@ fn legacy_recordings_group_uuid_case_variants_and_keep_opaque_ids_literal() {
         .map(|track| track.mbid.as_deref().unwrap())
         .collect();
     assert_eq!(identifiers_after, identifiers);
+}
+
+#[test]
+fn reconstructing_a_legacy_recording_uses_its_first_known_isrc() {
+    let mut catalog = model::build(
+        [" \t\0", "USABC2600002", "USABC2600003"]
+            .into_iter()
+            .enumerate()
+            .map(|(index, isrc)| {
+                model::tests::track(
+                    &format!("/music/{index}.flac"),
+                    &[
+                        ("title", "Recording"),
+                        (
+                            "musicbrainz_recordingid",
+                            "abcdefab-1234-5678-9876-123456789abc",
+                        ),
+                        ("isrc", isrc),
+                    ],
+                    1000,
+                )
+            })
+            .collect(),
+        vec!["/music".into()],
+        1,
+        &[],
+    );
+    catalog.tracks[0].isrc = Some(" \t\0".into());
+    let mut legacy = to_json(&catalog);
+    legacy.set("recording", Json::Arr(Vec::new()));
+
+    let migrated = from_json(&legacy).unwrap();
+    assert_eq!(migrated.recordings.len(), 1);
+    assert_eq!(migrated.recordings[0].isrc.as_deref(), Some("USABC2600002"));
+    assert_eq!(migrated.recordings[0].track_ids, [0, 1, 2]);
+    assert_eq!(migrated.tracks[0].isrc, catalog.tracks[0].isrc);
+    assert_eq!(migrated.tracks[2].isrc, catalog.tracks[2].isrc);
 }
 
 #[test]

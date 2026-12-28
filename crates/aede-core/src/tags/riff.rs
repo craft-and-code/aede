@@ -108,10 +108,8 @@ pub fn read_wav(file: &mut File, file_size: u64) -> Result<RawTags, TagError> {
     if let Some(size) = data_size {
         tags.properties.duration_ms = super::bytes::duration_ms(size, byte_rate);
     }
-    if let Some(rate) = byte_rate.checked_mul(8)
-        && rate > 0
-    {
-        tags.properties.bitrate_kbps = Some(rate / 1000);
+    if byte_rate > 0 {
+        tags.properties.bitrate_kbps = u32::try_from(u64::from(byte_rate) * 8 / 1000).ok();
     }
     Ok(tags)
 }
@@ -146,7 +144,7 @@ fn extensible_subtype(cursor: &mut Cursor<'_>, chunk_size: u64) -> Result<(u16, 
 
 /// `LIST/INFO` chunk: the handful of standard WAV fields.
 fn read_info_list(data: &[u8], tags: &mut RawTags) {
-    tags.finish_label_pairs();
+    tags.finish_positional_pairs();
     let mut c = Cursor::new(data);
     while c.remaining() >= 8 {
         let Some(id) = c.take(4) else { break };

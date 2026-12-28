@@ -372,6 +372,26 @@ fn reset_keeps_the_catalog_when_legacy_conclusions_cannot_be_published() {
 }
 
 #[test]
+fn reset_refuses_to_discard_inline_evidence_beside_unreadable_conclusions() {
+    let library = LegacyLibrary::new();
+    let catalog = store::catalog_path(&library.data);
+    let before = std::fs::read(&catalog).unwrap();
+    let conclusions = conclusions::conclusions_path(&library.data);
+    let damaged = b"{ interrupted document";
+    std::fs::write(&conclusions, damaged).unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_aede"))
+        .args(["reset", "--yes", "--data"])
+        .arg(&library.data)
+        .env("NO_COLOR", "1")
+        .output()
+        .unwrap();
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("unreadable conclusions"));
+    assert_eq!(std::fs::read(catalog).unwrap(), before);
+    assert_eq!(std::fs::read(conclusions).unwrap(), damaged);
+}
+
+#[test]
 fn legacy_blank_fingerprints_are_missing_before_and_after_sqlite_migration() {
     for version in 1..=store::FORMAT_VERSION {
         let library = LegacyLibrary::new();

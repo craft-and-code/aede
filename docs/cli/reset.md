@@ -4,6 +4,8 @@ After presenting the catalog and asking for confirmation, `reset` removes the ac
 
 For an older catalog still containing inline conclusions, reset saves those verdicts, fingerprints and imported analyses to conclusions.json after confirmation and before deleting the catalog. If that preservation fails, the catalog remains intact and reset reports an error.
 
+If the separate conclusions file cannot be read, reset reports it and leaves it untouched. A catalogue with conclusions still embedded must be preserved until they can be handled safely.
+
 Watched folders must be named again when rebuilding. The printed scan command includes the absolute data directory and the previous roots. Copy it before closing the terminal.
 
 In POSIX shells, the printed command retains spaces, quotes and dollar signs in the data directory and root names literally.

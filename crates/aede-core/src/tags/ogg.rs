@@ -154,17 +154,26 @@ pub(crate) fn flac_pictures(
     let head = read_at_most(file, 0, 32 * 1024 * 1024)?;
     let packets = reassemble_packets(&parse_pages(&head), serial, limit, false);
     let mut images = Vec::new();
-    for (_, body) in flac_mapping::blocks(&packets).filter(|(kind, _)| *kind == 6) {
-        if !flac_mapping::picture_has_data(body)? {
-            continue;
+    for (kind, body) in flac_mapping::blocks(&packets) {
+        match kind {
+            4 => super::flac::for_each_vorbis_comment(body, |key, value| {
+                if key.eq_ignore_ascii_case("metadata_block_picture")
+                    && let Some(picture) = super::flac::comment_picture(value)
+                {
+                    images.push(picture);
+                }
+            }),
+            6 if flac_mapping::picture_has_data(body)? => {
+                let (picture, _) = lofty::picture::Picture::from_flac_bytes(
+                    body,
+                    false,
+                    lofty::config::ParsingMode::Strict,
+                )
+                .map_err(|_| TagError::Malformed("invalid Ogg FLAC picture"))?;
+                images.push(picture);
+            }
+            _ => {}
         }
-        let (picture, _) = lofty::picture::Picture::from_flac_bytes(
-            body,
-            false,
-            lofty::config::ParsingMode::Strict,
-        )
-        .map_err(|_| TagError::Malformed("invalid Ogg FLAC picture"))?;
-        images.push(picture);
     }
     Ok(Some(images))
 }

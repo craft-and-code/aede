@@ -2,6 +2,34 @@ use super::*;
 use crate::store_lock::test_support::Directory;
 
 #[test]
+fn oversized_track_titles_and_recording_fields_require_full_publication() {
+    let dir = Directory::new("sqlite_patch_large_text");
+    let path = dir.path().join(FILE);
+    let original = super::super::tests::sample();
+    save(&path, Some(&original), false).unwrap();
+    let revision = previous_revision(&path, false).unwrap();
+    let long = "x".repeat(MAX_BYTES + 1);
+    for (kind, field) in [
+        ("track", "title"),
+        ("recording", "title"),
+        ("recording", "key"),
+    ] {
+        let mut catalog = original.clone();
+        match (kind, field) {
+            ("track", _) => catalog.tracks[0].title.clone_from(&long),
+            (_, "title") => catalog.recordings[0].title.clone_from(&long),
+            _ => catalog.recordings[0].key.clone_from(&long),
+        }
+        assert!(
+            stage(&path, &catalog, revision, revision + 1)
+                .unwrap()
+                .is_none(),
+            "{kind}.{field} exceeds the incremental limit"
+        );
+    }
+}
+
+#[test]
 fn patch_matches_full_publication_and_keeps_old_readers_current() {
     let dir = Directory::new("sqlite_patch");
     let path = dir.path().join(FILE);

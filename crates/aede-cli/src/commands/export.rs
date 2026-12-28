@@ -32,12 +32,13 @@ use crate::ui;
 pub fn export(args: &Args) -> Res {
     // `export` is about the whole catalog and takes no argument. Ignoring one
     // would answer a question that was not asked, with a file that looks right.
-    if let Some(stray) = args.positionals.first() {
+    if !args.positionals.is_empty() {
+        let name = aede_core::text::shell_arg(&args.positionals.join(" "));
         return Err(format!(
             "export covers the whole catalog and takes no argument.\n\
              To export one album or one artist, ask the command that knows it:\n\
-             \taede album \"{stray}\" --csv\n\
-             \taede artist \"{stray}\" --csv"
+             \taede album --csv -- {name}\n\
+             \taede artist --csv -- {name}"
         )
         .into());
     }
@@ -124,6 +125,14 @@ pub fn preflight_output(args: &Args) -> Res {
 /// Applies the same file protection to exports and positional backup outputs.
 pub(super) fn preflight_path(args: &Args, path: &Path, role: &str) -> Res {
     let raw = path.display();
+    if path
+        .as_os_str()
+        .as_encoded_bytes()
+        .last()
+        .is_some_and(|&last| std::path::is_separator(char::from(last)))
+    {
+        return Err(format!("{raw}: {role} destination must name a file").into());
+    }
     let subject = if role == "export" {
         "an export"
     } else {
@@ -197,17 +206,16 @@ impl ReservedOutputPaths {
             ".integrity-work/.aede.lock",
         ] {
             let path = directory.join(name);
-            // A missing symlink target still belongs to the store. Reserve it
-            // without treating the unrelated report destination as invalid.
-            let resolved = match resolved_path(&path) {
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                    aede_core::scan::resolve_path_identity(&path)
-                }
-                result => result,
-            }?;
+            // A resolvable link reserves its target, including an absent one.
+            // A broken link without a resolvable identity still reserves its own name.
+            let resolved = if path.symlink_metadata().is_ok_and(|m| m.is_symlink()) {
+                aede_core::scan::resolve_path_identity(&path).ok()
+            } else {
+                Some(resolved_path(&path)?)
+            };
             // A malformed store pointing at a directory cannot reserve that
             // other directory's entire tree for ordinary reports.
-            if resolved != path && !resolved.is_dir() {
+            if let Some(resolved) = resolved.filter(|target| target != &path && !target.is_dir()) {
                 files.push(resolved);
             }
             files.push(path);

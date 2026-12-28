@@ -308,27 +308,28 @@ fn metadata(
     sheet: Sheet,
     file: &ScannedFile,
     fraction: Option<u32>,
-) -> Result<Metadata, String> {
+) -> Result<Metadata, TagError> {
     let source_path = Path::new(&file.path);
-    let source = crate::tags::bytes::open_regular(source_path).map_err(|e| e.to_string())?;
-    let physical = source.metadata().map_err(|e| e.to_string())?;
+    let source = crate::tags::bytes::open_regular(source_path)?;
+    let physical = source.metadata()?;
+    let changed = || io::Error::new(io::ErrorKind::Interrupted, "APE changed during scan");
     if physical.len() != file.size
         || crate::clock::mtime_seconds(&physical) != file.mtime
         || (fraction.is_some() && crate::scan::cache_modification_fraction(&physical) != fraction)
     {
-        return Err("APE changed during scan".into());
+        return Err(changed().into());
     }
     let decoded = decoder(source);
-    let after = fs::metadata(source_path).map_err(|e| e.to_string())?;
+    let after = fs::metadata(source_path)?;
     if !crate::scan::same_file_snapshot(&physical, &after) {
-        return Err("APE changed during scan".into());
+        return Err(changed().into());
     }
-    let (_, total) = decoded?;
+    let (_, total) = decoded.map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
     let name = path
         .file_name()
         .and_then(|n| n.to_str())
-        .ok_or("invalid CUE name")?;
-    let ranges = sheet.ranges(name, total)?;
+        .ok_or(TagError::Malformed("invalid CUE name"))?;
+    let ranges = sheet.ranges(name, total).map_err(TagError::Malformed)?;
     let album = sheet.title.as_deref().or_else(|| file.tags.first("album"));
     let mut inherited_artists = Vec::new();
     if sheet.performer.is_none() {
@@ -428,6 +429,11 @@ pub(crate) fn attach<'a>(
     );
 }
 
+fn temporarily_unavailable(error: &TagError) -> bool {
+    matches!(error, TagError::Io(error)
+        if !matches!(error.kind(), io::ErrorKind::InvalidData | io::ErrorKind::InvalidInput))
+}
+
 fn attach_with_reader<'a>(
     files: &mut [ScannedFile],
     sheets: &[PathBuf],
@@ -478,9 +484,7 @@ fn attach_with_reader<'a>(
             }
             Ok(_) => {}
             Err(error) => {
-                if matches!(&error, TagError::Io(error)
-                    if !matches!(error.kind(), io::ErrorKind::InvalidData | io::ErrorKind::InvalidInput))
-                {
+                if temporarily_unavailable(&error) {
                     unreadable.insert(path.as_path());
                 }
                 failures.push((path.to_string_lossy().into_owned(), error.to_string()));
@@ -496,15 +500,27 @@ fn attach_with_reader<'a>(
             continue;
         }
         let file = &mut files[index];
+        let prior = previous(file)
+            .filter(|image| image.filesystem == FORMAT)
+            .and_then(|image| {
+                let range = image.entries.first()?.cue.as_ref()?;
+                Some((image, range.sheet.as_str()))
+            });
         if let Some((path, sheet)) = selected.remove(&source) {
             match metadata(&path, sheet, file, fractions.get(&file.path).copied()) {
                 Ok(image) => file.tags.data_image = Some(image),
-                Err(error) => failures.push((path.to_string_lossy().into_owned(), error)),
+                Err(error) => {
+                    if temporarily_unavailable(&error)
+                        && let Some((image, name)) = prior
+                        && path.file_name().is_some_and(|sheet| sheet == name)
+                    {
+                        file.tags.data_image = Some(image.clone());
+                    }
+                    failures.push((path.to_string_lossy().into_owned(), error.to_string()));
+                }
             }
-        } else if let Some(image) = previous(file).filter(|image| image.filesystem == FORMAT)
-            && let Some(range) = image.entries.first().and_then(|entry| entry.cue.as_ref())
-        {
-            let sheet = source.with_file_name(&range.sheet);
+        } else if let Some((image, name)) = prior {
+            let sheet = source.with_file_name(name);
             // A sheet that failed before discovery may be absent from `sheets`.
             // A discovered sheet that was parsed and rejected stays rejected.
             if unreadable.contains(sheet.as_path())

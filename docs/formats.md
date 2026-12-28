@@ -57,9 +57,13 @@ Xing, VBRI and LAME metadata must fit inside the first MPEG frame: a following f
 
 A constant-bitrate MP3 whose `Info` tag omits the frame count or declares it as zero retains the size-based duration estimate when the first frame is complete. A usable frame count still takes priority. Use `scan --full` to refresh existing cached metadata. [LAME's `Info` tag implementation](https://android.googlesource.com/platform/external/lame/%2B/refs/heads/jumper-stable-alt/libmp3lame/VbrTag.c)
 
+Xing, Info, VBRI and their gapless extensions are read only in Layer III. Layers I and II keep their own bitrate and size-based timing even if their payload contains the same markers. Use `scan --full` to refresh cached entries. [FFmpeg's MPEG audio reader](https://www.ffmpeg.org/doxygen/trunk/mp3dec_8c_source.html)
+
 ID3v2.3 unsynchronisation is undone at tag scope; ID3v2.4 is undone at frame scope after consuming the encoded frame size, so following frames keep their boundaries. Group identity and optional data-length headers are removed before decoding text. Legacy ID3 `TDAT`/`TDA` day/month values are retained as `recordingdaymonth`, separately from year-bearing `date` values.
 
 The native ID3v1 reader falls back to Latin-1 when the text bytes are not valid UTF-8; existing UTF-8 tags and primary ID3v2 values retain their priority. Comments and unsynchronised lyrics keep the content descriptor separate from the body: an empty body or missing descriptor terminator cannot turn the descriptor into body text. ID3v2.3 `TCON` preserves literal opening parentheses escaped as `((`, including refinements after a numeric genre, as defined in the [ID3v2.3 frame specification](https://mutagen-specs.readthedocs.io/en/latest/id3/id3v2.3.0.html). Use `scan --full` to reread existing cached tags.
+
+Parenthesized genre text such as `(Live)` stays intact, including after a legacy numeric genre code. [ID3v2.4 genre values](https://mutagen-specs.readthedocs.io/en/latest/id3/id3v2.4.0-frames.html#tcon)
 
 When ID3v2 supplies no comment, the native reader uses the ID3v1 or ID3v1.1 comment. The shorter ID3v1.1 comment leaves its track-number byte separate. A catalogue track can use that number when ID3v2 provides no usable position, including when it only declares a total. Use `scan --full` to recover these comments or track numbers in an existing catalogue. [ID3v1 specification](https://id3.org/ID3v1)
 
@@ -76,6 +80,8 @@ Label names and MusicBrainz label identifiers retain their original positions, i
 Path-based metadata, embedded-artwork extraction and native integrity/resolution readers refuse nonregular audio sources before opening them, including static FIFOs; links to ordinary files remain supported. They recheck the opened descriptor, but this metadata/open sequence does not prevent concurrent path replacement.
 
 MP4 stream properties are read from audio tracks, so a video track cannot replace them. Extensible PCM WAV distinguishes valid sample bits from storage width; unsupported compressed AIFC has no inferred PCM precision or duration.
+
+WAV bitrate uses the declared byte rate in kbit/s, including when its value in bits per second exceeds 32 bits. Use `scan --full` to refresh an earlier catalogue entry.
 
 WAV files with repeated `fmt ` or `data` chunks are reported as malformed. When both chunks are present once, duration uses their data size and byte rate regardless of chunk order.
 

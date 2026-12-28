@@ -53,3 +53,30 @@ fn legacy_integrity_documents_require_migration_when_the_marker_is_absent() {
             .unwrap();
     assert!(!from_json(&old).unwrap().legacy_captured);
 }
+
+#[test]
+fn a_first_observation_must_match_the_reference_it_established() {
+    let mut store = Store::default();
+    let mut row = entry();
+    let other = FileDigest {
+        sha256: "d".repeat(64),
+        md5: "e".repeat(32),
+        crc32: "f".repeat(8),
+    };
+    row.last.digest = Some(other);
+    store.files.insert("/music/file.flac".into(), row);
+    assert!(to_json(&store).is_err());
+
+    store.files.values_mut().next().unwrap().last.status = "changed".into();
+    assert!(from_json(&to_json(&store).unwrap()).is_ok());
+}
+
+#[test]
+fn loading_integrity_evidence_refuses_repeated_object_keys() {
+    let directory = crate::store_lock::test_support::Directory::new("repeated_integrity_fields");
+    let bytes =
+        br#"{"format_version":2,"format_vers\u0069on":1,"files":{},"rip_references":{},"runs":[]}"#;
+    std::fs::write(path(directory.path()), bytes).unwrap();
+    assert!(matches!(load(directory.path()), Err(StoreError::Parse(_))));
+    assert_eq!(std::fs::read(path(directory.path())).unwrap(), bytes);
+}

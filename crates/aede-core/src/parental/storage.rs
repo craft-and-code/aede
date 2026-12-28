@@ -217,6 +217,15 @@ impl ParentalStore {
             .values()
             .any(|owner| owner.locked_by.as_deref() == Some(administrator))
     }
+
+    /// Whether a credential rollback could change the application of retained rules.
+    pub(crate) fn has_configured_policy(&self) -> bool {
+        let unrestricted = Policy::default();
+        self.owners
+            .values()
+            .any(|owner| owner.policy != unrestricted || owner.locked_by.is_some())
+    }
+
     pub(crate) fn validate(&self) -> Result<(), String> {
         if self.format_version != FORMAT_VERSION || self.owners.len() > 256 {
             return Err("unsupported or oversized parental store".into());

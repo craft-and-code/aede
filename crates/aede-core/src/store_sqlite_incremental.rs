@@ -38,11 +38,26 @@ impl Patch {
             _ => return false,
         };
         // Keep a complete canonical file row for the existing insertion codec.
+        // Other patches also write new text, even when they retain only an ID.
         let payload = (kind == "file").then(|| Json::Obj(next.clone()).to_string_compact());
-        let title = previous
-            .get("title")
-            .and_then(Json::as_str)
-            .map(str::to_owned);
+        let mut bytes = payload.as_ref().map_or_else(
+            || {
+                allowed
+                    .iter()
+                    .filter_map(|field| next.get(*field).and_then(Json::as_str))
+                    .map(str::len)
+                    .sum::<usize>()
+            },
+            String::len,
+        );
+        let title = (kind == "track")
+            .then(|| {
+                previous
+                    .get("title")
+                    .and_then(Json::as_str)
+                    .map(str::to_owned)
+            })
+            .flatten();
         for field in allowed {
             previous.remove(*field);
             next.remove(*field);
@@ -52,17 +67,23 @@ impl Patch {
         {
             return false;
         }
+        if let Some(title) = &title {
+            bytes = bytes.saturating_add(title.len());
+        }
+        let total = self.bytes.saturating_add(bytes);
+        if total > MAX_BYTES {
+            return false;
+        }
         if let Some(payload) = payload {
-            self.bytes += payload.len();
             self.files.push((ordinal, payload));
         } else if kind == "track" {
             let Some(title) = title else { return false };
-            self.bytes += title.len();
             self.tracks.push((id, title));
         } else {
             self.recordings.push(id);
         }
-        self.bytes <= MAX_BYTES
+        self.bytes = total;
+        true
     }
 
     fn compare(sql: &Connection, catalog: &Catalog) -> Result<Option<Self>, StoreError> {
@@ -84,7 +105,7 @@ impl Patch {
                 };
                 let ordinal = row.get::<_, i64>(0)?;
                 let raw: String = row.get(1)?;
-                let old = json::parse(&raw).map_err(StoreError::Parse)?;
+                let old = json::parse_unique_keys(&raw).map_err(StoreError::Parse)?;
                 if sql_count(position)? != ordinal || !patch.accept(kind, ordinal, old, next) {
                     eligible = false;
                     break;

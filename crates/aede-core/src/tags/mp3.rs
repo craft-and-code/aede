@@ -283,6 +283,11 @@ struct VbrInfo {
 }
 
 fn read_vbr_header(frame: &[u8], header: &FrameHeader) -> Option<VbrInfo> {
+    // These headers belong to Layer III. In Layers I and II their markers
+    // could be bytes in the encoded audio payload.
+    if header.layer != 3 {
+        return None;
+    }
     // The probe also contains following frames, which cannot complete this tag.
     let frame = &frame[..frame.len().min(header.frame_len)];
     // The Xing header sits after the side info, whose size depends on the

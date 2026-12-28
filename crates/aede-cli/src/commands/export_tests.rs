@@ -203,6 +203,38 @@ fn an_export_cannot_replace_existing_audio_even_with_a_different_extension() {
     }
 }
 
+#[test]
+fn export_refuses_a_directory_spelling_without_creating_a_file_or_parent() {
+    let fixture = Outputs::new();
+    let path = fixture.directory.join("new").join("report.json");
+    let mut directory_spelling = path.as_os_str().to_owned();
+    directory_spelling.push(std::path::MAIN_SEPARATOR_STR);
+    let args = fixture.args(Path::new(&directory_spelling));
+
+    let error = emit(&args, "[]").unwrap_err().to_string();
+    assert!(error.contains("must name a file"), "{error}");
+    assert!(!path.parent().unwrap().exists());
+}
+
+#[test]
+fn the_export_refusal_suggests_commands_that_keep_a_literal_name_as_one_argument() {
+    for words in [
+        &["export", "--", "-L'été \"Live\" $édition"][..],
+        &["export", "--", "-L'été", "\"Live\"", "$édition"][..],
+    ] {
+        let args = Args::parse(words.iter().map(|word| (*word).to_owned()));
+        let error = export(&args).unwrap_err().to_string();
+        for command in ["album", "artist"] {
+            assert!(
+                error.contains(&format!(
+                    "aede {command} --csv -- '-L'\\''été \"Live\" $édition'"
+                )),
+                "{error}"
+            );
+        }
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn export_refuses_live_and_dangling_symbolic_links() {

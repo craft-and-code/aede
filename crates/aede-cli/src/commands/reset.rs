@@ -16,11 +16,25 @@ use crate::ui::{self, Align, Table};
 pub fn reset(args: &Args) -> Res {
     let dir = data_dir(args);
     let catalog_file = store::catalog_path(&dir);
-    let Some(catalog) = store::load(&catalog_file)? else {
+    let Some(mut catalog) = store::load_catalog_only(&catalog_file)? else {
         println!("{}", ui::section("Reset"));
         println!("  {}", ui::dim("there is no catalog to remove"));
         return Ok(());
     };
+    let conclusions_file = conclusions::conclusions_path(&dir);
+    let inline = conclusions::Conclusions::from_catalog(&catalog);
+    let has_inline = !inline.files.is_empty() || !inline.analyses.is_empty();
+    match conclusions::load(&conclusions_file) {
+        Ok(Some(held)) => held.attach(&mut catalog),
+        Ok(None) => inline.attach(&mut catalog),
+        Err(error) if has_inline => return Err(error.into()),
+        Err(error) => {
+            eprintln!(
+                "  Independent conclusions could not be read and will be left untouched: {}",
+                ui::literal(&error.to_string())
+            );
+        }
+    }
     let size = std::fs::metadata(&catalog_file)
         .map(|m| m.len())
         .unwrap_or(0);
@@ -104,12 +118,8 @@ pub fn reset(args: &Args) -> Res {
     // Read-only loading keeps old inline conclusions available in memory.
     // Preserve them independently before deleting their only on-disk copy;
     // an unsuccessful migration must leave that original catalog intact.
-    let conclusions_file = conclusions::conclusions_path(&dir);
-    if conclusions::load(&conclusions_file)?.is_none() {
-        let retained = conclusions::Conclusions::from_catalog(&catalog);
-        if !retained.files.is_empty() || !retained.analyses.is_empty() {
-            conclusions::save(&retained, &conclusions_file)?;
-        }
+    if has_inline && conclusions::load(&conclusions_file)?.is_none() {
+        conclusions::save(&inline, &conclusions_file)?;
     }
 
     // The folders are printed after the deletion, not before: at that point

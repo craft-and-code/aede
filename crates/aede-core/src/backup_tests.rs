@@ -367,6 +367,25 @@ fn a_missing_backup_parent_is_refused_without_creating_a_new_folder() {
     std::fs::remove_dir_all(directory).unwrap();
 }
 
+#[test]
+fn a_new_backup_preserves_a_file_that_appears_at_its_destination() {
+    let directory = crate::store_lock::test_support::Directory::new("backup-no-replace");
+    let destination = directory.path().join("archive.aede");
+    let backup = whole();
+    assert!(!destination.exists());
+    std::fs::write(&destination, b"saved by another writer").unwrap();
+
+    assert!(write_new(&backup, &destination).is_err());
+    assert_eq!(
+        std::fs::read(&destination).unwrap(),
+        b"saved by another writer"
+    );
+    assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 1);
+    std::fs::remove_file(&destination).unwrap();
+    write_new(&backup, &destination).unwrap();
+    assert!(read(&destination).unwrap().catalog.held().is_some());
+}
+
 #[cfg(unix)]
 #[test]
 fn replacement_keeps_existing_backup_permissions() {
@@ -485,6 +504,84 @@ fn credentials_are_independently_versioned_and_old_envelopes_hold_none() {
             Part::Empty
         ));
     }
+}
+
+#[test]
+fn older_backup_envelopes_do_not_admit_physical_photo_parts() {
+    let mut document = to_json(&whole());
+    document.set("physical_photos", Json::obj());
+    assert!(matches!(
+        from_json(&document).unwrap().physical_photos,
+        Part::Unreadable(_)
+    ));
+    for version in 1u32..=5 {
+        document.set("format_version", version.into());
+        let legacy = from_json(&document).unwrap();
+        assert!(matches!(legacy.physical_photos, Part::Empty));
+        assert!(legacy.user.held().is_some());
+    }
+}
+
+#[test]
+fn only_photographs_referenced_by_the_archived_inventory_can_be_written_or_restored() {
+    use crate::physical::{Item, Photo, assets, put};
+    use crate::store_lock::test_support::Directory;
+
+    let folder = Directory::new("backup_photos_must_match_inventory");
+    let owner = crate::user::LOCAL_USER;
+    let item = "1".repeat(64);
+    let mut personal = user();
+    put(
+        &mut personal,
+        owner,
+        &item,
+        0,
+        Item {
+            title: "Test copy".into(),
+            format: "cd".into(),
+            status: "owned".into(),
+            ..Default::default()
+        },
+        10,
+    )
+    .unwrap();
+    let photo = Photo {
+        id: "2".repeat(64),
+        kind: "cover".into(),
+        caption: "Original".into(),
+        extension: "png".into(),
+        source: None,
+        credit: String::new(),
+    };
+    personal.physical_items[0].photos.push(photo.clone());
+    let bytes = include_bytes!("../tests/fixtures/images/rgba.png");
+    let mut bundle = whole();
+    bundle.user = Part::Held(personal);
+    bundle.physical_photos = Part::Held(vec![assets::Asset {
+        owner: owner.into(),
+        item: item.clone(),
+        photo: photo.clone(),
+        hex: assets::encode(bytes),
+    }]);
+    let archive = folder.path().join("backup.aede");
+    write(&bundle, &archive).unwrap();
+    let original = std::fs::read(&archive).unwrap();
+
+    let mut orphaned = bundle.clone();
+    orphaned.user = Part::Held(user());
+    assert!(write(&orphaned, &archive).is_err());
+    assert_eq!(std::fs::read(&archive).unwrap(), original);
+    let target = Directory::new("restore_photos_must_match_inventory");
+    let forged = from_json(&to_json(&orphaned)).unwrap();
+    assert!(restore_to(&forged, target.path()).is_err());
+    assert!(!target.path().join(assets::DIRECTORY).exists());
+    assert!(!crate::store::catalog_path(target.path()).exists());
+
+    restore_to(&read(&archive).unwrap(), target.path()).unwrap();
+    assert_eq!(
+        assets::read(target.path(), owner, &item, &photo).unwrap(),
+        bytes
+    );
 }
 
 #[test]
@@ -641,6 +738,19 @@ fn a_backup_of_nothing_at_all_says_so() {
     };
     assert!(nothing.is_empty());
     assert!(!whole().is_empty());
+
+    let mut document = to_json(&nothing);
+    document.set("physical_photos", Json::Arr(Vec::new()));
+    let decoded = from_json(&document).unwrap();
+    assert!(decoded.is_empty());
+    let target = crate::store_lock::test_support::Directory::new("backup-no-photos");
+    assert!(restore_to(&decoded, target.path()).is_err());
+    assert!(
+        !target
+            .path()
+            .join(crate::physical::assets::DIRECTORY)
+            .exists()
+    );
 }
 
 #[test]
@@ -746,6 +856,36 @@ fn credential_only_restore_can_repair_a_corrupt_account_store_without_parental_d
             .is_some()
     );
     std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn credential_only_restore_can_repair_accounts_with_an_empty_parental_store() {
+    let directory =
+        crate::store_lock::test_support::Directory::new("repair-credentials-empty-policy");
+    let accounts = Accounts::bootstrap("operator", "a long test passphrase", 10).unwrap();
+    let path = crate::accounts::accounts_path(directory.path());
+    crate::accounts::save(&accounts, &path).unwrap();
+    std::fs::write(&path, b"unreadable credential document").unwrap();
+    let parental = crate::parental::path(directory.path());
+    crate::parental::ParentalStore::default()
+        .save(&parental)
+        .unwrap();
+    let previous_parental = std::fs::read(&parental).unwrap();
+
+    let mut document = Json::obj();
+    document.set("format_version", BACKUP_FORMAT_VERSION.into());
+    document.set("accounts", crate::accounts::to_json(&accounts));
+    let prior = from_json(&document).unwrap();
+
+    assert_eq!(restore_to(&prior, directory.path()).unwrap(), 1);
+    assert_eq!(std::fs::read(&parental).unwrap(), previous_parental);
+    assert!(
+        crate::accounts::load(&path)
+            .unwrap()
+            .unwrap()
+            .authenticate("operator", "a long test passphrase")
+            .is_some()
+    );
 }
 
 #[test]

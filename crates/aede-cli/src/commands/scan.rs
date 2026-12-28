@@ -394,6 +394,23 @@ pub fn roots(args: &Args) -> Res {
             if catalog.excluded.len() == before {
                 return Err(format!("\"{folder}\" is not excluded").into());
             }
+            if let Some(parent) = catalog
+                .excluded
+                .iter()
+                .find(|parent| text::is_under(&wanted, parent))
+            {
+                return take_effect(
+                    args,
+                    &catalog,
+                    &format!(
+                        "{} removed the rule for {}; it remains excluded by {}",
+                        ui::green("->"),
+                        ui::literal(folder),
+                        ui::literal(parent)
+                    ),
+                    "the enclosing exclusion still applies",
+                );
+            }
             return take_effect(
                 args,
                 &catalog,

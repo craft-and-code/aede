@@ -169,7 +169,7 @@ fn deunsynchronize(input: &[u8]) -> Vec<u8> {
 }
 
 fn parse_frames(body: &[u8], major: u8, tag_unsynchronised: bool, tags: &mut RawTags) {
-    tags.finish_label_pairs();
+    tags.finish_positional_pairs();
     let (id_len, size_len, flags_len) = if major <= 2 { (3, 3, 0) } else { (4, 4, 2) };
     let mut c = Cursor::new(body);
 
@@ -308,7 +308,7 @@ fn handle_frame(id: &str, payload: &[u8], tags: &mut RawTags) {
         }
         _ => {
             let Some(key) = frame_key(id) else { return };
-            let values = if key == "label" {
+            let values = if matches!(key, "label" | "grouping") {
                 text_values(payload)
             } else {
                 decode_text_frame(payload)
@@ -496,7 +496,8 @@ fn split_utf16(data: &[u8], force_big_endian: Option<bool>) -> Vec<String> {
             out.push(String::from_utf16_lossy(&current));
             current.clear();
             bom_seen = force_big_endian.is_some();
-            big_endian = force_big_endian.unwrap_or(false);
+            // Some encoders write the BOM only for the first string.
+            // Another BOM can still set the byte order of the next string.
         } else {
             current.push(unit);
         }
@@ -517,22 +518,22 @@ fn expand_genre(raw: &str) -> Vec<String> {
             out.push(stripped.to_string());
             return out;
         }
-        match stripped.find(')') {
-            Some(end) => {
-                let code = &stripped[..end];
-                if let Ok(n) = code.parse::<u8>() {
-                    if let Some(name) = genre_name(n) {
-                        out.push(name.to_string());
-                    }
-                } else if code.eq_ignore_ascii_case("RX") {
-                    out.push("Remix".to_string());
-                } else if code.eq_ignore_ascii_case("CR") {
-                    out.push("Cover".to_string());
-                }
-                rest = stripped[end + 1..].trim();
+        let Some((code, tail)) = stripped.split_once(')') else {
+            break;
+        };
+        if let Ok(n) = code.parse::<u8>() {
+            if let Some(name) = genre_name(n) {
+                out.push(name.to_string());
             }
-            None => break,
+        } else if code.eq_ignore_ascii_case("RX") {
+            out.push("Remix".to_string());
+        } else if code.eq_ignore_ascii_case("CR") {
+            out.push("Cover".to_string());
+        } else {
+            // A parenthesized name can be literal genre text or a refinement.
+            break;
         }
+        rest = tail.trim();
     }
     if !rest.is_empty() {
         if let Ok(n) = rest.parse::<u8>()

@@ -434,6 +434,63 @@ fn m0_audit_member_artist_evidence_matches_ordinary_files_without_ignored_cue_ta
 }
 
 #[test]
+fn cue_placement_numbers_follow_the_cached_coordinates_instead_of_the_tags() {
+    let path = "/music/Album/programme.ape";
+    let mut source = track(path, &[], 2000);
+    source.tags.properties = crate::tags::AudioProperties {
+        container: "ape".into(),
+        codec: "ape".into(),
+        channels: Some(2),
+        bit_depth: Some(16),
+        sample_rate: Some(44_100),
+        duration_ms: Some(2000),
+        lossless: true,
+        ..Default::default()
+    };
+    let entries = [2u8, 4]
+        .into_iter()
+        .enumerate()
+        .map(|(index, number)| {
+            let start = index as u64 * 44_100;
+            let mut tags = track("member", &[("album", "Box")], 1000).tags;
+            tags.properties = source.tags.properties.clone();
+            tags.properties.duration_ms = Some(1000);
+            if index == 0 {
+                tags.insert("tracknumber", "99");
+            }
+            crate::data_image::Entry {
+                path: format!("cue-track-{number:02}"),
+                size: source.size,
+                tags,
+                cue: Some(crate::cue::Range {
+                    sheet: "disc.cue".into(),
+                    number,
+                    start,
+                    end: start + 44_100,
+                }),
+            }
+        })
+        .collect();
+    source.tags.data_image = Some(crate::data_image::Metadata {
+        filesystem: crate::cue::FORMAT.into(),
+        entries,
+    });
+    let catalog = build(vec![source], vec!["/music".into()], 0, &[]);
+    let selected: Vec<_> = catalog.tracks.iter().map(|track| track.track_no).collect();
+    assert_eq!(selected, [Some(2), Some(4)]);
+    let retained = crate::store::from_json(&crate::store::to_json(&catalog)).unwrap();
+    let numbers: Vec<_> = retained.releases[0]
+        .track_ids
+        .iter()
+        .map(|&id| retained.track(id).unwrap().track_no)
+        .collect();
+    assert_eq!(numbers, selected);
+    let members = &retained.files[0].data_image.as_ref().unwrap().entries;
+    assert_eq!(members[0].tags.first("tracknumber"), Some("99"));
+    assert_eq!(members[1].tags.first("tracknumber"), None);
+}
+
+#[test]
 fn a_malformed_original_date_does_not_hide_a_usable_edition_date() {
     let path = "/music/date-fallback/01.flac";
     let catalog = build(
@@ -1042,6 +1099,60 @@ fn equal_titles_without_an_identifier_stay_different_recordings() {
 }
 
 #[test]
+fn blank_cached_recording_tags_cannot_merge_placements_or_hide_an_identifier() {
+    let mbid = "abcdefab-cdef-4abc-8def-abcdefabcdef";
+    let files = [
+        vec![" \t\0"],
+        vec![" \t\0"],
+        vec![" \t\0", mbid],
+        vec![mbid],
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(index, values)| {
+        let mut file = track(
+            &format!("/music/Album/{index:02}.flac"),
+            &[("title", "Song")],
+            1000,
+        );
+        file.tags.fields.insert(
+            "musicbrainz_recordingid".into(),
+            values.into_iter().map(str::to_owned).collect(),
+        );
+        file
+    })
+    .collect();
+    let catalog = build(files, vec!["/music".into()], 0, &[]);
+    let retained = crate::store::from_json(&crate::store::to_json(&catalog)).unwrap();
+
+    assert_eq!(retained.recordings.len(), 3);
+    for (index, expected) in [None, None, Some(mbid), Some(mbid)].into_iter().enumerate() {
+        let track = &retained.tracks[index];
+        assert_eq!(track.mbid.as_deref(), expected);
+        assert_eq!(
+            retained
+                .recording(track.recording_id)
+                .unwrap()
+                .mbid
+                .as_deref(),
+            expected
+        );
+    }
+    assert_ne!(
+        retained.tracks[0].recording_id,
+        retained.tracks[1].recording_id
+    );
+    assert_eq!(
+        retained.tracks[2].recording_id,
+        retained.tracks[3].recording_id
+    );
+    assert_eq!(
+        retained.files[2].tags["musicbrainz_recordingid"],
+        [" \t\0", mbid]
+    );
+}
+
+#[test]
 fn recordings_with_one_musicbrainz_work_identifier_share_a_work() {
     let studio = track(
         "/music/Studio/01.flac",
@@ -1390,6 +1501,60 @@ fn an_unpaired_label_identifier_is_not_reused_for_other_labels() {
     assert_eq!(catalog.labels.len(), 2);
     assert_eq!(catalog.labels[0].mbid.as_deref(), Some("first-label-id"));
     assert_eq!(catalog.labels[1].mbid, None);
+}
+
+#[test]
+fn blank_cached_label_slots_preserve_pairing_without_creating_a_label() {
+    let mut first = track(
+        "/music/Album/01.flac",
+        &[("artist", "Band"), ("album", "Album")],
+        1000,
+    );
+    first.tags.fields.insert(
+        "label".into(),
+        [" \t\0", "Primary Label", "Second Label"]
+            .map(str::to_owned)
+            .to_vec(),
+    );
+    first.tags.fields.insert(
+        "musicbrainz_labelid".into(),
+        ["unused-id", " \t\0", "second-label-id"]
+            .map(str::to_owned)
+            .to_vec(),
+    );
+    let second = track(
+        "/music/Album/02.flac",
+        &[
+            ("artist", "Band"),
+            ("album", "Album"),
+            ("label", "Primary Label"),
+            ("musicbrainz_labelid", "primary-label-id"),
+        ],
+        1000,
+    );
+    let catalog = build(vec![first, second], vec!["/music".into()], 0, &[]);
+    let retained = crate::store::from_json(&crate::store::to_json(&catalog)).unwrap();
+    let labels: Vec<_> = retained.releases[0]
+        .label_ids
+        .iter()
+        .map(|&id| {
+            let label = retained.label(id).unwrap();
+            (label.name.as_str(), label.mbid.as_deref())
+        })
+        .collect();
+    assert_eq!(
+        labels,
+        [
+            ("Primary Label", Some("primary-label-id")),
+            ("Second Label", Some("second-label-id")),
+        ]
+    );
+    assert_eq!(retained.labels.len(), 2);
+    assert_eq!(retained.files[0].tags["label"][0], " \t\0");
+    assert_eq!(
+        retained.files[0].tags["musicbrainz_labelid"][0],
+        "unused-id"
+    );
 }
 
 #[test]

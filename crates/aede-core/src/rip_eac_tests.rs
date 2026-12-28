@@ -1,6 +1,80 @@
 use super::*;
 #[path = "rip_eac_test_support.rs"]
 mod fixtures;
+
+#[cfg(unix)]
+#[test]
+fn log_discovery_counts_distinct_journals_when_album_folders_are_aliased() {
+    let (directory, mut source, _) = fixtures::reference_fixture("log-alias-count");
+    let alias = directory.join("alternate-path");
+    std::os::unix::fs::symlink(&directory, &alias).unwrap();
+    source.folders.insert(alias);
+    for index in 1..8 {
+        fs::copy(
+            directory.join("rip.log"),
+            directory.join(format!("rip-{index}.log")),
+        )
+        .unwrap();
+    }
+
+    let report = source.inspect(&directory).unwrap();
+    assert_eq!(report.logs.len(), 8);
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_rip_log_prefers_its_physical_disc_folder_when_the_track_uses_an_alias() {
+    let (directory, mut source, wav) = fixtures::reference_fixture("log-alias-adjacency");
+    let alias = directory.join("alternate-path");
+    std::os::unix::fs::symlink(&directory, &alias).unwrap();
+    source.files[0].1 = alias.join("track.wav");
+    let second = directory.join("disc-2");
+    fs::create_dir(&second).unwrap();
+    let other = second.join("track.wav");
+    fs::write(&other, wav).unwrap();
+    source.folders.insert(second);
+    source.files.push(("track:other-disc".into(), other, false));
+
+    let report = source
+        .verify(&directory, &|| false, &mut |_, _| {})
+        .unwrap();
+    assert_eq!(
+        report.logs[0].checks[0].id.as_deref(),
+        Some("track:fictional")
+    );
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn verification_preserves_the_previous_report_when_a_journal_is_added_during_the_run() {
+    let (directory, source, _) = fixtures::reference_fixture("log-added");
+    source
+        .verify(&directory, &|| false, &mut |_, _| {})
+        .unwrap();
+    let cache = source.cache(&directory);
+    let original = fs::read(&cache).unwrap();
+    let references = crate::integrity_store::path(&directory);
+    let original_references = fs::read(&references).unwrap();
+    let added = directory.join("new-rip.log");
+    let check = source.verify(&directory, &|| false, &mut |_, _| {
+        if !added.exists() {
+            fs::copy(directory.join("rip.log"), &added).unwrap();
+        }
+    });
+
+    let error = check.unwrap_err();
+    assert!(error.contains("source changed"), "{error}");
+    assert_eq!(fs::read(&cache).unwrap(), original);
+    assert_eq!(fs::read(&references).unwrap(), original_references);
+    let next = source
+        .verify(&directory, &|| false, &mut |_, _| {})
+        .unwrap();
+    assert!(next.current);
+    assert_eq!(next.logs.len(), 2);
+    fs::remove_dir_all(directory).unwrap();
+}
+
 #[test]
 fn cached_inspection_retains_the_verified_disc_coverage() {
     let (directory, source, _) = fixtures::reference_fixture("cached-coverage");

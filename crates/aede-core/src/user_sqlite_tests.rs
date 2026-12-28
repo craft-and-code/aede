@@ -26,6 +26,30 @@ fn personal_sqlite_switch_refuses_duplicate_json_keys_before_creating_a_snapshot
 }
 
 #[test]
+fn restore_preview_preserves_pending_personal_recovery_files() {
+    let dir = Directory::new("personal_restore_read_only_preview");
+    let selector = super::super::user_path(dir.path());
+    super::super::save(&UserData::default(), &selector).unwrap();
+    assert!(migrate(dir.path()).unwrap());
+
+    let path = dir.path().join(FILE);
+    let journal = dir.path().join(JOURNAL);
+    let original = fs::read(&path).unwrap();
+    fs::write(&journal, b"retained recovery evidence").unwrap();
+    assert_eq!(preflight_restore(dir.path()).unwrap(), path);
+    assert_eq!(fs::read(&path).unwrap(), original);
+    assert_eq!(fs::read(&journal).unwrap(), b"retained recovery evidence");
+
+    let mut unrelated = original;
+    unrelated[68..72].fill(0);
+    fs::write(&path, &unrelated).unwrap();
+    assert!(preflight_restore(dir.path()).is_err());
+    assert!(stage(&path, to_json(&UserData::default())).is_err());
+    assert_eq!(fs::read(&path).unwrap(), unrelated);
+    assert_eq!(fs::read(&journal).unwrap(), b"retained recovery evidence");
+}
+
+#[test]
 fn migration_preserves_owners_duplicates_and_latest_data_after_revert() {
     let dir = Directory::new("personal_switch");
     let path = super::super::user_path(dir.path());

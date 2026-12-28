@@ -41,6 +41,98 @@ pub(super) fn sample() -> Catalog {
 }
 
 #[test]
+fn sqlite_full_and_indexed_reads_refuse_duplicate_catalogue_keys() {
+    let dir = Directory::new("sqlite_duplicate_catalogue_keys");
+    let path = dir.path().join(FILE);
+    let catalog = sample();
+    save(&path, Some(&catalog), false).unwrap();
+    {
+        let sql = Connection::open(&path).unwrap();
+        let original: String = sql
+            .query_row("SELECT payload FROM catalog_header", [], |row| row.get(0))
+            .unwrap();
+        let duplicate = original.replacen(r#""roots":"#, r#""roots":[],"roots":"#, 1);
+        assert_ne!(original, duplicate);
+        sql.execute("UPDATE catalog_header SET payload=?", [&duplicate])
+            .unwrap();
+        assert!(matches!(load(&path), Err(StoreError::Parse(_))));
+        assert!(matches!(
+            browse::Reader::open(&path),
+            Err(StoreError::Parse(_))
+        ));
+        sql.execute("UPDATE catalog_header SET payload=?", [&original])
+            .unwrap();
+        sql.execute(
+            "UPDATE track SET metadata_json=? WHERE ordinal=0",
+            [r#"{"retained":"first","retained":"second"}"#],
+        )
+        .unwrap();
+    }
+    assert!(matches!(load(&path), Err(StoreError::Parse(_))));
+    let reader = browse::Reader::open(&path).unwrap().unwrap();
+    assert!(matches!(
+        reader.tracks(dir.path(), 0, 1, ""),
+        Err(StoreError::Parse(_))
+    ));
+}
+
+#[test]
+fn sqlite_full_and_indexed_reads_refuse_invalid_root_and_exclusion_paths() {
+    let dir = Directory::new("sqlite_invalid_catalogue_paths");
+    let catalog = sample();
+    for legacy in [true, false] {
+        let parent = dir.path().join(if legacy { "legacy" } else { "typed" });
+        std::fs::create_dir(&parent).unwrap();
+        let path = parent.join(FILE);
+        if legacy {
+            legacy_tests::save_fixture(&path, &catalog);
+        } else {
+            save(&path, Some(&catalog), false).unwrap();
+        }
+        let sql = Connection::open(&path).unwrap();
+        for field in ["roots", "excluded"] {
+            for invalid in ["", "/library/invalid\0folder"] {
+                let mut header = super::super::catalog_header(&catalog);
+                header.set(
+                    field,
+                    Json::Arr(vec!["/library/Archive".into(), invalid.into()]),
+                );
+                let damaged = header.to_string_compact();
+                sql.execute("UPDATE catalog_header SET payload=?", [&damaged])
+                    .unwrap();
+                assert!(matches!(
+                    load(&path),
+                    Err(StoreError::Invalid(
+                        "invalid catalogue root or exclusion path"
+                    ))
+                ));
+                assert!(matches!(
+                    track_window(&path, 0, 1, ""),
+                    Err(StoreError::Invalid(
+                        "invalid catalogue root or exclusion path"
+                    ))
+                ));
+                if !legacy {
+                    assert!(matches!(
+                        browse::Reader::open(&path),
+                        Err(StoreError::Invalid(
+                            "invalid catalogue root or exclusion path"
+                        ))
+                    ));
+                }
+            }
+        }
+        sql.execute(
+            "UPDATE catalog_header SET payload=?",
+            [super::super::catalog_header(&catalog).to_string_compact()],
+        )
+        .unwrap();
+        assert_eq!(load(&path).unwrap().unwrap().roots, catalog.roots);
+        assert_eq!(track_window(&path, 0, 1, "").unwrap().ids, [0]);
+    }
+}
+
+#[test]
 fn m2_selectors_audit_track_search_uses_each_image_members_own_tags() {
     let mut catalog = sample();
     let entries = (0..2)

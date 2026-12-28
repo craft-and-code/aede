@@ -238,15 +238,21 @@ impl Source {
     }
     fn discover(&self) -> Result<Vec<(PathBuf, Entry)>, String> {
         let mut found = BTreeMap::new();
+        let mut visited = BTreeSet::new();
         let mut bytes = 0;
         for folder in &self.folders {
             if !self.allowed(folder) {
+                continue;
+            }
+            let canonical = folder.canonicalize().map_err(|e| e.to_string())?;
+            if visited.contains(&canonical) {
                 continue;
             }
             let entries = match fs::read_dir(folder) {
                 Ok(v) => v,
                 Err(_) => continue,
             };
+            visited.insert(canonical);
             for (n, entry) in entries.enumerate() {
                 if n >= 4096 {
                     return Err("EAC folder exceeds 4096 entries".into());
@@ -491,16 +497,29 @@ impl Source {
             current: true,
             checked_at: Some(crate::clock::now_seconds()),
         };
+        // Discovery returns physical paths for the logs. Match on the same
+        // directory identity when a selected track was scanned through an alias.
+        let parents = self
+            .files
+            .iter()
+            .map(|(_, path, _)| {
+                path.parent()
+                    .ok_or("EAC track has no parent folder")?
+                    .canonicalize()
+                    .map_err(|error| error.to_string())
+            })
+            .collect::<Result<Vec<_>, _>>()?;
         for (path, mut entry) in logs.clone() {
-            let adjacent = self
-                .files
+            let parent = path.parent();
+            let adjacent = parents
                 .iter()
-                .any(|(_, p, _)| path.parent() == p.parent());
+                .any(|folder| Some(folder.as_path()) == parent);
             let candidates: Vec<_> = self
                 .files
                 .iter()
-                .filter(|(_, p, _)| path.parent() == p.parent() || !adjacent)
-                .map(|(id, path, virtual_track)| Candidate {
+                .zip(&parents)
+                .filter(|(_, folder)| Some(folder.as_path()) == parent || !adjacent)
+                .map(|((id, path, virtual_track), _)| Candidate {
                     id: id.clone(),
                     path: path.clone(),
                     virtual_track: *virtual_track,
@@ -519,7 +538,17 @@ impl Source {
                 .sum::<usize>();
             report.logs.push(entry);
         }
-        if cancelled() || stamps != self.stamps(&logs)? {
+        if cancelled() {
+            return Err("EAC source changed or check cancelled".into());
+        }
+        let current_logs = self.discover()?;
+        if cancelled()
+            || !logs
+                .iter()
+                .map(|(_, entry)| &entry.id)
+                .eq(current_logs.iter().map(|(_, entry)| &entry.id))
+            || stamps != self.stamps(&current_logs)?
+        {
             return Err("EAC source changed or check cancelled".into());
         }
         // References must survive cache eviction and travel with the main backup.

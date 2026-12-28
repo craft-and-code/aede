@@ -184,6 +184,37 @@ fn exports_and_backups_preserve_retained_eac_observations() {
 
 #[cfg(unix)]
 #[test]
+fn a_broken_store_link_does_not_block_an_independent_structural_export() {
+    let fixture = OutputDirectory(
+        std::env::temp_dir().join(format!("aede-cyclic-store-link-{}", std::process::id())),
+    );
+    let data = fixture.0.join("data");
+    store::save_catalog_only(&model::Catalog::default(), &store::catalog_path(&data)).unwrap();
+    let sources = aede_core::sources::sources_path(&data);
+    let name = sources.file_name().unwrap();
+    std::os::unix::fs::symlink(name, &sources).unwrap();
+    let report = fixture.0.join("catalogue-export.json");
+    let run = |option: &str, destination: &std::path::Path| {
+        Command::new(env!("CARGO_BIN_EXE_aede"))
+            .args(["export", option, "--data"])
+            .arg(&data)
+            .arg("--output")
+            .arg(destination)
+            .env("NO_COLOR", "1")
+            .output()
+            .unwrap()
+    };
+    let exported = run("--json", &report);
+    assert!(exported.status.success(), "{exported:?}");
+    let original = std::fs::read(&report).unwrap();
+    assert!(!run("--graph", &report).status.success());
+    assert!(!run("--json", &sources).status.success());
+    assert_eq!(std::fs::read(&report).unwrap(), original);
+    assert_eq!(std::fs::read_link(&sources).unwrap(), PathBuf::from(name));
+}
+
+#[cfg(unix)]
+#[test]
 fn graph_export_distinguishes_unavailable_layers_from_absent_ones() {
     let fixture = OutputDirectory(std::env::temp_dir().join(format!(
         "aede-unavailable-graph-layer-{}",
