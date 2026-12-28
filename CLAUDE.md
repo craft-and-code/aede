@@ -217,6 +217,8 @@ Do not perform unrelated cleanup or refactoring while implementing a task.
 
 Do not modify documentation merely to reflect transient implementation details.
 
+Work is finished only when every new or changed user-visible name and text has an English version: CLI output, error and Doctor messages, API messages, setting names and documentation. Check the changes for text in another language before reporting completion.
+
 ## 12. Git
 
 Commit messages:
