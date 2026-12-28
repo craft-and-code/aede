@@ -71,6 +71,48 @@ pub(super) fn artist_folders(
     folders
 }
 
+/// An existing `folder.jpg` in the folder named after this artist. It answers last: a picture
+/// saved as `artist.jpg`, or imported on purpose, says explicitly what it shows.
+pub(super) fn folder_portrait(catalog: &Catalog, id: Id) -> Option<Source> {
+    let artist = catalog.artist(id)?;
+    let releases: Vec<_> = catalog
+        .releases
+        .iter()
+        .filter(|release| release.album_artist_id == Some(id))
+        .collect();
+    let folder = coverart::named_artist_folder(catalog, &artist.name, &releases)?;
+    // An album filed directly under that name owns the picture as its cover.
+    if releases
+        .iter()
+        .any(|release| Path::new(&release.folder) == folder)
+    {
+        return None;
+    }
+    let mut pictures: Vec<_> = std::fs::read_dir(&folder)
+        .ok()?
+        .filter_map(|entry| Some(entry.ok()?.path()))
+        .filter(|path| {
+            let part = |part: Option<&std::ffi::OsStr>| {
+                part.and_then(|part| part.to_str())
+                    .map(str::to_ascii_lowercase)
+            };
+            part(path.file_stem()).as_deref() == Some("folder")
+                && matches!(
+                    part(path.extension()).as_deref(),
+                    Some("jpg" | "jpeg" | "png")
+                )
+        })
+        .collect();
+    pictures.sort();
+    pictures.into_iter().find_map(|path| {
+        let source = Source {
+            path,
+            folder: folder.clone(),
+        };
+        available(&source).then_some(source)
+    })
+}
+
 pub(super) fn beside(folder: PathBuf, kind: Kind) -> Option<Source> {
     ["jpg", "png"]
         .into_iter()
@@ -197,6 +239,11 @@ fn select(catalog: &Catalog, state: &ApiState, parameters: &Parameters) -> Resul
                 artist_folders(catalog, &sources, id, data_dir)
                     .into_iter()
                     .find_map(|folder| beside(folder, kind))
+                    .or_else(|| {
+                        matches!(kind, Kind::Artist)
+                            .then(|| folder_portrait(catalog, id))
+                            .flatten()
+                    })
             }
         }
         (EntityKind::Track, "spectrum") => catalog

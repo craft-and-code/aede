@@ -398,6 +398,8 @@ aede fetch --fanart
 | Couverture d’album | Couverture d’album Fanart.tv la plus appréciée | `artwork/cover.jpg` ou `artwork/cover.png` dans le dossier de l’album |
 | cdART | Une image par disque | `artwork/media.jpg`, ou fichiers numérotés `media-01.jpg`, `media-02.jpg`, etc. |
 
+Un `folder.jpg`, `folder.jpeg` ou `folder.png` existant sert de portrait quand rien d’autre n’est disponible et que son dossier porte le nom de l’artiste, comme `U2/folder.jpg`. La comparaison ignore l’article initial et les caractères que les systèmes de fichiers refusent. Un dossier de genre ou une racine surveillée ne compte jamais, et le fichier est seulement lu.
+
 Les noms cdART conservent les numéros de disque du fournisseur, même avec des trous : les images des disques 2 et 4 deviennent `media-02` et `media-04`, même sans autre image de disque. Une image du seul disque 1 garde le nom simple `media`. Les écritures numériques `2` et `02` partagent la même image la mieux appréciée. Un numéro fourni illisible provoque un échec, pas une absence mémorisée ; l’ancien cas sans numéro signifie toujours le disque 1.
 
 Partez de toutes les familles puis excluez uniquement celles que vous ne souhaitez pas :

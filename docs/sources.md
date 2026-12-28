@@ -435,6 +435,8 @@ aede fetch --fanart
 | Album cover     | Best-liked Fanart.tv album cover                      | `artwork/cover.jpg` or `artwork/cover.png` inside the album folder                           |
 | cdART           | One image per disc                                    | `artwork/media.jpg`, or numbered `media-01.jpg`, `media-02.jpg`, and so on                   |
 
+An existing `folder.jpg`, `folder.jpeg` or `folder.png` is shown as the artist portrait when nothing else is available and its folder bears the artist's name, such as `U2/folder.jpg`. The leading article and characters that file systems refuse are ignored in the comparison. A genre folder or a watched root never counts, and the file is only read.
+
 cdART filenames retain the provider's disc numbers, including gaps: images for discs 2 and 4 become `media-02` and `media-04`, even when no other disc image exists. A sole disc-one image retains the unnumbered `media` name. Numeric spellings such as `2` and `02` share one best-liked image. An unreadable supplied disc number is a failed response, not a completed absence; an omitted legacy number still means disc one.
 
 Start from everything and remove only what you do not want:
