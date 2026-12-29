@@ -131,6 +131,8 @@ Pendant la lecture interactive, la saisie n’est pas affichée. Aède restaure 
 
 Sous Windows, les crochets saisis avec AltGr sur un clavier français sont reconnus. La sélection à la souris de la console classique est désactivée pendant la lecture pour éviter qu’elle bloque les entrées/sorties et interrompe l’audio ; le réglage initial est rétabli à la sortie.
 
+Sous Windows, la pause nécessite la sortie native. Avec ffplay, la touche Pause signale que cette commande est indisponible et la lecture continue.
+
 Répétition et mélange se changent aussi pendant une pause. Un changement de mélange conserve l’occurrence actuelle et celles déjà passées ; seules les occurrences restantes sont réordonnées. Désactiver le mélange restaure leur ordre relatif initial. Cela ne coupe pas le morceau en cours. Précédent suit l’ordre réellement joué, y compris le cycle précédent de répétition complète lorsqu’il est encore conservé.
 
 Après un changement de piste ou un déplacement pendant une pause avec ffplay, la reprise démarre la lecture avec le nouveau processus. Sur la sortie native, Suivant, Précédent et les déplacements ciblent le dernier morceau entendu jusqu’à la consommation de la première trame du morceau suivant.
@@ -171,7 +173,7 @@ Ces modes pilotent `aede play`. Les clients Subsonic comme Submariner gèrent le
 
 Toutes les occurrences sont conservées. Si un morceau intermédiaire manque, a déjà été joué ou est épuisé, smart joue quand même les styles restants et signale les ruptures prévues, puis nomme la rupture au début de la transition concernée. Il signale aussi les transitions qu’il ne peut pas évaluer faute de genres. Cette heuristique est bornée : une rupture signalée ne prouve pas l’absence d’un meilleur trajet global. Elle n’invente pas de morceaux intermédiaires et ne réduit pas la sélection à un seul genre.
 
-## Expert — mélange intelligent version 1
+## Expert — mélange intelligent version 2
 
 ### Métadonnées et graphe de genres
 
@@ -179,7 +181,7 @@ Chaque profil conserve au plus huit genres normalisés, huit artistes principaux
 
 Un socle d’affinités non orientées comprend 69 genres et 96 liens, de coût 90 à 280. Ces liens et coûts sont des choix de lecture, pas des similarités scientifiquement mesurées ni une généalogie. Le graphe ajoute les genres personnalisés fréquents de la sélection, jusqu’à 512 nœuds au total. Les métadonnées omises ou limitées sont signalées. Les noms de genres bruts ou normalisés de plus de 256 octets UTF-8 sont omis et comptés comme métadonnées limitées ; un tag direct rejeté n’est pas remplacé par l’union des genres de l’album. Les noms normalisés sont mis en cache et partagés, et les profils bornés de labels sont préparés une fois par album sélectionné.
 
-Les cooccurrences locales complètent ce socle : genres conjoints d’une piste de coût de base 140, contextes d’albums 220 et d’artistes 240. Un même ensemble de genres répété dans un album ne compte qu’une fois. Les associations d’albums/artistes demandent au moins deux contextes et ne peuvent pas créer de raccourci entre styles établis dont la distance préalable dépasse 300. Pour deux genres vus ensemble `c` fois, de fréquences `fA` et `fB`, le score entier de Dice est `s = floor(1000 × 2c / (fA + fB))`. Le lien coûte `base + floor(180 × (1000 − s) / 1000)` ; le lien le plus court est retenu.
+Les cooccurrences locales complètent ce socle : genres conjoints d’une piste de coût de base 140, contextes d’albums 220 et d’artistes 240. Un même ensemble de genres répété dans un album ne compte qu’une fois. Chaque piste sans album contribue avec son propre ensemble de genres. Les associations d’albums/artistes demandent au moins deux contextes et ne peuvent pas créer de raccourci entre styles établis dont la distance préalable dépasse 300. Pour deux genres vus ensemble `c` fois, de fréquences `fA` et `fB`, le score entier de Dice est `s = floor(1000 × 2c / (fA + fB))`. Le lien coûte `base + floor(180 × (1000 − s) / 1000)` ; le lien le plus court est retenu.
 
 Les plus courts chemins sont calculés par Dijkstra, avec une distance plafonnée à 1000. Deux genres déconnectés ont une distance de 1000 ; un genre manquant donne un résultat inconnu. Pour des pistes multigenres, la distance vaut un quart de trois fois la distance de la paire la plus proche, augmenté de la moyenne des distances au genre le plus proche dans les deux directions. Un enregistrement hybride peut donc servir de passerelle sans qu’un seul tag commun équivaille à une similarité totale.
 
@@ -187,7 +189,7 @@ Les plus courts chemins sont calculés par Dijkstra, avec une distance plafonné
 
 Chaque étape examine au plus 96 candidats : jusqu’à six pour chacun des douze groupes de genres actifs les plus proches, huit sans genres et seize issus de toute la sélection restante, selon des priorités déterminées par la graine. Si la piste actuelle n’a pas de genres, les candidats viennent de la sélection restante. Le candidat connu le plus proche définit une bande locale de sa distance plus 60, plafonnée au pas préféré maximal de 300. Sans pas préféré disponible, des candidats plus éloignés restent possibles et la rupture est enregistrée.
 
-Le poids entier de base est `(1100 − distance)²`. Une distance inconnue vaut 600 uniquement pour cette pondération. Un label commun ajoute 10 % ; un écart d’année inférieur à cinquante ans ajoute jusqu’à 10 % ; une collaboration connue entre artistes ajoute 12,5 %. Ces ajustements ne rendent jamais éligible un candidat extérieur à la bande de genres choisie.
+Le poids entier de base est `(1100 − distance)²`. Une distance inconnue vaut 600 uniquement pour cette pondération. Un label commun ajoute 10 % et une collaboration connue entre artistes ajoute 12,5 %. Un écart inférieur à cinquante ans ajoute jusqu’à 10 % si les deux années de parution sont connues. Dans les anciens catalogues, une année inconnue peut être enregistrée à zéro. Ces ajustements ne rendent jamais éligible un candidat extérieur à la bande de genres choisie.
 
 Les artistes des cinq dernières occurrences et les albums des trois dernières subissent des pénalités souples dépendant de leur ancienneté. Une identité de piste récemment jouée voit son poids divisé par seize, ce qui conserve les doublons volontaires de playlist tout en tendant à les espacer. Une anticipation d’une étape divise aussi le poids d’un candidat par seize lorsqu’aucun groupe de genres restant ne permet un pas suivant préféré. Tous les poids restent positifs : aucun artiste, album ou morceau n’est exclu.
 
@@ -217,7 +219,7 @@ Pour examiner les dépassements, consulter les mesures de sortie et les interven
 
 ## Paroles pendant la lecture
 
-`--lyrics` affiche le passage LRC actif lorsqu’il change, à la place du spectre. Les lignes partageant un horodatage sont regroupées dans leur ordre source, avec jusqu’à quatre lignes par passage. Un passage horodaté vide efface les mots actifs. Les paroles sans horodatage donnent un aperçu de quatre lignes une fois par occurrence ; des paroles absentes ou invalides sont signalées sans arrêter la musique. Les lignes longues sont coupées à la largeur du Terminal. Les passages défilent avec la lecture ; cet affichage compact n’est pas un écran de karaoké complet.
+`--lyrics` affiche le passage LRC actif lorsqu’il change, à la place du spectre. Pour un même horodatage, jusqu’à quatre lignes contenant des mots s’affichent dans l’ordre du texte. Un passage efface les mots actifs quand toutes ses lignes sont vides. Les paroles sans horodatage donnent un aperçu de quatre lignes une fois par occurrence. Les paroles absentes ou invalides sont signalées sans arrêter la musique. Les lignes longues sont coupées à la largeur du Terminal. Les passages défilent avec la lecture.
 
 Un tag de paroles non vide est prioritaire sur le `.lrc` adjacent. Pour une piste sélectionnée dans une image de données ou un CUE, les paroles viennent des tags complets de ce membre dans le catalogue ; leur absence ne sélectionne pas les paroles ni le fichier adjacent de la source physique. Un ancien catalogue sans preuve de date précise et une sélection SACD individuelle interdisent aussi ce repli : l’affichage signale les paroles indisponibles et crée une visite vide, sans conserver les mots précédents. La lecture accepte au plus 256 Kio de texte source et 1 Mio après expansion des horodatages. Les informations du catalogue doivent toujours correspondre au fichier audio ; les fichiers lus directement sont examinés à nouveau. Aucun appel à LRCLIB ou à un autre service n’est effectué. Utiliser [fetch --lyrics](fetch.md) séparément pour récupérer les paroles manquantes, ou [track --lyrics](track.md) pour consulter le texte complet. Une sortie redirigée refuse `play --lyrics` ; la lecture sans cette option reste disponible.
 

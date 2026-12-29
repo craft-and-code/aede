@@ -1,5 +1,7 @@
 # Aède — Current state
 
+M3 verification (2026-12-29). The locked offline workspace passes 5,869 Rust tests and four doctests, with nine ignored cases, on Apple Silicon macOS with Rust 1.100.1, local loopback fixtures and required FFmpeg conversion coverage. The patched Vorbis suite passes six tests separately. The optimized build and the Phémios development client checks pass with the same working tree as the managed engine. See [the retained M3 playback contracts and remaining acceptance checks](m3-review.md).
+
 M0, M0.5 and M0.6 verification (2026-12-28). The locked offline workspace passes 5,830 Rust tests and four doctests, with nine ignored cases, on Apple Silicon macOS with Rust 1.100.1, local loopback fixtures and FFmpeg conversion coverage. The patched Vorbis suite passes six tests separately and the optimized build passes. The Phémios development checkout passes 192 native App tests against the rebuilt engine, including managed startup and transfers. See [the catalogue, diagnosis and storage review](m0-review.md) for two deferred presentation and tag-reading issues.
 
 Personal history. [`aede-history`](../../crates/aede-history/README.md) shares the per-owner retention budget, visit and completion counter edits, and relative time formatting with Zénodote. Aède keeps its existing journal formats, stable ordering, listening duration evidence and scrobble handling. After a backup merge, undo uses the remaining visits and scrobbles for that owner and track as lower bounds on the totals. A partial duration history stays partial.
