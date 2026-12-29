@@ -5,6 +5,100 @@ use crate::{
 };
 
 #[test]
+fn spelling_limit_keeps_the_best_late_match_and_stable_ties() {
+    let catalog = model::build(
+        (0..60)
+            .map(|index| {
+                let title = if index == 59 {
+                    "Metallica"
+                } else {
+                    "Metallica live"
+                };
+                model::tests::track(
+                    &format!("/music/{index:02}.flac"),
+                    &[("title", title), ("album", "Concert"), ("artist", "Band")],
+                    1000,
+                )
+            })
+            .collect(),
+        vec!["/music".into()],
+        42,
+        &[],
+    );
+    let data = UserData::default();
+    let context = Context::new(&catalog, &data, "alice");
+    let rows = spelling_matches(&context, "Matalica", CollectionScope::Tracks);
+    assert_eq!(rows.tracks.len(), 50);
+    assert_eq!(catalog.track(rows.tracks[0]).unwrap().title, "Metallica");
+    let expected: Vec<_> = catalog
+        .tracks
+        .iter()
+        .filter(|track| track.title == "Metallica live")
+        .map(|track| track.id)
+        .take(49)
+        .collect();
+    assert_eq!(rows.tracks[1..], expected);
+}
+
+#[test]
+fn spelling_suggestions_rank_visible_names_without_widening_collection_rules() {
+    let mut catalog = model::build(
+        ["A Tribute to Metallica", "Metallica", "Metalica"]
+            .into_iter()
+            .enumerate()
+            .map(|(index, artist)| {
+                model::tests::track(
+                    &format!("/music/{index}/track.flac"),
+                    &[
+                        ("title", "Battery"),
+                        ("album", "Master of Puppets"),
+                        ("artist", artist),
+                    ],
+                    1000,
+                )
+            })
+            .collect(),
+        vec!["/music".into()],
+        42,
+        &[],
+    );
+    catalog.artists[0].aliases.push("Orchestra".into());
+    let data = UserData::default();
+    let context = Context::new(&catalog, &data, "alice");
+    let rows = spelling_matches(&context, "Matalica", CollectionScope::All);
+    let names: Vec<_> = rows
+        .artists
+        .iter()
+        .map(|&id| catalog.artist(id).unwrap().name.as_str())
+        .collect();
+    assert_eq!(names, ["Metalica", "Metallica", "A Tribute to Metallica"]);
+    assert!(rows.albums.is_empty() && rows.tracks.is_empty() && rows.collections.is_empty());
+    assert_eq!(
+        spelling_matches(&context, "Ochestra", CollectionScope::Artists).artists,
+        [catalog.artists[0].id]
+    );
+    assert_eq!(
+        spelling_matches(&context, "Pupptes", CollectionScope::Albums)
+            .albums
+            .len(),
+        3
+    );
+    assert_eq!(
+        spelling_matches(&context, "Batetry", CollectionScope::Tracks)
+            .tracks
+            .len(),
+        3
+    );
+    assert!(
+        spelling_matches(&context, "Batetry", CollectionScope::Albums)
+            .tracks
+            .is_empty()
+    );
+    assert!(catalogue(&context, "Matalica").artists.is_empty());
+    assert!(collection_tracks(&context, "Matalica", CollectionScope::All).is_empty());
+}
+
+#[test]
 fn symbol_only_search_reaches_catalogue_entities_and_keeps_saved_results() {
     let catalog = model::build(
         ["?", "Live?", "!"]

@@ -1,4 +1,4 @@
-//! Literal, owner-scoped cross-kind search over the canonical catalogue/query evaluator.
+//! Owner-scoped catalogue search with a separate, opt-in spelling fallback.
 use crate::{
     model::{EntityKind, Id},
     query::{self, Context, Field, Query, Scope, Term, Test},
@@ -9,6 +9,8 @@ use std::collections::BTreeSet;
 
 mod music;
 pub use music::{MusicalMatch, musical};
+mod spelling;
+pub use spelling::spelling_matches;
 
 /// Stable catalogue identities; paging and transport remain adapter responsibilities.
 #[derive(Default)]

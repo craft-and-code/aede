@@ -47,7 +47,7 @@ Les paramètres inconnus, répétés ou incompatibles sont refusés. `/status` e
 
 Les valeurs `q`, `name` et `mbid` du catalogue acceptent au plus 2048 octets UTF-8 après décodage de l’URL et avant normalisation. Les références stables, dont `ref` et les filtres par référence, acceptent au plus 16384 octets UTF-8. Les sélecteurs acceptant un nom ou une référence appliquent la limite de 2048 octets aux noms et celle de 16384 octets aux préfixes de types de référence reconnus ; les références doivent toujours avoir le type exigé par la route. Une valeur trop longue renvoie `400 invalid_query`.
 
-Les listes et détails du catalogue, y compris les routes d’origine `/artists`, `/releases`, `/tracks`, `/recordings` et `/entities`, partagent deux travailleurs bloquants avec la navigation, l’inspection et les opérations personnelles. À saturation, catalogue/navigation/inspection renvoient `429 inspection_busy` ; les opérations personnelles renvoient `503 personal_busy`. `/status` et `/library` lisent les métadonnées et compteurs de l’instantané en temps constant, hors de ce budget. L’authentification et l’admission du transport s’appliquent toujours.
+Les listes et détails du catalogue, y compris les routes d’origine `/artists`, `/releases`, `/tracks`, `/recordings` et `/entities`, partagent deux à quatre places avec la navigation, l’inspection et les opérations personnelles, selon la moitié du nombre de processeurs logiques disponibles, arrondie à l’entier inférieur. Les inspections et opérations personnelles ordinaires attendent jusqu’à cinq secondes par file. À saturation, catalogue/navigation/inspection renvoient `429 inspection_busy` ; les opérations personnelles renvoient `503 personal_busy`. `/status` et `/library` lisent les métadonnées et compteurs de l’instantané en temps constant, hors de ce budget. L’authentification et l’admission du transport s’appliquent toujours.
 
 ## Comprendre une erreur
 
@@ -68,7 +68,7 @@ Après admission du transport, de l’authentification et des règles d’accès
 | 405 `method_not_allowed` | Cette méthode HTTP n’existe pas sur cette route. |
 | 409 `ambiguous_entity` | Choisissez une référence parmi les candidats. |
 | 409 `store_busy` | Attendez la fin de l’écriture et réessayez la lecture ; ne supprimez pas le verrou. |
-| 429 `inspection_busy` | Les deux travailleurs partagés de catalogue/navigation/inspection/données personnelles sont occupés ; réessayez plus tard. |
+| 429 `inspection_busy` | Réessayez quand une place se libère pour consulter le catalogue. |
 | 500 `sources_unavailable`, `catalog_read_failed`, `inspection_failed`, `store_error` | Consultez le journal serveur et préservez les données avant réparation. |
 | 503 `catalog_unavailable` | Le catalogue est absent ; restaurez-le ou effectuez un scan, puis réessayez. |
 

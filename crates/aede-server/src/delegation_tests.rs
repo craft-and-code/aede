@@ -128,6 +128,7 @@ fn command_test_state() -> ApiState {
         scan_activity: crate::state::ScanActivity::default(),
         tasks: Arc::new(TaskRegistry::default()),
         connection_slots: Arc::new(tokio::sync::Semaphore::new(MAX_CONNECTIONS)),
+        reserved: Default::default(),
         remote_request_slots: Arc::new(tokio::sync::Semaphore::new(MAX_REMOTE_REQUESTS)),
         websocket_slots: Arc::new(tokio::sync::Semaphore::new(64)),
         playback_slots: Arc::new(tokio::sync::Semaphore::new(MAX_PLAYBACKS)),

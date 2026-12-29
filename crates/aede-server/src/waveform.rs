@@ -33,10 +33,9 @@ struct View {
     bucket_frames: u64,
     peaks: Vec<f32>,
 }
-/// Waveforms decorate the timeline; browsing and sessions share their workers.
-/// One decode at a time always leaves the other inspection worker to them.
+/// The time one waveform decode may take, and the sources that exceeded it.
+/// `Reserved::decode` separately limits how many decodes run at once.
 pub(super) struct Admission {
-    slot: Semaphore,
     budget: Duration,
     /// Source versions that did not fit the budget. Clients ask again after
     /// every reconnection, and repeating the attempt would keep the CPU busy.
@@ -45,7 +44,6 @@ pub(super) struct Admission {
 impl Default for Admission {
     fn default() -> Self {
         Self {
-            slot: Semaphore::new(1),
             budget: Duration::from_secs(60),
             refused: Default::default(),
         }
@@ -63,13 +61,6 @@ impl Admission {
         }
         refused.insert(source);
     }
-}
-fn busy() -> ApiError {
-    error(
-        StatusCode::SERVICE_UNAVAILABLE,
-        "waveform_busy",
-        "waveform workers busy",
-    )
 }
 pub(super) fn routes() -> Router<ApiState> {
     Router::new().route("/api/v1/waveform", get(read))
@@ -137,8 +128,6 @@ async fn read(
         if state.waveforms.refused().contains(&version) {
             return Err(failure(UNDECODED));
         }
-        // Keep the slot until the decode ends, even if its caller gave up waiting.
-        let _slot = state.waveforms.slot.try_acquire().map_err(|_| busy())?;
         let decoded = waveform::decode_catalogue(
             &source.path,
             state.waveforms.budget,
@@ -177,7 +166,7 @@ async fn read(
     inspect(state, identity, &reference, render).await
 }
 
-/// Both visualizations require the same catalogue identity, inspection budget
+/// Both visualizations require the same catalogue identity, dedicated decoder
 /// and final session check. Never expose a filesystem path as a query parameter.
 pub(super) async fn inspect<T: Send + 'static>(
     state: ApiState,
@@ -190,11 +179,15 @@ pub(super) async fn inspect<T: Send + 'static>(
     let requested = EntityRef::parse_token(reference)
         .filter(|value| value.kind == EntityKind::Track && !value.key.is_empty())
         .ok_or_else(|| invalid_query("ref must name a track"))?;
-    let permit = state
-        .inspection_slots
-        .clone()
-        .try_acquire_owned()
-        .map_err(|_| busy())?;
+    let permit = admission::queued(&state.reserved.decode)
+        .await
+        .ok_or_else(|| {
+            error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "waveform_busy",
+                "waveform workers busy",
+            )
+        })?;
     tokio::task::spawn_blocking(move || {
         let _permit = permit;
         let source = runtime::track_source(&state, &requested, |catalog| {
