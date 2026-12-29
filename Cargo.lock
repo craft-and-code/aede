@@ -64,10 +64,20 @@ dependencies = [
  "aede-core",
  "aede-devices",
  "aede-dsp",
+ "aede-history",
  "aede-server",
  "alsa",
  "cpal",
  "flaccompagnon-core",
+]
+
+[[package]]
+name = "aede-collections"
+version = "0.1.0"
+dependencies = [
+ "aede-query",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -77,7 +87,9 @@ dependencies = [
  "aede-accounts",
  "aede-annotations",
  "aede-audio",
+ "aede-collections",
  "aede-dsp",
+ "aede-history",
  "aede-moods",
  "aede-query",
  "flaccompagnon-core",
@@ -123,6 +135,10 @@ dependencies = [
  "rubato",
  "rustfft",
 ]
+
+[[package]]
+name = "aede-history"
+version = "0.1.0"
 
 [[package]]
 name = "aede-mcp"

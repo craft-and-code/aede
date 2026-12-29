@@ -555,7 +555,7 @@ pub struct Collection {
 /// The log answers "what did I listen to last night"; the counters answer
 /// everything that needs all of history. Bounding the first keeps the file
 /// small without costing the second anything.
-pub const HISTORY_LIMIT: usize = 500;
+pub use aede_history::HISTORY_LIMIT;
 /// Global journal capacity, independent of per-owner retention. Publication
 /// refuses this bound rather than evicting another owner's records.
 pub const HISTORY_STORE_LIMIT: usize = HISTORY_LIMIT * aede_accounts::MAX_ACCOUNTS;
@@ -1008,28 +1008,7 @@ impl UserData {
             .iter_mut()
             .find(|c| c.owner == owner && &c.track == track)
         {
-            counter.count = counter.count.saturating_sub(1);
-            counter.completed_count = counter
-                .completed_count
-                .saturating_sub(u32::from(removed.completed));
-            listening_totals::undo(counter, &removed);
-            // An imported total can carry a newer date than any retained row.
-            // Recompute only if the removed visit could account for the date.
-            if counter.last_played <= removed.at {
-                counter.last_played = self
-                    .plays
-                    .iter()
-                    .filter(|p| p.owner == owner && &p.track == track)
-                    .map(|p| p.at)
-                    .chain(
-                        self.scrobbles
-                            .iter()
-                            .filter(|p| p.owner == owner && &p.track == track)
-                            .map(|p| p.at_ms / 1000),
-                    )
-                    .max()
-                    .unwrap_or(0);
-            }
+            listening_totals::undo(counter, &removed, &self.plays, &self.scrobbles);
         }
         self.counts
             .retain(|c| c.count > 0 || c.owner != owner || &c.track != track);
@@ -1108,10 +1087,11 @@ impl UserData {
         {
             Some(counter) => {
                 listening_totals::record(counter, &play);
-                counter.count = counter.count.saturating_add(1);
-                counter.completed_count = counter
-                    .completed_count
-                    .saturating_add(u32::from(play.completed));
+                aede_history::Counts {
+                    visits: &mut counter.count,
+                    completions: &mut counter.completed_count,
+                }
+                .record(play.completed);
                 counter.last_played = counter.last_played.max(play.at);
             }
             None => self.counts.push(PlayCount {

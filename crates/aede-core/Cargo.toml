@@ -20,6 +20,8 @@ fetch = ["dep:ureq"]
 
 [dependencies]
 aede-annotations = { version = "0.1", path = "../aede-annotations" }
+aede-collections = { version = "0.1", path = "../aede-collections" }
+aede-history = { version = "0.1", path = "../aede-history" }
 aede-query = { version = "0.1", path = "../aede-query" }
 aede-audio = { path = "../aede-audio", features = ["ape-pcm16", "dsp", "profiles-json", "loudness-json", "integrity-sha256"] }
 lofty = { workspace = true }

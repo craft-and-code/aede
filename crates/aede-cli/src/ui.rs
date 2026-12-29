@@ -517,25 +517,7 @@ pub fn since(at: u64) -> String {
     ago(aede_core::clock::now_seconds().saturating_sub(at))
 }
 
-/// How long an elapsed span is, in one short phrase.
-///
-/// Coarse on purpose: a history is read for its order, not for its arithmetic,
-/// and "3 days ago" is easier to place than a date nobody remembers.
-///
-/// Takes a **duration in seconds**. Callers holding a moment want [`since`].
-pub fn ago(seconds: u64) -> String {
-    const MINUTE: u64 = 60;
-    const HOUR: u64 = 60 * MINUTE;
-    const DAY: u64 = 24 * HOUR;
-    match seconds {
-        s if s < MINUTE => "just now".into(),
-        s if s < HOUR => format!("{} min ago", s / MINUTE),
-        s if s < DAY => plural((s / HOUR) as usize, "hour") + " ago",
-        s if s < 30 * DAY => plural((s / DAY) as usize, "day") + " ago",
-        s if s < 365 * DAY => plural((s / (30 * DAY)) as usize, "month") + " ago",
-        s => plural((s / (365 * DAY)) as usize, "year") + " ago",
-    }
-}
+pub use aede_history::ago;
 
 /// A count and its noun, agreeing: `1 track`, `2 tracks`, `3 analyses`.
 ///

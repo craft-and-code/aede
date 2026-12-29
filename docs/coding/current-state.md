@@ -2,6 +2,10 @@
 
 M0, M0.5 and M0.6 verification (2026-12-28). The locked offline workspace passes 5,830 Rust tests and four doctests, with nine ignored cases, on Apple Silicon macOS with Rust 1.100.1, local loopback fixtures and FFmpeg conversion coverage. The patched Vorbis suite passes six tests separately and the optimized build passes. The Phémios development checkout passes 192 native App tests against the rebuilt engine, including managed startup and transfers. See [the catalogue, diagnosis and storage review](m0-review.md) for two deferred presentation and tag-reading issues.
 
+Personal history. [`aede-history`](../../crates/aede-history/README.md) shares the per-owner retention budget, visit and completion counter edits, and relative time formatting with Zénodote. Aède keeps its existing journal formats, stable ordering, listening duration evidence and scrobble handling. After a backup merge, undo uses the remaining visits and scrobbles for that owner and track as lower bounds on the totals. A partial duration history stays partial.
+
+Collections (2026-12-28). The [`aede-collections` crate](../../crates/aede-collections/README.md) shares live and manual collection rules with Zénodote. Aède retains its existing documents, revision values, music and radio handling and API. See [shared domain and persistence](../design/manual-collections.md#shared-domain-and-persistence).
+
 Personal edits (2026-12-28). The [`aede-annotations` crate](../../crates/aede-annotations/README.md) shares favourite, rating, note and label edits with Zénodote. Aède keeps its user store format and catalogue reconciliation. See [annotation design](../design/annotations.md#shared-editing-rules).
 
 Catalogue search (2026-12-28). The new [`aede-query` crate](../../crates/aede-query/README.md) supplies a shared grammar and text matching to Aède and Zénodote. The public Aède parser, music field resolution, saved document support and evaluation stay in `aede-core`. See [query design](../design/querying.md) for the boundary.
