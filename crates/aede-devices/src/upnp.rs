@@ -448,13 +448,13 @@ async fn exchange(
     soap_action: Option<&str>,
     body: Option<&str>,
 ) -> Result<String, String> {
-    let mut socket = TcpStream::connect(SocketAddrV4::new(target.ip, target.port))
-        .await
-        .map_err(|error| format!("device HTTP connect: {error}"))?;
     let body = body.unwrap_or("");
     if body.len() > MAX_BODY {
         return Err("device SOAP request exceeds its limit".into());
     }
+    let mut socket = TcpStream::connect(SocketAddrV4::new(target.ip, target.port))
+        .await
+        .map_err(|error| format!("device HTTP connect: {error}"))?;
     let mut headers = format!(
         "{method} {} HTTP/1.1\r\nHost: {}:{}\r\nConnection: close\r\nContent-Length: {}\r\n",
         target.path,
@@ -590,11 +590,11 @@ async fn exchange(
     String::from_utf8(output).map_err(|_| "device XML must use UTF-8".into())
 }
 
-async fn soap(
+fn soap_body(
     service: &Service,
     action: &str,
     arguments: &[(&str, &str)],
-) -> Result<xml::Node, String> {
+) -> Result<String, String> {
     let mut body = format!(
         "<?xml version=\"1.0\" encoding=\"utf-8\"?><s:Envelope xmlns:s=\"{SOAP_NAMESPACE}\" s:encodingStyle=\"http://schemas.xmlsoap.org/soap/encoding/\"><s:Body><u:{action} xmlns:u=\"{}\">",
         xml::escape(&service.kind)?
@@ -603,6 +603,18 @@ async fn soap(
         body.push_str(&format!("<{name}>{}</{name}>", xml::escape(value)?));
     }
     body.push_str(&format!("</u:{action}></s:Body></s:Envelope>"));
+    if body.len() > MAX_BODY {
+        return Err("device SOAP request exceeds its limit".into());
+    }
+    Ok(body)
+}
+
+async fn soap(
+    service: &Service,
+    action: &str,
+    arguments: &[(&str, &str)],
+) -> Result<xml::Node, String> {
+    let body = soap_body(service, action, arguments)?;
     let reply = request(
         &service.control,
         "POST",
@@ -693,6 +705,46 @@ fn metadata(track: &DeviceTrack, url: &str, mime: &str) -> Result<String, String
         xml::escape(mime)?,
         xml::escape(url)?
     ))
+}
+
+fn queue_metadata(
+    service: &Service,
+    tracks: &[DeviceTrack],
+    urls: &[String],
+    mimes: Vec<&str>,
+) -> Result<Vec<String>, String> {
+    tracks
+        .iter()
+        .zip(urls)
+        .zip(mimes)
+        .map(|((track, url), mime)| {
+            let metadata = metadata(track, url, mime)?;
+            // Validate the final escaped body before starting or replacing a
+            // playlist. Reserve the full decimal width of an OpenHome track ID.
+            if service.kind == OPENHOME_PLAYLIST {
+                soap_body(
+                    service,
+                    "Insert",
+                    &[
+                        ("AfterId", &u32::MAX.to_string()),
+                        ("Uri", url),
+                        ("Metadata", &metadata),
+                    ],
+                )?;
+            } else {
+                soap_body(
+                    service,
+                    "SetAVTransportURI",
+                    &[
+                        ("InstanceID", "0"),
+                        ("CurrentURI", url),
+                        ("CurrentURIMetaData", &metadata),
+                    ],
+                )?;
+            }
+            Ok(metadata)
+        })
+        .collect()
 }
 
 fn encoded_ids(ids: &[u32]) -> String {
@@ -878,19 +930,19 @@ async fn upnp_play(
     if !matches!(state, "STOPPED" | "NO_MEDIA_PRESENT") {
         return Err("renderer is active; stop it before casting".into());
     }
+    let metadata = queue_metadata(service, tracks, urls, mimes)?;
     controlled.store(true, Ordering::Relaxed);
-    for (index, ((track, url), mime)) in tracks.iter().zip(urls).zip(mimes).enumerate() {
+    for (index, (url, metadata)) in urls.iter().zip(&metadata).enumerate() {
         if let Some(t) = telemetry {
             t.clear();
         }
-        let metadata = metadata(track, url, mime)?;
         soap(
             service,
             "SetAVTransportURI",
             &[
                 ("InstanceID", "0"),
                 ("CurrentURI", url),
-                ("CurrentURIMetaData", &metadata),
+                ("CurrentURIMetaData", metadata),
             ],
         )
         .await?;
@@ -995,6 +1047,7 @@ async fn openhome_play(
             "OpenHome renderer is active; stop it first or explicitly use --replace".into(),
         );
     }
+    let metadata = queue_metadata(service, tracks, urls, mimes)?;
     controlled.store(true, Ordering::Relaxed);
     if replace {
         soap(service, "Stop", &[]).await?;
@@ -1002,13 +1055,12 @@ async fn openhome_play(
     }
     let mut ids = Vec::with_capacity(tracks.len());
     let mut after_id = 0;
-    for ((track, url), mime) in tracks.iter().zip(urls).zip(mimes) {
+    for (url, metadata) in urls.iter().zip(&metadata) {
         let after = after_id.to_string();
-        let metadata = metadata(track, url, mime)?;
         let reply = soap(
             service,
             "Insert",
-            &[("AfterId", &after), ("Uri", url), ("Metadata", &metadata)],
+            &[("AfterId", &after), ("Uri", url), ("Metadata", metadata)],
         )
         .await?;
         after_id = reply
