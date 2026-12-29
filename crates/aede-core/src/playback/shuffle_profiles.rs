@@ -116,7 +116,7 @@ pub(super) fn from_catalog(catalog: &Catalog, tracks: &[Option<Id>]) -> (Vec<Pro
                     .unwrap_or_default(),
                 artists,
                 album: track.release_id,
-                year: release.and_then(|r| r.year),
+                year: release.and_then(crate::model::Release::known_year),
                 labels,
                 limited,
                 ..Profile::default()
@@ -127,14 +127,17 @@ pub(super) fn from_catalog(catalog: &Catalog, tracks: &[Option<Id>]) -> (Vec<Pro
     let mut contexts = Contexts::default();
     // One genre-set observation per release avoids treating a long album's
     // identical tags as dozens of independent corroborating witnesses.
-    let mut observations = BTreeSet::new();
+    let mut release_observations = BTreeSet::new();
     let mut artist_genres: BTreeMap<Id, BTreeSet<Arc<str>>> = BTreeMap::new();
     for (&track_id, genres) in &direct_genres {
         let Some(track) = catalog.track(track_id) else {
             continue;
         };
         let names: Vec<_> = genres.iter().take(MAX_GENRES).cloned().collect();
-        if observations.insert((track.release_id, names.clone())) {
+        if track
+            .release_id
+            .is_none_or(|release| release_observations.insert((release, names.clone())))
+        {
             contexts.direct.push(names.clone());
         }
         if let Some(artists) = main_artists.get(&track_id) {

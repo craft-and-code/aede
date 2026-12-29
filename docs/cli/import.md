@@ -10,6 +10,14 @@ The newer available report date wins for overlapping file results, including wai
 
 A supplied file path, byte size, modification time or whole-file MD5 must have a valid value. Uppercase and lowercase hexadecimal MD5 strings identify the same bytes. Automatic recognition during scan uses the top-level `format` field near the start of the report. Both scanning and explicit import accept an initial UTF-8 byte order mark (BOM).
 
+Large byte counts and timestamps at or above `2^53` must use unsigned JSON integer notation. Smaller legacy integral decimals such as `42.0` remain readable.
+
+Clipping counts follow the same unsigned integer rules. A supplied `clipping` value must be an object or null, and its `clipped` flag must be a boolean or null. Missing and null measurements remain unknown.
+
+Each row in `report.files` must be a JSON object. Legacy objects without a path are still skipped. A non-object row rejects the report.
+
+Repeated JSON keys are refused in the report envelope and its nested objects, including equivalent keys written with Unicode escapes.
+
 A report is limited to 64 MiB per file, matching FlacCompagnon's reader. A moved-file match by MD5 attaches only after the current file size and modification time agree with the catalog, including timestamp precision when available. Run a scan to update the file's catalogue record if it has changed.
 
 Import and removal publish analysis records in `conclusions.json`. An empty report or a batch containing only older or stale results leaves the stored files intact.

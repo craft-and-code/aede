@@ -98,7 +98,7 @@ impl EqualizerProfile {
     /// Place vector-style handles on the actual summed filter response, including bypass.
     pub fn curve_handles(&self, rate: u32, channel: usize) -> Result<Vec<PointHandle>, Error> {
         let mut handles = self.point_handles(rate, channel)?;
-        if !self.enabled {
+        if !self.channel_enabled(channel) {
             for h in &mut handles {
                 h.y = 0.5;
             }
@@ -131,6 +131,7 @@ impl EqualizerProfile {
         } else {
             next.right.as_deref_mut().ok_or(Error::InvalidProfile)?
         };
+        target.bypassed = false;
         if target.mode == Mode::Parametric {
             target
                 .bands

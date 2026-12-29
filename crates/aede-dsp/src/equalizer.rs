@@ -180,7 +180,7 @@ impl ParametricEqualizer {
         let mut filters = Vec::new();
         for channel in 0..channels {
             let mut chain = Vec::new();
-            if profile.enabled {
+            if profile.channel_enabled(channel) {
                 for band in profile
                     .bands_for_channel(channel)
                     .into_iter()

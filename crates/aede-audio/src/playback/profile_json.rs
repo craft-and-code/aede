@@ -137,6 +137,11 @@ impl PlaybackProfile {
     pub fn merge(&self, patch: &Value) -> Result<Self, String> {
         let patch = patch.as_object().ok_or("Invalid DSP settings.")?;
         let mut value = self.value();
+        if self.legacy && patch.contains_key("version") && !patch.contains_key("processing") {
+            // Versioned documents default to shared processing, but a patch
+            // that only declares its schema must keep the captured policy.
+            value["processing"] = json!("legacy");
+        }
         value["equalizer"] = equalizer_json::value(&self.effects.equalizer);
         for (key, item) in patch {
             if key == "equalizer" {

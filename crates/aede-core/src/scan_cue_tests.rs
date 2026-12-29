@@ -53,6 +53,44 @@ fn ape_cue_tracks_follow_the_sheet_on_incremental_scans() {
     assert_eq!(fs::read(source).unwrap(), fixture);
 }
 
+#[cfg(unix)]
+#[test]
+fn an_ape_cue_link_is_indexed_and_revalidated_when_following_links() {
+    let folder = super::test_support::Sandbox::new();
+    let sheets = super::test_support::Sandbox::new();
+    let source = folder.0.join("programme.ape");
+    let sheet = sheets.0.join("original.cue");
+    let link = folder.0.join("disc.cue");
+    let audio = include_bytes!("../../aede-audio/tests/fixtures/native-extra/ramp.ape");
+    fs::write(&source, audio).unwrap();
+    fs::write(&sheet, SHEET).unwrap();
+    std::os::unix::fs::symlink(&sheet, &link).unwrap();
+
+    let roots = std::slice::from_ref(&folder.0);
+    let (ordinary, report) = scan(roots, None, &ScanOptions::default(), |_| {}).unwrap();
+    assert!(report.failures.is_empty(), "{:?}", report.failures);
+    assert_eq!(ordinary.tracks.len(), 1);
+    assert!(ordinary.image_entry(&ordinary.tracks[0]).is_none());
+
+    let follow = ScanOptions {
+        follow_symlinks: true,
+        ..Default::default()
+    };
+    let (indexed, report) = scan(roots, Some(&ordinary), &follow, |_| {}).unwrap();
+    assert!(report.failures.is_empty(), "{:?}", report.failures);
+    assert_eq!(indexed.tracks.len(), 2);
+    for track in &indexed.tracks {
+        let member = indexed.image_entry(track).unwrap();
+        member.validate_timed_source(&source).unwrap();
+    }
+
+    fs::write(&sheet, SHEET.replace("00:01:00", "00:01:01")).unwrap();
+    let member = indexed.image_entry(&indexed.tracks[0]).unwrap();
+    let error = member.validate_timed_source(&source).unwrap_err();
+    assert!(error.contains("boundaries changed"), "{error}");
+    assert_eq!(fs::read(source).unwrap(), audio);
+}
+
 #[test]
 fn an_untitled_cue_track_keeps_its_display_name_without_tag_evidence() {
     let folder = super::test_support::Sandbox::new();

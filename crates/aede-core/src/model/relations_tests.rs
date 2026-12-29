@@ -756,6 +756,50 @@ fn encoding_quality_is_compared_per_track_instead_of_per_album_set() {
 }
 
 #[test]
+fn encoding_follows_corresponding_tracks_even_when_their_title_and_number_match() {
+    let make = |folder: &str, position: u32, duration, rate| {
+        let mut file = track(
+            &format!("/library/{folder}/{position}.flac"),
+            &[
+                ("artist", "Band"),
+                ("album", "Edited Takes"),
+                ("title", "Take"),
+                ("tracknumber", "1"),
+            ],
+            duration,
+        );
+        file.tags.properties.sample_rate = Some(rate);
+        file
+    };
+    let built = build(
+        vec![
+            make("A", 1, 30_000, 44_100),
+            make("A", 2, 60_000, 96_000),
+            make("B", 1, 30_000, 96_000),
+            make("B", 2, 60_000, 44_100),
+            make("C", 1, 60_000, 96_000),
+            make("C", 2, 30_000, 44_100),
+        ],
+        vec!["/library".into()],
+        1,
+        &[],
+    );
+    let mut previous = built.clone();
+    for relation in &mut previous.relations {
+        if relation.kind == OTHER_EDITION {
+            relation.kind = DUPLICATE.into();
+        }
+    }
+    let mut saved = crate::store::to_json(&previous);
+    saved.set("relation_rules", 15u32.into());
+    let loaded = crate::store::from_json(&saved).unwrap();
+    for catalog in [&built, &loaded] {
+        assert_eq!(catalog.related_releases(0, DUPLICATE), [2]);
+        assert_eq!(catalog.related_releases(0, OTHER_EDITION), [1]);
+    }
+}
+
+#[test]
 fn different_channels_or_exact_sample_rates_are_other_editions() {
     for (left, right) in [
         ((1, 44_100), (2, 44_100)),

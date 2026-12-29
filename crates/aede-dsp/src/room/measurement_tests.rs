@@ -11,6 +11,8 @@ fn text_measurements_preserve_magnitude_and_refuse_broken_units_order_and_rows()
     let m = Measurement::parse(&source).unwrap();
     assert_eq!(m.at(20.).unwrap(), 70.);
     assert!(m.at(1.).is_err());
+    let with_bom = format!("\u{feff}  \t{source}");
+    assert_eq!(Measurement::parse(&with_bom).unwrap(), m);
     for bad in [
         source.replace("30 71", "20 71"),
         source.replace("30 71", "30 NaN"),

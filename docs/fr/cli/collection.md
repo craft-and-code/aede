@@ -62,3 +62,5 @@ La sortie décrit l’opération ou les données choisies. Lire avertissements e
 Guide détaillé existant : [querying.md](../../querying.md).
 
 Une collection manuelle créée dans Phémios ou via l’API utilise le même moteur pour l’affichage, la lecture, la copie et l’export. Les pistes indisponibles ne sont pas remplacées. `--query` accepte les règles intelligentes et permet de remplacer une collection manuelle par une telle règle. Pour modifier ses membres, utilisez Phémios ou l’API personnelle.
+
+Pour une collection manuelle qui mélange pistes et radios en direct, le terminal et les vues CSV et JSON listent les pistes du catalogue. L’export M3U, la lecture locale en ligne de commande et `copy --collection` refusent une collection contenant des radios.

@@ -25,7 +25,7 @@ use super::{Catalog, EntityKind, Id, Relation, Release, Track, is_performing_rol
 /// `store::FORMAT_VERSION` — refusing to load would be out of proportion, and
 /// would throw away integrity verdicts that cost hours to obtain. Bump this
 /// instead, and every catalog rebuilds its relations on the next load.
-pub const RELATION_RULES: u32 = 15;
+pub const RELATION_RULES: u32 = 16;
 
 /// Recomputes every inferred relation from the entities already in place.
 ///
@@ -284,19 +284,12 @@ fn build_release_relations(catalog: &mut Catalog) {
         for (i, &left) in releases.iter().enumerate() {
             for &right in &releases[i + 1..] {
                 // A shared name and track list cannot override explicit groups.
-                if conflicting_release_groups(catalog, left, right)
-                    || !same_track_list(catalog, left.id, right.id, &performers)
-                {
+                if conflicting_release_groups(catalog, left, right) {
                     continue;
                 }
-                let left_quality = quality_fingerprint(catalog, left.id);
-                let right_quality = quality_fingerprint(catalog, right.id);
-                let kind = if left_quality == right_quality {
-                    DUPLICATE
-                } else {
-                    OTHER_EDITION
-                };
-                links.push((left.id, right.id, kind));
+                if let Some(kind) = edition_relation(catalog, left.id, right.id, &performers) {
+                    links.push((left.id, right.id, kind));
+                }
             }
         }
     }
@@ -333,7 +326,7 @@ fn edition_title(release: &Release) -> &str {
     }
 }
 
-/// `true` when two releases hold the same tracks.
+/// Classify two editions when they hold the same tracks.
 ///
 /// Disc and track positions and title keys have to match exactly.
 /// Positive, known durations only have to be **close**. Two rips of one disc differ by a few
@@ -341,14 +334,15 @@ fn edition_title(release: &Release) -> &str {
 /// track further still — but a
 /// live rendition of the same song differs by minutes. Three seconds is the
 /// tolerance the duplicate-track check uses, for the same reason.
-fn same_track_list(
+fn edition_relation(
     catalog: &Catalog,
     left: Id,
     right: Id,
     performers: &HashMap<Id, Vec<Id>>,
-) -> bool {
+) -> Option<&'static str> {
     let (left, right) = (track_list(catalog, left), track_list(catalog, right));
-    !left.is_empty() && left.len() == right.len() && left.iter().zip(&right).all(|(a, b)| {
+    let mut pairs = left.iter().zip(&right);
+    if left.is_empty() || left.len() != right.len() || !pairs.clone().all(|(a, b)| {
         a.0 == b.0
             && a.1 == b.1
             && !a.2.is_empty()
@@ -361,7 +355,18 @@ fn same_track_list(
                     (Some(left), Some(right)) if left.iter().all(|artist| !right.contains(artist))
                 ),
             }
-    })
+    }) {
+        return None;
+    }
+    // Keep encoding attached to the performance just matched, even when two
+    // entries share a title and position but have distinct durations.
+    Some(
+        if pairs.all(|(a, b)| track_encoding(catalog, a.5) == track_encoding(catalog, b.5)) {
+            DUPLICATE
+        } else {
+            OTHER_EDITION
+        },
+    )
 }
 
 type TrackPositionAndTitle = (u32, Option<u32>, String);
@@ -466,7 +471,7 @@ impl Catalog {
     }
 }
 
-#[derive(PartialEq, Eq, PartialOrd, Ord)]
+#[derive(PartialEq, Eq)]
 struct TrackEncoding {
     codec: String,
     sample_rate: Option<u32>,
@@ -476,46 +481,24 @@ struct TrackEncoding {
     bitrate_kbps: Option<u32>,
 }
 
-/// How each corresponding track is encoded, which is what separates a wasted
-/// copy from a second one kept on purpose. Keeping positions and multiplicity
-/// avoids equating two releases merely because they contain the same set of
-/// encodings, attached to different tracks.
-fn quality_fingerprint(
-    catalog: &Catalog,
-    release_id: Id,
-) -> Vec<(TrackPositionAndTitle, TrackEncoding)> {
-    let Some(release) = catalog.release(release_id) else {
-        return Vec::new();
+fn track_encoding(catalog: &Catalog, track: Id) -> Option<TrackEncoding> {
+    let props = catalog.track_properties(catalog.track(track)?)?;
+    let sample_rate = props.sample_rate.filter(|&rate| rate > 0);
+    let bit_depth = props.bit_depth.filter(|&bits| bits > 0);
+    // Compression ratios do not distinguish known lossless encodings.
+    let bitrate_kbps = if props.lossless && bit_depth.is_some() && sample_rate.is_some() {
+        None
+    } else {
+        props.bitrate_kbps.filter(|&bitrate| bitrate > 0)
     };
-    let mut qualities: Vec<_> = release
-        .track_ids
-        .iter()
-        .filter_map(|&id| catalog.track(id))
-        .filter_map(|track| catalog.track_properties(track).map(|props| (track, props)))
-        .map(|(track, props)| {
-            let sample_rate = props.sample_rate.filter(|&rate| rate > 0);
-            let bit_depth = props.bit_depth.filter(|&bits| bits > 0);
-            // Compression ratios do not distinguish known lossless encodings.
-            let bitrate_kbps = if props.lossless && bit_depth.is_some() && sample_rate.is_some() {
-                None
-            } else {
-                props.bitrate_kbps.filter(|&bitrate| bitrate > 0)
-            };
-            (
-                track_position_and_title(track),
-                TrackEncoding {
-                    codec: props.codec.trim().to_ascii_lowercase(),
-                    sample_rate,
-                    bit_depth,
-                    channels: props.channels.filter(|&channels| channels > 0),
-                    lossless: props.lossless,
-                    bitrate_kbps,
-                },
-            )
-        })
-        .collect();
-    qualities.sort();
-    qualities
+    Some(TrackEncoding {
+        codec: props.codec.trim().to_ascii_lowercase(),
+        sample_rate,
+        bit_depth,
+        channels: props.channels.filter(|&channels| channels > 0),
+        lossless: props.lossless,
+        bitrate_kbps,
+    })
 }
 
 /// Two artists credited on the same track are considered to have

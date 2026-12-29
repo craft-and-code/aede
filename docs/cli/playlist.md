@@ -12,6 +12,8 @@ On Windows, an entry such as `C:track.flac` is refused because it depends on tha
 
 Windows catalogue lookups can also match an ordinary absolute entry to a verbatim drive or network-share path. The path components must keep their spelling and identify a unique track.
 
+A URL scheme must start the entry. A local absolute path may contain `://` after a directory name, and Windows drive paths such as `C://Music/track.flac` retain their drive. Catalogue resolution refuses explicit verbatim Windows entries with forward slashes or `.` and `..` components.
+
 By default #EXTINF lines carry titles and duration. --simple leaves paths only. --artists also writes a chronological discography playlist when albums share a real artist folder. A watched root or any catalogued album folder is reserved from discography publication, including albums by a different artist. --dry-run lists the available targets without writing and reports any missing folders or non-regular destinations as failures.
 
 A folder selection refreshes a discography playlist only when it covers every edition that contributes to that playlist, including editions by other artists sharing the destination. Undated editions, including older entries with year `0`, appear after the dated editions.
@@ -53,6 +55,8 @@ When resolving an existing M3U against the catalogue, each entry must identify a
 The summary distinguishes playlists to write, written, already up to date and failed. --dry-run lists at most the first 20 planned paths and counts the rest without writing; unchanged playlists retain their timestamps. Releases sharing a physical folder contribute to one combined playlist. A changed playlist is staged and synced before it replaces the previous file. A writeback error leaves the previous playlist intact. No selected catalog album returns an explanatory message and succeeds. Per-playlist filesystem errors are listed and counted, and any failure gives a nonzero exit status. Playlist output is UTF-8 text with a .m3u filename; the command copies no audio.
 
 The unchanged-file check accepts only regular destination files and compares bytes with a fixed-size buffer, without reading an arbitrary existing file into memory. A destination link or special file is refused rather than accepted as current output or opened waiting for data. An unavailable album/artist folder is reported as a failure and is not recreated from retained catalog metadata; other available folders still receive their playlists. Explicit selection exports may still create their chosen output directories.
+
+Generated filenames keep the folder name and `.m3u` extension within the portable 255-byte filename limit. Long names are shortened at a UTF-8 character boundary. Regeneration preserves the permissions of an existing playlist.
 
 ## Related reading
 

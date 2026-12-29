@@ -10,8 +10,7 @@ use aede_dsp::{
 };
 
 use super::{
-    GainPlan, album_groups, album_metadata_plan, is_requested_scope, measured_plan, metadata_plan,
-    replace_programme,
+    GainPlan, album_groups, album_metadata_plan, measured_plan, metadata_plan, replace_programme,
 };
 use crate::conclusions::{self, Conclusions};
 use crate::model::Catalog;
@@ -381,9 +380,9 @@ impl<'a> ReadyNormalization<'a> {
     }
 
     fn validate_member_source(&self, index: usize) -> Result<(), Box<dyn Error>> {
-        if self.source_member(index).is_none() {
+        let Some(member) = self.source_member(index) else {
             return Ok(());
-        }
+        };
         let path = &self.paths[index];
         if let Some(catalog) = self.catalog
             && let Some(file) = catalog
@@ -401,6 +400,7 @@ impl<'a> ReadyNormalization<'a> {
                 return Err("image changed before member normalization; scan again".into());
             }
         }
+        member.validate_timed_source(path)?;
         Ok(())
     }
 
@@ -436,19 +436,19 @@ impl<'a> ReadyNormalization<'a> {
         if self.mode == NormalizationMode::Off {
             return Ok(None);
         }
-        if let Some(member) = self.source_member(index) {
+        if self.mode == NormalizationMode::Track
+            && let Some(member) = self.source_member(index)
+        {
             self.validate_member_source(index)?;
-            if self.mode == NormalizationMode::Track {
-                // Whole-image analyses and measurements cannot describe a member.
-                // Reuse only this encoded file's own ReplayGain/R128 tags.
-                let gain = normalization::select_raw(
-                    &member.tags,
-                    self.mode,
-                    normalization::DEFAULT_TARGET_LUFS,
-                )?;
-                self.capture = None;
-                return Ok(gain.map(metadata_plan));
-            }
+            // Whole-image analyses and measurements cannot describe a member.
+            // Reuse only this encoded file's own ReplayGain/R128 tags.
+            let gain = normalization::select_raw(
+                &member.tags,
+                self.mode,
+                normalization::DEFAULT_TARGET_LUFS,
+            )?;
+            self.capture = None;
+            return Ok(gain.map(metadata_plan));
         }
         if self.mode == NormalizationMode::Album {
             if self.prepared[index] {
@@ -460,6 +460,7 @@ impl<'a> ReadyNormalization<'a> {
                     .find(|group| group.contains(&index))
                     .ok_or("playback album group is missing")?;
                 for &source in indices {
+                    self.validate_member_source(source)?;
                     if let Some(file) = &self.prepared_files[source]
                         && loudness::identity_with_rate(
                             &self.paths[source],
@@ -510,9 +511,9 @@ impl<'a> ReadyNormalization<'a> {
             self.dsd_rate,
         )?;
         let raw = tags::read(path)?;
-        let metadata =
-            normalization::select_raw(&raw, self.mode, normalization::DEFAULT_TARGET_LUFS)?;
-        if let Some(gain) = metadata.filter(|gain| is_requested_scope(gain.source, self.mode)) {
+        if let Some(gain) =
+            normalization::select_track_raw(&raw, normalization::DEFAULT_TARGET_LUFS)?
+        {
             self.capture = None;
             return Ok(Some(metadata_plan(gain)));
         }
@@ -524,19 +525,19 @@ impl<'a> ReadyNormalization<'a> {
             self.capture = None;
             return Ok(Some(measured_plan(measurement, false, true)));
         }
-        if let Some(cached) = self
+        let cached = self
             .cache
             .loudness_tracks
             .get(&file.key())
-            .filter(|cached| cached.matches(&file))
-        {
+            .filter(|cached| cached.matches(&file));
+        if let Some(cached) = cached {
             self.capture = None;
-            return Ok(cached
-                .measurement
-                .map(|value| measured_plan(value, false, false))
-                .or_else(|| metadata.map(metadata_plan)));
+            if let Some(measurement) = cached.measurement {
+                return Ok(Some(measured_plan(measurement, false, false)));
+            }
         }
-        if self.capture_enabled {
+        let fallback = normalization::select_album_raw(&raw, normalization::DEFAULT_TARGET_LUFS)?;
+        if cached.is_none() && self.capture_enabled {
             self.capture = Some(Capture {
                 indices: vec![index],
                 files: vec![file],
@@ -544,7 +545,7 @@ impl<'a> ReadyNormalization<'a> {
                 meter: Some(LoudnessProgramme::new()),
             });
         }
-        Ok(metadata.map(metadata_plan))
+        Ok(fallback.map(metadata_plan))
     }
 
     fn prepare_album(&mut self, index: usize) -> Result<(), Box<dyn Error>> {

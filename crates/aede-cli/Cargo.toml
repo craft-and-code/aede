@@ -27,6 +27,7 @@ aede-audio = { path = "../aede-audio", features = ["queue", "dop-output", "integ
 aede-core = { path = "../aede-core", default-features = false }
 aede-dsp = { path = "../aede-dsp" }
 aede-devices = { path = "../aede-devices" }
+aede-history = { version = "0.1", path = "../aede-history" }
 aede-server = { path = "../aede-server" }
 flaccompagnon-core = { workspace = true }
 

@@ -16,7 +16,7 @@ The current target is **−18 LUFS**, a loudness reference, not a peak ceiling. 
 
 ## Tags and reference levels
 
-ReplayGain stores track/album gain and sometimes corresponding peaks. Its nominal reference is −18 LUFS. Opus R128 gains use a −23 LUFS reference and fixed-point values; Aède adjusts that reference toward its −18 target. The Opus decoder's mandatory header output gain is separate and applied before R128 normalization. On Opus, R128 is preferred over ReplayGain when both exist.
+ReplayGain stores track/album gain and sometimes corresponding peaks. Its nominal reference is −18 LUFS. Opus R128 gains use a −23 LUFS reference and fixed-point values. Aède adjusts that reference toward its −18 target. The Opus decoder's mandatory header output gain is separate and applied before R128 normalization. For the same track or album scope, Opus R128 takes priority over ReplayGain.
 
 Track playback looks for a track gain and may use a fresh measurement before falling back to an album gain; see [Measurements](measurements.md). Album playback considers only album tags on each member when choosing a programme gain. For Opus this means an album ReplayGain tag remains eligible when R128 is present only as a track tag. A malformed or conflicting tag in the selected scope produces an error. Original tags are never rewritten.
 

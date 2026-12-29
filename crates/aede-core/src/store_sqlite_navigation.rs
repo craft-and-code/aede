@@ -5,6 +5,9 @@ use crate::query::browse::{TrackBins, TrackFilter, folded, initial};
 use crate::user::EntityRef;
 use std::collections::BTreeSet;
 
+pub(super) const ARTIST_UUID_LOOKUP: &str =
+    "SELECT ordinal FROM catalog_artist WHERE kind='artist' AND mbid=? COLLATE NOCASE LIMIT 2";
+
 pub(super) fn install(sql: &Connection) -> Result<(), StoreError> {
     let flags = rusqlite::functions::FunctionFlags::SQLITE_DETERMINISTIC;
     sql.create_scalar_function("aede_initial", 1, flags, |c| {
@@ -56,6 +59,33 @@ pub(super) fn install(sql: &Connection) -> Result<(), StoreError> {
          CREATE INDEX IF NOT EXISTS browse_track_file ON track(file_id);
          CREATE INDEX browse_artist_mbid ON artist(mbid);",
     )?;
+    Ok(())
+}
+
+/// Mirror the name variants and minimum length used by install().
+pub(in crate::store::sqlite) fn retitle(
+    sql: &Connection,
+    id: Id,
+    old: &str,
+    title: &str,
+) -> Result<(), StoreError> {
+    for name in std::iter::once(old).chain(title_base(old)) {
+        sql.execute(
+            "DELETE FROM browse_biography_name WHERE prefix=? AND kind='track' AND name=? AND id=?",
+            params![biography_key(&name.to_lowercase()), name, id],
+        )?;
+    }
+    for name in std::iter::once(title).chain(title_base(title)) {
+        sql.execute("INSERT OR IGNORE INTO browse_biography_name SELECT ?1,'track',?2,?3 WHERE length(?2)>=3",
+            params![biography_key(&name.to_lowercase()), name, id])?;
+    }
+    if sql.execute(
+        "UPDATE browse_track_navigation SET initial=? WHERE id=?",
+        params![initial(title) as u32, id],
+    )? != 1
+    {
+        return Err(StoreError::Invalid("missing track navigation row"));
+    }
     Ok(())
 }
 
@@ -288,20 +318,7 @@ impl Reader {
         ))
     }
 
-    /// Load the current sources and all catalogue facts needed to record this owner's history.
-    /// Track progress needs each pending edition's complete membership. Album and discography
-    /// trophies also need principal artists' other editions, even when none of their tracks qualify.
-    pub fn history_evidence(
-        &self,
-        tracks: &[EntityRef],
-        completed: &[EntityRef],
-        pending: &[EntityRef],
-    ) -> Result<Catalog, StoreError> {
-        let mut tables = Tables::new();
-        self.track_source_rows(&mut tables, tracks.iter().chain(completed).chain(pending))?;
-        let candidates = fields(&tables, "track", "release_id");
-        self.releases(&mut tables, candidates)?;
-
+    pub(super) fn include_discographies(&self, tables: &mut Tables) -> Result<(), StoreError> {
         // Only these editions could become complete. A missing evidence track must
         // still count against completion, so preserve every edition's full track IDs.
         let artists: BTreeSet<_> = tables
@@ -322,8 +339,27 @@ impl Reader {
              AND album_artist_id=?",
         )?;
         for artist in artists {
-            Self::prepared_rows(&mut tables, "release", &mut discography, [artist])?;
+            Self::prepared_rows(tables, "release", &mut discography, [artist])?;
         }
+
+        Ok(())
+    }
+
+    /// Load the current sources and all catalogue facts needed to record this owner's history.
+    /// Track progress needs each pending edition's complete membership. Album and discography
+    /// trophies also need principal artists' other editions, even when none of their tracks qualify.
+    pub fn history_evidence(
+        &self,
+        tracks: &[EntityRef],
+        completed: &[EntityRef],
+        pending: &[EntityRef],
+    ) -> Result<Catalog, StoreError> {
+        let mut tables = Tables::new();
+        self.track_source_rows(&mut tables, tracks.iter().chain(completed).chain(pending))?;
+        let candidates = fields(&tables, "track", "release_id");
+        self.releases(&mut tables, candidates)?;
+
+        self.include_discographies(&mut tables)?;
 
         let mut releases = BTreeSet::new();
         for target in pending
@@ -424,7 +460,7 @@ impl Reader {
         // UUIDs keep their identity after a tag changes case; opaque legacy
         // selectors remain literal, as in EntityRef::resolve.
         let query = if crate::musicbrainz::valid_id(mbid) {
-            "SELECT ordinal FROM catalog_artist WHERE kind='artist' AND mbid=? COLLATE NOCASE LIMIT 2"
+            ARTIST_UUID_LOOKUP
         } else {
             "SELECT ordinal FROM catalog_artist WHERE kind='artist' AND mbid=? LIMIT 2"
         };

@@ -38,6 +38,26 @@ exit 0
 }
 
 #[test]
+fn non_finite_fallback_pcm_retires_the_decoder_before_successful_eof() {
+    let input = TemporarySource::wav(b"fixture");
+    let program = input.path().with_file_name("fake-ffmpeg");
+    std::fs::write(
+        &program,
+        r#"#!/bin/sh
+printf '\000\000\000\000\000\000\360\177'
+printf '\000\000\000\000\000\000\000\000'
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+    let mut stream =
+        FfmpegStream::open_with_program(input.path(), 8_000, 1, program.to_str().unwrap()).unwrap();
+    assert!(matches!(stream.next_chunk(), Err(Error::NonFiniteSample)));
+    assert!(matches!(stream.next_chunk(), Err(Error::External(_))));
+}
+
+#[test]
 fn a_clean_fallback_end_remains_available_as_eof_on_later_reads() {
     let input = TemporarySource::wav(b"fixture");
     let program = input.path().with_file_name("fake-ffmpeg");

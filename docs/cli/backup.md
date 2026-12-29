@@ -12,7 +12,7 @@ If the SQLite catalogue is missing or its header is unreadable while recovery fi
 
 Version 3 includes salted account password verifiers, never sessions. A backup containing credentials requires private Unix permissions, including when replacing an existing destination (`chmod 600`). Older versions remain readable. See [accounts](accounts.md).
 
-Choose an explicit filename and keep a copy off the machine/NAS. If that file already exists, Aède asks before overwriting it; --yes bypasses that prompt. A completely empty data directory returns an error rather than writing a misleading empty backup.
+Choose an explicit filename and keep a copy off the machine/NAS. If that file already exists, Aède asks before overwriting it. When the destination is new, the default publication preserves any file that appears there during capture. This atomic operation requires hard links on the destination filesystem. On a filesystem without hard links, `--yes` explicitly allows atomic replacement and skips the overwrite prompt. A completely empty data directory returns an error rather than writing a misleading empty backup.
 
 The destination's parent folder must already exist. Aède refuses active stores, writer locks, its managed physical-collection photo directory, existing audio, final symbolic links and special files even with `--yes`. The complete archive is written through an isolated temporary file before atomic replacement. Another hard-link name keeps its original bytes. On Unix, new backups have no permissions for other users and an existing destination's permissions are preserved. This does not guarantee durability after power loss.
 

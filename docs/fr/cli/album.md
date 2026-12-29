@@ -6,13 +6,15 @@ Le panneau des sources applique [les mêmes comparaisons que doctor](doctor.md) 
 
 Un identifiant MusicBrainz de parution distingue des éditions homonymes. Le groupe de parution relie l’identité d’album et les autres éditions locales. Les tags de groupement et de mouvement restent distincts des informations sourcées sur l’œuvre parente. Pour une piste à l’intérieur d’une image, le terminal utilise les tags du membre sélectionné. Un groupement peut apparaître seul. Les interprètes et les compositeurs restent distincts.
 
+Le terminal affiche le numéro de catalogue même si l’édition n’a pas de label. Il ignore les valeurs vides lorsqu’il choisit les tags de groupement et de mouvement à afficher.
+
 Un album daté peut afficher la composition du groupe à cette époque selon la source. Chaque musicien apparaît une seule fois, même si plusieurs périodes ou rôles se chevauchent. La page compte séparément les musiciens dont les dates ne permettent pas de les situer cette année-là. Un début ou une fin lisible permet d’exclure une année hors de la période, même si l’autre date est absente ou illisible. Cette composition décrit le groupe à l’époque de la parution, sans établir qui a joué sur l’album.
 
 Les noms correspondent d’abord exactement après normalisation, puis par sous-chaîne lorsqu’aucun titre exact n’existe. Plusieurs éditions correspondantes sont montrées ensemble ; un identifiant MusicBrainz de parution limite le résultat à cette identité. --limit et --offset paginent les éditions, cinq par défaut, pour l’affichage comme pour les exports. CSV/JSON/M3U incluent toutes les pistes de ces éditions sélectionnées, sans seconde pagination des pistes. --all inclut toutes les éditions correspondantes. Continue ouvre enregistrements, artistes crédités et groupe.
 
 Le terminal indique la plage d’éditions affichée lors de la pagination. Si le décalage dépasse les éditions correspondantes, il signale une page vide.
 
-L’ordre des pistes rattache au disque 1 les pistes dont le numéro de disque est absent ou nul. Un scan ordinaire recalcule cet ordre pour les éditions existantes.
+L’ordre des pistes rattache au disque 1 les pistes dont le numéro de disque est absent ou nul. Un disque suivant conserve son préfixe, par exemple `2-07`, même lorsqu’il est le seul disponible. Un scan ordinaire recalcule l’ordre des pistes pour les éditions existantes.
 
 Les suggestions de doublons et d’autres éditions appliquent la même règle et comparent littéralement les titres d’albums ou de pistes formés uniquement de signes. Une édition vide ne suffit pas à établir un doublon. Les comparaisons d’encodage utilisent la fréquence exacte, même lorsque deux libellés de format affichent la même valeur arrondie.
 

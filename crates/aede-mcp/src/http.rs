@@ -207,8 +207,45 @@ struct Editions {
     edition: String,
 }
 
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ArtistDiscovery {
+    /// Exact artist token returned by search_catalogue.
+    reference: String,
+}
+
 #[tool_router]
 impl Aede {
+    #[tool(
+        description = "Discover linked and musically similar artists, representative albums and reasons in this account's library",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn artist_discovery(&self, Parameters(input): Parameters<ArtistDiscovery>) -> ToolReply {
+        if input
+            .reference
+            .strip_prefix("artist:")
+            .is_none_or(|key| key.trim().is_empty())
+            || input.reference.len() > 16384
+            || input.reference.chars().any(char::is_control)
+        {
+            return Err(ErrorData::invalid_params(
+                "Expected an artist reference",
+                None,
+            ));
+        }
+        reply(
+            self.read(
+                "/api/me/v1/presentation/artist-discovery",
+                &[("ref", &input.reference)],
+            )
+            .await,
+        )
+    }
+
     #[tool(
         description = "Search albums, artists or tracks visible to this Aède account",
         annotations(

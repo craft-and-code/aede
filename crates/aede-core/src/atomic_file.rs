@@ -20,33 +20,57 @@ pub fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
     stage(path, bytes)?.publish().map_err(io::Error::other)
 }
 
-/// Write a replacement without recreating a directory that has disappeared.
-pub(crate) fn write_in_existing_parent(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    stage_with_sync(
+/// Write a complete file without recreating a directory that has disappeared.
+pub(crate) fn write_in_existing_parent(path: &Path, bytes: &[u8], replace: bool) -> io::Result<()> {
+    let output = stage_with_sync(
         path,
         bytes,
+        replace,
         TemporaryOutput::new_in_existing_parent,
         std::fs::File::sync_all,
-    )?
-    .publish()
-    .map_err(io::Error::other)
+    )?;
+    if replace {
+        output.publish().map_err(io::Error::other)
+    } else {
+        output.link_new().map_err(|error| {
+            let detail = match error.kind() {
+                io::ErrorKind::AlreadyExists => "destination appeared before publication",
+                _ => "cannot publish without replacement; the filesystem must support hard links",
+            };
+            io::Error::new(
+                error.kind(),
+                format!("{}: {detail}: {error}", path.display()),
+            )
+        })
+    }
 }
 
 /// Prepare complete replacement bytes while leaving the destination untouched.
 pub(crate) fn stage(path: &Path, bytes: &[u8]) -> io::Result<TemporaryOutput> {
-    stage_with_sync(path, bytes, TemporaryOutput::new, std::fs::File::sync_all)
+    stage_with_sync(
+        path,
+        bytes,
+        true,
+        TemporaryOutput::new,
+        std::fs::File::sync_all,
+    )
 }
 
 fn stage_with_sync(
     path: &Path,
     bytes: &[u8],
+    preserve_permissions: bool,
     reserve: impl FnOnce(&Path) -> Result<TemporaryOutput, String>,
     sync: impl FnOnce(&std::fs::File) -> io::Result<()>,
 ) -> io::Result<TemporaryOutput> {
-    let permissions = match std::fs::symlink_metadata(path) {
-        Ok(metadata) => Some(metadata.permissions()),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-        Err(error) => return Err(error),
+    let permissions = if preserve_permissions {
+        match std::fs::symlink_metadata(path) {
+            Ok(metadata) => Some(metadata.permissions()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            Err(error) => return Err(error),
+        }
+    } else {
+        None
     };
     let output = reserve(path).map_err(io::Error::other)?;
     let mut options = std::fs::OpenOptions::new();

@@ -371,39 +371,43 @@ impl Place {
 /// same order — a listing that shuffles itself between runs cannot be diffed,
 /// and this one is meant to be read twice.
 pub fn countries(catalog: &Catalog, held: &Sources) -> Vec<Place> {
-    let mut by_name: BTreeMap<String, Vec<_>> = BTreeMap::new();
+    let mut by_folded_name: BTreeMap<String, Vec<_>> = BTreeMap::new();
     for (id, record) in musicbrainz_artist_claims(catalog, held) {
         let (Some(name), code) = said_about(catalog, held, id, record) else {
             continue;
         };
-        by_name.entry(name).or_default().push((id, code));
+        by_folded_name
+            .entry(name.to_lowercase())
+            .or_default()
+            .push((id, name, code));
     }
 
     let mut out = Vec::new();
-    for (name, artists) in by_name {
-        let mut codes = artists.iter().filter_map(|(_, code)| code.as_ref());
+    for artists in by_folded_name.into_values() {
+        let mut codes = artists.iter().filter_map(|(_, _, code)| code.as_ref());
         // A legacy name-only claim can join a coded area if that name has
         // exactly one observed code. It stays separate for homonymous areas.
         let sole_code = codes
             .next()
             .filter(|first| codes.all(|code| code == *first))
             .cloned();
-        let mut by_code = BTreeMap::<_, Vec<Id>>::new();
-        for (artist, code) in artists {
+        let mut by_code = BTreeMap::<_, (String, Vec<Id>)>::new();
+        for (artist, name, code) in artists {
             by_code
                 .entry(code.or_else(|| sole_code.clone()))
-                .or_default()
+                .or_insert_with(|| (name, Vec::new()))
+                .1
                 .push(artist);
         }
-        let Some(key) = text::SearchText::new(&name).map(text::SearchText::into_key) else {
-            continue;
-        };
-        out.extend(by_code.into_iter().map(|(code, artists)| Place {
-            key: key.clone(),
-            name: name.clone(),
-            code: code.map(|code| code.to_ascii_lowercase()),
-            initials: None,
-            artists,
+        out.extend(by_code.into_iter().filter_map(|(code, (name, artists))| {
+            let key = text::SearchText::new(&name)?.into_key();
+            Some(Place {
+                key,
+                name,
+                code: code.map(|code| code.to_ascii_lowercase()),
+                initials: None,
+                artists,
+            })
         }));
     }
     keep_usable_initials(&mut out);

@@ -324,14 +324,18 @@ impl CatalogPaths {
         let file = catalog
             .file(track.file_id)
             .ok_or("selected track has no audio file")?;
+        let entry = catalog.image_entry(track);
+        if track.image_member.is_some() && entry.is_none() {
+            return Err(
+                "selected audio member is missing from the catalog; rescan the source".into(),
+            );
+        }
+        let member = entry
+            .map(aede_core::data_image::Entry::for_playback)
+            .transpose()?;
         self.paths.push(PathBuf::from(&file.path));
         self.selections.push(track.sacd);
-        self.image_members.push(
-            catalog
-                .image_entry(track)
-                .map(aede_core::data_image::Entry::for_playback)
-                .transpose()?,
-        );
+        self.image_members.push(member);
         Ok(())
     }
 }
@@ -539,8 +543,18 @@ impl PlaybackClock {
             self.paused_duration += paused_since.elapsed();
             self.paused_since = None;
         } else {
-            output.pause()?;
-            self.paused_since = Some(Instant::now());
+            match output.pause() {
+                Ok(()) => self.paused_since = Some(Instant::now()),
+                Err(error)
+                    if error
+                        .downcast_ref::<io::Error>()
+                        .is_some_and(|error| error.kind() == io::ErrorKind::Unsupported) =>
+                {
+                    self.clear_visualizer();
+                    eprintln!("{error}");
+                }
+                Err(error) => return Err(error),
+            }
         }
         Ok(())
     }

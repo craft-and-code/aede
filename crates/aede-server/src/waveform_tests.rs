@@ -109,6 +109,133 @@ fn waveform_cache_reuses_complete_source_data_and_refuses_changed_audio() {
     });
 }
 #[test]
+#[cfg(unix)]
+fn waveform_cache_redecodes_a_replacement_with_the_same_size_and_mtime() {
+    test_runtime().block_on(async {
+        let fixture = Fixture::new();
+        let track = install_wav(&fixture, 16_000).await;
+        let (address, server) = start_server(fixture.0.clone()).await;
+        let request = format!("/api/v1/waveform?ref={}", encoded(&track.reference));
+        let get = || http(address, "GET", &request, Some(ADMIN_TOKEN), "");
+        let (status, first, _) = get();
+        assert_eq!(status, 200, "{first}");
+        let cache_dir = fixture.0.data_dir.join("waveforms");
+        let cached = fs::read_dir(&cache_dir)
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        let retained = fs::read(&cached).unwrap();
+
+        let mut bytes = fs::read(&track.path).unwrap();
+        bytes[44..].fill(0);
+        let metadata = fs::metadata(&track.path).unwrap();
+        let replacement = track.path.with_extension("replacement.wav");
+        fs::write(&replacement, bytes).unwrap();
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&replacement)
+            .unwrap()
+            .set_times(fs::FileTimes::new().set_modified(metadata.modified().unwrap()))
+            .unwrap();
+        fs::rename(&replacement, &track.path).unwrap();
+        let current = fs::metadata(&track.path).unwrap();
+        assert_eq!(current.len(), metadata.len());
+        assert_eq!(current.modified().unwrap(), metadata.modified().unwrap());
+
+        let (status, second, _) = get();
+        assert_eq!(status, 200, "{second}");
+        let second: View = serde_json::from_value(second).unwrap();
+        assert_eq!(second.duration_ms, 2_000);
+        assert!(valid(&second));
+        assert!(second.peaks.iter().all(|&peak| peak == 0.0));
+        assert_eq!(fs::read(&cached).unwrap(), retained);
+        assert_eq!(fs::read_dir(&cache_dir).unwrap().count(), 2);
+        server.abort();
+    });
+}
+
+#[test]
+#[cfg(any(unix, windows))]
+fn waveform_cache_redecodes_an_in_place_rewrite_with_restored_mtime() {
+    test_runtime().block_on(async {
+        use std::io::{Seek, SeekFrom, Write};
+
+        let fixture = Fixture::new();
+        let track = install_wav(&fixture, 16_000).await;
+        let (address, server) = start_server(fixture.0.clone()).await;
+        let request = format!("/api/v1/waveform?ref={}", encoded(&track.reference));
+        let get = || http(address, "GET", &request, Some(ADMIN_TOKEN), "");
+        let (status, first, _) = get();
+        assert_eq!(status, 200, "{first}");
+        let first: View = serde_json::from_value(first).unwrap();
+        assert!(first.peaks.iter().any(|&peak| peak > 0.0));
+
+        let original = fs::metadata(&track.path).unwrap();
+        let modified = original.modified().unwrap();
+        // Allow the Windows clock to advance since the initial write.
+        #[cfg(windows)]
+        std::thread::sleep(Duration::from_millis(32));
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .open(&track.path)
+            .unwrap();
+        file.seek(SeekFrom::Start(44)).unwrap();
+        file.write_all(&[0; 32_000]).unwrap();
+        drop(file);
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&track.path)
+            .unwrap()
+            .set_times(fs::FileTimes::new().set_modified(modified))
+            .unwrap();
+        let rewritten = fs::metadata(&track.path).unwrap();
+        assert_eq!(rewritten.len(), original.len());
+        assert_eq!(rewritten.modified().unwrap(), modified);
+        #[cfg(windows)]
+        assert_eq!(rewritten.created().unwrap(), original.created().unwrap());
+
+        let (status, second, _) = get();
+        assert_eq!(status, 200, "{second}");
+        let second: View = serde_json::from_value(second).unwrap();
+        assert_eq!(second.duration_ms, first.duration_ms);
+        assert!(second.peaks.iter().all(|&peak| peak == 0.0));
+        assert_eq!(
+            fs::read_dir(fixture.0.data_dir.join("waveforms"))
+                .unwrap()
+                .count(),
+            2
+        );
+        server.abort();
+    });
+}
+
+#[test]
+#[cfg(unix)]
+fn relocated_waveform_cache_does_not_receive_new_entries_through_its_link() {
+    test_runtime().block_on(async {
+        let fixture = Fixture::new();
+        let track = install_wav(&fixture, 16_001).await;
+        let relocated = Fixture::new();
+        let cache_dir = fixture.0.data_dir.join("waveforms");
+        std::os::unix::fs::symlink(&relocated.0.data_dir, &cache_dir).unwrap();
+        let before = fs::read_dir(&relocated.0.data_dir).unwrap().count();
+        let (address, server) = start_server(fixture.0.clone()).await;
+        let request = format!("/api/v1/waveform?ref={}", encoded(&track.reference));
+        let (status, body, _) = http(address, "GET", &request, Some(ADMIN_TOKEN), "");
+
+        assert_eq!(status, 200, "{body}");
+        let view: View = serde_json::from_value(body).unwrap();
+        assert_eq!(view.duration_ms, 2_000);
+        assert!(valid(&view));
+        assert_eq!(fs::read_dir(&relocated.0.data_dir).unwrap().count(), before);
+        assert_eq!(fs::read_link(&cache_dir).unwrap(), relocated.0.data_dir);
+        server.abort();
+    });
+}
+
+#[test]
 fn an_unavailable_cache_cannot_hide_a_verified_waveform() {
     test_runtime().block_on(async {
         let fixture = Fixture::new();
@@ -161,6 +288,14 @@ fn cached_cue_waveforms_follow_current_boundaries_even_before_a_rescan() {
             .find(|track| track.image_member.as_deref() == Some("cue-track-01"))
             .unwrap();
         let reference = EntityRef::of(&catalog, EntityKind::Track, track.id).unwrap();
+        let second_track = catalog
+            .tracks
+            .iter()
+            .find(|track| track.image_member.as_deref() == Some("cue-track-02"))
+            .unwrap();
+        let second_reference = EntityRef::of(&catalog, EntityKind::Track, second_track.id)
+            .unwrap()
+            .to_token();
         let catalogue = store::catalog_path(&fixture.0.data_dir);
         store::save_catalog_only(&catalog, &catalogue).unwrap();
         *fixture.0.catalog.write().await = Some(catalog.clone());
@@ -192,6 +327,18 @@ fn cached_cue_waveforms_follow_current_boundaries_even_before_a_rescan() {
         let (status, unavailable, _) = get();
         assert_eq!(status, 409, "{unavailable}");
         assert_eq!(unavailable["error"]["code"], "waveform_unavailable");
+        let (status, uncached, _) = http(
+            address,
+            "GET",
+            &format!("/api/v1/waveform?ref={}", encoded(&second_reference)),
+            Some(ADMIN_TOKEN),
+            "",
+        );
+        assert_eq!(status, 409, "{uncached}");
+        assert_eq!(
+            uncached["error"]["message"],
+            "track source changed or unavailable; rescan first"
+        );
         assert_eq!(fs::read(&cached).unwrap(), retained);
 
         let (rescanned, report) =

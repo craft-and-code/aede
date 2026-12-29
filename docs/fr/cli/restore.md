@@ -4,15 +4,21 @@ restore lit une sauvegarde Aède et présente chaque magasin qu’il peut rempla
 
 Une partie personnelle doit respecter les limites de 64 Mio de son entrée et de sa représentation persistante normalisée avant d’être considérée comme lisible. Les valeurs par défaut ajoutées aux anciens documents comptent aussi. Une partie trop volumineuse est signalée comme illisible et préserve le magasin personnel actuel ; les autres parties compatibles restent restaurables indépendamment.
 
+Pour les données personnelles sous SQLite, l’aperçu indique `personal.sqlite3`. Si un journal de récupération est présent, l’aperçu vérifie l’en-tête d’application Aède et la récupération attend la confirmation. La base personnelle est préparée avant le remplacement des autres magasins.
+
 Un catalogue compatible présent dans la sauvegarde peut remplacer un fichier SQLite actif corrompu sans rebasculer la destination vers JSON. Un journal de récupération laissé par une indexation interrompue est traité avant de remplacer le fichier principal ; si cette récupération échoue, le remplacement est refusé pour éviter de rejouer l’ancien journal sur le fichier restauré. Les autres cibles illisibles sans cette récupération en attente conservent leur politique de remplacement explicite.
 
 Si l’archive contient un catalogue et que des fichiers de récupération SQLite subsistent alors que la base principale est absente ou que son en-tête ne porte pas l’identifiant d’application d’Aède, la restauration signale le conflit avant de demander confirmation. Une archive sans catalogue peut toujours restaurer les autres magasins. Si l’archive contient le catalogue et les références d’intégrité, le catalogue est remplacé en premier. Si ce remplacement échoue, par exemple parce qu’un lecteur SQLite utilise encore le journal WAL, les références d’intégrité actuelles sont conservées.
 
 Aède refuse une archive qui change pendant son ouverture ou sa lecture. Sous Unix, ce contrôle couvre aussi les réécritures détectables qui conservent la taille et la date de modification de l’archive.
 
+Aède refuse aussi une archive contenant des clés JSON en double, y compris à l’intérieur d’un magasin et lorsque des clés équivalentes utilisent des échappements différents. Ce contrôle précède tout remplacement de données.
+
 Arrêter le serveur pour une récupération réelle. Sauvegarder les données actuelles avant pour revenir en arrière. Pour un essai, utiliser un dossier --data vide distinct et examiner son contenu avant la production. --yes saute volontairement la confirmation.
 
 Restaurer les comptes conserve propriétaires stables et vérificateurs des mots de passe, mais renouvelle l’époque des identifiants pour invalider toutes les anciennes sessions. Les versions 1 et 2, sans comptes, laissent les identifiants existants intacts. Destinations de comptes et archives avec identifiants exigent des permissions Unix privées. [Reset](reset.md) préserve aussi les comptes.
+
+Une sauvegarde des seuls comptes peut réparer un fichier de comptes illisible lorsqu’aucune règle parentale n’est configurée. Le fichier parental vide éventuellement présent est conservé.
 
 La version 4 peut aussi restaurer les règles parentales des administrateurs et les compteurs d’écoute. Cette partie remplace `parental.json` uniquement si elle est présente et prise en charge ; une ancienne sauvegarde ou une partie parentale absente ou illisible conserve les règles et compteurs actuels. Une règle restaurée s’applique au prochain contrôle authentifié ; la restauration ne lance jamais de lecture. Les réservations conservées restent comptées de manière prudente, et les sessions suivent toujours la règle distincte de restauration des comptes ci-dessus. Les destinations et sauvegardes parentales exigent les mêmes permissions privées que les identifiants.
 
@@ -21,6 +27,10 @@ Le catalogue est une photographie de la date de sauvegarde. Exécuter scan ensui
 La version 5 ajoute les références d’intégrité originales (MD5/SHA-256), les dernières observations et les points de reprise. Les anciennes sauvegardes préservent ce magasin lorsqu’il est absent. Une référence illisible empêche une sauvegarde incomplète ; une restauration est refusée pendant un contrôle global en cours. Les observations initiales ne certifient pas le rip du CD.
 
 Une partie d’intégrité compatible peut être restaurée seule. L’aperçu indique la destination réelle de chaque magasin inclus, y compris les références d’intégrité. Les photographies physiques gérées sont décrites séparément, car elles occupent plusieurs fichiers ; elles ne décalent pas les destinations des magasins et ne masquent pas la dernière partie.
+
+À partir de la version 6, chaque original photo doit correspondre à une référence dans l’inventaire physique de la même archive. Un original manquant ou en trop, ou des métadonnées de photo différentes, bloque la restauration avant tout remplacement de magasin.
+
+Une liste de photos vide ne constitue pas une partie restaurable.
 
 Une partie d’intégrité dont l’enregistrement dépasserait la limite de 64 Mio est signalée comme illisible dans l’aperçu. Les références actuelles sont conservées et le catalogue ainsi que les autres parties compatibles peuvent être restaurés.
 

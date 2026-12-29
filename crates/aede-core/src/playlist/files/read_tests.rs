@@ -68,6 +68,28 @@ fn initial_whitespace_before_a_hash_is_part_of_an_entry_not_a_comment() {
 }
 
 #[test]
+fn bare_carriage_returns_are_not_counted_as_playable_entry_text() {
+    let fixture = Fixture::new();
+    let path = fixture.0.join("carriage-return.m3u");
+    for content in ["01.flac\r02.flac\n", "01.flac\r"] {
+        fs::write(&path, content).unwrap();
+        let file = metadata(&path).unwrap();
+        assert!(matches!(
+            read(&fixture.roots(), &[], &file.id),
+            Err(Error::InvalidText)
+        ));
+        assert_eq!(fs::read_to_string(&path).unwrap(), content);
+    }
+
+    let content = "01.flac\r\n02.flac\n03.flac";
+    fs::write(&path, content).unwrap();
+    let file = metadata(&path).unwrap();
+    let document = read(&fixture.roots(), &[], &file.id).unwrap();
+    assert_eq!(document.content, content);
+    assert_eq!(document.track_count, 3);
+}
+
+#[test]
 fn invalid_oversized_and_excessive_entry_files_are_listed_but_detail_is_refused() {
     let fixture = Fixture::new();
     for (name, content, reason) in [

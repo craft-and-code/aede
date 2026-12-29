@@ -87,6 +87,8 @@ pub(in crate::subsonic) fn dispatch(
     params: &Parameters,
     index: &Index<'_>,
     sources: &Sources,
+    policy: &aede_core::user::AlbumSelection,
+    state: &crate::ApiState,
 ) -> Result<Value, ProtocolError> {
     parameters(method, params)?;
     let wanted = params.required("id")?;
@@ -104,7 +106,38 @@ pub(in crate::subsonic) fn dispatch(
     let entity = EntityRef::of(index.catalog, kind, id)
         .ok_or_else(|| ProtocolError::new(70, "requested entity was not found"))?;
     let mut value = if artist {
-        json!({"similarArtist":[]})
+        let count = params.number("count", 20, PAGE_LIMIT)?;
+        let empty = Sources::default();
+        let evidence = if crate::parental::filters_catalogue(state) {
+            &empty
+        } else {
+            sources
+        };
+        let result = aede_core::artist_discovery::discover(
+            index.catalog,
+            evidence,
+            policy,
+            id,
+            &state.data_dir,
+            count,
+        );
+        let rows = result
+            .similar
+            .iter()
+            .chain(&result.linked)
+            .take(count)
+            .map(|item| {
+                let row = &index.artists[item.id as usize];
+                if method == "getArtistInfo" {
+                    json!({"id":row.id,"name":row.entity.name})
+                } else {
+                    let mut artist = index.artist(row, ArtistScope::for_client(params));
+                    artist["albumCount"] = json!(item.album_count);
+                    artist
+                }
+            })
+            .collect::<Vec<_>>();
+        json!({"similarArtist":rows})
     } else {
         json!({})
     };

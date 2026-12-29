@@ -482,10 +482,12 @@ impl Builder {
         // The tag still wins where there is one: it is what the person who
         // made the file said.
         let disc_no = disc_no.or(entities.disc_from_folder);
+        let mbid = crate::tags::first_text_value(tags.all("musicbrainz_recordingid"));
 
         let recording_id = self.recording_for(
             item,
             &title,
+            mbid,
             entry.map(|entry| entry.selection),
             image_member
                 .filter(|member| member.is_timed())
@@ -508,13 +510,18 @@ impl Builder {
             disc_no,
             track_no: entry
                 .map(|e| e.number)
+                .or_else(|| {
+                    image_member
+                        .and_then(|member| member.cue.as_ref())
+                        .map(|cue| u32::from(cue.number))
+                })
                 .or(track_no)
                 .or_else(|| filename_track(&item.path).0),
             duration_ms: entry
                 .map(|e| e.selection.duration_ms())
                 .or(tags.properties.duration_ms),
             isrc: tags.first("isrc").map(String::from),
-            mbid: tags.first("musicbrainz_recordingid").map(String::from),
+            mbid: mbid.map(str::to_owned),
         });
         self.catalog.recordings[recording_id as usize]
             .track_ids
@@ -535,14 +542,11 @@ impl Builder {
         &mut self,
         item: &ScannedFile,
         title: &str,
+        mbid: Option<&str>,
         selection: Option<crate::sacd::Selection>,
         member_key: Option<String>,
     ) -> Id {
-        let mbid = item
-            .tags
-            .first("musicbrainz_recordingid")
-            .map(str::to_owned);
-        let key = match &mbid {
+        let key = match mbid {
             Some(id) => format!("mbid:{}", crate::musicbrainz::id_key(id)),
             None => format!(
                 "local:{}",
@@ -569,7 +573,7 @@ impl Builder {
             title: title.to_string(),
             key: text::normalize(title),
             isrc: isrc.map(str::to_owned),
-            mbid,
+            mbid: mbid.map(str::to_owned),
             track_ids: Vec::new(),
             work_ids: Vec::new(),
         });
@@ -708,16 +712,15 @@ impl Builder {
             return;
         };
         for (position, value) in item.tags.all("label").iter().enumerate() {
-            if value.is_empty() {
+            let Some(name) = crate::tags::nonblank_text(value) else {
                 continue;
-            }
+            };
             let mbid = item
                 .tags
                 .all("musicbrainz_labelid")
                 .get(position)
-                .map(String::as_str)
-                .filter(|id| !id.is_empty());
-            let label_id = self.intern_label(value, mbid);
+                .and_then(|id| crate::tags::nonblank_text(id));
+            let label_id = self.intern_label(name, mbid);
             if let Some(release) = self.catalog.releases.get_mut(rid as usize)
                 && !release.label_ids.contains(&label_id)
             {

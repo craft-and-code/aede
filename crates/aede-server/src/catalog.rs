@@ -160,6 +160,7 @@ pub(super) async fn status(State(state): State<ApiState>) -> Json<Status> {
         "album_track_visibility",
         "preferred_album_editions",
         "track_discovery",
+        "artist_discovery",
         "personal_selection_sort_v1",
         "catalogue_reference_batches_v1",
         "catalogue_alphabet_v1",
@@ -202,6 +203,7 @@ pub(super) async fn status(State(state): State<ApiState>) -> Json<Status> {
         capabilities.push("library_m3u_scope");
         capabilities.push("m3u_track_visibility_override");
         capabilities.push("fetch_service_keys");
+        capabilities.push("acoustid_user_key_v1");
         capabilities.push("administrative_tasks_list");
         capabilities.push("source_review");
         capabilities.push("source_review_acoustid");

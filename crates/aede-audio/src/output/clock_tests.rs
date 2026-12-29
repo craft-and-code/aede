@@ -67,6 +67,37 @@ fn automatic_pcm_retries_the_device_rate_if_opening_the_advertised_rate_fails() 
 }
 
 #[test]
+fn automatic_pcm_retries_a_different_device_format_at_the_same_clock() {
+    let mut opened = Vec::new();
+    let output = open_pcm_clock(
+        48_000,
+        None,
+        |requested, _| {
+            Ok(if requested.is_some() {
+                pcm_config(48_000)
+            } else {
+                cpal::SupportedStreamConfig::new(
+                    2,
+                    48_000,
+                    cpal::SupportedBufferSize::Unknown,
+                    cpal::SampleFormat::I16,
+                )
+            })
+        },
+        || Ok(()),
+        |config| {
+            opened.push(config.sample_format());
+            match config.sample_format() {
+                cpal::SampleFormat::I16 => Ok(config.sample_rate()),
+                _ => Err("The device did not start in this sample format.".into()),
+            }
+        },
+    );
+    assert_eq!(output, Ok(48_000));
+    assert_eq!(opened, [cpal::SampleFormat::F32, cpal::SampleFormat::I16]);
+}
+
+#[test]
 fn replacing_playback_during_clock_negotiation_returns_the_admission_error() {
     for retire_after in [1, 2] {
         let attempts = Cell::new(0);

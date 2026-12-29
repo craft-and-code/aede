@@ -61,6 +61,8 @@ Une condition autonome entre guillemets vides (`""` ou `''`) désigne toutes les
 
 Les comparaisons textuelles utilisent les titres ou les noms du champ choisi, y compris les alias d’artistes. `album:13` trouve les titres d’album contenant `13`, tandis que `album:=13` exige le titre exact `13`. Pour comparer un identifiant MusicBrainz, utilisez une comparaison exacte explicite comme `album.mbid:=<ID>` ou `performer.mbid:=<ID>`. Les règles existantes qui utilisaient des identifiants comme texte peuvent être adaptées à cette syntaxe.
 
+Les comparaisons d’identifiants MusicBrainz et de références `member` exigent l’opérateur `=` en dehors des guillemets. Écrivez par exemple `member:="track:/Musique/Album/01.flac"`.
+
 `albumartist:` retrouve l’artiste principal de l’album. Pour une édition locale ordinaire avec un artiste principal, le filtre retrouve aussi les coartistes crédités sur l’album. Une compilation sans artiste principal se retrouve sous `Various Artists`. `albumartist.mbid:` recherche les identifiants MusicBrainz connus des artistes pris en compte. `work:` inclut toutes les valeurs locales des tags `WORK` ou de regroupement ainsi que les titres d’œuvres connus. `movement:` inclut tous les noms et numéros de mouvement enregistrés. Pour une piste dans une image disque, ces tags proviennent du membre sélectionné.
 
 Les comparaisons exactes utilisent aussi les noms complets lors de la validation des genres, labels et personnes. Si le catalogue contient `Acid Jazz`, `genre:jazz` le trouve et `genre:="Acid Jazz"` le sélectionne exactement. `genre:=jazz` exige un genre nommé `Jazz`.
@@ -235,6 +237,8 @@ La syntaxe est validée lors de l’enregistrement : une expression invalide dan
 Les bornes numériques sont finies et positives ou nulles. `bitrate` se mesure en kbps (`bitrate:>=320`) et `samplerate` en Hz. Une durée accepte des secondes ou `minutes:secondes`, avec des minutes entières et des secondes inférieures à 60. Une plage exige au moins une borne et un ordre croissant. Les opérateurs incomplets/répétés et plus de 128 niveaux de parenthèses ou de négation sont refusés.
 
 L’égalité numérique utilise la même borne qu’une plage inclusive réduite à une valeur, sans assimiler une petite borne positive à zéro. Un compteur nul correspond à `played:0` et `played:0..0`, mais pas à `played:1e-16`. Les propriétés inconnues ne satisfont pas les comparaisons numériques, y compris l’égalité à zéro.
+
+Une fréquence d’échantillonnage, une profondeur en bits ou un nombre de canaux à zéro est une valeur inconnue. Elle ne satisfait aucun filtre numérique sur `samplerate`, `bitdepth` ou `channels`.
 
 Les bornes décimales de durée sont converties directement en millisecondes : `duration:1.001` sélectionne une durée mémorisée de 1001 ms, et les comparaisons/plages inclusives conservent cette borne. Les bornes inférieures à la milliseconde restent fractionnaires, sans arrondi à la milliseconde entière. L’éditeur de requêtes préserve ces bornes lors de l’inspection puis de la recompilation d’une règle.
 

@@ -110,6 +110,29 @@ fn a_device_name_stays_reserved_before_multiple_or_long_extensions() {
 }
 
 #[test]
+fn portable_names_adapt_console_devices_and_reserved_stems_with_spaces() {
+    for (name, expected) in [
+        ("CONIN$", "CONIN$_"),
+        ("conout$.flac", "conout$_.flac"),
+        ("NUL .flac", "NUL_ .flac"),
+        ("aux   .liner.txt", "aux_   .liner.txt"),
+    ] {
+        assert_eq!(adapt(name).as_deref(), Some(expected), "{name}");
+        assert!(!windows_component_keeps_spelling(name), "{name}");
+        assert_eq!(adapt(expected), None, "{expected}");
+    }
+    for ordinary in ["conout$ live.flac", "NUL remaster.flac", "AUX 1.txt"] {
+        assert_eq!(adapt(ordinary), None, "{ordinary}");
+    }
+    let long = format!("CON{}.flac", " ".repeat(MAX_COMPONENT));
+    let shortened = adapt(&long).unwrap();
+    assert!(shortened.starts_with("CON_"));
+    assert!(shortened.ends_with(".flac"));
+    assert!(shortened.len() <= MAX_COMPONENT);
+    assert_eq!(adapt(&shortened), None);
+}
+
+#[test]
 fn an_overlong_name_keeps_its_extension() {
     // Cutting the tail would take the extension with it, and a player that
     // sorts by extension would lose the track entirely.
@@ -201,6 +224,15 @@ fn two_names_that_became_one_are_told_apart() {
     // counter goes at the end, not inside it. Three are already taken
     // above, so this one is the fourth.
     assert_eq!(make_unique("Vol. 1_ Live", &mut taken), "Vol. 1_ Live (4)");
+}
+
+#[test]
+fn probing_names_does_not_recreate_a_missing_destination() {
+    let dir = crate::store_lock::test_support::Directory::new("missing-name-probe");
+    let destination = dir.path().join("player").join("Music");
+
+    assert!(restricts_names(&destination));
+    assert!(!dir.path().join("player").exists());
 }
 
 #[test]

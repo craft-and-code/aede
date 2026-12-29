@@ -1629,7 +1629,11 @@ fn signal_player(process_id: Option<u32>, signal: &str) -> Result<(), Box<dyn Er
 #[cfg(not(unix))]
 fn signal_player(process_id: Option<u32>, _signal: &str) -> Result<(), Box<dyn Error>> {
     if process_id.is_some() {
-        return Err("ffplay terminal controls are unavailable on this platform".into());
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "Pause is unavailable with ffplay on this platform.",
+        )
+        .into());
     }
     Ok(())
 }

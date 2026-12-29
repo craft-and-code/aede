@@ -30,6 +30,8 @@ pub fn parse(input: &str) -> Result<Filter, QueryError> {
     if input.len() > 8192 {
         return Err(error("browse filter exceeds 8192 bytes"));
     }
+    crate::json::parse_unique_keys(input)
+        .map_err(|err| error(format!("invalid browse filter JSON: {err}")))?;
     let v: Value = serde_json::from_str(input).map_err(|_| error("invalid browse filter JSON"))?;
     let o = v
         .as_object()

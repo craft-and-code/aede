@@ -4,6 +4,8 @@ analyze runs [FlacCompagnon](https://craft-and-code.github.io/FlacCompagnon/)’
 
 Unchanged tracks with valid reports are reused. --force measures selected albums again. --json creates report files in album folders; --json-layout artist instead saves in the parent artist folder. A pre-existing report that cannot be safely reused/replaced can require --force. Report creation requires write permission beside music; analysis never modifies audio tags.
 
+If reusable measurements are split across reports, the requested destination is completed even when every selected track can be reused.
+
 --show-results prints track measurements. --threads controls album-analysis workers. Imported artist reports can cover several albums; scan the report’s folder or import it to attach results. Newer dated results win for overlapping files. Deleting a report does not erase measurements already imported; changing audio makes them stale. Some album analyses/report writes may succeed before another fails: the command retains completed results and returns an error summary.
 
 Reused measurements keep their original dates, including in rewritten JSON reports and on later scans. Each Aède-written entry carries an additive exact `aede_result_at_ns` decimal string; reports without it use their file modification time. Human progress/results escape terminal control characters without changing retained measurements or JSON exports. See the [report contract](../imported-analyses.md#re-running-an-analysis-and-keeping-its-results).
@@ -17,6 +19,8 @@ Import preserves the original MD5 result, including a mismatch. A new analysis a
 If a file selected for cache reuse changes or disappears while other files are decoded, the command reports that path and finishes with an error. Completed measurements remain stored in Aède, but the affected album report is not created or replaced with an incomplete subset. Scan the changed audio and retry. A newly decoded file is emitted once; an older cache that becomes compatible again during decoding cannot override its result or measurement date.
 
 Before decoding, report-writing requests check all resolvable destinations and refuse the reserved catalog, conclusions, sources, personal, accounts and parental JSON names in this installation's data directory, even with `--force`. This includes parent-directory aliases and case variants. A report layout must not replace Aède's own stores; choose another layout or data directory if their paths collide. Ordinary report names in the same directory remain supported. An unavailable album folder does not prevent other albums from being analyzed; its failure is reported and the command ultimately fails while retaining completed work. Each report destination is checked again before publication, without recreating an unavailable album directory.
+
+The retained JSON catalogue and integrity references are reserved even when SQLite is active. Aède preserves a destination created during analysis. It also refuses replacement when it detects an edit before publication. Completed measurements remain in Aède.
 
 ## Syntax and arguments
 

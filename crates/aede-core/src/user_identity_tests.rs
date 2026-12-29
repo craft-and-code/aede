@@ -318,6 +318,45 @@ fn identity_with_a_fingerprint_requires_the_same_known_fingerprint() {
 }
 
 #[test]
+fn reconciling_the_original_path_keeps_known_fingerprints_for_future_moves() {
+    let old = "/m/Old/song.flac";
+    let new = "/m/New/song.flac";
+    let original = super::super::test_support::library(&[old]);
+    let from = EntityRef::of(&original, EntityKind::Track, 0).unwrap();
+    let to = EntityRef::new(EntityKind::Track, new);
+    let mut personal = UserData::default();
+    personal.entry(LOCAL_USER, &from, 1).note = Some("Keep with the song".into());
+    personal.remember_played_source(&original.files[0], Some("observed"));
+
+    reconcile(&mut personal, &original);
+    let mut personal = crate::user::from_json(&crate::user::to_json(&personal)).unwrap();
+    assert_eq!(
+        personal.track_identities[0].fingerprint.as_deref(),
+        Some("observed")
+    );
+
+    let mut moved = super::super::test_support::library(&[new]);
+    assert_eq!(reconcile(&mut personal, &moved).moved, 0);
+    assert_eq!(personal.annotations[0].target, from);
+    moved.files[0].fingerprint = Some(crate::fingerprint::Fingerprint {
+        data: "observed".into(),
+        seconds: 1,
+    });
+    assert_eq!(reconcile(&mut personal, &moved).moved, 1);
+    assert_eq!(personal.annotations[0].target, to);
+    assert_eq!(
+        personal.annotations[0].note.as_deref(),
+        Some("Keep with the song")
+    );
+
+    let mut changed = moved;
+    changed.files[0].size += 1;
+    changed.files[0].fingerprint = None;
+    reconcile(&mut personal, &changed);
+    assert_eq!(personal.track_identities[0].fingerprint, None);
+}
+
+#[test]
 fn personal_reads_refuse_damaged_relocation_evidence_before_a_move_can_use_it() {
     let fixture = super::super::test_support::TemporaryUser::new();
     let target = EntityRef::new(EntityKind::Track, "/old/song.flac");

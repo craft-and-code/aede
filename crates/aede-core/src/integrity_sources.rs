@@ -38,6 +38,10 @@ pub fn key(value: impl Hash) -> String {
 }
 /// Stronger source-change evidence than coarse catalogue size/mtime.
 pub fn stamp(path: &Path) -> Result<String, String> {
+    snapshot(path).map(|(stamp, _)| stamp)
+}
+
+pub(crate) fn snapshot(path: &Path) -> Result<(String, u64), String> {
     let m = std::fs::symlink_metadata(path).map_err(|_| "source unavailable")?;
     if !m.is_file() {
         return Err("source is not a regular file".into());
@@ -47,7 +51,11 @@ pub fn stamp(path: &Path) -> Result<String, String> {
         .map_err(|e| e.to_string())?
         .duration_since(UNIX_EPOCH)
         .map_err(|e| e.to_string())?;
-    Ok(key((path, m.len(), modified, native_change_evidence(&m))))
+    let bytes = m.len();
+    Ok((
+        key((path, bytes, modified, native_change_evidence(&m))),
+        bytes,
+    ))
 }
 
 /// Native identity and change metadata to supplement size and modification time.

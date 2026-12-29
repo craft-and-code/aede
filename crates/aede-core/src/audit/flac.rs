@@ -254,6 +254,9 @@ pub(crate) fn read_stream_info(file: &mut std::fs::File) -> Result<(StreamInfo, 
 pub(crate) struct FrameAudit {
     min_wasted: u32,
     pub(crate) block_size: u32,
+    /// Sample position for variable blocks, frame number for fixed blocks.
+    pub(crate) position: u64,
+    pub(crate) variable_blocks: bool,
     all_constant: bool,
     is_stereo: bool,
     channels_identical: bool,
@@ -287,7 +290,7 @@ pub(crate) fn read_frame(reader: &mut BitReader<'_>, info: &StreamInfo) -> Optio
         return None;
     }
     reader.bits(1)?; // reserved
-    reader.bits(1)?; // blocking strategy
+    let variable_blocks = reader.bits(1)? != 0;
 
     let block_size_bits = reader.bits(4)? as u32;
     let sample_rate_bits = reader.bits(4)? as u32;
@@ -295,19 +298,10 @@ pub(crate) fn read_frame(reader: &mut BitReader<'_>, info: &StreamInfo) -> Optio
     let sample_size_bits = reader.bits(3)? as u32;
     reader.bits(1)?; // reserved
 
-    // Coded frame or sample number, in a UTF-8-like variable length encoding.
-    let first = reader.bits(8)? as u8;
-    let extra = match first {
-        0x00..=0x7F => 0,
-        0xC0..=0xDF => 1,
-        0xE0..=0xEF => 2,
-        0xF0..=0xF7 => 3,
-        0xF8..=0xFB => 4,
-        0xFC..=0xFD => 5,
-        0xFE => 6,
-        _ => return None,
-    };
-    reader.skip(extra * 8)?;
+    let position = read_coded_number(reader)?;
+    if !variable_blocks && position >= (1 << 31) {
+        return None;
+    }
 
     let block_size = match block_size_bits {
         0 => return None,
@@ -386,6 +380,8 @@ pub(crate) fn read_frame(reader: &mut BitReader<'_>, info: &StreamInfo) -> Optio
     Some(FrameAudit {
         min_wasted,
         block_size,
+        position,
+        variable_blocks,
         all_constant,
         is_stereo: side_index.is_some(),
         channels_identical: side_is_zero,
@@ -397,6 +393,26 @@ pub(crate) fn read_frame(reader: &mut BitReader<'_>, info: &StreamInfo) -> Optio
             stored_crc16,
         },
     })
+}
+
+/// FLAC extends the UTF-8 layout to 36-bit sample numbers (RFC 9639 §9.1.5).
+fn read_coded_number(reader: &mut BitReader<'_>) -> Option<u64> {
+    let first = reader.bits(8)? as u8;
+    let prefix = first.leading_ones();
+    if matches!(prefix, 1 | 8) {
+        return None;
+    }
+    let extra = prefix.saturating_sub(1);
+    let mut number = u64::from(first & (0x7f >> prefix));
+    for _ in 0..extra {
+        let next = reader.bits(8)?;
+        if next & 0xc0 != 0x80 {
+            return None;
+        }
+        number = (number << 6) | (next & 0x3f);
+    }
+    let minimum = [0, 1 << 7, 1 << 11, 1 << 16, 1 << 21, 1 << 26, 1u64 << 31];
+    (number >= minimum[extra as usize]).then_some(number)
 }
 
 /// What one subframe contributes.

@@ -33,6 +33,49 @@ fn pcm(path: &Path) -> (u32, usize, Option<u32>, Vec<f32>) {
     }
     (format.0, format.1, format.2, samples)
 }
+
+#[cfg(unix)]
+#[test]
+fn pcm_conversion_refuses_an_in_place_image_edit_with_a_restored_mtime() {
+    use std::io::{Read, Seek, SeekFrom};
+
+    let directory = Directory::new();
+    let path = directory.0.join("source.iso");
+    std::fs::copy(fixture("raw-stereo.iso"), &path).unwrap();
+    let image = aede_audio::dsd::sacd::Image::open(&path).unwrap();
+    let track = &image.areas[0].tracks[0];
+    let selection = crate::sacd::Selection {
+        area: 0,
+        track: 0,
+        first_frame: track.start_frame,
+        frames: track.frames,
+    };
+    let source = Source::open(&path, Some(selection), Default::default()).unwrap();
+    let mut file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&path)
+        .unwrap();
+    let mut byte = [0];
+    file.read_exact(&mut byte).unwrap();
+    let original = source.snapshot.modified().unwrap();
+    let time = std::fs::FileTimes::new().set_modified(original);
+    for _ in 0..=100 {
+        file.seek(SeekFrom::Start(0)).unwrap();
+        file.write_all(&[byte[0] ^ 1]).unwrap();
+        file.set_times(time).unwrap();
+        if !crate::scan::same_file_snapshot(&source.snapshot, &file.metadata().unwrap()) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+
+    let after = file.metadata().unwrap();
+    assert_eq!(after.modified().unwrap(), original);
+    assert_eq!(after.len(), source.snapshot.len());
+    assert!(source.current().unwrap_err().contains("DSD source changed"));
+}
+
 #[test]
 fn individual_raw_and_dst_tracks_export_exact_pcm24_wav_and_flac_with_their_named_channels() {
     let directory = Directory::new();

@@ -399,7 +399,7 @@ fn print_track(catalog: &Catalog, track: &Track) {
     let file_view = catalog.file_of_track(track);
     let file = file_view.as_deref();
     if let Some(file) = file {
-        if let Some(work) = file.first_tag("grouping") {
+        if let Some(work) = file.first_nonblank_tag("grouping") {
             context.push(vec!["Work/grouping tag".into(), ui::literal(work)]);
         }
         if let Some(movement) = movement_tag(file) {
@@ -606,10 +606,9 @@ fn dedupe(mut names: Vec<String>) -> Vec<String> {
 }
 
 pub(super) fn movement_tag(file: &aede_core::model::AudioFile) -> Option<String> {
-    let tag = |key| file.first_tag(key).filter(|value| !value.trim().is_empty());
-    let number = tag("movementnumber");
-    let total = tag("movementtotal");
-    let title = tag("movement");
+    let number = file.first_nonblank_tag("movementnumber");
+    let total = file.first_nonblank_tag("movementtotal");
+    let title = file.first_nonblank_tag("movement");
     if number.is_none() && title.is_none() {
         return None;
     }
@@ -823,10 +822,16 @@ fn as_json(
     );
 
     if let Some(file) = catalog.file_of_track(track) {
-        o.set("work_tag", file.first_tag("grouping").into());
-        o.set("movement_tag", file.first_tag("movement").into());
-        o.set("movement_number", file.first_tag("movementnumber").into());
-        o.set("movement_total", file.first_tag("movementtotal").into());
+        o.set("work_tag", file.first_nonblank_tag("grouping").into());
+        o.set("movement_tag", file.first_nonblank_tag("movement").into());
+        o.set(
+            "movement_number",
+            file.first_nonblank_tag("movementnumber").into(),
+        );
+        o.set(
+            "movement_total",
+            file.first_nonblank_tag("movementtotal").into(),
+        );
         o.set("path", file.path.clone().into());
         o.set(
             "size",

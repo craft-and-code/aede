@@ -82,33 +82,6 @@ pub enum Test {
     Unset,
 }
 
-/// How two numbers are compared.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Compare {
-    /// `=`
-    Equal,
-    /// `>`
-    Greater,
-    /// `>=`
-    AtLeast,
-    /// `<`
-    Less,
-    /// `<=`
-    AtMost,
-}
-
-impl Compare {
-    fn accepts(self, order: Ordering) -> bool {
-        match self {
-            Self::Equal => order == Ordering::Equal,
-            Self::Greater => order == Ordering::Greater,
-            Self::AtLeast => order != Ordering::Less,
-            Self::Less => order == Ordering::Less,
-            Self::AtMost => order != Ordering::Greater,
-        }
-    }
-}
-
 /// Which value of a track a term reads.
 ///
 /// The names are the ones typed, and the dotted ones say **where** an opinion
@@ -231,31 +204,11 @@ pub enum Scope {
     Artist,
 }
 
-/// Why a query could not be read.
-#[derive(Debug, Clone, PartialEq)]
-pub struct QueryError {
-    /// What went wrong, worded for the person who typed it.
-    pub message: String,
-}
+use aede_query::error;
+pub use aede_query::{ByteBound, Compare, QueryError};
 
-impl std::fmt::Display for QueryError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}", self.message)
-    }
-}
-
-impl std::error::Error for QueryError {}
-
-fn error(message: impl Into<String>) -> QueryError {
-    QueryError {
-        message: message.into(),
-    }
-}
-
-mod byte_bound;
 pub mod editor;
 mod parsing;
-pub use byte_bound::ByteBound;
 pub use parsing::{parse, parse_with_part_limit};
 
 /// Every field, by the name it is typed under.
@@ -979,9 +932,18 @@ fn number_of(field: &Field, context: &Context, track: Id) -> Option<u64> {
             .map(|e| e.size)
             .or_else(|| catalog.file(track_row.file_id).map(|file| file.size)),
         Field::Bitrate => properties().and_then(|p| p.bitrate_kbps).map(u64::from),
-        Field::SampleRate => properties().and_then(|p| p.sample_rate).map(u64::from),
-        Field::BitDepth => properties().and_then(|p| p.bit_depth).map(u64::from),
-        Field::Channels => properties().and_then(|p| p.channels).map(u64::from),
+        Field::SampleRate => properties()
+            .and_then(|p| p.sample_rate)
+            .filter(|&value| value > 0)
+            .map(u64::from),
+        Field::BitDepth => properties()
+            .and_then(|p| p.bit_depth)
+            .filter(|&value| value > 0)
+            .map(u64::from),
+        Field::Channels => properties()
+            .and_then(|p| p.channels)
+            .filter(|&value| value > 0)
+            .map(u64::from),
         Field::Played => {
             let reference = scoped(Scope::Track, context, track)?;
             Some(u64::from(context.local.play_count(
@@ -1034,7 +996,9 @@ fn values_of(field: &Field, context: &Context, track: Id, mbids: bool) -> Vec<St
             // This is text on one file, not a new canonical work identity.
             if !mbids {
                 for work_tag in catalog.track_tag_values(track_row, "grouping") {
-                    push_unique(&mut values, work_tag.clone());
+                    if let Some(title) = crate::tags::nonblank_text(work_tag) {
+                        push_unique(&mut values, title.to_owned());
+                    }
                 }
             }
             if let Some(works) = context.sourced.works.get(&track_row.recording_id) {

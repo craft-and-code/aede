@@ -517,6 +517,23 @@ fn progressive_seek_cancellation_is_distinct_from_eof_and_polled_during_work() {
 }
 
 #[test]
+fn progressive_seek_observes_cancellation_at_decoded_eof() {
+    let name = "playback-stereo.flac";
+    let (_, channels, samples) = decode_all(name, 127);
+    let total = (samples.len() / usize::from(channels)) as u64;
+    let mut decoder = FileDecoder::open(&fixture(name)).unwrap();
+    assert_eq!(decoder.skip_frames(total, || false).unwrap().frames, total);
+    let mut polls = 0;
+    assert!(matches!(
+        decoder.skip_frames(1, || {
+            polls += 1;
+            polls >= 2
+        }),
+        Err(Error::SeekCancelled)
+    ));
+}
+
+#[test]
 fn progressive_seek_preserves_ffmpeg_encoder_trim_and_source_samples() {
     if crate::ffmpeg::find().is_none() {
         eprintln!("skipped: ffmpeg is not installed");

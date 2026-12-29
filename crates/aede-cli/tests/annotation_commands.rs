@@ -718,6 +718,37 @@ fn an_empty_favourites_export_keeps_its_shape_and_excludes_other_owners() {
 }
 
 #[test]
+fn favourites_use_the_first_exact_annotation_for_each_target() {
+    let library = PersonalLibrary::new();
+    let mut data = library.data();
+    let mut duplicate = data.find(LOCAL_USER, &library.track).unwrap().clone();
+    duplicate.loved = true;
+    duplicate.note = Some("later duplicate".into());
+    duplicate.mark_updated(100);
+    data.annotations.push(duplicate);
+    data.entry("other", &library.track, 1).loved = true;
+
+    for first_loved in [false, true] {
+        data.entry(LOCAL_USER, &library.track, 1).loved = first_loved;
+        library.save(&data);
+        let before = library.bytes();
+        let result = library.run(&["favourites", "--json"]);
+        assert!(result.status.success(), "{result:?}");
+        let text = std::str::from_utf8(&result.stdout).unwrap();
+        let response = json::parse(text).unwrap();
+        let rows = response.as_arr().unwrap();
+        assert_eq!(rows.len(), usize::from(first_loved), "{text}");
+        if first_loved {
+            assert_eq!(
+                rows[0].get("note").and_then(Json::as_str),
+                Some("preserve this note")
+            );
+        }
+        assert_eq!(library.bytes(), before);
+    }
+}
+
+#[test]
 fn manual_listens_refuse_non_track_references_before_changing_the_store() {
     let library = PersonalLibrary::new();
     let before = library.bytes();
@@ -964,6 +995,39 @@ fn explicit_empty_labels_do_not_remove_every_tag() {
 }
 
 #[test]
+fn a_title_ending_in_a_comma_keeps_its_named_personal_labels_separate() {
+    let mut library = PersonalLibrary::new();
+    library.catalog.tracks[0].title = "Title,".into();
+    aede_core::store::save(
+        &library.catalog,
+        &aede_core::store::catalog_path(&library.dir),
+    )
+    .unwrap();
+
+    let added = library.run(&["tag", "track", "Title,", "jazz,", "evening"]);
+    assert!(added.status.success(), "{added:?}");
+    let removed = library.run(&["tag", "track", "Title,", "jazz", "--remove"]);
+    assert!(removed.status.success(), "{removed:?}");
+    let data = library.data();
+    let entry = data.find(LOCAL_USER, &library.track).unwrap();
+    assert_eq!(
+        entry.tags.iter().map(String::as_str).collect::<Vec<_>>(),
+        ["evening"]
+    );
+
+    let cleared = library.run(&["tag", "track", "Title,", "--remove"]);
+    assert!(cleared.status.success(), "{cleared:?}");
+    assert!(
+        library
+            .data()
+            .find(LOCAL_USER, &library.track)
+            .unwrap()
+            .tags
+            .is_empty()
+    );
+}
+
+#[test]
 fn annotation_tag_filters_distinguish_symbol_labels() {
     let library = PersonalLibrary::new();
     let mut data = library.data();
@@ -1150,6 +1214,52 @@ fn note_copy_refuses_ambiguous_or_unknown_source_names_without_mutation() {
         );
         assert_eq!(library.bytes(), before);
     }
+}
+
+#[test]
+fn note_uses_the_exact_waiting_reference_of_the_local_owner() {
+    let library = PersonalLibrary::new();
+    let waiting = EntityRef::new(EntityKind::Track, "/away/01.flac");
+    let remote = EntityRef::new(EntityKind::Track, "/away/02.flac");
+    let unknown = EntityRef::new(EntityKind::Track, "/away/03.flac");
+    let mut data = library.data();
+    data.entry(LOCAL_USER, &waiting, 1).note = Some("Keep until the drive is back".into());
+    data.entry("other-owner", &waiting, 1).note = Some("Other note on the same track".into());
+    data.entry("other-owner", &remote, 1).note = Some("Private note".into());
+    library.save(&data);
+    let before = library.bytes();
+
+    for target in [&remote, &unknown] {
+        let refused = library.run(&["note", &target.to_token(), "--text=Refused edit"]);
+        assert!(!refused.status.success(), "{refused:?}");
+        assert_eq!(library.bytes(), before);
+    }
+    let reference = waiting.to_token();
+    let held = library.run(&["note", &reference]);
+    assert!(held.status.success(), "{held:?}");
+    assert!(String::from_utf8_lossy(&held.stdout).contains("Keep until the drive is back"));
+    assert_eq!(library.bytes(), before);
+
+    let edited = library.run(&["note", &reference, "--text=Updated note"]);
+    assert!(edited.status.success(), "{edited:?}");
+    let data = library.data();
+    assert_eq!(
+        data.find(LOCAL_USER, &waiting).unwrap().note.as_deref(),
+        Some("Updated note")
+    );
+
+    let removed = library.run(&["note", &reference, "--remove"]);
+    assert!(removed.status.success(), "{removed:?}");
+    let data = library.data();
+    assert!(data.find(LOCAL_USER, &waiting).is_none());
+    assert_eq!(
+        data.find("other-owner", &waiting).unwrap().note.as_deref(),
+        Some("Other note on the same track")
+    );
+    assert_eq!(
+        data.find("other-owner", &remote).unwrap().note.as_deref(),
+        Some("Private note")
+    );
 }
 
 #[test]

@@ -235,6 +235,7 @@ fn path_shaped_source_identifiers_cannot_choose_a_portrait_destination() {
                 fanart: Default::default(),
                 langs: vec!["en".into()],
                 key: None,
+                acoustid_user_key: None,
                 portrait_key: None,
             },
         )
@@ -1063,6 +1064,7 @@ fn portrait_asked(again: bool) -> crate::commands::fetch::Asked<'static> {
         fanart: Default::default(),
         langs: vec!["en".into()],
         key: None,
+        acoustid_user_key: None,
         portrait_key: None,
     }
 }

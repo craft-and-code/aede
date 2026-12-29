@@ -12,6 +12,8 @@ Sous Windows, une entrée comme `C:track.flac` est refusée car elle dépend du 
 
 Dans le catalogue Windows, un chemin absolu ordinaire peut correspondre à un chemin canonique `\\?\` sur un lecteur ou un partage réseau. Les composants doivent garder la même graphie et désigner une seule piste.
 
+Le schéma d’une URL doit se trouver au début de l’entrée. Un chemin absolu local peut contenir `://` après un nom de dossier. Un chemin comme `C://Music/track.flac` conserve son lecteur Windows. Dans le catalogue, les chemins Windows verbatim explicites contenant des barres obliques ou des composants `.` ou `..` sont refusés.
+
 Par défaut, les lignes #EXTINF portent titre et durée. --simple garde seulement les chemins. --artists écrit aussi une discographie chronologique si les albums partagent un véritable dossier d’artiste. Les racines suivies et les dossiers d’albums catalogués sont écartés, y compris les dossiers d’albums d’autres artistes. --dry-run liste les destinations disponibles sans écrire et signale les dossiers absents et les destinations non ordinaires comme des échecs.
 
 Une sélection de dossiers actualise une playlist de discographie uniquement si elle couvre toutes ses éditions, y compris celles d’autres artistes qui partagent la destination. Les éditions sans date, y compris les anciennes entrées dont l’année vaut `0`, suivent les éditions datées.
@@ -53,6 +55,8 @@ Lors de la résolution d’un M3U existant dans le catalogue, chaque entrée doi
 Le bilan distingue playlists prévues, écrites, à jour et échouées. --dry-run liste au plus les 20 premiers chemins prévus et compte la suite sans écrire ; les playlists identiques gardent leur date. Les éditions partageant un dossier contribuent à une playlist commune. La nouvelle playlist est écrite et synchronisée dans un fichier temporaire avant son remplacement. Si la synchronisation échoue, l’ancienne playlist reste en place. Aucun album catalogué sélectionné : message explicatif et réussite. Les erreurs de fichiers sont listées et comptées, et tout échec produit un code de sortie non nul. La playlist est du texte UTF-8 avec un nom .m3u ; aucun audio copié.
 
 La vérification du contenu existant accepte uniquement un fichier ordinaire et compare ses octets avec un tampon de taille fixe, sans charger un fichier arbitraire en mémoire. Un lien ou fichier spécial à destination est refusé, plutôt que considéré comme à jour ou ouvert en attendant des données. Un dossier d’album ou d’artiste indisponible est signalé en échec et n’est pas recréé depuis le catalogue conservé ; les autres dossiers disponibles reçoivent leurs playlists. Les exports explicites de sélection peuvent toujours créer leur dossier de destination choisi.
+
+Le nom généré reprend celui du dossier avec l’extension `.m3u`, dans la limite portable de 255 octets. Un nom trop long est raccourci sans couper de caractère UTF-8. La régénération conserve les permissions d’une playlist existante.
 
 ## Pour continuer
 

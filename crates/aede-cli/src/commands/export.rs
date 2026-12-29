@@ -15,6 +15,7 @@
 //! **M3U** is not an export of the catalog but of a *selection*: whatever is on
 //! screen, handed to a player.
 
+use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
 
 pub use aede_core::catalog_export::rows_json;
@@ -31,12 +32,13 @@ use crate::ui;
 pub fn export(args: &Args) -> Res {
     // `export` is about the whole catalog and takes no argument. Ignoring one
     // would answer a question that was not asked, with a file that looks right.
-    if let Some(stray) = args.positionals.first() {
+    if !args.positionals.is_empty() {
+        let name = aede_core::text::shell_arg(&args.positionals.join(" "));
         return Err(format!(
             "export covers the whole catalog and takes no argument.\n\
              To export one album or one artist, ask the command that knows it:\n\
-             \taede album \"{stray}\" --csv\n\
-             \taede artist \"{stray}\" --csv"
+             \taede album --csv -- {name}\n\
+             \taede artist --csv -- {name}"
         )
         .into());
     }
@@ -97,7 +99,13 @@ pub fn emit(args: &Args, text: &str) -> Res {
                 )
             );
         }
-        None => print!("{text}"),
+        None => {
+            let mut stdout = io::stdout().lock();
+            stdout
+                .write_all(text.as_bytes())
+                .and_then(|()| stdout.flush())
+                .map_err(|error| format!("cannot write export to standard output: {error}"))?;
+        }
     }
     Ok(())
 }
@@ -117,6 +125,14 @@ pub fn preflight_output(args: &Args) -> Res {
 /// Applies the same file protection to exports and positional backup outputs.
 pub(super) fn preflight_path(args: &Args, path: &Path, role: &str) -> Res {
     let raw = path.display();
+    if path
+        .as_os_str()
+        .as_encoded_bytes()
+        .last()
+        .is_some_and(|&last| std::path::is_separator(char::from(last)))
+    {
+        return Err(format!("{raw}: {role} destination must name a file").into());
+    }
     let subject = if role == "export" {
         "an export"
     } else {
@@ -176,6 +192,10 @@ impl ReservedOutputPaths {
             "catalog.sqlite3-shm",
             "catalog.sqlite3-journal",
             aede_core::user::USER_FILE,
+            aede_core::user::sqlite::FILE,
+            "personal.sqlite3-wal",
+            "personal.sqlite3-shm",
+            "personal.sqlite3-journal",
             aede_core::sources::SOURCES_FILE,
             aede_core::conclusions::CONCLUSIONS_FILE,
             aede_core::accounts::ACCOUNTS_FILE,
@@ -186,17 +206,16 @@ impl ReservedOutputPaths {
             ".integrity-work/.aede.lock",
         ] {
             let path = directory.join(name);
-            // A missing symlink target still belongs to the store. Reserve it
-            // without treating the unrelated report destination as invalid.
-            let resolved = match resolved_path(&path) {
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                    aede_core::scan::resolve_path_identity(&path)
-                }
-                result => result,
-            }?;
+            // A resolvable link reserves its target, including an absent one.
+            // A broken link without a resolvable identity still reserves its own name.
+            let resolved = if path.symlink_metadata().is_ok_and(|m| m.is_symlink()) {
+                aede_core::scan::resolve_path_identity(&path).ok()
+            } else {
+                Some(resolved_path(&path)?)
+            };
             // A malformed store pointing at a directory cannot reserve that
             // other directory's entire tree for ordinary reports.
-            if resolved != path && !resolved.is_dir() {
+            if let Some(resolved) = resolved.filter(|target| target != &path && !target.is_dir()) {
                 files.push(resolved);
             }
             files.push(path);
@@ -236,6 +255,18 @@ impl ReservedOutputPaths {
     }
 
     pub(super) fn check(&self, path: &Path, subject: &str) -> Res {
+        if let Some(reason) = self.conflict(path)? {
+            return Err(format!(
+                "{}: {subject} {reason}",
+                ui::literal(&path.to_string_lossy())
+            )
+            .into());
+        }
+        Ok(())
+    }
+
+    /// Identify paths reserved for engine state, whether used as export destinations or companion sources.
+    pub(super) fn conflict(&self, path: &Path) -> io::Result<Option<&'static str>> {
         let destination = resolved_path(path)?;
         for component in destination.ancestors() {
             // A future store must stay a filename even when an output has
@@ -245,25 +276,13 @@ impl ReservedOutputPaths {
                 .iter()
                 .any(|file| reserved_alias(component, file))
             {
-                return Err(format!(
-                    "{}: {subject} cannot write to an active Aède store or writer lock",
-                    ui::literal(&path.to_string_lossy())
-                )
-                .into());
+                return Ok(Some("cannot write to an active Aède store or writer lock"));
             }
             if reserved_alias(component, &self.photographs) {
-                return Err(format!(
-                    "{}: {subject} cannot write into Aède's managed photographs",
-                    ui::literal(&path.to_string_lossy())
-                )
-                .into());
+                return Ok(Some("cannot write into Aède's managed photographs"));
             }
             if reserved_alias(component, &self.eac) {
-                return Err(format!(
-                    "{}: {subject} cannot write into Aède's EAC observation directory",
-                    ui::literal(&path.to_string_lossy())
-                )
-                .into());
+                return Ok(Some("cannot write into Aède's EAC observation directory"));
             }
             if component
                 .parent()
@@ -271,18 +290,15 @@ impl ReservedOutputPaths {
                 && let Some(name) = component.file_name().and_then(|name| name.to_str())
             {
                 let expected = name.to_ascii_lowercase();
-                if store::sqlite::is_migration_backup_name(&expected)
+                if (store::sqlite::is_migration_backup_name(&expected)
+                    || aede_core::user::sqlite::reserved(&expected))
                     && reserved_alias(component, &self.directory.join(expected))
                 {
-                    return Err(format!(
-                        "{}: {subject} cannot write to a SQLite catalogue migration backup",
-                        ui::literal(&path.to_string_lossy())
-                    )
-                    .into());
+                    return Ok(Some("cannot write to a SQLite migration backup"));
                 }
             }
         }
-        Ok(())
+        Ok(None)
     }
 }
 

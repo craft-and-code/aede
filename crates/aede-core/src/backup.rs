@@ -172,6 +172,15 @@ impl Backup {
             && self.accounts.held().is_none()
             && self.parental.held().is_none()
     }
+
+    fn check_photo_records(&self) -> Result<(), StoreError> {
+        crate::physical::assets::match_records(
+            self.user
+                .held()
+                .map_or(&[], |user| user.physical_items.as_slice()),
+            self.physical_photos.held().map_or(&[], Vec::as_slice),
+        )
+    }
 }
 
 /// The envelope, with independently restorable documents and photo originals.
@@ -252,14 +261,22 @@ pub fn from_json(value: &Json) -> Result<Backup, StoreError> {
     } else {
         Part::read(value, "conclusions", crate::conclusions::from_json)?
     };
-    Ok(Backup {
-        physical_photos: Part::read(value, "physical_photos", |value| {
+    let physical_photos = if found >= 6 {
+        match Part::read(value, "physical_photos", |value| {
             let rows: Vec<crate::physical::assets::Asset> =
                 serde_json::from_str(&value.to_string_compact())
                     .map_err(|_| StoreError::Invalid("invalid physical photo archive"))?;
             crate::physical::assets::validate_archive(&rows)?;
             Ok(rows)
-        })?,
+        })? {
+            Part::Held(rows) if rows.is_empty() => Part::Empty,
+            part => part,
+        }
+    } else {
+        Part::Empty
+    };
+    Ok(Backup {
+        physical_photos,
         integrity: if found >= 5 {
             Part::read(value, "integrity", |value| {
                 crate::integrity_store::from_json(value).map(|_| value.clone())
@@ -295,6 +312,15 @@ pub fn from_json(value: &Json) -> Result<Backup, StoreError> {
 /// to the CLI. This does not guarantee power-loss durability or protect against
 /// another process concurrently replacing ancestor directories.
 pub fn write(backup: &Backup, path: &Path) -> Result<(), StoreError> {
+    write_with_mode(backup, path, true)
+}
+
+/// Publish a new backup without replacing a file that appears at the destination.
+pub fn write_new(backup: &Backup, path: &Path) -> Result<(), StoreError> {
+    write_with_mode(backup, path, false)
+}
+
+fn write_with_mode(backup: &Backup, path: &Path, replace: bool) -> Result<(), StoreError> {
     if let Part::Unreadable(_) = &backup.physical_photos {
         return Err(StoreError::Invalid(
             "physical photos could not be backed up",
@@ -305,6 +331,7 @@ pub fn write(backup: &Backup, path: &Path) -> Result<(), StoreError> {
             "integrity references could not be captured; refusing an incomplete backup",
         ));
     }
+    backup.check_photo_records()?;
     if let Some(value) = backup.integrity.held() {
         crate::integrity_store::from_json(value)?;
     }
@@ -333,6 +360,7 @@ pub fn write(backup: &Backup, path: &Path) -> Result<(), StoreError> {
     crate::atomic_file::write_in_existing_parent(
         path,
         to_json(backup).to_string_pretty().as_bytes(),
+        replace,
     )?;
     Ok(())
 }
@@ -359,7 +387,7 @@ fn read_with_open(
     let text = read_document(&mut file, opened.len())?;
     check_unchanged_source(&opened, &file.metadata()?)?;
     check_unchanged_source(&opened, &std::fs::metadata(path)?)?;
-    let value = crate::json::parse(&text).map_err(StoreError::Parse)?;
+    let value = crate::json::parse_unique_keys(&text).map_err(StoreError::BackupParse)?;
     let backup = from_json(&value)?;
     if !matches!(backup.accounts, Part::Empty) || !matches!(backup.parental, Part::Empty) {
         crate::accounts::validate_private_read(&path_metadata, &opened)?;
@@ -498,22 +526,15 @@ pub fn preflight(held: &Backup, data: &Path) -> Result<(), Box<dyn std::error::E
     if let Part::Unreadable(_) = &held.physical_photos {
         return Err("unreadable physical photos in backup".into());
     }
+    held.check_photo_records()?;
     if let Some(assets) = held.physical_photos.held() {
         crate::physical::assets::preflight(&data, assets)?;
     }
-    if let Some(user) = held.user.held() {
-        for row in &user.physical_items {
-            for photo in &row.photos {
-                if !held.physical_photos.held().is_some_and(|assets| {
-                    assets
-                        .iter()
-                        .any(|a| a.owner == row.owner && a.item == row.id && a.photo == *photo)
-                }) {
-                    return Err("physical photo missing from backup".into());
-                }
-            }
-        }
-    }
+    let personal_path = if held.user.held().is_some() {
+        crate::user::sqlite::preflight_restore(&data)?
+    } else {
+        crate::user::user_path(&data)
+    };
     if let Some(value) = held.integrity.held() {
         crate::integrity_store::from_json(value)?;
     }
@@ -547,6 +568,7 @@ pub fn preflight(held: &Backup, data: &Path) -> Result<(), Box<dyn std::error::E
         // In particular, restoring credentials alone can still repair an unreadable store.
         if let Some(policies) =
             crate::parental::ParentalStore::load_optional(&crate::parental::path(&data))?
+            && policies.has_configured_policy()
         {
             let current_accounts = crate::accounts::load(&crate::accounts::accounts_path(&data))?;
             for account in current_accounts
@@ -586,11 +608,7 @@ pub fn preflight(held: &Backup, data: &Path) -> Result<(), Box<dyn std::error::E
             held.conclusions.held().is_some(),
             false,
         ),
-        (
-            crate::user::user_path(&data),
-            held.user.held().is_some(),
-            false,
-        ),
+        (personal_path, held.user.held().is_some(), false),
         (
             crate::sources::sources_path(&data),
             held.sources.held().is_some(),
@@ -628,6 +646,13 @@ pub fn preflight(held: &Backup, data: &Path) -> Result<(), Box<dyn std::error::E
 pub fn restore_to(held: &Backup, data: &Path) -> Result<usize, Box<dyn std::error::Error>> {
     let _work = crate::integrity_run::work_lock(data)?;
     preflight(held, data)?;
+    // Prepare the full personal replacement before changing any other store.
+    // In particular, a portable archive can repair missing SQLite tables.
+    let personal = held
+        .user
+        .held()
+        .map(|value| crate::user::stage(value, &crate::user::user_path(data)))
+        .transpose()?;
     let accounts = held
         .accounts
         .held()
@@ -658,8 +683,8 @@ pub fn restore_to(held: &Backup, data: &Path) -> Result<usize, Box<dyn std::erro
         crate::physical::assets::restore(data, assets)?;
         count += 1;
     }
-    if let Some(c) = held.user.held() {
-        crate::user::save(c, &crate::user::user_path(data))?;
+    if let Some(output) = personal {
+        output.publish().map_err(std::io::Error::other)?;
         count += 1;
     }
     if let Some(c) = held.sources.held() {

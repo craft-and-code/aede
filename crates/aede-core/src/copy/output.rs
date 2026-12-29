@@ -23,10 +23,8 @@ pub(super) fn regular_source(source: &Path) -> Result<std::fs::Metadata, String>
     Ok(metadata)
 }
 
-pub(super) fn validate_source_snapshot(
-    source: &Path,
-    before: &std::fs::Metadata,
-) -> Result<(), String> {
+/// Confirm that the regular source still matches a previously inspected snapshot.
+pub fn validate_source_snapshot(source: &Path, before: &std::fs::Metadata) -> Result<(), String> {
     let after = regular_source(source)?;
     if !crate::scan::same_file_snapshot(before, &after) {
         return Err(format!(
@@ -43,7 +41,7 @@ pub(super) fn validate_source_snapshot(
 /// replacement. No-write previews and existing-only resumes do not need it.
 pub fn validate_new_publication(base: &Path) -> Result<(), String> {
     let serial = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
-    let temporary = TemporaryOutput::new(
+    let temporary = TemporaryOutput::new_in_existing_parent(
         &base.join(format!(".aede-link-check-{}-{serial}", std::process::id())),
     )?;
     std::fs::write(temporary.path(), b"").map_err(|error| error.to_string())?;
@@ -72,6 +70,10 @@ fn new_publication_error(destination: &Path, error: std::io::Error) -> String {
 /// This is a local filesystem safety check, not protection against a process
 /// concurrently replacing directories while the command runs.
 pub fn validate_destination(base: &Path, relative: &Path) -> Result<(), String> {
+    inspect_destination(base, relative, false)
+}
+
+fn inspect_destination(base: &Path, relative: &Path, create_parents: bool) -> Result<(), String> {
     if relative.as_os_str().is_empty()
         || relative
             .components()
@@ -82,21 +84,54 @@ pub fn validate_destination(base: &Path, relative: &Path) -> Result<(), String> 
             relative.display()
         ));
     }
+    // On Windows a colon can change how a component is interpreted when it
+    // is joined or opened, even if the whole path was lexically relative.
+    if cfg!(windows) && relative.as_os_str().as_encoded_bytes().contains(&b':') {
+        return Err(format!(
+            "{}: Windows copy names cannot contain a colon",
+            relative.display()
+        ));
+    }
+    let base_metadata =
+        std::fs::symlink_metadata(base).map_err(|error| format!("{}: {error}", base.display()))?;
+    if !base_metadata.is_dir() {
+        return Err(format!(
+            "{}: output base is not an ordinary folder",
+            base.display()
+        ));
+    }
     let mut path = base.to_path_buf();
     let count = relative.components().count();
     for (index, part) in relative.components().enumerate() {
         path.push(part.as_os_str());
-        match std::fs::symlink_metadata(&path) {
+        let is_parent = index + 1 < count;
+        let mut metadata = std::fs::symlink_metadata(&path);
+        if create_parents
+            && is_parent
+            && metadata
+                .as_ref()
+                .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+        {
+            // Only create one level. A recursive create could recreate the
+            // destination itself if a removable volume disappeared.
+            match std::fs::create_dir(&path) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(error) => return Err(format!("{}: {error}", path.display())),
+            }
+            metadata = std::fs::symlink_metadata(&path);
+        }
+        match metadata {
             Ok(meta) if meta.file_type().is_symlink() => {
                 return Err(format!(
                     "{}: symbolic links are refused in a copy destination",
                     path.display()
                 ));
             }
-            Ok(meta) if index + 1 < count && !meta.is_dir() => {
+            Ok(meta) if is_parent && !meta.is_dir() => {
                 return Err(format!("{}: output parent is not a folder", path.display()));
             }
-            Ok(meta) if index + 1 == count && !meta.is_file() => {
+            Ok(meta) if !is_parent && !meta.is_file() => {
                 return Err(format!(
                     "{}: output is not an ordinary file",
                     path.display()
@@ -119,7 +154,7 @@ pub fn validate_destination(base: &Path, relative: &Path) -> Result<(), String> 
 pub fn validate_filesystem_names(base: &Path, plan: &super::Plan) -> Result<(), String> {
     use std::collections::BTreeSet;
     let serial = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
-    let temporary = TemporaryOutput::new(
+    let temporary = TemporaryOutput::new_in_existing_parent(
         &base.join(format!(".aede-names-check-{}-{serial}", std::process::id())),
     )?;
     let tree = temporary.directory.join("tree");
@@ -181,6 +216,12 @@ impl TemporaryOutput {
     /// when writing a path taken from a copy plan.
     pub fn new(destination: &Path) -> Result<Self, String> {
         Self::reserve(destination, true)
+    }
+
+    /// Stage a planned file below an existing base, creating only subfolders.
+    pub fn new_below(base: &Path, relative: &Path) -> Result<Self, String> {
+        inspect_destination(base, relative, true)?;
+        Self::new_in_existing_parent(&base.join(relative))
     }
 
     /// Stage a sidecar without recreating a folder that has become unavailable.
@@ -261,9 +302,12 @@ impl TemporaryOutput {
     /// replacement can instead use [`Self::publish`]. No partial final file
     /// is exposed and no check-then-rename fallback can destroy another file.
     pub fn publish_new(self) -> Result<(), String> {
+        self.link_new()
+            .map_err(|error| new_publication_error(&self.destination, error))
+    }
+
+    pub(crate) fn link_new(&self) -> std::io::Result<()> {
         std::fs::hard_link(&self.path, &self.destination)
-            .map_err(|error| new_publication_error(&self.destination, error))?;
-        Ok(())
     }
 }
 

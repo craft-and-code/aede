@@ -174,6 +174,7 @@ fn source_selection_fetches_retained_discogs_links_in_the_explicit_batch() {
             fanart: Default::default(),
             langs: vec!["en".into()],
             key: None,
+            acoustid_user_key: None,
             portrait_key: None,
         };
         run(&catalog, &mut Never, &[], &mut held, &target, &asked).unwrap();
@@ -867,6 +868,7 @@ fn fetch_discogs_is_explicit_scoped_dry_and_reuses_fresh_profiles() {
         fanart: Default::default(),
         langs: vec!["en".into()],
         key: None,
+        acoustid_user_key: None,
         portrait_key: None,
     };
     let p = path("batch_dry");
@@ -1054,6 +1056,7 @@ fn only_a_trusted_wikipedia_biography_can_suppress_explicit_discogs_fetching() {
                     fanart: Default::default(),
                     langs: vec!["en".into()],
                     key: None,
+                    acoustid_user_key: None,
                     portrait_key: None,
                 };
                 run(&catalog, &mut BatchTransport, &[], &mut held, &path, &asked).unwrap();
@@ -1103,6 +1106,7 @@ fn batch_retains_later_profiles_when_an_earlier_label_has_no_discogs_link() {
         fanart: Default::default(),
         langs: vec!["en".into()],
         key: None,
+        acoustid_user_key: None,
         portrait_key: None,
     };
     assert!(
@@ -1145,6 +1149,7 @@ fn a_failed_source_publication_stops_the_batch_instead_of_becoming_an_unavailabl
         fanart: Default::default(),
         langs: vec!["en".into()],
         key: None,
+        acoustid_user_key: None,
         portrait_key: None,
     };
     let error = run(
@@ -1195,6 +1200,7 @@ fn batch_stops_after_provider_throttling_without_requesting_other_labels() {
         fanart: Default::default(),
         langs: vec!["en".into()],
         key: None,
+        acoustid_user_key: None,
         portrait_key: None,
     };
     let mut transport = ThrottledTransport(0);
@@ -1241,6 +1247,7 @@ fn a_fresh_profile_must_match_the_validated_discogs_id_and_be_trusted() {
         fanart: Default::default(),
         langs: vec!["en".into()],
         key: None,
+        acoustid_user_key: None,
         portrait_key: None,
     };
     let p = path("changed_discogs_identity");

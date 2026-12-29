@@ -41,6 +41,98 @@ pub(super) fn sample() -> Catalog {
 }
 
 #[test]
+fn sqlite_full_and_indexed_reads_refuse_duplicate_catalogue_keys() {
+    let dir = Directory::new("sqlite_duplicate_catalogue_keys");
+    let path = dir.path().join(FILE);
+    let catalog = sample();
+    save(&path, Some(&catalog), false).unwrap();
+    {
+        let sql = Connection::open(&path).unwrap();
+        let original: String = sql
+            .query_row("SELECT payload FROM catalog_header", [], |row| row.get(0))
+            .unwrap();
+        let duplicate = original.replacen(r#""roots":"#, r#""roots":[],"roots":"#, 1);
+        assert_ne!(original, duplicate);
+        sql.execute("UPDATE catalog_header SET payload=?", [&duplicate])
+            .unwrap();
+        assert!(matches!(load(&path), Err(StoreError::Parse(_))));
+        assert!(matches!(
+            browse::Reader::open(&path),
+            Err(StoreError::Parse(_))
+        ));
+        sql.execute("UPDATE catalog_header SET payload=?", [&original])
+            .unwrap();
+        sql.execute(
+            "UPDATE track SET metadata_json=? WHERE ordinal=0",
+            [r#"{"retained":"first","retained":"second"}"#],
+        )
+        .unwrap();
+    }
+    assert!(matches!(load(&path), Err(StoreError::Parse(_))));
+    let reader = browse::Reader::open(&path).unwrap().unwrap();
+    assert!(matches!(
+        reader.tracks(dir.path(), 0, 1, ""),
+        Err(StoreError::Parse(_))
+    ));
+}
+
+#[test]
+fn sqlite_full_and_indexed_reads_refuse_invalid_root_and_exclusion_paths() {
+    let dir = Directory::new("sqlite_invalid_catalogue_paths");
+    let catalog = sample();
+    for legacy in [true, false] {
+        let parent = dir.path().join(if legacy { "legacy" } else { "typed" });
+        std::fs::create_dir(&parent).unwrap();
+        let path = parent.join(FILE);
+        if legacy {
+            legacy_tests::save_fixture(&path, &catalog);
+        } else {
+            save(&path, Some(&catalog), false).unwrap();
+        }
+        let sql = Connection::open(&path).unwrap();
+        for field in ["roots", "excluded"] {
+            for invalid in ["", "/library/invalid\0folder"] {
+                let mut header = super::super::catalog_header(&catalog);
+                header.set(
+                    field,
+                    Json::Arr(vec!["/library/Archive".into(), invalid.into()]),
+                );
+                let damaged = header.to_string_compact();
+                sql.execute("UPDATE catalog_header SET payload=?", [&damaged])
+                    .unwrap();
+                assert!(matches!(
+                    load(&path),
+                    Err(StoreError::Invalid(
+                        "invalid catalogue root or exclusion path"
+                    ))
+                ));
+                assert!(matches!(
+                    track_window(&path, 0, 1, ""),
+                    Err(StoreError::Invalid(
+                        "invalid catalogue root or exclusion path"
+                    ))
+                ));
+                if !legacy {
+                    assert!(matches!(
+                        browse::Reader::open(&path),
+                        Err(StoreError::Invalid(
+                            "invalid catalogue root or exclusion path"
+                        ))
+                    ));
+                }
+            }
+        }
+        sql.execute(
+            "UPDATE catalog_header SET payload=?",
+            [super::super::catalog_header(&catalog).to_string_compact()],
+        )
+        .unwrap();
+        assert_eq!(load(&path).unwrap().unwrap().roots, catalog.roots);
+        assert_eq!(track_window(&path, 0, 1, "").unwrap().ids, [0]);
+    }
+}
+
+#[test]
 fn m2_selectors_audit_track_search_uses_each_image_members_own_tags() {
     let mut catalog = sample();
     let entries = (0..2)
@@ -862,6 +954,44 @@ fn indexed_history_preserves_pending_editions_and_exact_discography_trophies() {
     let mut data = UserData::default();
     crate::listen_later::set(&catalog, &mut data, "alice", &alpha, true, 1).unwrap();
 
+    let read = reader
+        .annotation_target_evidence(&data, "alice", &gamma_one, None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(read.files.len(), 1);
+    assert_eq!(gamma_one.resolve(&read), gamma_one.resolve(&catalog));
+    let mut annotated = UserData::default();
+    annotated.entry("bob", &beta_one, 4).loved = true;
+    let write = reader
+        .annotation_target_evidence(&annotated, "alice", &gamma_one, Some(directory.path()))
+        .unwrap()
+        .unwrap();
+    assert_eq!(write.files.len(), 2);
+    assert_eq!(
+        write.releases.len(),
+        3,
+        "include sibling releases for trophies"
+    );
+    let mut full = annotated.clone();
+    crate::user::reconcile(&mut full, &catalog);
+    crate::user::reconcile(&mut annotated, &write);
+    assert_eq!(
+        crate::user::to_json(&full),
+        crate::user::to_json(&annotated)
+    );
+    let mut missing = full.clone();
+    missing.track_identities[0].path = "/old/moved.flac".into();
+    missing.annotations[0]
+        .target
+        .key
+        .clone_from(&missing.track_identities[0].path);
+    assert!(
+        reader
+            .annotation_target_evidence(&missing, "bob", &beta_one, None)
+            .unwrap()
+            .is_none()
+    );
+
     let evidence = reader
         .history_evidence(
             std::slice::from_ref(&alpha_one),
@@ -1213,4 +1343,30 @@ fn embedded_cover_lookup_skips_image_members_and_loads_only_the_selected_source(
         .unwrap();
     assert_eq!(principal.catalog.files.len(), 1);
     assert!(principal.catalog.track(ordinary).is_some());
+}
+
+#[test]
+fn annotation_write_cannot_make_an_ambiguous_artist_reference_unique() {
+    use crate::user::{EntityRef, UserData};
+    let directory = Directory::new("annotation_ambiguous_artist");
+    let path = directory.path().join(FILE);
+    let mut catalog = sample();
+    let mbid = "f7e02a3d-b6ac-4179-bb15-ec9ad327e0cf";
+    catalog.artists[0].mbid = Some(mbid.into());
+    catalog.artists[1].mbid = Some(mbid.into());
+    let alias = EntityRef::new(EntityKind::Artist, format!("mbid:{mbid}"));
+    let artist = EntityRef::of(&catalog, EntityKind::Artist, catalog.artists[0].id).unwrap();
+    assert!(alias.resolve(&catalog).is_none());
+    let mut data = UserData::default();
+    data.entry("alice", &alias, 1).note = Some("Unresolved credit".into());
+    save(&path, Some(&catalog), false).unwrap();
+    let reader = browse::Reader::open(&path).unwrap().unwrap();
+    assert!(
+        reader
+            .annotation_target_evidence(&data, "bob", &artist, Some(directory.path()))
+            .unwrap()
+            .is_none()
+    );
+    crate::user::reconcile(&mut data, &catalog);
+    assert!(data.find("alice", &alias).is_some());
 }

@@ -30,6 +30,8 @@ fn library_flac() -> PathBuf {
 #[test]
 fn reset_rebuild_command_preserves_literal_root_names() {
     let sandbox = Sandbox::new("reset_rebuild_command");
+    let data = sandbox.dir.join("separate data $branch's");
+    let data_arg = data.to_str().expect("data path");
     let music = sandbox.dir.join("music \"special gig\" $edition's");
     std::fs::create_dir_all(&music).expect("quoted music folder");
     let ordinary = sandbox.dir.join("ordinary music");
@@ -39,16 +41,20 @@ fn reset_rebuild_command_preserves_literal_root_names() {
     let original = std::fs::read(&audio).expect("source bytes");
     let (out, err, ok) = sandbox.run(&[
         "scan",
+        "--data",
+        data_arg,
+        "--",
         music.to_str().expect("fixture path"),
         ordinary.to_str().expect("ordinary fixture path"),
     ]);
     assert!(ok, "scan failed: {out}\n{err}");
-    let roots = aede_core::store::load(&aede_core::store::catalog_path(&sandbox.dir))
+    let catalog_path = aede_core::store::catalog_path(&data);
+    let roots = aede_core::store::load(&catalog_path)
         .expect("load scanned catalog")
         .expect("scanned catalog")
         .roots;
     assert_eq!(roots.len(), 2);
-    let (out, err, ok) = sandbox.run(&["reset", "--yes"]);
+    let (out, err, ok) = sandbox.run(&["reset", "--data", data_arg, "--yes"]);
     assert!(ok, "reset failed: {out}\n{err}");
     let command = out
         .lines()
@@ -68,10 +74,10 @@ fn reset_rebuild_command_preserves_literal_root_names() {
     assert!(captured.status.success(), "{captured:?}");
     assert_eq!(
         String::from_utf8(captured.stdout).expect("captured arguments"),
-        format!("scan\n{}\n", roots.join("\n")),
-        "the printed continuation must name precisely the watched root"
+        format!("scan\n--data\n{data_arg}\n--\n{}\n", roots.join("\n")),
+        "the printed continuation must reuse the data directory and watched roots"
     );
-    assert!(!aede_core::store::catalog_path(&sandbox.dir).exists());
+    assert!(!catalog_path.exists());
     assert_eq!(std::fs::read(audio).expect("unchanged source"), original);
 }
 
@@ -467,6 +473,35 @@ fn roots_no_scan_requires_a_folder_change() {
     assert!(ok, "{out}{err}");
     let (out, err, ok) = sandbox.run(&["roots", "--no-scan"]);
     assert!(!ok && err.contains("--no-scan requires"), "{out}{err}");
+}
+
+#[test]
+fn removing_a_nested_exclusion_reports_the_parent_policy_that_still_applies() {
+    let sandbox = Sandbox::new("roots_nested_exclusion");
+    let root = sandbox.dir.join("music");
+    std::fs::create_dir(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    let parent = root.join("exclude-parent");
+    let child = parent.join("child");
+    let parent_text = parent.to_str().unwrap();
+    let child_text = child.to_str().unwrap();
+    let data = aede_core::store::catalog_path(&sandbox.dir);
+    for deferred in [false, true] {
+        let mut catalog =
+            aede_core::model::build(Vec::new(), vec![root.to_str().unwrap().into()], 1, &[]);
+        catalog.excluded = vec![parent_text.into(), child_text.into()];
+        aede_core::store::save_catalog_only(&catalog, &data).unwrap();
+        let mut flags = vec!["roots", "--exclude", child_text, "--remove"];
+        if deferred {
+            flags.push("--no-scan");
+        }
+        let (out, err, ok) = sandbox.run(&flags);
+        assert!(ok, "{out}{err}");
+        assert!(out.contains("remains excluded by"), "{out}");
+        assert!(!out.contains("will be read again"), "{out}");
+        let actual = aede_core::store::load_catalog_only(&data).unwrap().unwrap();
+        assert_eq!(actual.excluded, [parent_text]);
+    }
 }
 
 #[cfg(unix)]
@@ -2787,6 +2822,36 @@ fn what_the_user_wrote_can_leave_and_come_back() {
     let (out, _, ok) = restored.run(&["notes", "--import", backup.to_str().unwrap()]);
     assert!(ok);
     assert!(out.contains("0 added"), "output: {out}");
+}
+
+#[test]
+fn personal_notes_can_be_exported_after_reset_and_imported_before_scanning() {
+    let source = Sandbox::new("personal_without_catalogue_source");
+    let target = Sandbox::new("personal_without_catalogue_target");
+    let root = library();
+    for args in [
+        vec!["scan", root.to_str().unwrap()],
+        vec!["note", "artist", "Miles Davis", "--text", "retained note"],
+        vec!["reset", "--yes"],
+    ] {
+        let (out, err, ok) = source.run(&args);
+        assert!(ok, "{args:?}: {out}\n{err}");
+    }
+    let source_catalogue = aede_core::store::catalog_path(&source.dir);
+    let target_catalogue = aede_core::store::catalog_path(&target.dir);
+    assert!(!source_catalogue.exists());
+    let path = source.dir.join("portable-notes.json");
+    let path_arg = path.to_str().unwrap();
+    let (out, err, ok) = source.run(&["notes", "--export", "--output", path_arg]);
+    assert!(ok, "{out}\n{err}");
+    let (out, err, ok) = target.run(&["notes", "--import", path_arg]);
+    assert!(ok, "{out}\n{err}");
+    assert!(!target_catalogue.exists());
+
+    let (out, err, ok) = target.run(&["scan", root.to_str().unwrap()]);
+    assert!(ok, "{out}\n{err}");
+    let (out, err, ok) = target.run(&["notes"]);
+    assert!(ok && out.contains("retained note"), "{out}\n{err}");
 }
 
 #[test]
@@ -5307,6 +5372,25 @@ fn resetting_asks_before_removing_the_catalog() {
     let (out, _, ok) = sandbox.run(&["reset", "--yes"]);
     assert!(ok);
     assert!(out.contains("no catalog to remove"), "output: {out}");
+}
+
+#[test]
+fn reset_can_remove_a_snapshot_without_readable_independent_conclusions() {
+    let sandbox = Sandbox::new("reset_damaged_conclusions");
+    let (_, err, ok) = sandbox.run(&["scan", library().to_str().unwrap()]);
+    assert!(ok, "{err}");
+    let path = aede_core::conclusions::conclusions_path(&sandbox.dir);
+    let damaged = b"{ interrupted document";
+    std::fs::write(&path, damaged).unwrap();
+    let (out, err, ok) = sandbox.run(&["reset", "--yes"]);
+    assert!(ok, "{out}\n{err}");
+    assert!(out.contains("catalog removed"), "{out}");
+    assert!(
+        err.contains("conclusions") && err.contains("left untouched"),
+        "{err}"
+    );
+    assert!(!aede_core::store::catalog_path(&sandbox.dir).exists());
+    assert_eq!(std::fs::read(&path).unwrap(), damaged);
 }
 
 #[test]
@@ -9127,7 +9211,7 @@ fn a_merge_the_owner_states_survives_a_scan_and_can_be_taken_back() {
     assert!(ok, "stdout: {out}\nstderr: {err}");
     assert!(out.contains("possibly one artist"), "{out}");
     assert!(
-        out.contains("aede merge \"O. Osbourne\" \"Ozzy Osbourne\""),
+        out.contains("aede merge -- 'O. Osbourne' 'Ozzy Osbourne'"),
         "the suggestion is the command: {out}"
     );
     let (before, _, _) = sandbox.run(&["artists"]);
@@ -9776,6 +9860,12 @@ fn machine_versions_report_the_linked_engine_without_opening_a_catalog() {
     assert_eq!(
         versions.get("flaccompagnon").and_then(|v| v.as_str()),
         Some(aede_core::FLACCOMPAGNON_VERSION)
+    );
+    assert_eq!(
+        versions
+            .get("acoustid_default_app_key")
+            .and_then(aede_core::json::Json::as_bool),
+        Some(aede_core::acoustid::has_default_application_key())
     );
     assert_eq!(
         std::fs::read_to_string(sandbox.dir.join("catalog.json")).unwrap(),
@@ -11192,4 +11282,28 @@ fn m0_audit_saved_reverse_collections_honor_explicit_catalog_sort_before_paging(
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn personal_migration_is_independent_reversible_and_protected_from_export() {
+    use aede_core::user;
+    let sandbox = Sandbox::new("personal_sqlite");
+    let path = user::user_path(&sandbox.dir);
+    user::save(&user::UserData::default(), &path).unwrap();
+    let (out, err, ok) = sandbox.run(&["migrate-sqlite", "personal"]);
+    assert!(ok, "{out} {err}");
+    assert!(!sandbox.dir.join("catalog.sqlite3").exists());
+    for name in [
+        "personal.sqlite3",
+        "personal.sqlite3-journal",
+        "personal-before-000.json.bak",
+    ] {
+        let dest = sandbox.dir.join(name);
+        let (out, err, ok) = sandbox.run(&["backup", dest.to_str().unwrap(), "--yes"]);
+        assert!(!ok, "{out} {err}");
+    }
+    let (out, err, ok) = sandbox.run(&["migrate-sqlite", "personal-json"]);
+    assert!(ok, "{out} {err}");
+    assert!(!sandbox.dir.join(user::sqlite::FILE).exists());
+    assert!(user::load(&path).unwrap().is_some());
 }

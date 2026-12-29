@@ -10,6 +10,14 @@ La date de rapport la plus récente gagne lors d’un recouvrement, y compris qu
 
 Lorsqu’ils sont renseignés, le chemin du fichier, sa taille, sa date de modification et son MD5 doivent avoir des valeurs valides. La casse du MD5 ne change pas l’identification des octets. La détection automatique pendant le scan lit le champ `format` à la racine du rapport, près du début du fichier. Le scan et l’import explicite acceptent une marque UTF-8 (BOM) en tête du fichier.
 
+Les tailles en octets et horodatages à partir de `2^53` doivent être écrits en JSON sous forme d’entiers non signés. Les anciennes écritures décimales de petits entiers, comme `42.0`, restent lisibles.
+
+Les compteurs d’écrêtage suivent les mêmes règles. Le champ `clipping`, s’il est renseigné, doit être un objet ou une valeur nulle. Son indicateur `clipped` doit être un booléen ou une valeur nulle. Les mesures absentes ou nulles restent inconnues.
+
+Chaque entrée de `report.files` doit être un objet JSON. Les anciens objets sans chemin restent ignorés. Une entrée d’un autre type entraîne le refus du rapport.
+
+Les clés JSON répétées sont refusées dans tout le rapport, y compris les clés équivalentes écrites avec des séquences d’échappement Unicode.
+
 Chaque fichier de rapport est limité à 64 Mio, comme dans FlacCompagnon. Une réassociation par MD5 exige que la taille et la date de modification du fichier actuel correspondent au catalogue, avec la précision disponible. Si le fichier a changé, un scan permet de mettre à jour sa fiche.
 
 L’import et le retrait enregistrent les analyses dans `conclusions.json`. Un rapport vide ou un lot composé uniquement de résultats plus anciens ou obsolètes laisse intacts les fichiers de données existants.

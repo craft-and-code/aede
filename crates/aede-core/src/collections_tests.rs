@@ -134,3 +134,43 @@ fn manual_radios_round_trip_deduplicate_and_keep_atomic_music_edits() {
     );
     assert_eq!(populated.radios.len(), 1);
 }
+
+#[test]
+fn pre_extraction_documents_and_revisions_remain_byte_compatible() {
+    // Captured against the original codec, including UTF-8 byte lengths, rule
+    // whitespace, absent optional radio fields and the original revision layout.
+    let smart = "  genre:Jazz  ";
+    let manual = r#"manual-v1:{"version":1,"tracks":["track:/music/01.flac","track:/offline/été.flac"],"rule":"  genre:Jazz  "}"#;
+    let radio = r#"manual-v1:{"version":1,"tracks":[],"radios":[{"uuid":"12345678-1234-4234-8234-123456789abc","name":"FM","country":"France","tags":"jazz","codec":"MP3","bitrate":128}],"rule":null}"#;
+    let catalog = Catalog::default();
+    let data = crate::user::UserData::default();
+    let context = query::Context::new(&catalog, &data, crate::user::LOCAL_USER);
+    for (expression, revision) in [
+        (smart, "2db1c8d78d96c00428a0625e31cfc8eb"),
+        (manual, "f00e96475257ed10e2df2bffd9d0764a"),
+        (radio, "598d5dda487fceff46776ea9c3f0cb65"),
+    ] {
+        let mut saved = Collection {
+            id: "collection-legacy-0123456789abcdef0123456789abcdef".into(),
+            owner: crate::user::LOCAL_USER.into(),
+            name: "Sélection".into(),
+            expression: expression.into(),
+            favourite: false,
+            created_at: 10,
+            updated_at: 10,
+        };
+        assert_eq!(saved.revision(), revision);
+        saved.favourite = true;
+        saved.mark_updated(20);
+        assert_eq!(saved.revision(), revision);
+        if expression != smart {
+            let decoded = ManualCollection::decode(expression).unwrap();
+            assert_eq!(decoded.encode().unwrap(), expression);
+        }
+    }
+    assert_eq!(
+        edit_definition(manual, &context, "automatic", &[]).unwrap(),
+        smart
+    );
+    assert!(edit_definition(radio, &context, "automatic", &[]).is_err());
+}

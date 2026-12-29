@@ -18,6 +18,52 @@ fn whitespace_only_playlist_lines_do_not_count_as_omitted_tracks() {
 }
 
 #[test]
+fn companion_remapping_keeps_explicit_relative_paths_with_uri_like_segments() {
+    let mapping = BTreeMap::from([
+        (
+            path_key("/music/Album/https:/Archive/song.flac"),
+            PathBuf::from("Album/first.flac"),
+        ),
+        (
+            path_key("/music/file:/Archive/song.flac"),
+            PathBuf::from("Album/second.flac"),
+        ),
+    ]);
+    let (rendered, omitted) = remap(
+        "https://Archive/song.flac\n./https://Archive/song.flac\n../file://Archive/song.flac\n",
+        Some(Path::new("/music/Album/list.m3u")),
+        Path::new("Album/list.m3u"),
+        &mapping,
+    )
+    .unwrap();
+    assert_eq!(rendered, "first.flac\nsecond.flac\n");
+    assert_eq!(omitted, 1);
+}
+
+#[test]
+fn companion_remapping_distinguishes_absolute_local_paths_from_url_schemes() {
+    let mapping = BTreeMap::from([
+        (
+            path_key("/music/Disc:/Archive/song.flac"),
+            PathBuf::from("first.flac"),
+        ),
+        (
+            path_key(r"C:\Music\Album\song.flac"),
+            PathBuf::from("second.flac"),
+        ),
+    ]);
+    let (rendered, omitted) = remap(
+        "/music/Disc://Archive/song.flac\nC://Music/Album/song.flac\nhttps://Archive/song.flac\n",
+        None,
+        Path::new("list.m3u"),
+        &mapping,
+    )
+    .unwrap();
+    assert_eq!(rendered, "first.flac\nsecond.flac\n");
+    assert_eq!(omitted, 1);
+}
+
+#[test]
 fn carriage_returns_outside_crlf_do_not_alias_selected_files() {
     let mapping = BTreeMap::from([(
         path_key("/music/Album/01.flac"),
@@ -331,6 +377,45 @@ fn windows_playlist_remapping_matches_ordinary_drive_and_unc_paths_to_verbatim_p
             assert_eq!(rendered, "01.opus\n", "{stored} and {entry}");
             assert_eq!(omitted, 0, "{stored} and {entry}");
         }
+    }
+}
+
+#[test]
+fn explicit_verbatim_playlist_entries_do_not_normalize_dot_segments() {
+    for (ordinary, verbatim, sep) in [
+        (r"C:\Music", r"\\?\C:\Music", '\\'),
+        (r"\\nas\music", r"\\?\UNC\nas\music", '\\'),
+        ("C:/Music", "//?/C:/Music", '/'),
+    ] {
+        let track = format!("{ordinary}{sep}Album{sep}track.flac");
+        let mapping = BTreeMap::from([(path_key(&track), PathBuf::from("track.opus"))]);
+        let input = [
+            format!("{verbatim}{sep}Album{sep}Disc{sep}..{sep}track.flac"),
+            format!("{verbatim}{sep}Album{sep}.{sep}track.flac"),
+            format!("{ordinary}{sep}Album{sep}Disc{sep}..{sep}track.flac"),
+            format!("{verbatim}{sep}Album{sep}track.flac"),
+        ]
+        .join("\n");
+        let (rendered, omitted) = remap(&input, None, Path::new("list.m3u"), &mapping).unwrap();
+        assert_eq!(rendered, "track.opus\ntrack.opus\n", "{verbatim}");
+        assert_eq!(omitted, 2, "{verbatim}");
+    }
+}
+
+#[test]
+fn literal_verbatim_paths_with_forward_slashes_cannot_alias_selected_tracks() {
+    for (ordinary, verbatim) in [
+        (r"C:\Music", r"\\?\C:\Music"),
+        (r"\\nas\music", r"\\?\UNC\nas\music"),
+    ] {
+        let track = format!(r"{verbatim}\Album\track.flac");
+        let mapping = BTreeMap::from([(path_key(&track), PathBuf::from("track.opus"))]);
+        let input = format!(
+            "{verbatim}\\Album/track.flac\n{verbatim}/Album\\track.flac\n{track}\n{ordinary}/Album/track.flac\n"
+        );
+        let (rendered, omitted) = remap(&input, None, Path::new("list.m3u"), &mapping).unwrap();
+        assert_eq!(rendered, "track.opus\ntrack.opus\n", "{verbatim}");
+        assert_eq!(omitted, 2, "{verbatim}");
     }
 }
 

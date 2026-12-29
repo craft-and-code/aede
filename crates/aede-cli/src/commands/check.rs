@@ -18,7 +18,7 @@ use std::time::Instant;
 use aede_core::audit::integrity::{self, Verdict};
 use aede_core::clock::now_seconds;
 use aede_core::model::{Catalog, Id, IntegrityRecord};
-use aede_core::{conclusions, text};
+use aede_core::{conclusions, store, text};
 
 #[path = "check_decode.rs"]
 mod decode;
@@ -46,11 +46,8 @@ pub fn check(args: &Args) -> Res {
     if args.has("json") && !args.has("decode-test") {
         return Err("--json requires --decode-test for check".into());
     }
-    let dir = data_dir(args);
-    let conclusions_file = conclusions::conclusions_path(&dir);
-    let mut catalog = load(args)?;
-
     if args.has("decode-test") {
+        let catalog = super::load_catalog(args, store::load_catalog_only)?;
         let mut scope = Vec::new();
         for raw in &args.positionals {
             // An admitted file may disappear before the worker reaches it.
@@ -64,6 +61,8 @@ pub fn check(args: &Args) -> Res {
         return decode::run(&catalog, &scope, args.has("json"));
     }
 
+    let conclusions_file = conclusions::conclusions_path(&data_dir(args));
+    let mut catalog = load(args)?;
     // A folder given on the command line restricts the work to it. Verifying a
     // whole library at once is the kind of thing one wants to try on a corner
     // first.

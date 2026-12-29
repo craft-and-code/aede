@@ -62,3 +62,5 @@ Output describes the selected operation or catalog data. Read any per-item warni
 Detailed existing guide: [querying.md](../querying.md).
 
 Manual collections created through Phémios or the personal API use the same selection path for listing, playback, copy and export. Missing tracks are not substituted. `--query` accepts intelligent rules and can replace a manual collection with one. To edit manual membership, use Phémios or the personal API. See [manual collections](../design/manual-collections.md).
+
+For a manual collection containing tracks and live radio, the terminal, CSV and JSON views list the catalogue tracks. M3U export, local CLI playback and `copy --collection` refuse a collection containing live radio.

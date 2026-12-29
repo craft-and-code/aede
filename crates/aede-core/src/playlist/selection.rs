@@ -8,12 +8,18 @@ fn normalized(path: &Path) -> Option<PathBuf> {
         return None;
     }
     #[cfg(windows)]
-    if matches!(path.components().next(), Some(Component::Prefix(prefix)) if prefix.kind().is_verbatim())
-        && path.as_os_str().as_encoded_bytes().contains(&b'/')
     {
-        // Joining a component again could turn a literal slash in a verbatim
-        // path into an ordinary separator and name a different track.
-        return None;
+        // Rebuilding a verbatim path must not reinterpret a slash or dot
+        // component as a navigation instruction and select another file.
+        let spelling = path.as_os_str().as_encoded_bytes();
+        if matches!(path.components().next(), Some(Component::Prefix(prefix)) if prefix.kind().is_verbatim())
+            && (spelling.contains(&b'/')
+                || spelling
+                    .split(|&byte| byte == b'\\')
+                    .any(|part| matches!(part, b"." | b"..")))
+        {
+            return None;
+        }
     }
     let mut result = PathBuf::new();
     for part in path.components() {

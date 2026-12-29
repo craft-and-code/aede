@@ -95,6 +95,76 @@ fn distinct_visits_in_equal_counter_snapshots_cannot_claim_complete_merged_durat
 }
 
 #[test]
+fn undo_after_merging_disjoint_visits_preserves_remaining_evidence() {
+    let mut local = UserData::default();
+    local.record_play(play(1, 1000));
+    local.record_play(play(2, 2000));
+    let mut incoming = UserData::default();
+    let mut skip = play(3, 10);
+    skip.completed = false;
+    incoming.record_play(skip.clone());
+    user::merge(&mut local, incoming);
+
+    assert!(local.forget_last_play("alice", &skip.track));
+    let restored = user::from_json(&user::to_json(&local)).unwrap();
+    let count = &restored.counts[0];
+    assert_eq!(
+        (count.count, count.completed_count, count.last_played),
+        (2, 2, 2)
+    );
+    assert_eq!(count.native_ms, Some(3000));
+    assert_eq!(count.native_count, None);
+    assert!(local.forget_last_play("alice", &skip.track));
+    assert_eq!(local.counts[0].count, 1);
+    assert_eq!(local.counts[0].native_ms, Some(1000));
+}
+
+#[test]
+fn undo_of_an_unmeasured_legacy_visit_preserves_surviving_measured_time() {
+    let latest = play(30, 5000);
+    let mut local = UserData::default();
+    local.record_play(latest.clone());
+    let mut legacy = user::to_json(&local);
+    let row = counter(&mut legacy);
+    row.set("native_ms", Json::Null);
+    row.set("native_count", Json::Null);
+    let mut local = user::from_json(&legacy).unwrap();
+    let mut incoming = UserData::default();
+    incoming.record_play(play(20, 2000));
+    user::merge(&mut local, incoming);
+
+    assert!(local.forget_last_play("alice", &latest.track));
+    let restored = user::from_json(&user::to_json(&local)).unwrap();
+    let count = &restored.counts[0];
+    assert_eq!((count.count, count.last_played), (1, 20));
+    assert_eq!(count.native_ms, Some(2000));
+    assert_eq!(count.native_count, None);
+}
+
+#[test]
+fn undo_keeps_a_partial_duration_readable_when_only_a_scrobble_remains() {
+    let latest = play(30, 500);
+    let mut data = UserData::default();
+    data.record_play(latest.clone());
+    data.record_scrobble(Scrobble {
+        owner: latest.owner.clone(),
+        track: latest.track.clone(),
+        at_ms: 20_000,
+    })
+    .unwrap();
+    let mut imported = user::to_json(&data);
+    counter(&mut imported).set("native_ms", 1000u64.into());
+    let mut data = user::from_json(&imported).unwrap();
+
+    assert!(data.forget_last_play("alice", &latest.track));
+    let restored = user::from_json(&user::to_json(&data)).unwrap();
+    let count = &restored.counts[0];
+    assert_eq!((count.count, count.last_played), (1, 20));
+    assert_eq!(count.native_ms, Some(500));
+    assert_eq!(count.native_count, None);
+}
+
+#[test]
 fn malformed_or_contradictory_duration_totals_are_refused() {
     let mut data = UserData::default();
     data.record_play(play(1, 1000));

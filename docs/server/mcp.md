@@ -54,11 +54,14 @@ In this mode, `aede_command` requires the CLI command name first and refuses sta
 
 ## Account-scoped read profile
 
-The compatible HTTP profile exposes exactly three read tools:
+The compatible HTTP profile exposes four read tools:
 
 - `search_catalogue`: literal artist, album or track search visible to the account.
 - `credit_coverage`: retained edition/recording credit coverage.
 - `compare_editions`: exact local-edition track alignment.
+- `artist_discovery` takes the exact artist `reference` from `search_catalogue` and returns [linked and similar artists](presentation.md#artist-discovery), album references and reasons.
+
+The local operator can use `aede_command` with `["artist","A band","--discover","--json"]` and poll `aede_job`.
 
 Start the [local HTTP server](start.md), obtain a dedicated [account session](accounts.md) and put only its token in a private file (Unix mode `0600`). An auditor suffices. Configure:
 

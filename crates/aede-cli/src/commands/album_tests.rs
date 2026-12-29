@@ -21,6 +21,11 @@ fn a_single_disc_album_shows_a_plain_number() {
 }
 
 #[test]
+fn a_later_disc_keeps_its_number_when_it_is_the_only_one_available() {
+    assert_eq!(track_number(&track(Some(2), Some(7)), 1), "2-07");
+}
+
+#[test]
 fn a_box_set_says_which_disc() {
     // Numbered 1, 2, 3, 1, 2, 3 with nothing saying which disc, the page
     // cannot be read against the object on the shelf.

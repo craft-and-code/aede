@@ -49,6 +49,8 @@ Only recognized metadata headers are removed. A line such as `[Narrator: A spoke
 
 The static reader checks for an ordinary file before opening it and checks the opened descriptor again. A catalogued sidecar replaced by a FIFO is refused instead of waiting for a writer; symbolic links to ordinary files remain readable. These checks do not guarantee protection against a concurrent replacement between the metadata check and opening the path.
 
+Complete reads also compare the metadata snapshots of the audio file and the sidecar before returning. On Unix this includes the inode status-change time, so restoring the modification time during an edit does not hide that edit from the read.
+
 **Where they live follows the rule the rest of the catalog follows.** Tag lyrics
 are already in it, because raw tags are kept per file. A sidecar is not in the
 file, so storing its text as though it were a tag would make the catalog lie
@@ -171,7 +173,7 @@ overwriting a lyrics file somebody wrote or corrected is not something this
 should be able to do by accident, which is the refusal `--covers` already makes
 about artwork.
 
-Presence uses the same parser as display. Metadata-only LRC tags do not hide a missing lyric from acquisition. A genuinely timestamped answer is preferred, including the validated fallbacks above; otherwise readable plain lyrics are used. Metadata-only answers with neither form create no sidecar and no negative cache. Timed empty cues remain meaningful clearing instructions. This does not authorize replacing an existing local sidecar, even if that file contains only headers.
+Presence uses the same parser as display. Metadata-only LRC tags do not hide a missing lyric from acquisition. A genuinely timestamped answer is preferred, including the validated fallbacks above. Readable plain lyrics are used when no timed words are available. Metadata-only answers with neither form create no sidecar and no negative cache. Acquisition and the low-level readers retain valid timed clearing cues, including files that consist entirely of those cues. Playback and complete lyrics views require words before selecting a source, so a clearing-only embedded tag allows an adjacent LRC with words to take over. An existing sidecar remains protected from replacement.
 
 All retrieval modes, including ordinary batches with known duration, require the current regular audio file to match the captured catalogue size and modification time, with subsecond precision when available. The lookup also compares the file snapshot from before the request with the current one before using the result and publishing a sidecar. This comparison includes file identity and status-change time on Unix. A changed, removed or non-regular file receives no sidecar for its earlier recording and remains a reported failure until rescanned. This is metadata identity evidence, not a content hash or protection against a concurrent replacement after the final check.
 

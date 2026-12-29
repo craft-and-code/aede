@@ -109,6 +109,63 @@ fn remote_seek_discards_only_the_first_source_prefix_and_reports_its_actual_posi
 }
 
 #[test]
+fn remote_seek_refuses_cue_boundaries_retimed_after_opening_the_track() {
+    let fixture = Fixture::new();
+    let music = fixture.0.data_dir.join("cue");
+    std::fs::create_dir(&music).unwrap();
+    let path = music.join("programme.ape");
+    let cue = music.join("programme.cue");
+    let original = include_bytes!("../../aede-audio/tests/fixtures/native-extra/ramp.ape");
+    std::fs::write(&path, original).unwrap();
+    let sheet = concat!(
+        "TITLE \"Example Edition\"\nPERFORMER \"Example Artist\"\nFILE \"programme.ape\" WAVE\n",
+        "TRACK 01 AUDIO\nTITLE \"First\"\nINDEX 01 00:00:00\n",
+        "TRACK 02 AUDIO\nTITLE \"Second\"\nINDEX 01 00:01:00\n",
+    );
+    std::fs::write(&cue, sheet).unwrap();
+    let (catalog, report) =
+        aede_core::scan::scan(&[music], None, &Default::default(), |_| {}).unwrap();
+    assert!(report.failures.is_empty(), "{report:?}");
+    let track = catalog
+        .tracks
+        .iter()
+        .find(|track| track.image_member.as_deref() == Some("cue-track-01"))
+        .unwrap();
+    let reference = EntityRef::of(&catalog, EntityKind::Track, track.id).unwrap();
+    let source = source_from_catalog(&catalog, &reference).unwrap();
+    let open = || {
+        PcmTrack::open_catalogue_stereo_cancellable(
+            &source.path,
+            source.sacd,
+            source.image_member.as_ref(),
+            Default::default(),
+            Default::default(),
+            || false,
+        )
+        .unwrap()
+    };
+
+    let mut track = open();
+    let position = seek_source(&source, &mut track, 500, || false);
+    assert!(matches!(position, Ok(position) if position.frames == 22_050));
+
+    let mut track = open();
+    let mut retimed = false;
+    let result = seek_source(&source, &mut track, 500, || {
+        if !retimed {
+            std::fs::write(&cue, sheet.replace("00:01:00", "00:01:01")).unwrap();
+            retimed = true;
+        }
+        false
+    });
+    assert!(matches!(
+        result,
+        Err(ProducerStop::Failed(failure)) if failure.code == "source_changed"
+    ));
+    assert_eq!(std::fs::read(path).unwrap(), original);
+}
+
+#[test]
 fn remote_seek_keeps_fractional_source_time_and_uses_decoded_eof_after_conversion() {
     test_runtime().block_on(async {
         let fixture = Fixture::new();

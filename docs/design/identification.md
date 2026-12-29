@@ -183,7 +183,7 @@ that it cannot know:
 info   possibly one artist
        "O. Osbourne" (9 tracks) and "Ozzy Osbourne" (141 tracks): one is the
        other with a first name reduced to its initial. If they are,
-       aede merge "O. Osbourne" "Ozzy Osbourne" says so — nothing in your
+       aede merge -- 'O. Osbourne' 'Ozzy Osbourne' says so — nothing in your
        files changes
        /music/Ozzy Osbourne/Bark at the Moon/01.flac
 ```

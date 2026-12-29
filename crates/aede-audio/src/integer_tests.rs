@@ -54,6 +54,26 @@ fn native_32_bit_flac_and_wave_preserve_low_bits_endpoints_order_and_eof() {
     }
 }
 #[test]
+fn an_integer_seek_observes_cancellation_at_decoded_eof() {
+    for extension in ["wav", "flac"] {
+        let mut decoder = IntegerFileDecoder::open(&fixture(2, extension)).unwrap();
+        let total = decoder.total_frames().unwrap();
+        assert_eq!(decoder.skip_frames(total, || false).unwrap().frames, total);
+        let mut polls = 0;
+        assert!(
+            matches!(
+                decoder.skip_frames(1, || {
+                    polls += 1;
+                    polls >= 2
+                }),
+                Err(super::Error::SeekCancelled)
+            ),
+            "{extension}"
+        );
+    }
+}
+
+#[test]
 fn original_32_bit_seeks_keep_the_exact_suffix_and_complete_flac_signature() {
     for extension in ["wav", "flac"] {
         let mut decoder = IntegerFileDecoder::open(&fixture(2, extension)).unwrap();

@@ -251,6 +251,53 @@ fn direct_local_cotags_connect_unrecognized_styles_without_a_network_ontology() 
 }
 
 #[test]
+fn legacy_year_zero_does_not_add_a_release_year_bonus() {
+    let pair = |year| {
+        let mut catalog = fixture(&[(&["jazz"], 0, 0), (&["jazz"], 1, 1)]);
+        for release in &mut catalog.releases {
+            release.year = year;
+        }
+        SmartShuffle::from_catalog(&catalog, &selection(&catalog))
+    };
+    let weight = |shuffle: &SmartShuffle| {
+        let pools = Pools::new(&shuffle.profiles, &[1], shuffle.graph.len());
+        shuffle.weight(
+            0,
+            1,
+            shuffle.transition_distance(0, 1),
+            &pools,
+            &VecDeque::from([0]),
+        )
+    };
+    let undated = weight(&pair(None));
+    assert_eq!(weight(&pair(Some(0))), undated);
+    assert_eq!(weight(&pair(Some(2000))), undated + undated / 10);
+}
+
+#[test]
+fn identical_cotags_on_separate_standalone_tracks_count_as_independent_evidence() {
+    let mut catalog = fixture(&[
+        (&["basalt", "silica"], 0, 0),
+        (&["basalt", "silica"], 1, 0),
+        (&["basalt"], 2, 0),
+        (&["silica"], 3, 0),
+    ]);
+    let tracks = selection(&catalog);
+    let album = SmartShuffle::from_catalog(&catalog, &tracks);
+    assert_eq!(album.transition_distance(2, 3), Some(230));
+
+    for track in &mut catalog.tracks {
+        track.release_id = None;
+    }
+    catalog.releases.clear();
+    catalog
+        .genre_links
+        .retain(|link| link.entity_kind == EntityKind::Track);
+    let standalones = SmartShuffle::from_catalog(&catalog, &tracks);
+    assert_eq!(standalones.transition_distance(2, 3), Some(200));
+}
+
+#[test]
 fn release_affinity_requires_independent_corroboration() {
     let specs = [
         (&["glacial ensemble"][..], 0, 0),

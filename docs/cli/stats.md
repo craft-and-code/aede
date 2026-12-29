@@ -20,7 +20,7 @@ Country codes use two ASCII letters. If a retained claim supplies an invalid cod
 
 An extensible WAV with an unrecognised format identifier (`wav_0xfffe`) has unknown quality even when its bitrate is available. The track and album tables leave losslessness unspecified when this is the only encoding evidence.
 
-The data-folder weight includes the selected JSON or SQLite catalogue, its SQLite journal and shared-memory files when present, `conclusions.json`, `user.json` and `sources.json`. Aggregate durations and sizes saturate at the largest supported integer if malformed or imported measures would overflow it; ordinary library values are summed exactly. The JSON report writes duration and byte totals as exact unsigned integers.
+The data-folder weight includes the selected JSON or SQLite catalogue and its recovery files, `conclusions.json`, `integrity.json`, `user.json`, `sources.json`, and `personal.sqlite3` with its rollback journal when present. Aggregate durations and sizes saturate at the largest supported integer if malformed or imported measures would overflow it; ordinary library values are summed exactly. The JSON report writes duration and byte totals as exact unsigned integers.
 
 No metadata or music is changed. When a count surprises you, inspect roots and doctor, then scan again. A missing catalog means scanning is needed, not that stats should be pointed at the music with --data.
 

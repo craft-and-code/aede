@@ -20,6 +20,33 @@ fn scrobble(owner: &str, at_ms: u64) -> Scrobble {
 }
 
 #[test]
+fn listening_counters_must_be_unique_per_owner_and_track() {
+    let fixture = TemporaryUser::new();
+    let path = fixture.path();
+    let mut personal = UserData::default();
+    personal.record_play(play("alice", 1));
+    personal.record_play(play("bob", 2));
+    save(&personal, &path).unwrap();
+    let original = std::fs::read(&path).unwrap();
+    assert_eq!(load(&path).unwrap().unwrap().counts, personal.counts);
+
+    for count in [1, 2] {
+        let mut duplicate = personal.clone();
+        let mut extra = duplicate.counts[0].clone();
+        extra.count = count;
+        duplicate.counts.push(extra);
+        assert!(matches!(
+            from_json(&to_json(&duplicate)),
+            Err(crate::store::StoreError::Invalid(
+                "duplicate personal listening counter"
+            ))
+        ));
+        assert!(save(&duplicate, &path).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), original);
+    }
+}
+
+#[test]
 fn forgetting_one_listen_preserves_other_zero_counters_and_their_relink_undo() {
     let fixture = TemporaryUser::new();
     let catalog = library(&["/new/01.flac"]);

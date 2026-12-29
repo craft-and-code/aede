@@ -233,6 +233,26 @@ fn extensible_wav_distinguishes_integer_float_and_compressed_subtypes() {
 }
 
 #[test]
+fn wav_retains_a_byte_rate_whose_conversion_to_bits_per_second_exceeds_u32() {
+    let channels = 512u16;
+    let sample_rate = 384_000u32;
+    let bits = 32u16;
+    let block_align = channels * (bits / 8);
+    let byte_rate = sample_rate * u32::from(block_align);
+    let mut format = 1u16.to_le_bytes().to_vec();
+    format.extend(channels.to_le_bytes());
+    format.extend(sample_rate.to_le_bytes());
+    format.extend(byte_rate.to_le_bytes());
+    format.extend(block_align.to_le_bytes());
+    format.extend(bits.to_le_bytes());
+
+    let tags = read_format(&format).unwrap();
+    assert_eq!(tags.properties.channels, Some(channels));
+    assert_eq!(tags.properties.sample_rate, Some(sample_rate));
+    assert_eq!(tags.properties.bitrate_kbps, Some(6_291_456));
+}
+
+#[test]
 fn companded_wav_does_not_report_encoded_word_width_as_pcm_precision() {
     let file = super::super::test_support::BinaryFile::new(
         "wav",

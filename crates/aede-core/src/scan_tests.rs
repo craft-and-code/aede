@@ -223,6 +223,50 @@ fn scan_and_explicit_import_admit_analysis_reports_with_a_utf8_bom() {
     assert_eq!(catalog.analyses[0].path, audio.to_str().unwrap());
 }
 
+#[cfg(unix)]
+#[test]
+fn aliases_of_one_analysis_report_are_imported_once_when_the_scan_follows_them() {
+    let library = Sandbox::new();
+    let reports = Sandbox::new();
+    let audio = library.track("song.flac");
+    let metadata = std::fs::metadata(&audio).unwrap();
+    let target = reports.0.join("external.json");
+    let document = serde_json::json!({
+        "format": "flaccompagnon-report",
+        "version": 1,
+        "report": { "files": [{
+            "path": audio.to_str().unwrap(),
+            "size_bytes": metadata.len(),
+            "modified_unix": mtime_seconds(&metadata)
+        }] }
+    });
+    std::fs::write(&target, document.to_string()).unwrap();
+    let link = library.0.join("analysis.json");
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+    std::os::unix::fs::symlink(&target, library.0.join("second-link.json")).unwrap();
+
+    for follow_symlinks in [false, true] {
+        let options = ScanOptions {
+            follow_symlinks,
+            ..Default::default()
+        };
+        let (catalog, report) =
+            scan(std::slice::from_ref(&library.0), None, &options, |_| {}).unwrap();
+        assert_eq!(report.reports, usize::from(follow_symlinks));
+        assert_eq!(catalog.analyses.len(), usize::from(follow_symlinks));
+        assert!(report.failures.is_empty(), "{:?}", report.failures);
+    }
+
+    std::fs::write(target, r#"{"format":"flaccompagnon-report","report":{"#).unwrap();
+    let options = ScanOptions {
+        follow_symlinks: true,
+        ..Default::default()
+    };
+    let (_, report) = scan(std::slice::from_ref(&library.0), None, &options, |_| {}).unwrap();
+    assert_eq!(report.failures.len(), 1);
+    assert_eq!(Path::new(&report.failures[0].0), link);
+}
+
 #[test]
 fn incremental_scan_rechecks_old_pcm_guesses_for_a_wav_missing_its_format() {
     let sandbox = Sandbox::new();
@@ -335,6 +379,31 @@ fn a_non_utf8_root_is_refused_without_persisting_a_lossy_path() {
     let error = scan(&[root], None, &Default::default(), |_| {}).unwrap_err();
     assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
     assert!(error.to_string().contains("UTF-8"));
+}
+
+#[test]
+fn malformed_root_and_exclusion_paths_are_refused_before_traversal() {
+    let sandbox = Sandbox::new();
+    sandbox.track("track.flac");
+    for path in [PathBuf::new(), PathBuf::from("invalid\0folder")] {
+        for exclusion in [false, true] {
+            let (roots, options) = if exclusion {
+                (
+                    vec![sandbox.0.clone()],
+                    ScanOptions {
+                        excluded: vec![path.clone()],
+                        ..Default::default()
+                    },
+                )
+            } else {
+                (vec![path.clone()], ScanOptions::default())
+            };
+            let mut observed = false;
+            let result = scan(&roots, None, &options, |_| observed = true);
+            assert!(!observed, "traversed with invalid path {path:?}");
+            assert_eq!(result.unwrap_err().kind(), std::io::ErrorKind::InvalidInput);
+        }
+    }
 }
 
 #[test]

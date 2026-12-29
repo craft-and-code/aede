@@ -114,7 +114,12 @@ fn valid_digest(value: &FileDigest) -> bool {
         })
 }
 fn valid_text(value: &str) -> bool {
-    !value.is_empty() && value.len() <= 32768 && !value.chars().any(char::is_control)
+    valid_path_key(value) && !value.chars().any(char::is_control)
+}
+
+fn valid_path_key(value: &str) -> bool {
+    // Catalogue paths and exact references can retain literal native whitespace.
+    value.len() <= 32768 && crate::store::valid_file_path(value)
 }
 impl Store {
     /// Validate untrusted archives before accepting references or their bounds.
@@ -124,7 +129,7 @@ impl Store {
             return Err("integrity evidence exceeds supported bounds".into());
         }
         for (path, entry) in &self.files {
-            if !valid_text(path)
+            if !valid_path_key(path)
                 || entry.reference.as_ref().is_some_and(|d| !valid_digest(d))
                 || entry.last.digest.as_ref().is_some_and(|d| !valid_digest(d))
                 || !matches!(
@@ -158,7 +163,8 @@ impl Store {
                     .reason
                     .as_ref()
                     .is_some_and(|s| !matches!(s.as_str(), "reference_conflict" | "source_changed"))
-                || (entry.last.status == "unchanged" && entry.last.digest != entry.reference)
+                || (matches!(entry.last.status.as_str(), "reference" | "unchanged")
+                    && entry.last.digest != entry.reference)
                 || (entry.last.status == "changed" && entry.last.digest == entry.reference)
             {
                 return Err("incoherent integrity observation".into());
@@ -177,11 +183,11 @@ impl Store {
             }
         }
         for (album, tracks) in &self.rip_references {
-            if !valid_text(album)
+            if !valid_path_key(album)
                 || tracks.len() > 2048
                 || tracks
                     .iter()
-                    .any(|(id, d)| !valid_text(id) || !valid_digest(d))
+                    .any(|(id, d)| !valid_path_key(id) || !valid_digest(d))
             {
                 return Err("invalid retained rip reference".into());
             }
@@ -259,7 +265,7 @@ pub fn load(data: &Path) -> Result<Option<Store>, StoreError> {
     if bytes.len() > MAX_BYTES {
         return Err(StoreError::Invalid("integrity store exceeds 64 MiB"));
     }
-    let value = crate::json::parse(
+    let value = crate::json::parse_unique_keys(
         std::str::from_utf8(&bytes).map_err(|_| StoreError::Invalid("invalid integrity UTF-8"))?,
     )
     .map_err(StoreError::Parse)?;

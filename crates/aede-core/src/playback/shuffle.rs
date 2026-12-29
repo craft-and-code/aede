@@ -28,7 +28,7 @@ use profiles::Profile;
 ///
 /// A seed reproduces an order for this version, the same selection and the same
 /// catalog metadata. Retagging or changing the algorithm can change the order.
-pub const ALGORITHM_VERSION: u32 = 1;
+pub const ALGORITHM_VERSION: u32 = 2;
 
 /// Largest preferred style step on the planner's `0..=1000` distance scale.
 ///

@@ -2,6 +2,8 @@
 
 notes lists personal notes and can filter entities carrying --tag LABEL. CSV/JSON presentation exports the shown rows with pagination. --export instead writes the complete portable personal document; --import reads that format and merges it with current data rather than wiping the store.
 
+`notes --export` and `notes --import` also work without a catalog, for example after a reset or before a first scan. References that cannot yet be resolved are kept for later reattachment.
+
 `--tag` matches symbol-only labels literally, including in `notes --waiting`. For labels containing letters or digits, matching ignores case and accents.
 
 On collisions, newer notes win and replaced values are reported; play counts retain the larger count. Importing the identical document twice is idempotent, including after a proven file move. Imported references are reconciled before merging, with the same identity and ambiguity guards; an undone track reattachment in either the import or current store still blocks inferred relocation. The export is broader than plain Markdown note text because it preserves the personal annotation structure needed to attach data again.
@@ -14,6 +16,10 @@ Use note KIND NAME to read/write one exact note, backup for a complete data snap
 
 A personal document observed to change during a read is refused before merging or saving. Retry after the file is stable.
 
+`notes --import` reads the named portable JSON file directly, including a file named `user.json` beside a SQLite database.
+
+Personal JSON files and `notes --import` refuse duplicate keys at every level, including equivalent escaped spellings. The existing data is preserved for recovery.
+
 Personal annotation admission refuses supplied non-null notes, tags, favourite flags, ratings and dates of the wrong type before a read/modify/save or import can replace current data. Tags must contain only strings; dates must be unsigned integers and ratings must fit their stored integer type. Missing/null legacy defaults and the existing 1–5 rating clamping remain compatible. The same guard protects relationship notes in rules bundles; unknown additional fields keep their existing compatibility.
 
 Every annotation needs a readable entity or relationship reference. A missing or unreadable reference refuses the document. An annotation with a valid reference to an entity or relationship absent from the catalogue stays available for later reattachment.
@@ -25,6 +31,8 @@ Complete personal imports also validate native listening evidence; see [history 
 Each reattachment has a unique local ID. A personal document with duplicate local IDs is refused so an undo always identifies one record. Imports of separate valid documents can still reassign colliding IDs. When an import records the undo of a reattachment already known locally, Aède preserves the undo in that audit record without replaying it on local data.
 
 Automatic track relocation requires matching retained identity evidence, including singular and plural artist/album-artist tags. Missing legacy evidence does not prove a move; the reference stays waiting until it can be matched or explicitly reattached. Reconciliation at the original path refreshes the evidence before a later move.
+
+If the catalogue has no fingerprint at the original path and the other identity evidence agrees, reconciliation keeps the fingerprint already recorded for that file. A later automatic move still requires a matching fingerprint.
 
 A personal document can repeat identical relocation evidence for one file path. Aède keeps one copy. Conflicting evidence for that path stops the load or import and preserves the original document.
 

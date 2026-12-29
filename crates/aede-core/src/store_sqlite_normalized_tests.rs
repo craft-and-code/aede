@@ -804,6 +804,118 @@ fn negative_catalogue_revision_is_refused_by_full_and_indexed_readers() {
 }
 
 #[test]
+fn direct_track_windows_refuse_inconsistent_publication_metadata() {
+    for corruption in [
+        "UPDATE catalog_header SET scanned_at=scanned_at+1",
+        "UPDATE catalog_header SET payload=json_set(payload,'$.format_version',999)",
+        "UPDATE catalog_header SET track_count=1",
+    ] {
+        let dir = Directory::new("track_window_metadata");
+        let path = dir.path().join(FILE);
+        save(&path, Some(&tests::sample()), false).unwrap();
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch(corruption)
+            .unwrap();
+        assert!(browse::Reader::open(&path).is_err());
+        assert!(track_window(&path, 0, 1, "échos").is_err(), "{corruption}");
+    }
+}
+
+#[test]
+fn upgrade_regenerates_missing_legacy_track_search_tables() {
+    let dir = Directory::new("upgrade_legacy_search");
+    let path = dir.path().join(FILE);
+    let catalog = tests::sample();
+    legacy(&path, &catalog);
+    Connection::open(&path)
+        .unwrap()
+        .execute_batch("DROP TABLE track_search; DROP TABLE track_text;")
+        .unwrap();
+    assert!(migrate(dir.path()).unwrap());
+    let page = track_window(&path, 0, 10, "échos").unwrap();
+    assert_eq!(page.ids, [0, 1]);
+    assert_eq!(page.revision, 12345);
+    assert_eq!(
+        super::super::to_json(&load(&path).unwrap().unwrap()),
+        super::super::to_json(&catalog)
+    );
+}
+
+#[test]
+fn missing_track_search_tables_do_not_block_preparation_after_a_reset() {
+    let dir = Directory::new("recover_empty_search");
+    let path = dir.path().join(FILE);
+    save(&path, None, false).unwrap();
+    Connection::open(&path)
+        .unwrap()
+        .execute_batch("DROP TABLE track_search; DROP TABLE track_text;")
+        .unwrap();
+    browse::prepare(&path).unwrap();
+    assert!(browse::Reader::open(&path).unwrap().is_none());
+    let sql = read_connection(&path).unwrap();
+    assert!(
+        !sql.prepare("SELECT 1 FROM track_search")
+            .unwrap()
+            .exists([])
+            .unwrap()
+    );
+}
+
+#[test]
+fn search_repair_rolls_back_if_the_graph_is_incomplete() {
+    let dir = Directory::new("recover_search_rollback");
+    let path = dir.path().join(FILE);
+    save(&path, Some(&tests::sample()), false).unwrap();
+    Connection::open(&path)
+        .unwrap()
+        .execute_batch(
+            "PRAGMA foreign_keys=OFF;
+         DROP TABLE track_text;
+         DELETE FROM track WHERE ordinal=1;",
+        )
+        .unwrap();
+    let before = std::fs::read(&path).unwrap();
+    assert!(matches!(
+        browse::prepare(&path),
+        Err(StoreError::Invalid(
+            "SQLite catalog rows are not contiguous"
+        ))
+    ));
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+}
+
+#[test]
+fn preparation_recovers_missing_track_search_tables_without_a_rescan() {
+    for missing in ["track_search", "track_text"] {
+        let dir = Directory::new("recover_search");
+        let path = dir.path().join(FILE);
+        let catalog = tests::sample();
+        save(&path, Some(&catalog), false).unwrap();
+        let revision = browse::Reader::open(&path).unwrap().unwrap().revision;
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch(&format!("DROP TABLE {missing}"))
+            .unwrap();
+
+        browse::prepare(&path).unwrap();
+        let prepared = std::fs::read(&path).unwrap();
+        browse::prepare(&path).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), prepared);
+        let reader = browse::Reader::open(&path).unwrap().unwrap();
+        assert_eq!(reader.revision, revision);
+        for (term, expected) in [("", vec![0, 1, 2]), ("Échos", vec![0, 1]), ("bl", vec![0])] {
+            let page = reader.tracks(dir.path(), 0, 10, term).unwrap();
+            assert_eq!(page.ids, expected, "{missing}: {term}");
+        }
+        assert_eq!(
+            super::super::to_json(&load(&path).unwrap().unwrap()),
+            super::super::to_json(&catalog)
+        );
+    }
+}
+
+#[test]
 fn preparation_rebuilds_an_incomplete_navigation_index_family() {
     use crate::query::browse::TrackFilter;
 
@@ -845,6 +957,7 @@ fn preparation_restores_missing_artist_and_catalogue_indexes() {
         ("TABLE", "browse_composer_release"),
         ("INDEX", "browse_artist_release_reverse"),
         ("INDEX", "browse_release_folder"),
+        ("INDEX", "browse_artist_uuid"),
         ("INDEX", "browse_credit_target"),
     ] {
         let dir = Directory::new(name);

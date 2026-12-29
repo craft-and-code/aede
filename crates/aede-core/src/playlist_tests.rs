@@ -24,6 +24,38 @@ fn a_playlist_sync_failure_preserves_the_previous_contents() {
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "new.flac\n");
 }
 
+#[cfg(unix)]
+#[test]
+fn regenerating_a_playlist_keeps_its_existing_permissions() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let directory = crate::store_lock::test_support::Directory::new("playlist-permissions");
+    let path = directory.path().join("album.m3u");
+    std::fs::write(&path, "old.flac\n").unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o400)).unwrap();
+
+    write_atomic(&path, "new.flac\n").unwrap();
+
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "new.flac\n");
+    assert_eq!(
+        std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+        0o400
+    );
+}
+
+#[test]
+fn a_long_album_folder_can_hold_its_generated_playlist() {
+    // The UTF-8 limit lands in the middle of an accented character.
+    let album_name = "é".repeat(126);
+    let album = Path::new(&album_name);
+    let filename = file_name(album);
+    let stem = filename.strip_suffix(".m3u").unwrap();
+    assert_eq!(stem, "é".repeat(125));
+    assert!(album_name.starts_with(stem));
+    assert!(filename.len() <= 255);
+    assert_eq!(file_name(album), filename);
+}
+
 #[cfg(windows)]
 #[test]
 fn local_m3u_paths_do_not_depend_on_a_drives_working_directory() {
@@ -46,6 +78,16 @@ fn local_m3u_paths_do_not_depend_on_a_drives_working_directory() {
 fn local_m3u_paths_keep_native_names_with_colons_or_backslashes() {
     for entry in ["C:track.flac", r"\track.flac", "/track.flac"] {
         assert_eq!(local_entry_path(entry), Some(Path::new(entry)), "{entry:?}");
+    }
+}
+
+#[test]
+fn explicit_relative_m3u_paths_can_contain_url_like_segments() {
+    for entry in ["./https://Archive/song.flac", "../file://Archive/song.flac"] {
+        assert_eq!(local_entry_path(entry), Some(Path::new(entry)), "{entry}");
+    }
+    for entry in ["https://Archive/song.flac", "file://Archive/song.flac"] {
+        assert!(local_entry_path(entry).is_none(), "{entry}");
     }
 }
 

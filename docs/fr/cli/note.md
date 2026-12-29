@@ -2,9 +2,11 @@
 
 note TYPE NOM lit la note actuelle sans option d’écriture/retrait. Une note par entité. --text fournit un texte court, --file lit un fichier UTF-8, --file - lit l’entrée d’un programme précédent. Choisir une source ; --from TYPE:NOM copie les annotations de la source, dont sa note.
 
-`--file CHEMIN` exige un fichier ordinaire. Le texte lu depuis un fichier ou l’entrée standard est limité à 64 Mio. Le magasin personnel complet doit lui aussi tenir dans sa limite de 64 Mio.
+`--file CHEMIN` exige un fichier ordinaire. Si Aède détecte que le fichier a changé pendant la lecture, il conserve la note existante et demande de réessayer. Le texte lu depuis un fichier ou l’entrée standard est limité à 64 Mio. Le magasin personnel complet doit lui aussi tenir dans sa limite de 64 Mio.
 
 Le nouveau texte remplace la note sauf --append, qui l’ajoute après une ligne vide. --remove efface et refuse les actions d’écriture contradictoires. Markdown, lignes vides, fins de lignes finales et formulation sont préservés, y compris LF/CRLF depuis un fichier ou un programme ; le terminal montre le texte source et un client graphique peut le rendre de façon sûre. La copie --from refuse --text, --file et --append plutôt que d’ignorer une autre action d’écriture.
+
+Une copie d’annotations entre types d’entités différents conserve les réglages de lecture de la destination. L’exclusion de la lecture d’album se transfère entre pistes et la correction audio se transfère entre albums.
 
 Exporter avec notes --export et sauvegarder user.json via backup. search --notes ou query album.note:TEXTE retrouvent la prose. Une note personnelle diffère du commentaire intégré à l’audio.
 
@@ -17,6 +19,8 @@ aede note <kind> <name>
 ```
 
 Type puis nom ; --from désigne une autre entité par TYPE:NOM. Les noms uniques du catalogue sont résolus pour chaque type ; les références personnelles exactes, y compris en attente de rattachement, restent utilisables. Un nom ambigu est refusé.
+
+Utilisez la référence exacte affichée par `aede notes --waiting` pour lire, modifier ou supprimer votre note lorsque sa cible est absente du catalogue. La référence doit déjà porter une annotation du propriétaire courant.
 
 ## Options de cette commande
 

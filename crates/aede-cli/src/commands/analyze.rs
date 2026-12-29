@@ -79,7 +79,9 @@ fn validate_report_destination(
         return Ok(());
     }
     let reserved = [
-        store::catalog_path(data_root),
+        data_root.join(store::CATALOG_FILE),
+        data_root.join(store::sqlite::FILE),
+        aede_core::integrity_store::path(data_root),
         aede_core::conclusions::conclusions_path(data_root),
         aede_core::sources::sources_path(data_root),
         aede_core::user::user_path(data_root),
@@ -89,16 +91,47 @@ fn validate_report_destination(
     // Reserve these names on case-sensitive hosts too, so the same plan is safe
     // on case-insensitive filesystems. Resolving the parent covers path aliases.
     if let Some(name) = destination.file_name()
-        && reserved.iter().any(|path| {
-            path.file_name().is_some_and(|reserved| {
-                name.to_string_lossy()
-                    .eq_ignore_ascii_case(&reserved.to_string_lossy())
-            })
-        })
+        && (aede_core::user::sqlite::reserved(&name.to_string_lossy().to_ascii_lowercase())
+            || reserved.iter().any(|path| {
+                path.file_name().is_some_and(|reserved| {
+                    name.to_string_lossy()
+                        .eq_ignore_ascii_case(&reserved.to_string_lossy())
+                })
+            }))
     {
         return Err(ReportDestinationError::Reserved(destination.to_path_buf()));
     }
     Ok(())
+}
+
+fn report_snapshot(path: &Path) -> std::io::Result<Option<std::fs::Metadata>> {
+    match std::fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.is_file() => Ok(Some(metadata)),
+        Ok(_) => Err(std::io::Error::other(
+            "report destination is not an ordinary file",
+        )),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+fn publish_report(
+    path: &Path,
+    bytes: &[u8],
+    expected: Option<&std::fs::Metadata>,
+) -> std::io::Result<()> {
+    let Some(expected) = expected else {
+        return fc::report::write_new_atomic_bytes(path, bytes, &|| false);
+    };
+    if !report_snapshot(path)?
+        .as_ref()
+        .is_some_and(|observed| scan::same_file_snapshot(expected, observed))
+    {
+        return Err(std::io::Error::other(
+            "report destination changed during analysis; retry",
+        ));
+    }
+    fc::report::write_atomic_bytes(path, bytes)
 }
 
 fn show_result(file: &fc::FileAnalysis) {
@@ -186,6 +219,7 @@ fn analyze_with_progress(args: &Args, progress: impl Fn(usize, usize, &Path) + S
             programmes,
         } = album;
         let destination = report_destination(&folder, layout);
+        let destination_before = data_root.as_ref().map(|_| report_snapshot(&destination));
         let mut cached = Vec::new();
         ui::with_loading("Reading saved results…", || -> Res {
             if !args.has("force") {
@@ -328,14 +362,32 @@ fn analyze_with_progress(args: &Args, progress: impl Fn(usize, usize, &Path) + S
 
         // Retain an existing report rather than publishing a silently
         // incomplete replacement after cache validation changed mid-run.
-        if let Some(data_root) = &data_root
+        if let (Some(data_root), Some(before)) = (&data_root, destination_before)
             && changed_cache == 0
-            && (changed || album_loudness_changed || !destination.exists())
+            && (changed
+                || album_loudness_changed
+                || !snapshots.get(&destination).is_some_and(|snapshot| {
+                    snapshot.as_ref().is_ok_and(|rows| {
+                        let mut missing: std::collections::BTreeSet<_> =
+                            paths.iter().map(PathBuf::as_path).collect();
+                        for file in rows.iter().map(|row| &row.analysis) {
+                            let path = Path::new(&file.path);
+                            if missing.contains(path) && reusable(file, path) {
+                                missing.remove(path);
+                            }
+                            if missing.is_empty() {
+                                break;
+                            }
+                        }
+                        missing.is_empty()
+                    })
+                }))
         {
             let written = validate_report_destination(&destination, data_root)
                 .map_err(|error| error.to_string())
                 .and_then(|()| {
-                    fc::report::write_atomic_bytes(&destination, json.as_bytes())
+                    let before = before.map_err(|error| error.to_string())?;
+                    publish_report(&destination, json.as_bytes(), before.as_ref())
                         .map_err(|error| error.to_string())
                 });
             if let Err(error) = written {

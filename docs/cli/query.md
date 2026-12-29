@@ -16,6 +16,10 @@ Save recurring questions with collection. --m3u exports local track paths; --csv
 
 A legacy release year of `0` is unknown. Its tracks do not match numeric year comparisons and sort with the undated tracks at the end in both directions.
 
+Saved browsing filters (`browse-v1:`) reject repeated JSON fields, including when a field name uses escaped Unicode characters.
+
+An exact `member:=` condition requires a track, release or artist reference with a nonblank key. A reference such as `member:="track:"` is invalid.
+
 Alias: `aede find`. Options and behavior are identical.
 
 ## Syntax and arguments

@@ -20,6 +20,52 @@ impl Reader {
             })
             .map(|row| &row.target)
             .collect();
+        self.annotation_rows(data, references, track_analyses, false)
+    }
+
+    /// A single annotation may not exist yet. Reads also check possible aliases for
+    /// that owner. Writes must preserve reconciliation across the entire personal
+    /// store and the complete album evidence used by achievements.
+    pub fn annotation_target_evidence(
+        &self,
+        data: &UserData,
+        owner: &str,
+        target: &EntityRef,
+        write_dir: Option<&Path>,
+    ) -> Result<Option<Catalog>, StoreError> {
+        let completed: Vec<_> = data
+            .listen_later
+            .completed
+            .iter()
+            .filter(|row| write_dir.is_some() && row.owner == owner)
+            .filter_map(|row| EntityRef::parse_token(&row.reference))
+            .collect();
+        let mut references = BTreeSet::from([target]);
+        if write_dir.is_some() {
+            references.extend(crate::user::personal_targets(data).map(|(_, r)| r));
+            references.extend(&completed);
+        } else if data.find(owner, target).is_none() {
+            references.extend(
+                data.annotations
+                    .iter()
+                    .filter(|a| a.owner == owner && a.target.kind == target.kind)
+                    .map(|a| &a.target),
+            );
+        }
+        let Some(graph) = self.annotation_rows(data, references, write_dir, true)? else {
+            return Ok(None);
+        };
+        // A sparse graph must never turn a missed lookup into a false 404.
+        Ok(target.resolve(&graph).map(|_| graph))
+    }
+
+    fn annotation_rows(
+        &self,
+        data: &UserData,
+        references: BTreeSet<&EntityRef>,
+        track_analyses: Option<&Path>,
+        single: bool,
+    ) -> Result<Option<Catalog>, StoreError> {
         let mut tables = Tables::new();
         self.track_source_rows(&mut tables, references.iter().copied())?;
         for reference in &references {
@@ -45,6 +91,10 @@ impl Reader {
                         {
                             return Ok(None);
                         }
+                    } else if reference.key.starts_with("mbid:") {
+                        // Other evidence can load one of several matching artists,
+                        // turning an ambiguous alias into a false unique match.
+                        return Ok(None);
                     }
                 }
                 EntityKind::Label => self.rows(
@@ -60,8 +110,11 @@ impl Reader {
         }
         let releases = fields(&tables, "track", "release_id");
         self.releases(&mut tables, releases)?;
+        if single && track_analyses.is_some() {
+            self.include_discographies(&mut tables)?;
+        }
         let catalogue = match track_analyses {
-            Some(data_dir) => self.with_analyses(data_dir, tables, false)?,
+            Some(data_dir) => self.with_analyses(data_dir, tables, single)?,
             None => self.graph(tables)?,
         };
         let track_paths: BTreeSet<_> = catalogue

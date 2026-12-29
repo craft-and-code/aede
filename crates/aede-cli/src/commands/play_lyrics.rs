@@ -143,12 +143,22 @@ impl PlaybackLyrics {
                 cue.at_ms % 1000
             ));
             if let Some(words) = &visit.words {
-                for &index in cue.line_indices.iter().take(MAX_CUE_LINES) {
-                    if let Some(line) = words.lines.get(index) {
-                        rows.push(cue_text(&line.text, columns));
-                    }
+                let mut lines = cue
+                    .line_indices
+                    .iter()
+                    .filter_map(|&index| words.lines.get(index))
+                    .filter(|line| !line.text.trim().is_empty())
+                    .peekable();
+                if lines.peek().is_none() {
+                    rows.push(cue_text("", columns));
                 }
-                if cue.line_indices.len() > MAX_CUE_LINES {
+                rows.extend(
+                    lines
+                        .by_ref()
+                        .take(MAX_CUE_LINES)
+                        .map(|line| cue_text(&line.text, columns)),
+                );
+                if lines.next().is_some() {
                     rows.push("  …".into());
                 }
             }

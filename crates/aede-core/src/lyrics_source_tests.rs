@@ -124,6 +124,31 @@ fn complete_absent_or_empty_lyrics_are_distinct_from_unavailable_sources() {
 }
 
 #[test]
+fn timing_markers_without_words_do_not_mask_adjacent_lyrics() {
+    let fixture = Fixture::new();
+    let empty = "[00:01]\n[00:02.500]   ";
+    let tag = super::super::from_tag("track.wav", empty).unwrap();
+    assert!(tag.synced() && !tag.has_words());
+    assert_eq!(read_current(fixture.source(Some(empty), false)), Ok(None));
+
+    fs::write(&fixture.sidecar, "[00:03]Sidecar words\n[00:04]").unwrap();
+    let source = || fixture.source(Some(empty), true);
+    let words = read_current(source()).unwrap().unwrap();
+    assert_eq!(words.source, Source::Sidecar);
+    assert_eq!(words.lines[0].text, "Sidecar words");
+    assert_eq!(
+        (words.lines[1].at_ms, words.lines[1].text.as_str()),
+        (Some(4_000), "")
+    );
+    assert_eq!(TimingCache::default().read(source()), Ok(Some(true)));
+
+    fs::write(&fixture.sidecar, empty).unwrap();
+    assert_eq!(read_current(source()), Ok(None));
+    let sidecar = super::super::read(&fixture.sidecar).unwrap();
+    assert!(sidecar.synced() && !sidecar.has_words());
+}
+
+#[test]
 fn complete_lyrics_refuse_oversized_sources_and_expansion_instead_of_returning_a_prefix() {
     let fixture = Fixture::new();
     let too_big = "x".repeat(MAX_INPUT_BYTES as usize + 1);
@@ -162,6 +187,35 @@ fn complete_lyrics_require_precise_current_audio_metadata_and_regular_sources() 
         read_current(fixture.source(None, true)),
         Err(ReadError::SidecarChanged)
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn complete_lyrics_detect_in_place_edits_with_a_restored_mtime() {
+    let fixture = Fixture::new();
+    let first = "Original words";
+    let replacement = "Replaced words";
+    assert_eq!(first.len(), replacement.len());
+    fs::write(&fixture.sidecar, first).unwrap();
+    let file = File::options()
+        .read(true)
+        .write(true)
+        .open(&fixture.sidecar)
+        .unwrap();
+    let before = file.metadata().unwrap();
+    let time = fs::FileTimes::new().set_modified(before.modified().unwrap());
+    for _ in 0..=100 {
+        fs::write(&fixture.sidecar, replacement).unwrap();
+        file.set_times(time).unwrap();
+        if !crate::scan::same_file_snapshot(&before, &file.metadata().unwrap()) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let after = file.metadata().unwrap();
+    assert_eq!(before.modified().unwrap(), after.modified().unwrap());
+    assert_eq!(before.len(), after.len());
+    assert!(!unchanged(&before, &after));
 }
 
 #[cfg(unix)]

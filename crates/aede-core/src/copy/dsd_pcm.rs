@@ -6,7 +6,6 @@ use std::{
     io::{self, Write},
     path::Path,
     process::{Command, Stdio},
-    time::SystemTime,
 };
 
 #[cfg(test)]
@@ -82,31 +81,10 @@ fn wave_header(frames: u64, channels: usize, mask: u32, rate: u32) -> Result<Vec
     out.extend(bytes.to_le_bytes());
     Ok(out)
 }
-#[derive(PartialEq, Eq)]
-struct Stamp {
-    bytes: u64,
-    modified: SystemTime,
-    #[cfg(unix)]
-    identity: (u64, u64),
-}
-fn stamp(metadata: Metadata) -> io::Result<Stamp> {
-    if !metadata.is_file() {
-        return Err(io::Error::other("DSD export requires a regular source"));
-    }
-    Ok(Stamp {
-        bytes: metadata.len(),
-        modified: metadata.modified()?,
-        #[cfg(unix)]
-        identity: {
-            use std::os::unix::fs::MetadataExt;
-            (metadata.dev(), metadata.ino())
-        },
-    })
-}
 struct Source<'a> {
     path: &'a Path,
     retained: File,
-    stamp: Stamp,
+    snapshot: Metadata,
     decoder: Decoder,
     frames: u64,
 }
@@ -116,10 +94,13 @@ impl<'a> Source<'a> {
         selection: Option<crate::sacd::Selection>,
         rate: aede_audio::dsd::ListeningRate,
     ) -> Result<Self, String> {
-        super::validate_source(path)?;
+        let before = super::output::regular_source(path)?;
         let retained = File::open(path).map_err(|e| e.to_string())?;
-        let original =
-            stamp(retained.metadata().map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+        let snapshot = retained.metadata().map_err(|e| e.to_string())?;
+        snapshot.modified().map_err(|e| e.to_string())?;
+        if !snapshot.is_file() || !crate::scan::same_file_snapshot(&before, &snapshot) {
+            return Err("DSD source changed before PCM export".into());
+        }
         let file = retained.try_clone().map_err(|e| e.to_string())?;
         let raw = match selection {
             Some(selection) => RawSource::from_sacd_selection(file, selection.native()),
@@ -135,7 +116,7 @@ impl<'a> Source<'a> {
         let value = Self {
             path,
             retained,
-            stamp: original,
+            snapshot,
             decoder,
             frames,
         };
@@ -143,14 +124,11 @@ impl<'a> Source<'a> {
         Ok(value)
     }
     fn current(&self) -> Result<(), String> {
-        super::validate_source(self.path)?;
-        for metadata in [self.retained.metadata(), std::fs::metadata(self.path)] {
-            if stamp(metadata.map_err(|e| e.to_string())?).map_err(|e| e.to_string())? != self.stamp
-            {
-                return Err("DSD source changed during PCM export".into());
-            }
+        let metadata = self.retained.metadata().map_err(|e| e.to_string())?;
+        if !crate::scan::same_file_snapshot(&self.snapshot, &metadata) {
+            return Err("DSD source changed during PCM export".into());
         }
-        Ok(())
+        super::validate_source_snapshot(self.path, &self.snapshot)
     }
     fn write(&mut self, writer: &mut impl Write) -> Result<u64, String> {
         let channels = self.decoder.info().channels;
@@ -337,7 +315,6 @@ pub(super) fn encode_with_rate(
             ));
         }
     }
-    source.current()?;
     let properties = crate::tags::read(destination)
         .map_err(|e| e.to_string())?
         .properties;
@@ -349,7 +326,7 @@ pub(super) fn encode_with_rate(
     {
         return Err("PCM exporter did not preserve its declared PCM24 profile".into());
     }
-    Ok(())
+    source.current()
 }
 #[cfg(test)]
 #[path = "dsd_pcm_tests.rs"]

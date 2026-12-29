@@ -13,7 +13,8 @@ pub struct ByteBound {
 }
 
 impl ByteBound {
-    pub(super) fn parse(raw: &str) -> Result<Option<Self>, QueryError> {
+    /// Parse a nonnegative decimal or an omitted range endpoint.
+    pub fn parse(raw: &str) -> Result<Option<Self>, QueryError> {
         let raw = raw.trim();
         if raw.is_empty() {
             return Ok(None);
@@ -71,11 +72,13 @@ impl ByteBound {
         }))
     }
 
-    pub(super) fn as_str(&self) -> &str {
+    /// The original trimmed spelling for serializing the expression.
+    pub fn as_str(&self) -> &str {
         &self.raw
     }
 
-    pub(super) fn compare_to_bytes(&self, bytes: u64) -> Ordering {
+    /// Compare the supplied integer byte count against this bound.
+    pub fn compare_to_bytes(&self, bytes: u64) -> Ordering {
         let Some(whole) = self.whole else {
             return Ordering::Less;
         };

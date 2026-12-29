@@ -198,6 +198,7 @@ fn check_flac(file: &mut std::fs::File, max_bytes: usize) -> Result<Report, TagE
     let mut frames = 0usize;
     let mut verified_samples = 0u64;
     let mut verified_to = 0usize;
+    let mut variable_blocks = None;
 
     while let Some(frame) = super::flac::read_frame(&mut reader, &stream_info) {
         let span = &frame.span;
@@ -217,6 +218,27 @@ fn check_flac(file: &mut std::fs::File, max_bytes: usize) -> Result<Report, TagE
             return Ok(damaged(
                 frames,
                 format!("frame {}: audio checksum mismatch", frames + 1),
+            ));
+        }
+        if *variable_blocks.get_or_insert(frame.variable_blocks) != frame.variable_blocks {
+            return Ok(damaged(
+                frames,
+                format!("frame {} changes the blocking strategy", frames + 1),
+            ));
+        }
+        let (expected, kind) = if frame.variable_blocks {
+            (verified_samples, "sample position")
+        } else {
+            (frames as u64, "frame number")
+        };
+        if frame.position != expected {
+            return Ok(damaged(
+                frames,
+                format!(
+                    "frame {}: unexpected {kind} {}, expected {expected}",
+                    frames + 1,
+                    frame.position
+                ),
             ));
         }
 
@@ -320,8 +342,22 @@ fn check_ogg(file: &mut std::fs::File, max_bytes: usize) -> Result<Report, TagEr
             ));
         }
 
-        // Removing whole pages leaves their neighbours' CRCs untouched.
+        let version = data[offset + 4];
         let flags = data[offset + 5];
+        if version != 0 {
+            return Ok(damaged_ogg(
+                pages,
+                format!("page {}: unsupported Ogg page version {version}", pages + 1),
+            ));
+        }
+        if flags & !0b111 != 0 {
+            return Ok(damaged_ogg(
+                pages,
+                format!("page {}: reserved Ogg page flags are set", pages + 1),
+            ));
+        }
+
+        // Removing whole pages leaves their neighbours' CRCs untouched.
         let serial = u32::from_le_bytes([
             data[offset + 14],
             data[offset + 15],
@@ -355,6 +391,15 @@ fn check_ogg(file: &mut std::fs::File, max_bytes: usize) -> Result<Report, TagEr
                         pages,
                         format!(
                             "page {}: missing beginning of logical stream {serial}",
+                            pages + 1
+                        ),
+                    ));
+                }
+                if segments.first().is_none_or(|&segment| segment == 0) {
+                    return Ok(damaged_ogg(
+                        pages,
+                        format!(
+                            "page {}: empty beginning of logical stream {serial}",
                             pages + 1
                         ),
                     ));

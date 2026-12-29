@@ -43,6 +43,37 @@ fn stereo_sources_can_use_a_four_output_interface_without_a_stereo_device_format
     );
 }
 #[test]
+fn a_default_mono_route_does_not_hide_a_supported_stereo_or_front_pair_route() {
+    let default = config(1, 48_000).with_sample_rate(48_000);
+    for (widths, expected) in [
+        (vec![1, 4, 2], Some(2)),
+        (vec![1, 8, 4], Some(4)),
+        (vec![1], None),
+    ] {
+        let output = stereo_replacement(
+            default,
+            widths.into_iter().map(|channels| config(channels, 48_000)),
+            Some(default.sample_rate()),
+            Some(48_000),
+            true,
+        );
+        assert_eq!(output.map(|config| config.channels()), expected);
+        assert!(output.is_none_or(|config| config.sample_rate() == 48_000));
+    }
+
+    assert!(
+        stereo_replacement(
+            default,
+            [config(2, 96_000), config(4, 96_000)],
+            Some(default.sample_rate()),
+            Some(48_000),
+            true,
+        )
+        .is_none()
+    );
+}
+
+#[test]
 fn padded_stereo_chooses_the_narrowest_supported_interface_and_refuses_invalid_widths() {
     let default = config(8, 48000).with_sample_rate(48000);
     let chosen = padded_stereo_configuration(
@@ -82,6 +113,9 @@ fn native_speaker_negotiation_preserves_exact_channels_without_inventing_an_upmi
     }
     assert!(source_configuration(configs(), 7, 48000, cpal::SampleFormat::F32).is_none());
     assert!(source_configuration(configs(), 8, 192000, cpal::SampleFormat::F32).is_none());
+    assert!(
+        source_configuration([config(6, 768_000)], 6, 768_000, cpal::SampleFormat::F32).is_none()
+    );
 }
 #[test]
 fn pcm_negotiation_ignores_dsd_even_when_the_device_prefers_it() {

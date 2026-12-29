@@ -9,8 +9,9 @@ Use --severity to focus on one class and --all to inspect the complete report. -
 The terminal report counts files without a stored integrity verdict and files without a supported checksum on separate lines. `aede check` can establish a verdict for files in the first group when their format provides a supported checksum.
 
 A suggested artist match based on initials requires the same final word in both names and a single spelling that abbreviates the other's given names, as in `O. Osbourne` and `Ozzy Osbourne`.
+The suggested Bash or Zsh command quotes both names literally, including quotation marks and names beginning with a hyphen.
 
-Release comparisons use the type tags of the edition's tracks, including selected members of disc images. A type disagreement identifies the file that supplied the tag. A source label can match any complete label name on the edition. Dates are compared up to their shared precision, so `1959-08` agrees with `1959-08-17`.
+Release comparisons use the type tags of the edition's tracks, including selected members of disc images. A type disagreement identifies the file that supplied the tag. A source label can match any complete label name on the edition. Dates are compared at their shared precision, so `195908` and `1959-08` both agree with `1959-08-17`. A date disagreement identifies a file whose tags supply the edition's date when that evidence is available.
 
 Source comparisons use the literal spelling when a value consists entirely of punctuation or symbols. Missing values provide no evidence for a comparison.
 
@@ -32,7 +33,11 @@ Within the same tagged title and artist set, different valid MusicBrainz recordi
 
 Album duplicate and alternate-edition suggestions require the same compilation status. A conflict between valid MusicBrainz release-group UUIDs or between the recording UUIDs of corresponding tracks prevents an album link even when titles and durations match.
 
+The recoverable space shown for duplicate albums uses the smaller estimate for the two editions. Each whole file counts once and only when all of its catalogue placements belong to that edition.
+
 When two corresponding tracks have no shared recording UUID, their main performer credits must be compatible. Two known lists with no artist in common prevent the album link. A missing credit list leaves the other matching criteria in use.
+
+A track duplicate remains visible when any pair of occurrences lacks a direct album duplicate or alternate-edition link. A retained album link to itself supplies no duplicate or alternate-edition evidence.
 
 A track explicitly numbered 0 differs from an unnumbered track when comparing album track lists. Encoding comparison ignores case and surrounding whitespace in codec names. A zero sample rate, bit depth, channel count or bitrate is treated as unknown. Actual encoding differences can still distinguish alternate editions.
 
@@ -41,6 +46,8 @@ Matching Chromaprint fingerprints are evidence of acoustic similarity. The compa
 For SACD images, missing-title and duplicate diagnostics use the selected track’s title from the cached track table. A track with no title is reported even when the disc has a title.
 
 For APE tracks indexed from a CUE sheet, `doctor` reports missing track titles. Only titles supplied by the sheet contribute to title-based track duplicate suggestions.
+
+Diagnostics for individual tracks inside a shared file name the ISO member, the CUE sheet and track, or the SACD track and area. The associated file remains the path to the physical source.
 
 The missing-album diagnostic applies to tracks outside a catalogue edition. An untitled SACD that was catalogued under its filename belongs to an edition. The missing-track-number diagnostic applies to tracks in an edition, where their numbers help establish playback order.
 
@@ -52,13 +59,17 @@ A track without a known number can fill a gap on its disc, and any track can sup
 
 When a file contains repeated track or disc totals, `doctor` uses the largest readable total, including the total in a number written as `1/12`. A declared disc total below a known disc position is omitted from the warning. Gaps between known discs are still reported.
 
-Missing-disc diagnosis can combine folders with the same valid MusicBrainz edition UUID even when their titles or artist credits differ. UUIDs are compared case-insensitively. Where an identifier is missing or malformed, the fallback requires the same title and a known matching album artist. Different valid release-group UUIDs disqualify that fallback and prevent inferred duplicate or alternate edition links, including when those UUIDs are only retained in the catalogue's release groups. Symbol-only titles are compared literally. The diagnostic reads the catalogue without modifying the editions or source audio.
+A value such as `/12` can supply a total without a position. A malformed position such as `unknown/12` supplies no total. A total must be a whole integer, so `12.5` and `2024-01-01` are ignored.
+
+Missing-disc diagnosis can combine folders with the same valid MusicBrainz edition UUID even when their titles, artist credits or years differ. UUIDs are compared case-insensitively. Where an identifier is missing or malformed, the fallback requires the same title and a known matching album artist. If both editions have a known year, their years must also agree. Different valid release-group UUIDs disqualify that fallback and prevent inferred duplicate or alternate edition links, including when those UUIDs are only retained in the catalogue's release groups. Symbol-only titles are compared literally. The diagnostic reads the catalogue without modifying the editions or source audio.
 
 For image members, album completeness uses each member's declared track/disc totals and embedded-art presence. A container's numbering or artwork cannot leak into another internal album. CUE selections retain their shared APE source's declared totals. These checks describe retained metadata; artwork extraction and delivery have their own supported profiles.
 
 Cover presence requires embedded artwork or a nonblank stored cover path without NUL characters.
 
 Mixed-quality warnings compare identified codec names without regard to case or surrounding whitespace and compare positive sample rates independently. They use the selected programmes, including audio members inside an image. An ISO container can hold members with different formats. Reports of incomplete albums, mixed quality and duplicate tracks list each source file once per issue, even when several tracks refer to it. This is recomputed from retained catalogue metadata each time `doctor` runs.
+
+The incomplete source credits diagnostic counts each recording once and lists every distinct physical file with a retained trusted answer whose relationship lookup is incomplete. A trusted completed lookup for the same recording clears that finding.
 
 ## Syntax and arguments
 

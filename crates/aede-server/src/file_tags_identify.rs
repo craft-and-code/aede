@@ -64,9 +64,10 @@ async fn identify(
             Input::Analyze { reference, service_keys } => {
                 let catalog = catalog(&state)?;
                 let path = selected(&catalog, &reference)?;
-                let key = service_keys.and_then(|k| k.acoustid).or_else(acoustid::key)
-                    .filter(|k| !k.trim().is_empty() && k.len() <= 1024 && !k.chars().any(char::is_control))
+                let keys = service_keys.unwrap_or_default();
+                let key = keys.acoustid.or_else(acoustid::key)
                     .ok_or_else(|| error(StatusCode::BAD_REQUEST,"file_tags_acoustid_key_required","AcoustID application key required"))?;
+                let user_key = keys.acoustid_user.or_else(acoustid::user_key);
                 let row = read_file(&catalog, &reference, &mut Default::default(), false)?.ok_or_else(|| denied("file unavailable"))?;
                 if row["read_only"].as_str().is_some() { return Err(denied("file tags are read-only")); }
                 let program = fingerprint::find().ok_or_else(|| error(StatusCode::BAD_REQUEST,"file_tags_fpcalc_required",fingerprint::missing()))?;
@@ -74,9 +75,9 @@ async fn identify(
                 let fp = fingerprint::of_checked(&program, &path, std::time::Duration::from_secs(300), || current().map_err(|_| "account changed".into())).map_err(|message| error(StatusCode::BAD_REQUEST,"file_tags_fingerprint_failed",message))?;
                 require_revision(&path, held)?;
                 current()?;
-                let seconds = fp.seconds.to_string();
+                let lookup = acoustid::Lookup::new(&key, user_key.as_deref(), &fp.data, fp.seconds);
                 let reply = state.tag_musicbrainz.0.lock().map_err(|_| denied("provider busy"))?
-                    .post_form_json(acoustid::WEB_SERVICE, &[("meta", "recordings releasegroups"), ("duration", &seconds), ("fingerprint", &fp.data)], &[("Acoustid-App-Key", &key)]).map_err(acoustid_transport_failure)?;
+                    .acoustid_lookup(&lookup).map_err(acoustid_transport_failure)?;
                 let matches = matches_for_file(&reply, &path, held)?;
                 let approval = identity.session.as_ref().is_none_or(|p| p.owner != accounts::LOCAL_OWNER);
                 json!({"items":[row],"errors":[],"requires_approval":approval,"identification":{"reference":reference,"revision":held,"matches":matches,"source":"https://acoustid.org/"}})
@@ -115,7 +116,7 @@ fn acoustid_refused() -> ApiError {
     error(
         StatusCode::BAD_REQUEST,
         "file_tags_acoustid_refused",
-        "AcoustID refused the lookup. Check the configured key.",
+        "AcoustID refused the lookup. Check the configured keys.",
     )
 }
 
@@ -140,6 +141,21 @@ fn matches_for_file(
 fn matches(reply: &aede_core::json::Json) -> Result<Vec<Value>, ApiError> {
     let candidates = acoustid::checked_candidates(reply).map_err(|failure| match failure {
         acoustid::LookupFailure::Provider(_) => acoustid_refused(),
+        failure @ acoustid::LookupFailure::InvalidApplicationKey => error(
+            StatusCode::BAD_REQUEST,
+            "file_tags_acoustid_application_key_invalid",
+            failure.to_string(),
+        ),
+        failure @ acoustid::LookupFailure::InvalidUserKey => error(
+            StatusCode::BAD_REQUEST,
+            "file_tags_acoustid_user_key_invalid",
+            failure.to_string(),
+        ),
+        failure @ acoustid::LookupFailure::UserKeyRequired => error(
+            StatusCode::BAD_REQUEST,
+            "file_tags_acoustid_user_key_required",
+            failure.to_string(),
+        ),
         acoustid::LookupFailure::Malformed(reason) => error(
             StatusCode::BAD_GATEWAY,
             "file_tags_acoustid_response",

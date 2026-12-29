@@ -34,7 +34,7 @@ pub mod transcode;
 pub(crate) use output::regular_destination;
 pub use output::{
     TemporaryOutput, file_matches_bytes, files_match, validate_destination,
-    validate_filesystem_names, validate_new_publication, validate_source,
+    validate_filesystem_names, validate_new_publication, validate_source, validate_source_snapshot,
 };
 use transcode::Target;
 
@@ -277,9 +277,8 @@ pub fn staged_output_path(
     Ok(Placement::default().place(&renamed, relative, true))
 }
 
-/// Works out what copying these tracks would mean. Writes nothing, and reads
-/// the disk only to list what sits beside the audio: every other answer comes
-/// from the catalog.
+/// Works out what copying these tracks would mean from the catalog and
+/// companion-file metadata, without writing anything.
 pub fn plan(catalog: &Catalog, tracks: &[Id], recipe: &Recipe) -> Plan {
     plan_with_companion_exclusions(catalog, tracks, recipe, &catalog.excluded)
 }
@@ -291,7 +290,25 @@ pub fn plan_with_companion_exclusions(
     recipe: &Recipe,
     excluded: &[String],
 ) -> Plan {
-    plan_with_companions(catalog, tracks, recipe, excluded, false)
+    plan_with_companions(catalog, tracks, recipe, false, |path| {
+        companion_is_excluded(path, excluded)
+    })
+}
+
+/// Plan a local copy with an extra companion skip policy, alongside catalogue exclusions.
+/// A failed inspection refuses the affected source before any output is written.
+pub fn plan_with_companion_filter(
+    catalog: &Catalog,
+    tracks: &[Id],
+    recipe: &Recipe,
+    skip: impl Fn(&Path) -> std::io::Result<bool>,
+) -> Plan {
+    plan_with_companions(catalog, tracks, recipe, false, |path| {
+        if companion_is_excluded(path, &catalog.excluded)? {
+            return Ok(true);
+        }
+        skip(path).map_err(|error| extra_error(path, error))
+    })
 }
 
 /// Plan originals streamed and staged one track at a time by a remote client.
@@ -303,15 +320,17 @@ pub fn plan_streamed_originals(
     recipe: &Recipe,
     excluded: &[String],
 ) -> Plan {
-    plan_with_companions(catalog, tracks, recipe, excluded, true)
+    plan_with_companions(catalog, tracks, recipe, true, |path| {
+        companion_is_excluded(path, excluded)
+    })
 }
 
 fn plan_with_companions(
     catalog: &Catalog,
     tracks: &[Id],
     recipe: &Recipe,
-    excluded: &[String],
     streamed: bool,
+    skip_companion: impl Fn(&Path) -> Result<bool, Failed>,
 ) -> Plan {
     let (extras, restrict_names) = (recipe.extras, recipe.restrict_names);
     let mut out = Plan::default();
@@ -389,7 +408,7 @@ fn plan_with_companions(
                 .release(*release_id)
                 .and_then(|r| r.cover_path.as_deref())
             {
-                match companion_is_excluded(Path::new(cover), excluded) {
+                match skip_companion(Path::new(cover)) {
                     Ok(false) => wanted.push((cover.to_string(), ItemKind::Cover)),
                     Ok(true) => {}
                     Err(failure) => out.rejected.push(failure),
@@ -400,7 +419,7 @@ fn plan_with_companions(
     let mut companion_folders = BTreeMap::new();
     if matches!(extras, Extras::Images | Extras::All) {
         for folder in folders {
-            match beside(folder, extras, excluded, streamed) {
+            match beside(folder, extras, &skip_companion, streamed) {
                 Ok(paths) => {
                     for path in paths {
                         if streamed {
@@ -443,14 +462,13 @@ fn plan_with_companions(
             out.rootless.push(PathBuf::from(path));
             continue;
         };
-        let file = files.get(path.as_str()).copied();
-        // Only the audio is ever encoded: a cover is a cover on any device.
-        let convert = match kind {
-            ItemKind::Audio => {
-                file.and_then(|f| conversion_for(&f.properties, &f.path, recipe.convert))
-            }
-            _ => None,
+        let file = if kind == ItemKind::Audio {
+            files.get(path.as_str()).copied()
+        } else {
+            None
         };
+        // Only catalogue audio is encoded. Measure companions on disk.
+        let convert = file.and_then(|f| conversion_for(&f.properties, &f.path, recipe.convert));
         // Said once, before anything is written, rather than left for a
         // player to discover: an encode that quietly drops a cover or a tag
         // is a wrong answer standing in for a missing one.
@@ -469,6 +487,19 @@ fn plan_with_companions(
                 out.tags_the_target_cannot_hold += 1;
             }
         }
+        let size = match file {
+            Some(file) => estimated_audio_size(&file.properties, file.size, convert, recipe),
+            None => match output::regular_source(Path::new(&path)) {
+                Ok(metadata) => metadata.len(),
+                Err(reason) => {
+                    out.rejected.push(Failed {
+                        source: PathBuf::from(&path),
+                        reason,
+                    });
+                    continue;
+                }
+            },
+        };
         // The extension changes **before** the name is placed, so that two
         // sources landing on one name — `01.flac` and `01.wav` both becoming
         // `01.mp3` — are seen as the collision they are rather than one file
@@ -484,12 +515,6 @@ fn plan_with_companions(
                 to: placed.clone(),
             });
         }
-        let encoded_size = file
-            .map(|f| f.size)
-            .unwrap_or_else(|| std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0));
-        let size = file.map_or(encoded_size, |f| {
-            estimated_audio_size(&f.properties, encoded_size, convert, recipe)
-        });
         out.items.push(Item {
             image_member: None,
             sacd: None,
@@ -660,11 +685,18 @@ fn estimated_audio_size(
         Some(target)
             if properties.codec == "dsd" && matches!(target, Target::Wav | Target::Flac) =>
         {
-            let duration = u128::from(properties.duration_ms.unwrap_or(0)) + 1;
-            let channels = u128::from(properties.channels.unwrap_or(6));
-            let pcm =
-                (duration * u128::from(recipe.dsd_pcm_rate.hz())).div_ceil(1000) * channels * 3
-                    + 69;
+            let pcm_rate = u128::from(recipe.dsd_pcm_rate.hz());
+            let payload = if let Some(duration) = properties.duration_ms {
+                let duration = u128::from(duration) + 1;
+                let channels =
+                    u128::from(properties.channels.filter(|&count| count > 0).unwrap_or(6));
+                (duration * pcm_rate).div_ceil(1000) * channels * 3
+            } else {
+                // Allow at least the expansion from raw one-bit DSD64 to 24-bit PCM.
+                let source = u128::from(encoded_size);
+                (source * pcm_rate * 24).div_ceil(2_822_400).max(source * 2)
+            };
+            let pcm = payload + 69;
             let bytes = if target == Target::Flac {
                 pcm * 11 / 10 + 16_384
             } else {
@@ -674,7 +706,7 @@ fn estimated_audio_size(
         }
         Some(target) => {
             if target == Target::Wav
-                && let Some(bytes) = transcode::estimated_wave_size(properties)
+                && let Some(bytes) = transcode::estimated_wave_size(properties, encoded_size)
             {
                 bytes
             } else {
@@ -734,12 +766,12 @@ impl Plan {
 fn beside(
     folder: &str,
     extras: Extras,
-    excluded: &[String],
+    skip_companion: &impl Fn(&Path) -> Result<bool, Failed>,
     streamed: bool,
 ) -> Result<Vec<String>, Failed> {
     let folder = Path::new(folder);
     let mut found: Vec<String> = Vec::new();
-    let folders = add_files_of(folder, extras, excluded, streamed, &mut found)?;
+    let folders = add_files_of(folder, extras, skip_companion, streamed, &mut found)?;
     // Aède writes what it draws or keeps beside a track into a subfolder of
     // its own rather than into the album folder directly — `spectrograms/`
     // today, and both `Extras::Images` and `Extras::All` are documented to
@@ -748,7 +780,7 @@ fn beside(
     // folder inside `spectrograms/` would not be Aède's, and guessing at its
     // shape is not this function's business.
     for folder in folders {
-        add_files_of(&folder, extras, excluded, streamed, &mut found)?;
+        add_files_of(&folder, extras, skip_companion, streamed, &mut found)?;
     }
     found.sort();
     Ok(found)
@@ -763,11 +795,11 @@ fn beside(
 fn add_files_of(
     folder: &Path,
     extras: Extras,
-    excluded: &[String],
+    skip_companion: &impl Fn(&Path) -> Result<bool, Failed>,
     streamed: bool,
     found: &mut Vec<String>,
 ) -> Result<Vec<PathBuf>, Failed> {
-    if companion_is_excluded(folder, excluded)? {
+    if skip_companion(folder)? {
         return Ok(Vec::new());
     }
     let entries = std::fs::read_dir(folder).map_err(|error| extra_error(folder, error))?;
@@ -803,7 +835,7 @@ fn add_files_of(
         if extras == Extras::Images && !is_image(&name) {
             continue;
         }
-        if companion_is_excluded(&path, excluded)? {
+        if skip_companion(&path)? {
             continue;
         }
         let source = path.to_str().ok_or_else(|| Failed {
@@ -1013,6 +1045,48 @@ pub fn copy_one_checked(
     replace: bool,
     verify_existing: bool,
 ) -> Result<Wrote, String> {
+    copy_checked(
+        source,
+        destination,
+        expected_size,
+        verify,
+        replace,
+        verify_existing,
+        || TemporaryOutput::new(destination),
+    )
+}
+
+/// Copy a planned file below an existing destination base without recreating that base.
+pub fn copy_one_checked_below(
+    source: &Path,
+    base: &Path,
+    relative: &Path,
+    expected_size: u64,
+    verify: bool,
+    replace: bool,
+    verify_existing: bool,
+) -> Result<Wrote, String> {
+    validate_destination(base, relative)?;
+    copy_checked(
+        source,
+        &base.join(relative),
+        expected_size,
+        verify,
+        replace,
+        verify_existing,
+        || TemporaryOutput::new_below(base, relative),
+    )
+}
+
+fn copy_checked(
+    source: &Path,
+    destination: &Path,
+    expected_size: u64,
+    verify: bool,
+    replace: bool,
+    verify_existing: bool,
+    stage: impl FnOnce() -> Result<TemporaryOutput, String>,
+) -> Result<Wrote, String> {
     let source_snapshot = output::regular_source(source)?;
     let source_size = source_snapshot.len();
     if let (Ok(source_path), Ok(destination_path)) =
@@ -1029,7 +1103,10 @@ pub fn copy_one_checked(
     } else {
         output::regular_destination(destination)?
     };
-    if let Some(existing) = &existing {
+    // Two empty files cannot verify a transfer planned from a nonempty source.
+    if let Some(existing) = &existing
+        && (source_size > 0 || expected_size == 0)
+    {
         if verify_existing {
             let matches = files_match(source, destination)?;
             output::validate_source_snapshot(source, &source_snapshot)?;
@@ -1041,7 +1118,7 @@ pub fn copy_one_checked(
                 )),
             };
         }
-        if existing.len() == source_size && (source_size > 0 || expected_size == 0) {
+        if existing.len() == source_size {
             return Ok(Wrote::Skipped);
         }
     }
@@ -1057,7 +1134,7 @@ pub fn copy_one_checked(
             destination.display()
         ));
     }
-    let temporary = TemporaryOutput::new(destination)?;
+    let temporary = stage()?;
     let written = std::fs::copy(source, temporary.path())
         .map_err(|error| format!("{} → {}: {error}", source.display(), destination.display()))?;
     if written != expected_size {

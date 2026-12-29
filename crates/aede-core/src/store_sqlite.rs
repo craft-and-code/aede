@@ -11,6 +11,8 @@ use crate::text;
 
 #[path = "store_sqlite_browse.rs"]
 pub mod browse;
+#[path = "store_sqlite_incremental.rs"]
+mod incremental;
 
 /// Filename of the selected SQLite catalog in Aède's data directory.
 pub const FILE: &str = "catalog.sqlite3";
@@ -19,12 +21,18 @@ const MIGRATION_BACKUP_SUFFIX: &str = ".sqlite3.bak";
 const MIGRATION_BACKUP_LIMIT: u16 = 1000;
 const APPLICATION_ID: u32 = 0x4145_4445;
 const SCHEMA_VERSION: u32 = 2;
-const SCHEMA: &str = include_str!("../schema.sql");
+const SCHEMA: &str = concat!(
+    include_str!("../schema.sql"),
+    "\n",
+    include_str!("../track_search.sql")
+);
+const SEARCH_SCHEMA: &str = include_str!("../track_search.sql");
 #[cfg(test)]
 #[path = "store_sqlite_legacy_tests.rs"]
 pub(super) mod legacy_tests;
 #[path = "store_sqlite_normalized.rs"]
 mod normalized;
+pub(crate) use normalized::validate as validate_database;
 #[cfg(test)]
 #[path = "store_sqlite_normalized_tests.rs"]
 mod normalized_tests;
@@ -77,13 +85,13 @@ pub(super) fn require_no_journal(path: &Path) -> Result<(), StoreError> {
 pub(crate) fn preflight_repair(path: &Path) -> Result<(), StoreError> {
     // Only the main file can identify the database before its pending pages
     // are opened. Preserve an unrecognised database and its recovery files.
-    if !exists(path)? || !has_catalogue_header(path) {
+    if !exists(path)? || !has_application_header(path, APPLICATION_ID) {
         return require_no_journal(path);
     }
     Ok(())
 }
 
-fn has_catalogue_header(path: &Path) -> bool {
+pub(crate) fn has_application_header(path: &Path, application_id: u32) -> bool {
     use std::io::Read;
 
     // SQLite stores the big-endian application ID at byte offset 68.
@@ -92,11 +100,11 @@ fn has_catalogue_header(path: &Path) -> bool {
         .and_then(|mut file| file.read_exact(&mut header))
         .is_ok()
         && header.starts_with(b"SQLite format 3\0")
-        && header[68..] == APPLICATION_ID.to_be_bytes()
+        && header[68..] == application_id.to_be_bytes()
 }
 
 fn recover_rollback(path: &Path) -> Result<(), StoreError> {
-    if !has_catalogue_header(path) {
+    if !has_application_header(path, APPLICATION_ID) {
         return Err(StoreError::Invalid(
             "cannot recover a SQLite journal without an Aède catalog header",
         ));
@@ -143,12 +151,8 @@ pub fn migrate(data_dir: &Path) -> Result<bool, StoreError> {
     // Refuse a known recovery conflict before initializing the independent conclusions.
     require_no_journal(&database)?;
     let legacy = data_dir.join(CATALOG_FILE);
-    let catalog = if exists(&legacy)? {
-        super::load_catalog_only(&legacy)?
-    } else {
-        None
-    };
-    save_before_publish(&database, catalog.as_ref(), false, || {
+    let catalog = super::load_snapshot_part(&legacy, super::load_catalog_only)?;
+    save_before_publish(&database, catalog.as_ref(), false, false, || {
         if let Some(catalog) = &catalog {
             super::migrate_conclusions(catalog, &database)?;
         }
@@ -167,13 +171,14 @@ pub(super) fn save(
     catalog: Option<&Catalog>,
     replace: bool,
 ) -> Result<(), StoreError> {
-    save_before_publish(path, catalog, replace, || Ok(()))
+    save_before_publish(path, catalog, replace, false, || Ok(()))
 }
 
 pub(super) fn save_before_publish(
     path: &Path,
     catalog: Option<&Catalog>,
     replace: bool,
+    scan: bool,
     before_publish: impl FnOnce() -> Result<(), StoreError>,
 ) -> Result<(), StoreError> {
     if replace && exists(path)? {
@@ -184,7 +189,18 @@ pub(super) fn save_before_publish(
     } else {
         0
     };
-    publish(path, catalog, replace, previous, false, before_publish)
+    publish(
+        path,
+        catalog,
+        replace,
+        previous,
+        if scan {
+            Publication::Scan
+        } else {
+            Publication::Full
+        },
+        before_publish,
+    )
 }
 
 fn previous_revision(path: &Path, allow_unreadable: bool) -> Result<i64, StoreError> {
@@ -218,7 +234,20 @@ fn previous_revision(path: &Path, allow_unreadable: bool) -> Result<i64, StoreEr
 pub(super) fn restore(path: &Path, catalog: &Catalog) -> Result<(), StoreError> {
     preflight_repair(path)?;
     let previous = previous_revision(path, true)?;
-    publish(path, Some(catalog), true, previous, true, || Ok(()))
+    publish(
+        path,
+        Some(catalog),
+        true,
+        previous,
+        Publication::Repair,
+        || Ok(()),
+    )
+}
+
+enum Publication {
+    Scan,
+    Full,
+    Repair,
 }
 
 fn publish(
@@ -226,7 +255,7 @@ fn publish(
     catalog: Option<&Catalog>,
     replace: bool,
     previous: i64,
-    repair: bool,
+    mode: Publication,
     before_publish: impl FnOnce() -> Result<(), StoreError>,
 ) -> Result<(), StoreError> {
     let existing = exists(path)?;
@@ -247,7 +276,7 @@ fn publish(
             }
             // Explicit repair may replace an unreadable catalogue, but not
             // while pending pages could later overwrite the replacement.
-            Err(_) if repair => require_no_journal(path)?,
+            Err(_) if matches!(mode, Publication::Repair) => require_no_journal(path)?,
             Err(error) => return Err(error),
         }
     }
@@ -261,16 +290,20 @@ fn publish(
                 .checked_add(1)
                 .ok_or(StoreError::Invalid("catalog revision overflow"))?,
         );
-    let output = crate::copy::TemporaryOutput::new(path).map_err(io::Error::other)?;
-    let mut file = std::fs::OpenOptions::new();
-    file.write(true).create_new(true);
-    #[cfg(unix)]
+    let staged = if existing
+        && replace
+        && previous > 0
+        && matches!(mode, Publication::Scan)
+        && let Some(catalog) = catalog
     {
-        use std::os::unix::fs::OpenOptionsExt;
-        file.mode(0o600);
-    }
-    drop(file.open(output.path())?);
-    {
+        incremental::stage(path, catalog, previous, revision)?
+    } else {
+        None
+    };
+    let output = if let Some(output) = staged {
+        output
+    } else {
+        let output = private_output(path)?;
         let mut connection = Connection::open(output.path())?;
         connection.pragma_update(None, "foreign_keys", true)?;
         let transaction = connection.transaction()?;
@@ -284,7 +317,8 @@ fn publish(
         normalized::validate(&transaction)?;
         transaction.commit()?;
         connection.close().map_err(|(_, error)| error)?;
-    }
+        output
+    };
     before_publish()?;
     if replace {
         output.publish()
@@ -293,6 +327,19 @@ fn publish(
     }
     .map_err(io::Error::other)?;
     Ok(())
+}
+
+fn private_output(path: &Path) -> Result<crate::copy::TemporaryOutput, StoreError> {
+    let output = crate::copy::TemporaryOutput::new(path).map_err(io::Error::other)?;
+    let mut file = std::fs::OpenOptions::new();
+    file.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        file.mode(0o600);
+    }
+    drop(file.open(output.path())?);
+    Ok(output)
 }
 
 fn write_catalog(
@@ -328,7 +375,7 @@ fn write_catalog(
     write_search(connection, catalog)
 }
 
-fn write_search(connection: &Connection, catalog: &Catalog) -> Result<(), StoreError> {
+fn track_credits(catalog: &Catalog) -> Vec<Vec<&str>> {
     let mut credits = vec![Vec::new(); catalog.tracks.len()];
     for credit in &catalog.credits {
         if credit.entity_kind == EntityKind::Track
@@ -340,24 +387,56 @@ fn write_search(connection: &Connection, catalog: &Catalog) -> Result<(), StoreE
             }
         }
     }
+    credits
+}
+
+fn search_text(catalog: &Catalog, track: &Track, credits: &[&str]) -> String {
+    let mut searchable = String::new();
+    for field in track_search_fields(catalog, track).chain(credits.iter().copied()) {
+        searchable.push_str(&text::normalize(field));
+        // Search must not join text across two separate fields.
+        searchable.push('\u{1f}');
+    }
+    searchable
+}
+
+fn write_search(connection: &Connection, catalog: &Catalog) -> Result<(), StoreError> {
+    let credits = track_credits(catalog);
     let mut insert = connection.prepare("INSERT INTO track_text VALUES(?,?)")?;
     for (ordinal, track) in catalog.tracks.iter().enumerate() {
         if track.id as usize != ordinal {
             return Err(StoreError::Invalid("track identifiers are not contiguous"));
         }
-        let mut searchable = String::new();
-        for field in track_search_fields(catalog, track).chain(credits[ordinal].iter().copied()) {
-            searchable.push_str(&text::normalize(field));
-            // Search must not join text across two separate fields.
-            searchable.push('\u{1f}');
-        }
+        let searchable = search_text(catalog, track, &credits[ordinal]);
         insert.execute(params![track.id, searchable])?;
     }
+    rebuild_search_index(connection)
+}
+
+fn rebuild_search_index(connection: &Connection) -> Result<(), StoreError> {
     connection.execute(
         "INSERT INTO track_search(track_search) VALUES ('rebuild')",
         [],
     )?;
     Ok(())
+}
+
+fn has_search_text(connection: &Connection) -> rusqlite::Result<bool> {
+    connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='track_text')",
+        [],
+        |row| row.get(0),
+    )
+}
+
+fn repair_search(connection: &Connection) -> Result<(), StoreError> {
+    let has_text = has_search_text(connection)?;
+    connection.execute_batch(SEARCH_SCHEMA)?;
+    if !has_text && let Some(catalog) = load_on(connection)? {
+        return write_search(connection, &catalog);
+    }
+    // Missing FTS alone needs only the external content, not a full graph load.
+    rebuild_search_index(connection)
 }
 
 fn sql_count(count: usize) -> Result<i64, StoreError> {
@@ -378,7 +457,8 @@ fn load_on(connection: &Connection) -> Result<Option<Catalog>, StoreError> {
     let Some((payload, count)) = catalog_header(connection)? else {
         return Ok(None);
     };
-    let Json::Obj(mut catalog) = json::parse(&payload).map_err(StoreError::Parse)? else {
+    let Json::Obj(mut catalog) = json::parse_unique_keys(&payload).map_err(StoreError::Parse)?
+    else {
         return Err(StoreError::Invalid("invalid SQLite catalog header"));
     };
     header_clock(connection, catalog.get("scanned_at").and_then(Json::as_u64))?;
@@ -397,7 +477,7 @@ fn load_on(connection: &Connection) -> Result<Option<Catalog>, StoreError> {
                 "SQLite catalog rows are not contiguous",
             ));
         }
-        table.push(json::parse(&payload).map_err(StoreError::Parse)?);
+        table.push(json::parse_unique_keys(&payload).map_err(StoreError::Parse)?);
     }
     let catalog = super::from_json(&Json::Obj(catalog))?;
     if sql_count(catalog.tracks.len())? != count {
@@ -439,17 +519,60 @@ fn catalog_header(connection: &Connection) -> Result<Option<(String, i64)>, Stor
             |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)),
         )
         .optional()?;
-    if header.is_none() {
-        let has_rows: bool = connection.query_row(
-            "SELECT EXISTS(SELECT 1 FROM catalog_row) OR EXISTS(SELECT 1 FROM track_text)",
-            [],
-            |row| row.get(0),
-        )?;
-        if has_rows {
-            return Err(StoreError::Invalid("SQLite catalog has rows but no header"));
-        }
+    if header.is_none()
+        && (connection
+            .prepare("SELECT 1 FROM catalog_row")?
+            .exists([])?
+            || (has_search_text(connection)?
+                && connection.prepare("SELECT 1 FROM track_text")?.exists([])?))
+    {
+        return Err(StoreError::Invalid("SQLite catalog has rows but no header"));
     }
     Ok(header)
+}
+
+struct IndexedHeader {
+    payload: Json,
+    revision: i64,
+    scanned_at: u64,
+    track_count: usize,
+}
+
+// Both public page readers must validate the same pinned publication, even for
+// filtered pages whose match count replaces the catalogue total.
+fn indexed_header(sql: &Connection, schema: u32) -> Result<Option<IndexedHeader>, StoreError> {
+    let Some((payload, count)) = catalog_header(sql)? else {
+        return Ok(None);
+    };
+    let payload = json::parse_unique_keys(&payload).map_err(StoreError::Parse)?;
+    let format = payload.field_u32("format_version").unwrap_or_default();
+    if !(1..=super::FORMAT_VERSION).contains(&format) {
+        return Err(StoreError::Version {
+            found: format,
+            expected: super::FORMAT_VERSION,
+        });
+    }
+    super::validate_catalogue_folder_paths(&payload)?;
+    let (revision, scanned_at) = header_clock(sql, payload.field_u64("scanned_at"))?;
+    let last = if schema == 1 {
+        "SELECT max(ordinal) FROM catalog_row WHERE kind='track'"
+    } else {
+        "SELECT max(ordinal) FROM track"
+    };
+    let last: Option<Id> = sql.query_row(last, [], |row| row.get(0))?;
+    if last.map_or(0, |id| i64::from(id) + 1) != count {
+        return Err(StoreError::Invalid(
+            "SQLite track count differs from catalog",
+        ));
+    }
+    let track_count =
+        usize::try_from(count).map_err(|_| StoreError::Invalid("invalid SQLite track count"))?;
+    Ok(Some(IndexedHeader {
+        payload,
+        revision,
+        scanned_at,
+        track_count,
+    }))
 }
 
 /// Text fields shared by the JSON search and the SQLite index.
@@ -526,26 +649,33 @@ pub fn track_window(
     limit: usize,
     query: &str,
 ) -> Result<TrackWindow, StoreError> {
-    track_window_on(&read_connection(path)?, offset, limit, query)
+    let sql = read_connection(path)?;
+    sql.execute_batch("BEGIN")?;
+    let schema = sql.pragma_query_value(None, "user_version", |r| r.get(0))?;
+    let header = indexed_header(&sql, schema)?
+        .ok_or(StoreError::Invalid("missing SQLite catalog header"))?;
+    let (ids, total) = track_window_on(&sql, header.track_count, offset, limit, query)?;
+    Ok(TrackWindow {
+        ids,
+        total,
+        scanned_at: header.scanned_at,
+        revision: header.revision,
+    })
 }
 
 fn track_window_on(
     connection: &Connection,
+    mut total: usize,
     offset: usize,
     limit: usize,
     query: &str,
-) -> Result<TrackWindow, StoreError> {
+) -> Result<(Vec<Id>, usize), StoreError> {
     if !(1..=200).contains(&limit) || query.len() > 1024 {
         return Err(StoreError::Invalid("invalid SQLite track window"));
     }
     let offset = i64::try_from(offset).unwrap_or(i64::MAX);
     let limit =
         i64::try_from(limit).map_err(|_| StoreError::Invalid("invalid track page limit"))?;
-    let (scanned_at, revision, mut total): (i64, i64, i64) = connection.query_row(
-        "SELECT scanned_at,revision,track_count FROM catalog_header WHERE singleton=1",
-        [],
-        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-    )?;
     let query = text::SearchText::new(query);
     let mut ids = Vec::new();
     if let Some(term) = &query {
@@ -562,11 +692,13 @@ fn track_window_on(
         } else {
             "track_text WHERE instr(searchable,?1)>0 AND ?2 IS NOT NULL".into()
         };
-        total = connection.query_row(
+        let matches: i64 = connection.query_row(
             &format!("SELECT count(*) FROM {from}"),
             params![needle, phrase],
             |row| row.get(0),
         )?;
+        total = usize::try_from(matches)
+            .map_err(|_| StoreError::Invalid("invalid SQLite track count"))?;
         let mut page = connection.prepare(&format!(
             "SELECT track_text.id FROM {from} ORDER BY track_text.id LIMIT ?3 OFFSET ?4"
         ))?;
@@ -580,8 +712,6 @@ fn track_window_on(
             ids.push(row?);
         }
     }
-    let total =
-        usize::try_from(total).map_err(|_| StoreError::Invalid("invalid SQLite track count"))?;
     // Only the unfiltered catalogue has dense IDs. A missing index row cannot
     // shift a page to its neighbour or return that neighbour twice.
     if ids.len() != (limit as usize).min(total.saturating_sub(offset as usize))
@@ -595,13 +725,7 @@ fn track_window_on(
             "SQLite track index differs from catalog",
         ));
     }
-    Ok(TrackWindow {
-        ids,
-        total,
-        scanned_at: u64::try_from(scanned_at)
-            .map_err(|_| StoreError::Invalid("invalid SQLite scan date"))?,
-        revision: catalogue_revision(revision)?,
-    })
+    Ok((ids, total))
 }
 
 #[cfg(test)]

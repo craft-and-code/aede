@@ -10,6 +10,8 @@ Avec `--lyrics --json`, chaque piste indique aussi la source et les lignes de pa
 
 Le JSON est écrit dans le terminal, ou dans le fichier demandé avec `--output`, avec les mêmes champs détaillés. Tous les formats utilisent les mêmes pistes sélectionnées après filtrage et pagination.
 
+Le terminal et le JSON détaillé utilisent la première valeur non vide de chaque tag de groupement ou de mouvement.
+
 Un numéro de disque égal à zéro est traité comme non renseigné sur la fiche piste. Dans la liste des pistes d’un album à plusieurs disques, ces pistes sont affichées sous le disque 1. Le JSON de la fiche piste conserve le zéro d’origine.
 
 Continue ouvre enregistrement, œuvres, album et artistes. Un enregistrement identifie une interprétation ; une piste la place dans une édition. CSV/M3U utilisent les fichiers correspondants. Ajouter artiste/album devant trop d’homonymes plutôt que supposer la première bonne édition.

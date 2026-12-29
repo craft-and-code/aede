@@ -1477,3 +1477,52 @@ fn collection_ids_follow_renames_and_never_select_another_owners_collection() {
         cleanup(&state);
     });
 }
+
+#[test]
+fn sqlite_annotation_round_trip_with_two_owners_and_shared_reader() {
+    use crate::accounts_test_support::{Fixture, http, login};
+    use crate::test_support::{encoded, start_server, test_runtime};
+    let runtime = test_runtime();
+    let fixture = Fixture::new();
+    let dir = &fixture.0.data_dir;
+    let catalog = fixture.0.catalog.blocking_read().clone().unwrap();
+    let target = EntityRef::of(&catalog, EntityKind::Track, 0).unwrap();
+    let route = format!("/api/me/v1/annotation?ref={}", encoded(&target.to_token()));
+    {
+        let _lock = StoreLock::try_acquire(dir).unwrap();
+        user::save(&UserData::default(), &user::user_path(dir)).unwrap();
+        user::sqlite::migrate(dir).unwrap();
+        store::sqlite::migrate(dir).unwrap();
+    }
+    let (address, server) = runtime.block_on(start_server(fixture.0.clone()));
+    let alice = login(address, "alice");
+    let bob = login(address, "bob");
+    let (status, result, _) = http(
+        address,
+        "PUT",
+        &route,
+        Some(&alice),
+        r#"{"loved":true,"rating":4,"note":"Alice"}"#,
+    );
+    assert_eq!(status, 200, "{result}");
+    {
+        let _reader = StoreLock::try_read(dir).unwrap();
+        let (status, current, _) = http(address, "GET", &route, Some(&alice), "");
+        assert_eq!(status, 200, "{current}");
+        assert_eq!(result, current);
+        let (status, current, _) = http(address, "GET", &route, Some(&bob), "");
+        assert_eq!(status, 200, "{current}");
+        assert!(current["annotation"].is_null());
+        assert_eq!(
+            http(address, "PUT", &route, Some(&alice), r#"{"loved":false}"#).0,
+            409
+        );
+    }
+    let (status, result, _) = http(address, "PUT", &route, Some(&bob), r#"{"rating":2}"#);
+    assert_eq!(status, 200, "{result}");
+    assert_eq!(
+        http(address, "GET", &route, Some(&alice), "").1["annotation"]["rating"],
+        4
+    );
+    server.abort();
+}

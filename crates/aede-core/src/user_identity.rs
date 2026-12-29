@@ -77,6 +77,12 @@ impl TrackIdentity {
             && self.metadata == current.metadata
     }
 
+    fn retain_fingerprint(&mut self, previous: &Self) {
+        if self.fingerprint.is_none() && self.same_metadata(previous) {
+            self.fingerprint.clone_from(&previous.fingerprint);
+        }
+    }
+
     fn matches(&self, file: &AudioFile) -> bool {
         let current = Self::of(file);
         self.same_metadata(&current)
@@ -225,9 +231,7 @@ impl UserData {
             .iter_mut()
             .find(|previous| previous.path == current.path)
         {
-            if current.fingerprint.is_none() && current.same_metadata(previous) {
-                current.fingerprint = previous.fingerprint.clone();
-            }
+            current.retain_fingerprint(previous);
             *previous = current;
         } else {
             self.track_identities.push(current);
@@ -235,7 +239,7 @@ impl UserData {
     }
 }
 
-fn personal_targets(data: &UserData) -> impl Iterator<Item = (&str, &EntityRef)> {
+pub(crate) fn personal_targets(data: &UserData) -> impl Iterator<Item = (&str, &EntityRef)> {
     data.annotations
         .iter()
         .map(|a| (a.owner.as_str(), &a.target))
@@ -679,7 +683,11 @@ fn reconcile_with_undos(data: &mut UserData, catalog: &Catalog, undos: &[Relink]
         .iter()
         .filter(|file| paths.contains(file.path.as_str()))
     {
-        identities.insert(file.path.clone(), TrackIdentity::of(file));
+        let mut current = TrackIdentity::of(file);
+        if let Some(previous) = identities.get(&file.path) {
+            current.retain_fingerprint(previous);
+        }
+        identities.insert(file.path.clone(), current);
     }
     paths.extend(relinked_track_paths(data));
     data.track_identities = identities

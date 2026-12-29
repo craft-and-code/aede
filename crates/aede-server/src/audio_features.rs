@@ -245,25 +245,7 @@ pub(super) fn facts(state: &ApiState) -> Result<std::sync::MutexGuard<'_, Facts>
     Ok(facts)
 }
 
-fn original_matches(input: &InputIdentity) -> bool {
-    let path = Path::new(&input.path);
-    if !path.is_absolute()
-        || path
-            .components()
-            .any(|part| matches!(part, std::path::Component::ParentDir))
-    {
-        return false;
-    }
-    std::fs::symlink_metadata(path).is_ok_and(|metadata| {
-        !metadata.file_type().is_symlink()
-            && aede_core::user::PlaybackSource {
-                size: input.size,
-                mtime: input.modified,
-                mtime_ns: Some(input.nanos),
-            }
-            .matches_metadata(&metadata)
-    })
-}
+use aede_core::audio_features::original_matches;
 pub(super) fn current<'a>(
     facts: &'a Facts,
     catalog: &Catalog,

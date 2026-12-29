@@ -10,6 +10,8 @@ With `--lyrics --json`, each track also includes its lyrics source and lines, wi
 
 JSON goes to standard output, or to the requested `--output` file while retaining the same detailed fields. All output formats use the same selected tracks after filtering and pagination.
 
+The terminal and detailed JSON use the first nonblank value for each work/grouping or movement tag.
+
 A disc number of zero is displayed as unspecified on the track page. Multi-disc album pages list these tracks under disc one. The track JSON retains the original zero.
 
 Continue links open the underlying recording, works, album and credited artists. A recording is a performance identity; a track is its placement within an edition. CSV/M3U outputs use the matching local files. If too many matches appear, add artist/album restrictions instead of assuming the first is the intended edition.

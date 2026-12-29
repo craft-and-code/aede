@@ -12,6 +12,8 @@ Pour le contrôle des conteneurs, --threads est vérifié même si la sélection
 
 Le décodage complet avec `--decode-test` traite un fichier à la fois et refuse l’option explicite `--threads`, même avec une valeur numérique valide.
 
+Le décodage complet utilise un instantané du catalogue sans prendre le verrou d’écriture du dossier de données ni lire les conclusions enregistrées. Il reste donc disponible quand `conclusions.json` est illisible. Le contrôle des sommes des conteneurs continue d’utiliser le magasin de conclusions.
+
 Chaque lot enregistre ses verdicts dans `conclusions.json`. Le catalogue JSON ou SQLite conserve sa révision. Les verdicts deviennent obsolètes si la source change. Ce contrôle diffère de la vérification MD5 du FLAC décodé ou de l’analyse d’origine audio de FlacCompagnon. Il ne répare ni ne remplace les fichiers abîmés. Sauvegarder aussi les originaux.
 
 ## Syntaxe et arguments
@@ -55,12 +57,14 @@ Guide détaillé existant : [integrity.md](../../integrity.md).
 
 ## Test complet de décodage
 
-`aede check --decode-test [fichier-ou-dossier…]` relit et décode toute la sélection sans lecture audio ni écriture des fichiers. Pour le FLAC, Aède appelle toujours `flaccompagnon_core::decode::verify_flac_md5`, l’entrée Rust commune du crate Analyse, sans lancer le programme externe `flac`. Les autres formats utilisent le décodeur habituel. Le rapport nomme le vérificateur et distingue le MD5 vérifié de son absence. Un fichier illisible, modifié ou refusé entraîne un échec après le rapport des autres fichiers. Les conclusions CRC et analyses enregistrées ne sont pas remplacées. Un chemin exact encore enregistré dans le catalogue reste sélectionnable après disparition du fichier : son verdict `ko` accompagne les autres résultats. Les chemins absents inconnus et les dossiers absents restent refusés ; la sélection du contrôle ordinaire est inchangée.
+`aede check --decode-test [fichier-ou-dossier…]` relit et décode toute la sélection sans lecture audio ni écriture des fichiers. Pour le FLAC natif et le FLAC dans Ogg, Aède appelle `flaccompagnon_core::decode::verify_flac_md5`, l’entrée Rust commune du crate Analyse, sans lancer le programme externe `flac`. Le FLAC dans Matroska utilise le décodeur natif de ce conteneur. Un décodage complet peut alors réussir sans validation MD5. Les autres formats utilisent le décodeur habituel. Le rapport nomme le vérificateur et précise si le MD5 a été vérifié. Un fichier illisible, modifié ou refusé entraîne un échec après le rapport des autres fichiers. Les conclusions CRC et analyses enregistrées ne sont pas remplacées. Un chemin exact encore enregistré dans le catalogue reste sélectionnable après disparition du fichier : son verdict `ko` accompagne les autres résultats. Les chemins absents inconnus et les dossiers absents restent refusés ; la sélection du contrôle ordinaire est inchangée.
 
 Avant le décodage, la taille et la date de modification du fichier doivent correspondre à celles du catalogue, avec la fraction de seconde si elle est disponible. Relancer `aede scan` si le fichier a changé. Sous Unix, le contrôle compare aussi le périphérique et l’inode avant et après le décodage. Un remplacement pendant le décodage entraîne un échec même si ces dates et tailles sont identiques.
 
+Si un fichier disparaît ou change pendant un décodage qui échoue, le rapport signale le changement de source. Si le fichier est resté intact pendant la lecture, le rapport garde l’erreur de décodage d’origine.
+
 Le décodage d’une source hors FLAC doit produire au moins une trame audio. Un fichier WAV réduit à son en-tête reçoit un verdict d’échec.
 
-`--json` est disponible uniquement avec `--decode-test`. La réponse version 1 contient un tableau `files` : `path` exact, `status` (`ok` pour une empreinte vérifiée, `no_hash` pour un décodage réussi sans empreinte de référence, `ko` pour un échec), `verifier` et éventuellement `message` pour une erreur. Même en cas de sortie non nulle, le rapport par fichier est complet. Aucun résultat n’est enregistré dans le catalogue.
+`--json` est disponible uniquement avec `--decode-test`. La réponse version 1 contient un tableau `files` : `path` exact, `status` (`ok` pour une empreinte vérifiée, `no_hash` pour un décodage réussi sans vérification de l’empreinte, `ko` pour un échec), `verifier` et éventuellement `message` pour une erreur. Même en cas de sortie non nulle, le rapport par fichier est complet. Aucun résultat n’est enregistré dans le catalogue.
 
 Les échecs du vérificateur externe incluent son diagnostic en texte, de taille limitée, avec une indication explicite si tronqué. Le flux complet est consommé sans accumulation illimitée en mémoire. Ce diagnostic reste ponctuel.

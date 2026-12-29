@@ -146,7 +146,8 @@ pub fn album_rows(catalog: &Catalog, releases: &[Id]) -> (Vec<&'static str>, Vec
         let duration = tracks
             .iter()
             .filter_map(|t| t.duration_ms)
-            .fold(0, u64::saturating_add);
+            .reduce(u64::saturating_add)
+            .or(tracks.is_empty().then_some(0));
         let size = files.iter().map(|f| f.size).fold(0, u64::saturating_add);
         let formats: BTreeSet<&str> = properties
             .iter()
@@ -195,7 +196,7 @@ pub fn album_rows(catalog: &Catalog, releases: &[Id]) -> (Vec<&'static str>, Vec
             release.date.clone().unwrap_or_default(),
             tracks.len().to_string(),
             discs.to_string(),
-            duration.to_string(),
+            number(duration),
             size.to_string(),
             join(formats.iter().map(|c| c.to_string())),
             join(rates.iter().map(|r| r.to_string())),
@@ -258,6 +259,10 @@ pub fn track_rows(catalog: &Catalog, tracks: &[Id]) -> (Vec<&'static str>, Vec<V
         let release = track.release_id.and_then(|id| catalog.release(id));
         let file = catalog.file(track.file_id);
         let properties = catalog.track_properties(track);
+        let year = catalog
+            .track_date(track)
+            .and_then(|(_, year)| year)
+            .or_else(|| release.and_then(crate::model::Release::known_year));
 
         let row = [
             performers
@@ -269,7 +274,7 @@ pub fn track_rows(catalog: &Catalog, tracks: &[Id]) -> (Vec<&'static str>, Vec<V
                 .unwrap_or_default()
                 .into(),
             release.map(|r| r.title.clone()).unwrap_or_default(),
-            number(release.and_then(crate::model::Release::known_year)),
+            number(year),
             track.disc_no.map(|d| d.to_string()).unwrap_or_default(),
             track.track_no.map(|n| n.to_string()).unwrap_or_default(),
             track.title.clone(),

@@ -147,6 +147,9 @@ impl IntegerFileDecoder {
                 });
             }
             if !self.fill_pending()? {
+                if cancelled() {
+                    return Err(Error::SeekCancelled);
+                }
                 return Ok(SeekResult {
                     frames: skipped,
                     reached_eof: true,

@@ -94,7 +94,7 @@ impl AutoEqOrigin {
             root.right.as_deref()
         };
         selected.is_none_or(|p| {
-            !root.enabled
+            !root.channel_enabled(channel)
                 || p.mode != Mode::Parametric
                 || p.band_count != self.bands.len()
                 || p.bands.get(..p.band_count) != Some(self.bands.as_slice())

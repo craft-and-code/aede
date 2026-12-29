@@ -44,10 +44,17 @@ pub fn musical(context: &Context<'_>, value: &str, scope: CollectionScope) -> Ve
                    track_ids: BTreeSet<Id>,
                    editions: BTreeSet<Id>| {
         let name = search.name_key(title);
+        let selector = value.trim();
+        let matches_key =
+            if reference.kind == EntityKind::Recording && reference.key.starts_with("local:") {
+                reference.key == value
+            } else {
+                reference.key.eq_ignore_ascii_case(selector)
+            };
         if name.contains(needle)
             || alias_matches
-            || reference.key.eq_ignore_ascii_case(value.trim())
-            || (!detail.is_empty() && detail.eq_ignore_ascii_case(value.trim()))
+            || matches_key
+            || (!detail.is_empty() && detail.eq_ignore_ascii_case(selector))
         {
             let release = editions
                 .into_iter()

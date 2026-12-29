@@ -209,6 +209,40 @@ pub fn validate_archive(rows: &[Asset]) -> Result<(), StoreError> {
     }
     Ok(())
 }
+
+/// Require a one-to-one match between the original images and their inventory records.
+pub(crate) fn match_records(items: &[Record], assets: &[Asset]) -> Result<(), StoreError> {
+    let mut expected = BTreeMap::new();
+    for row in items {
+        for photo in &row.photos {
+            let key = (row.owner.as_str(), row.id.as_str(), photo.id.as_str());
+            if expected.insert(key, photo).is_some() {
+                return Err(failure("duplicate physical photo reference in backup"));
+            }
+        }
+    }
+    for asset in assets {
+        let key = (
+            asset.owner.as_str(),
+            asset.item.as_str(),
+            asset.photo.id.as_str(),
+        );
+        match expected.remove(&key) {
+            Some(photo) if photo == &asset.photo => {}
+            Some(_) => {
+                return Err(failure(
+                    "physical photo metadata differs from its backup record",
+                ));
+            }
+            None => return Err(failure("physical photo has no matching record in backup")),
+        }
+    }
+    if !expected.is_empty() {
+        return Err(failure("physical photo missing from backup"));
+    }
+    Ok(())
+}
+
 /// Refuse destination collisions and unsafe existing ancestors before any backup part is published.
 pub fn preflight(data: &Path, rows: &[Asset]) -> Result<(), StoreError> {
     validate_archive(rows)?;

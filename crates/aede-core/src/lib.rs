@@ -15,6 +15,7 @@ pub mod achievements;
 pub mod acoustic;
 pub mod acoustid;
 pub mod analysis;
+pub mod artist_discovery;
 pub mod artist_merge;
 pub mod artwork;
 pub mod atomic_file;

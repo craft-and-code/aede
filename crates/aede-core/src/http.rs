@@ -300,12 +300,35 @@ impl Client {
         fields: &[(&str, &str)],
         headers: &[(&str, &str)],
     ) -> Result<Json, Error> {
+        self.post_form_json_accepting(url, fields, headers, &[])
+    }
+
+    /// Submit an AcoustID lookup, including its structured authentication refusals.
+    pub fn acoustid_lookup(&mut self, lookup: &crate::acoustid::Lookup<'_>) -> Result<Json, Error> {
+        self.post_form_json_accepting(
+            crate::acoustid::WEB_SERVICE,
+            &lookup.fields(),
+            &lookup.headers(),
+            &[400, 401, 403],
+        )
+    }
+
+    /// Decode explicit provider error envelopes on the listed HTTP status codes only.
+    /// Never treat a non-success status as a successful JSON answer.
+    pub fn post_form_json_accepting(
+        &mut self,
+        url: &str,
+        fields: &[(&str, &str)],
+        headers: &[(&str, &str)],
+        error_statuses: &[u16],
+    ) -> Result<Json, Error> {
         self.wait_turn();
         let mut request = self
             .agent
             .post(url)
             .config()
             .max_redirects(0)
+            .http_status_as_error(false)
             .build()
             .header("User-Agent", &self.user_agent)
             .header("Accept", "application/json");
@@ -315,7 +338,18 @@ impl Client {
         let response = request.send_form(fields.iter().copied());
         self.last = Some(Instant::now());
         let mut response = response.map_err(from_ureq)?;
-        read_json_body(response.body_mut())
+        let status = response.status();
+        if status.is_success() {
+            return read_json_body(response.body_mut());
+        }
+        let code = status.as_u16();
+        if error_statuses.contains(&code)
+            && let Ok(body) = read_json_body(response.body_mut())
+            && body.get("status").and_then(Json::as_str) == Some("error")
+        {
+            return Ok(body);
+        }
+        Err(from_ureq(ureq::Error::StatusCode(code)))
     }
 
     /// Use an explicit authorization header with a fixed provider client.

@@ -99,6 +99,30 @@ fn owned_full_scan_preserves_nonexcluded_cached_metadata_without_reading_the_off
 }
 
 #[test]
+fn owned_scan_retains_an_explicitly_offline_alias_without_following_links() {
+    let fixture = Fixture::new();
+    let previous = fixture.seed(true, None);
+    fixture.detach();
+    let added = fixture.track("parent/z-neighbor/added.flac");
+
+    let report = success(fixture.full_scan_following(Some(&fixture.alias), false));
+    let catalog = fixture.catalog();
+    let mut expected = Vec::new();
+    for file in &previous.files {
+        let path = std::path::PathBuf::from(&file.path);
+        if path.starts_with(&fixture.alias) {
+            assert_cached(&previous, &catalog, &path);
+        }
+        expected.push(path);
+    }
+    expected.push(added);
+    assert_paths(&catalog, &expected);
+    let counts = report.get("counts").unwrap();
+    assert_eq!(counts.field_u64("preserved"), Some(3));
+    assert_eq!(counts.field_u64("removed"), Some(0));
+}
+
+#[test]
 fn owned_scan_keeps_an_offline_volume_reached_only_through_a_followed_link() {
     for sqlite in [false, true] {
         let fixture = Fixture::new();

@@ -255,8 +255,63 @@ fn temporarily_unreadable_cue_preserves_only_the_unchanged_sources_previous_trac
         &[],
         &mut Vec::new(),
         &BTreeMap::new(),
+        false,
         |_| Some(&cached),
         |_| false,
     );
     assert!(files[0].tags.data_image.is_none(), "the CUE was removed");
+}
+
+#[test]
+fn cue_revalidation_keeps_cached_tracks_if_the_same_source_becomes_unavailable() {
+    let directory = crate::store_lock::test_support::Directory::new("cue_audio_unavailable");
+    let audio_path = directory.path().join("programme.ape");
+    let original_sheet = directory.path().join("disc.cue");
+    let audio = include_bytes!("../../aede-audio/tests/fixtures/native-extra/ramp.ape");
+    fs::write(&audio_path, audio).unwrap();
+    let inspected = fs::metadata(&audio_path).unwrap();
+    let source = ScannedFile {
+        path: audio_path.to_str().unwrap().into(),
+        size: audio.len() as u64,
+        mtime: crate::clock::mtime_seconds(&inspected),
+        tags: crate::tags::read(&audio_path).unwrap(),
+        folder_cover: None,
+        sidecar: None,
+        integrity: None,
+        fingerprint: None,
+    };
+    let text = "FILE \"programme.ape\" WAVE\nTRACK 01 AUDIO\nINDEX 01 00:00:00\n";
+    let cached = metadata(
+        &original_sheet,
+        parse(text).unwrap().unwrap(),
+        &source,
+        None,
+    )
+    .unwrap();
+
+    for (sheet, previous_matches, keep) in [
+        ("disc.cue", true, true),
+        ("disc.cue", false, false),
+        ("replacement.cue", true, false),
+    ] {
+        fs::write(&audio_path, audio).unwrap();
+        let sheet = directory.path().join(sheet);
+        let mut files = [source.clone()];
+        let mut failures = Vec::new();
+        attach_with_reader(
+            &mut files,
+            std::slice::from_ref(&sheet),
+            &mut failures,
+            &BTreeMap::new(),
+            |_| previous_matches.then_some(&cached),
+            |_| false,
+            |_| {
+                fs::remove_file(&audio_path).unwrap();
+                Ok(parse(text).unwrap())
+            },
+        );
+        assert_eq!(files[0].tags.data_image.as_ref(), keep.then_some(&cached));
+        assert_eq!(failures.len(), 1);
+        assert_eq!(Path::new(&failures[0].0), sheet);
+    }
 }

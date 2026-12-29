@@ -46,6 +46,39 @@ fn xing_gives_the_frame_count() {
 }
 
 #[test]
+fn layer_i_and_ii_keep_their_own_timing_when_payload_matches_layer_iii_tags() {
+    for (header, codec) in [
+        ([0xff, 0xff, 0x90, 0x00], "mp1"),
+        ([0xff, 0xfd, 0x90, 0x00], "mp2"),
+    ] {
+        let frame = parse_frame_header(&header).unwrap();
+        let duration = (frame.frame_len as u64 * 2 * 8) / u64::from(frame.bitrate_kbps);
+        for marker in [b"Xing", b"Info", b"VBRI"] {
+            let mut bytes = vec![0; frame.frame_len * 2];
+            bytes[..4].copy_from_slice(&header);
+            bytes[frame.frame_len..frame.frame_len + 4].copy_from_slice(&header);
+            bytes[36..40].copy_from_slice(marker);
+            if marker == b"VBRI" {
+                bytes[50..54].copy_from_slice(&1_000u32.to_be_bytes());
+            } else {
+                bytes[40..44].copy_from_slice(&1u32.to_be_bytes());
+                bytes[44..48].copy_from_slice(&1_000u32.to_be_bytes());
+                bytes[48..52].copy_from_slice(b"LAME");
+                bytes[69..72].copy_from_slice(&[0x01, 0x20, 0x34]);
+            }
+            let source = super::super::test_support::BinaryFile::new("mp3", &bytes);
+            for tags in [source.read().unwrap(), source.read_from_file().unwrap()] {
+                assert_eq!(tags.properties.codec, codec);
+                assert_eq!(tags.properties.duration_ms, Some(duration), "{marker:?}");
+                assert_eq!(tags.properties.bitrate_kbps, Some(frame.bitrate_kbps));
+                assert_eq!(tags.first("encoder_delay"), None);
+                assert_eq!(tags.first("encoder_padding"), None);
+            }
+        }
+    }
+}
+
+#[test]
 fn frame_detection_ignores_stray_bytes() {
     let header = header_128();
     let mut data = vec![0x00, 0xFF, 0x12, 0x34]; // false start

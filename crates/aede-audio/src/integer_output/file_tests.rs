@@ -72,6 +72,56 @@ fn local_file_and_seek_suffix_use_the_shared_native_queue_without_losing_32_bit_
     }
 }
 #[test]
+fn a_source_changed_during_seek_is_refused_before_opening_the_native_visit() {
+    use std::cell::Cell;
+
+    let fixture =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/integer32/pcm32-2ch.wav");
+    let wave = crate::test_support::Wave::new(&[], 2);
+    std::fs::copy(fixture, &wave.0).unwrap();
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .open(&wave.0)
+        .unwrap();
+    let length = file.metadata().unwrap().len();
+    let reader = IntegerFileDecoder::open(&wave.0).unwrap();
+    let info = Info {
+        format: reader.format(),
+        total_frames: reader.total_frames(),
+    };
+    drop(reader);
+    let identity = Identity::capture(&wave.0).unwrap();
+    let ctl = controls(31);
+    let checks = Cell::new(0);
+    let open_calls = Cell::new(0);
+    let result = run_with(
+        Visit {
+            path: &wave.0,
+            device: "fixture",
+            settings: Settings::default(),
+            info,
+            identity,
+        },
+        &ctl,
+        &|| {
+            let check = checks.get();
+            checks.set(check + 1);
+            if check == 1 {
+                file.set_len(length + 1).unwrap();
+            }
+            Ok(())
+        },
+        &|_, _, _| {
+            open_calls.set(open_calls.get() + 1);
+            Err("native output must not open for the changed source".into())
+        },
+    );
+    assert!(matches!(result, Err(error) if error.contains("Audio source changed")));
+    assert_eq!(open_calls.get(), 0);
+    assert_eq!(ctl.state.lock().unwrap().output.supplied_frames, 0);
+}
+
+#[test]
 fn an_owner_retired_during_native_preparation_never_admits_programme_frames() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/integer32/pcm32-2ch.wav");
     let reader = IntegerFileDecoder::open(&path).unwrap();

@@ -45,6 +45,10 @@ fn new_references_are_candidates_and_changed_missing_sources_never_replace_them(
     .unwrap();
     assert_eq!(first.counts.get("reference"), Some(&2));
     let before = integrity_store::load(&data).unwrap().unwrap();
+    assert_eq!(
+        before.files[&catalog.files[0].path].last.bytes,
+        Some(b"one.flac".len() as u64)
+    );
     let original = before.files[&catalog.files[0].path].reference.clone();
     std::fs::write(&catalog.files[0].path, b"changed bytes").unwrap();
     std::fs::remove_file(&catalog.files[1].path).unwrap();
@@ -53,6 +57,11 @@ fn new_references_are_candidates_and_changed_missing_sources_never_replace_them(
     assert_eq!(next.counts.get("missing"), Some(&1));
     let after = integrity_store::load(&data).unwrap().unwrap();
     assert_eq!(after.files[&catalog.files[0].path].reference, original);
+    assert_eq!(
+        after.files[&catalog.files[0].path].last.bytes,
+        Some(b"changed bytes".len() as u64)
+    );
+    assert_eq!(after.files[&catalog.files[1].path].last.bytes, None);
     let third = check(&catalog, &data, Mode::All, false, &|| false, &mut |_, _| {}).unwrap();
     assert_eq!(third.counts.get("changed"), Some(&1));
     std::fs::remove_dir_all(root).unwrap();
@@ -128,6 +137,87 @@ fn an_unmounted_root_is_unavailable_not_a_set_of_deleted_files() {
             .values()
             .all(|f| f.reference.is_some())
     );
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn integrity_checkpoints_round_trip_paths_with_literal_whitespace() {
+    let (root, mut catalog) = fixture();
+    let data = root.join("data");
+    let path = root.join("music/one\twith\nwhitespace.flac");
+    std::fs::rename(&catalog.files[0].path, &path).unwrap();
+    let spelling = path.to_str().unwrap();
+    catalog.files[0].path = spelling.into();
+
+    let run = check(&catalog, &data, Mode::All, false, &|| false, &mut |_, _| {}).unwrap();
+    assert_eq!(run.counts.get("reference"), Some(&2));
+    let mut held = integrity_store::load(&data).unwrap().unwrap();
+    let state = held.files[spelling].clone();
+    assert_eq!(state.last.status, "reference");
+    let album_key = format!("release:example:{spelling}");
+    let track_key = format!("track:{spelling}");
+    let reference = state.reference.clone().unwrap();
+    held.rip_references.insert(
+        album_key.clone(),
+        BTreeMap::from([(track_key.clone(), reference.clone())]),
+    );
+    integrity_store::save(&held, &data).unwrap();
+    let reopened = integrity_store::load(&data).unwrap().unwrap();
+    assert_eq!(reopened.rip_references[&album_key][&track_key], reference);
+    held.files.insert("bad\0path".into(), state);
+    assert!(held.validate().is_err());
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn resuming_rechecks_exclusions_before_reusing_an_unchanged_observation() {
+    let (root, mut catalog) = fixture();
+    let data = root.join("data");
+    let excluded = root.join("music/excluded");
+    let unrelated = root.join("unused");
+    std::fs::create_dir(&unrelated).unwrap();
+    std::os::unix::fs::symlink(&unrelated, &excluded).unwrap();
+    catalog.excluded.push(excluded.to_str().unwrap().into());
+
+    let stop = std::cell::Cell::new(false);
+    let first = check(
+        &catalog,
+        &data,
+        Mode::All,
+        false,
+        &|| stop.get(),
+        &mut |done, _| stop.set(done == 1),
+    )
+    .unwrap();
+    assert!(first.cancelled);
+    let before = integrity_store::load(&data).unwrap().unwrap();
+    let path = &catalog.files[0].path;
+    let state = &before.files[path];
+    let stamp = integrity_sources::stamp(Path::new(path)).unwrap();
+    assert_eq!(state.last.stamp.as_deref(), Some(stamp.as_str()));
+
+    std::fs::remove_file(&excluded).unwrap();
+    std::os::unix::fs::symlink(path, &excluded).unwrap();
+    assert_eq!(integrity_sources::stamp(Path::new(path)).unwrap(), stamp);
+
+    let resumed = check(
+        &catalog,
+        &data,
+        Mode::Resume,
+        false,
+        &|| false,
+        &mut |_, _| {},
+    )
+    .unwrap();
+    assert_eq!(resumed.id, first.id);
+    assert_eq!(resumed.counts.get("unreadable"), Some(&1));
+    let after = integrity_store::load(&data).unwrap().unwrap();
+    assert_eq!(after.files[path].reference, state.reference);
+    assert_eq!(after.files[path].reference_at, state.reference_at);
+    assert_eq!(after.files[path].last.status, "unreadable");
+    assert!(after.files[path].last.digest.is_none());
     std::fs::remove_dir_all(root).unwrap();
 }
 #[cfg(unix)]

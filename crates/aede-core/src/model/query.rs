@@ -507,7 +507,10 @@ impl Catalog {
     /// Releases reached through the artist's credits, keeping either the
     /// performing roles or the writing ones.
     fn releases_for(&self, artist_id: Id, performing: bool) -> Vec<Id> {
-        self.releases_of_artist_matching(artist_id, |role| is_performing_role(role) == performing)
+        self.releases_of_artist_matching(artist_id, |credit| {
+            matches!(credit.entity_kind, EntityKind::Track | EntityKind::Release)
+                && is_performing_role(&credit.role) == performing
+        })
     }
 
     /// Tracks the artist is audible on, without duplicates.
@@ -551,32 +554,37 @@ impl Catalog {
 
     /// Every release the artist appears on, whatever their role.
     pub fn releases_of_artist(&self, artist_id: Id) -> Vec<Id> {
-        self.releases_of_artist_matching(artist_id, |_| true)
+        self.releases_of_artist_matching(artist_id, |credit| {
+            matches!(credit.entity_kind, EntityKind::Track | EntityKind::Release)
+        })
     }
 
-    /// Releases the artist is credited on in one role, directly or through a track.
+    /// Releases the artist is credited on in one role, directly or through local placements.
     pub fn releases_of_artist_in_role(&self, artist_id: Id, role: &str) -> Vec<Id> {
-        self.releases_of_artist_matching(artist_id, |credit_role| credit_role == role)
+        self.releases_of_artist_matching(artist_id, |credit| credit.role == role)
     }
 
     fn releases_of_artist_matching(
         &self,
         artist_id: Id,
-        includes: impl Fn(&str) -> bool,
+        includes: impl Fn(&Credit) -> bool,
     ) -> Vec<Id> {
-        self.credits
+        let mut releases = BTreeSet::new();
+        for credit in self
+            .credits
             .iter()
-            .filter(|credit| credit.artist_id == artist_id && includes(&credit.role))
-            .filter_map(|credit| match credit.entity_kind {
-                EntityKind::Release => Some(credit.entity_id),
-                EntityKind::Track => self
-                    .track(credit.entity_id)
-                    .and_then(|track| track.release_id),
-                _ => None,
-            })
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .collect()
+            .filter(|credit| credit.artist_id == artist_id && includes(credit))
+        {
+            if credit.entity_kind == EntityKind::Release {
+                releases.insert(credit.entity_id);
+            } else {
+                releases.extend(
+                    self.tracks_for_credit(credit)
+                        .filter_map(|id| self.track(id)?.release_id),
+                );
+            }
+        }
+        releases.into_iter().collect()
     }
 
     /// Tracks credited to an artist, without duplicates.
@@ -695,8 +703,9 @@ impl Catalog {
             .collect()
     }
 
-    /// Case- and accent-insensitive search, across every entity.
+    /// Search across every entity, using folded names and exact MusicBrainz identities.
     pub fn search(&self, query: &str, limit: usize) -> Vec<SearchHit> {
+        let query = query.trim();
         let Some(search) = text::SearchText::new(query) else {
             return Vec::new();
         };
@@ -716,6 +725,13 @@ impl Catalog {
                 normalized
             })
         };
+        let rank_identity = |name: &str, normalized: &str, mbid: Option<&str>| {
+            if mbid.is_some_and(|id| crate::musicbrainz::same_id(id, query)) {
+                Some(0)
+            } else {
+                rank_name(name, normalized)
+            }
+        };
         let mut push = |kind: EntityKind, id: Id, name: &str, score: Option<u8>, detail: String| {
             if let Some(score) = score {
                 hits.push(SearchHit {
@@ -729,7 +745,7 @@ impl Catalog {
         };
 
         for a in &self.artists {
-            let score = rank_name(&a.name, &a.key)
+            let score = rank_identity(&a.name, &a.key, a.mbid.as_deref())
                 .into_iter()
                 .chain(
                     a.aliases
@@ -747,7 +763,7 @@ impl Catalog {
                 EntityKind::Release,
                 r.id,
                 &r.title,
-                rank_name(&r.title, &r.key),
+                rank_identity(&r.title, &r.key, r.mbid.as_deref()),
                 detail,
             );
         }
@@ -762,7 +778,7 @@ impl Catalog {
                 EntityKind::Track,
                 t.id,
                 &t.title,
-                rank_name(&t.title, &key),
+                rank_identity(&t.title, &key, t.mbid.as_deref()),
                 detail,
             );
         }
@@ -771,7 +787,7 @@ impl Catalog {
                 EntityKind::Recording,
                 recording.id,
                 &recording.title,
-                rank_name(&recording.title, &recording.key),
+                rank_identity(&recording.title, &recording.key, recording.mbid.as_deref()),
                 ui_count(recording.track_ids.len(), "local placement"),
             );
         }
@@ -780,7 +796,7 @@ impl Catalog {
                 EntityKind::Work,
                 work.id,
                 &work.title,
-                rank_name(&work.title, &work.key),
+                rank_identity(&work.title, &work.key, Some(&work.mbid)),
                 ui_count(work.recording_ids.len(), "recording"),
             );
         }
@@ -789,7 +805,7 @@ impl Catalog {
                 EntityKind::ReleaseGroup,
                 group.id,
                 &group.title,
-                rank_name(&group.title, &group.key),
+                rank_identity(&group.title, &group.key, Some(&group.mbid)),
                 ui_count(group.release_ids.len(), "local edition"),
             );
         }
@@ -798,7 +814,7 @@ impl Catalog {
                 EntityKind::Label,
                 l.id,
                 &l.name,
-                rank_name(&l.name, &l.key),
+                rank_identity(&l.name, &l.key, l.mbid.as_deref()),
                 String::new(),
             );
         }
@@ -1138,10 +1154,8 @@ impl Catalog {
             .collect()
     }
 
-    pub(crate) fn tracks_for_credit<'a>(
-        &'a self,
-        credit: &'a Credit,
-    ) -> impl Iterator<Item = Id> + 'a {
+    /// Local track placements covered by a track, edition, recording or work credit.
+    pub fn tracks_for_credit<'a>(&'a self, credit: &'a Credit) -> impl Iterator<Item = Id> + 'a {
         let direct = match credit.entity_kind {
             EntityKind::Track => std::slice::from_ref(&credit.entity_id),
             EntityKind::Release => self
@@ -1231,13 +1245,18 @@ impl Catalog {
     /// that could disagree about precedence is two too many.
     pub fn lyrics_of_track(&self, track_id: Id) -> Option<crate::lyrics::Lyrics> {
         let track = self.track(track_id)?;
-        if track.sacd.is_some() {
+        if track.sacd.is_some() || track.image_member.is_some() && self.image_entry(track).is_none()
+        {
             return None;
         }
         let file = self.file_of_track(track)?;
         file.first_tag("lyrics")
             .and_then(|text| crate::lyrics::from_tag(&file.path, text))
-            .or_else(|| crate::lyrics::read(std::path::Path::new(file.lyrics_path.as_ref()?)))
+            .filter(crate::lyrics::Lyrics::has_words)
+            .or_else(|| {
+                crate::lyrics::read(std::path::Path::new(file.lyrics_path.as_ref()?))
+                    .filter(crate::lyrics::Lyrics::has_words)
+            })
     }
 
     /// The tracks whose words carry this text, with the line that carries it.

@@ -7,6 +7,10 @@ because it is the only data in the whole program that cannot be recovered. Lose
 the catalog and a scan rebuilds it in a minute. Lose the notes and they are
 gone.
 
+## Shared editing rules
+
+The CLI applies the four common edits through [`aede-annotations`](../../crates/aede-annotations/README.md), also used by Zénodote. Aède lends only its favourite, rating, note and label fields. The edit reports actual changes so repeated assignments preserve the last update time. Removing the last shared value still leaves an Aède record in place when it has playback or release settings. The owner, reconciliation, saved reference and storage formats stay in the application.
+
 ## One shape, not five
 
 Favourites, ratings, notes and free-form user tags look like four features. They
@@ -206,8 +210,9 @@ stays outside the model.
 
 The catalogue uses `catalog.json` or, after [explicit migration](../cli/migrate-sqlite.md), `catalog.sqlite3`. Separate versioned JSON stores retain
 `conclusions.json` for integrity verdicts, fingerprints and imported analyses,
-`user.json` for personal data, `sources.json` for attributed external data and
+`sources.json` for attributed external data and
 private `accounts.json` for salted credentials. Sessions stay in bounded process memory.
+Personal data defaults to `user.json`. The explicit `migrate-sqlite personal` command switches to an independent `personal.sqlite3` with a version marker in `user.json`. Its ordered tables preserve owner IDs, stable music references, duplicate events and conflicting annotations. Selected fields have typed columns, with nested and variable fields retained in per-row metadata. Unsigned time and duration columns use fixed-width decimal text. Normal saves apply changed rows and remove obsolete suffixes in one transaction. Staged multi-store operations prepare and verify an entire replacement.
 Current Aède writers use a shared data-directory lock to coordinate updates.
 The retained JSON snapshot is not the active catalogue when SQLite exists. The [storage benchmark](../coding/m2-storage-benchmark.md) records measured scope and deployment limits.
 

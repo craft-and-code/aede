@@ -6,6 +6,8 @@ The source panel uses the same [release comparisons as doctor](doctor.md) for ty
 
 Use a MusicBrainz release ID to distinguish exact editions with the same title. The release group links equivalent album identities and other local editions. Classical work/grouping and movement tags stay separate from a sourced parent work. For a track inside an image, the terminal shows the selected member’s tags. A grouping can appear on its own. Personnel remain separate from composition credits.
 
+The terminal shows the catalogue number even when the edition has no label. It skips blank entries when choosing work/grouping and movement tags.
+
 Open commands use a local release reference when a title or MusicBrainz ID selects multiple catalog entries. Copy the full command to open the edition shown in that row.
 
 A dated album can show the artist's sourced line-up for that year. Each musician appears once, including when several periods or roles overlap. The page separately counts musicians whose membership dates cannot place them in that year. A readable start or end can exclude a year outside that period even if the other date is missing or unreadable. The line-up describes the group at the time and does not establish who performed on the album.
@@ -14,7 +16,7 @@ Names match exactly after normalization first, then by substring when no exact t
 
 The terminal shows the range of displayed editions when paging. An offset beyond the matching editions is reported as an empty page.
 
-Track ordering treats an absent or zero disc number as disc one. A regular scan rebuilds this order for existing editions.
+Track ordering treats an absent or zero disc number as disc one. A later disc keeps its prefix, such as `2-07`, even when it is the only one available. A regular scan rebuilds track order for existing editions.
 
 Duplicate and other-edition suggestions use the same disc rule and preserve literal album and track titles made entirely of punctuation or symbols. Empty editions do not provide evidence of duplication. Encoding comparisons use exact sample rates even when the displayed format labels round to the same value.
 

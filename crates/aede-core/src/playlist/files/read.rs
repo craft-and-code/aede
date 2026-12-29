@@ -213,9 +213,10 @@ fn read_inspected_file(
         return Err(Error::Changed);
     }
     let content = String::from_utf8(bytes).map_err(|_| Error::InvalidText)?;
+    // Lines remove LF and CRLF terminators, leaving any bare CR visible to validation.
     if content
-        .chars()
-        .any(|character| character.is_control() && !matches!(character, '\t' | '\r' | '\n'))
+        .lines()
+        .any(|line| line.contains(crate::playlist::unsupported_control))
     {
         return Err(Error::InvalidText);
     }

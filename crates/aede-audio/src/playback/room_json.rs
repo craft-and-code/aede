@@ -22,7 +22,9 @@ impl Origin {
         if self.source.is_empty() || self.source.len() > 256 {
             return Err("Invalid room measurement source.".into());
         }
-        if !self.baseline.channels_linked || self.baseline.right.is_some() || !self.baseline.enabled
+        if !self.baseline.channels_linked
+            || self.baseline.right.is_some()
+            || !self.baseline.channel_enabled(0)
         {
             return Err("Invalid room baseline channels.".into());
         }
@@ -175,25 +177,31 @@ pub(super) fn operation(profile: &PlaybackProfile, v: &Value, rate: u32) -> Resu
     });
     origin.validate()?;
     let mut next = profile.clone();
-    if next.effects.equalizer.channels_linked {
-        next.corrections[1] = next.corrections[0].clone();
-    }
     let eq = &mut next.effects.equalizer;
-    // Measured speakers are independent physical stereo outputs, even if old controls were linked.
-    if eq.channels_linked || eq.right.is_none() {
+    let was_enabled = eq.enabled;
+    // Keep the heard curve when unlinking active EQ, or the stored right curve
+    // if the master was bypassed and a separate right curve already exists.
+    if eq.right.is_none() || (eq.channels_linked && was_enabled) {
         let mut right = eq.clone();
+        // The root owns the global bypass. The detached channel must be enabled.
+        right.enabled = true;
         right.right = None;
         right.channels_linked = true;
         eq.right = Some(Box::new(right));
-        eq.channels_linked = false;
+        next.corrections[1] = next.corrections[0].clone();
     }
+    eq.channels_linked = false;
     eq.enabled = true;
     if channel == 0 {
-        let right = eq.right.take();
+        let mut right = eq.right.take();
+        if let Some(right) = &mut right {
+            right.bypassed |= !was_enabled;
+        }
         *eq = result.equalizer;
         eq.channels_linked = false;
         eq.right = right;
     } else {
+        eq.bypassed |= !was_enabled;
         eq.right = Some(Box::new(result.equalizer));
     }
     next.corrections[channel] = None;

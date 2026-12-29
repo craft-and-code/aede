@@ -147,13 +147,16 @@ impl RawTags {
     /// Comment vocabulary.
     ///
     /// The value is trimmed of whitespace and of the null bytes that some
-    /// taggers leave behind. Empty/repeated values are ignored, except for
-    /// labels and their identifiers: these two lists are paired by position.
+    /// taggers leave behind. Paired label and work lists retain empty and
+    /// repeated values to keep names aligned with their identifiers.
     pub fn insert(&mut self, key: &str, value: impl Into<String>) {
         let value: String = value.into();
         let value = nonblank_text(&value).unwrap_or_default().to_owned();
         let key = canonical_key(key);
-        let positional = matches!(key.as_str(), "label" | "musicbrainz_labelid");
+        let positional = matches!(
+            key.as_str(),
+            "label" | "musicbrainz_labelid" | "grouping" | "musicbrainz_workid"
+        );
         if value.is_empty() && !positional {
             return;
         }
@@ -164,19 +167,20 @@ impl RawTags {
     }
 
     /// Complete positional lists before appending an independent tag block.
-    fn finish_label_pairs(&mut self) {
-        let length = self
-            .all("label")
-            .len()
-            .max(self.all("musicbrainz_labelid").len());
-        if length == 0 {
-            return;
-        }
-        for key in ["label", "musicbrainz_labelid"] {
-            self.fields
-                .entry(key.into())
-                .or_default()
-                .resize(length, String::new());
+    fn finish_positional_pairs(&mut self) {
+        for [name, id] in [
+            ["label", "musicbrainz_labelid"],
+            ["grouping", "musicbrainz_workid"],
+        ] {
+            let length = self.all(name).len().max(self.all(id).len());
+            if length > 0 {
+                for key in [name, id] {
+                    self.fields
+                        .entry(key.into())
+                        .or_default()
+                        .resize(length, String::new());
+                }
+            }
         }
     }
 
