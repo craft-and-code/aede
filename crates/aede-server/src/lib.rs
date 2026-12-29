@@ -66,8 +66,8 @@ pub fn cancel_task(_data_dir: &Path, _task_id: u64) -> Result<CancelOutcome, Box
 const DEFAULT_LIMIT: usize = 50;
 const MAX_LIMIT: usize = 200;
 const MAX_CONNECTIONS: usize = 64;
-// Catalog filtering and sorting can traverse the entire library. Keeping this
-// small protects modest always-on hosts while work runs outside Tokio workers.
+// Model the smallest supported host in deterministic saturation fixtures.
+#[cfg(test)]
 const MAX_REMOTE_REQUESTS: usize = 2;
 const MAX_WEBSOCKETS: usize = 64;
 pub(crate) const MAX_PLAYBACKS: usize = 4;
@@ -78,6 +78,7 @@ const WEBSOCKET_SEND_TIMEOUT: Duration = Duration::from_secs(5);
 mod access_log;
 mod accounts_api;
 mod admin;
+mod admission;
 mod auth;
 mod catalog;
 mod catalog_commands;

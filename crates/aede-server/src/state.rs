@@ -53,6 +53,7 @@ pub(super) struct ApiState {
     pub(super) next_task_id: Arc<AtomicU64>,
     pub(super) scan_activity: ScanActivity,
     pub(super) connection_slots: Arc<Semaphore>,
+    pub(super) reserved: admission::Reserved,
     pub(super) remote_request_slots: Arc<Semaphore>,
     pub(super) websocket_slots: Arc<Semaphore>,
     pub(super) playback_slots: Arc<Semaphore>,
