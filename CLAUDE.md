@@ -231,6 +231,17 @@ Commit messages:
 
 Do not create commits unless explicitly requested.
 
+### Pull requests
+
+Open a pull request as a draft and keep it a draft until the checks below are done. Before requesting review, its description must state:
+
+- **Checks run:** each command with its result, and the platform it ran on. Name CI jobs that failed, were cancelled or are still pending.
+- **Tried in the app:** the actions performed and what happened, with the operating system version and the exact Aède and Phémios revisions used together. If the tested build contains other branches or uncommitted changes, say so.
+- **Test material:** what was really used, such as a physical disc in a drive, a decrypted folder on disk, an image or a generated fixture. A folder test is not a physical-disc test. For playback, say whether seeking and crossing chapter, clip and track boundaries were tried, and whether anyone listened to the output.
+- **Not tested:** everything relevant that was not checked, including other platforms and hardware.
+
+Claim only what was observed. When a maintainer reports a reproducible problem, add a failing test, fix it on the same branch and update the description before requesting another review.
+
 ## 13. Current milestone
 
 The authoritative current state is:
