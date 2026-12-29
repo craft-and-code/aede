@@ -1468,6 +1468,15 @@ fn dividing_a_film_is_an_administrators_choice_about_one_film() {
         (&row["split"], &row["listed"], &row["personal"]),
         (&value!(true), &value!(true), &value!(false))
     );
+    // The film can still be watched, but does not follow its own chapters.
+    let path = format!(
+        "/api/v1/album-videos?formats=all&ref={}",
+        encoded(&album.to_token())
+    );
+    let (status, videos, _) = http(address, "GET", &path, Some(&admin), "");
+    assert_eq!(status, 200, "{videos}");
+    assert_eq!(videos["items"][0]["name"], "concert.mkv");
+    assert_eq!(videos["items"][0]["listed_as_tracks"], true);
     // The choice can be taken back even when the drive is absent.
     std::fs::remove_file(&film).unwrap();
     let (_, form, _) = read(&admin, &album.to_token());

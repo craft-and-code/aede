@@ -28,6 +28,10 @@ A chapter ends where the next one starts, even when the file declares an earlier
 
 A chapter's name becomes the track title. “Chapter 01” and its equivalents say nothing, so those tracks are untitled and accept [entered names](../server/library-tools.md). The album is the film's album tag, or its file name; the title inside a film is used only for the numbered files of disc copying tools, because it often names whoever made the copy. Several divided films with one album name in one folder become its discs.
 
+## Watching the film
+
+The film is also an adjacent [album video](album-booklets.md). It stays in that list, marked `listed_as_tracks`, so that it can be watched. It must not follow its own chapters in album playback.
+
 ## Evidence
 
 A generated film covers division, return, storage, exact joins and changed files. On a real concert of 2 h 32 min with 5.1 sound, all 22 chapters opened in less than 0.1 s, and seeks close to their ends left exactly the expected number of samples. Other multiplexers, E-AC-3 films, MP4 and M4V chapters, Windows and Linux are not covered.
