@@ -1,0 +1,33 @@
+# Film chapters
+
+A concert film is one long track by default. An administrator can list one film by its chapters, which usually mark the songs. The film is only read.
+
+## Why it is a choice
+
+Ratings, notes and playlists name a track by its file. Dividing a film replaces that track with several others, so dividing every film with chapters would detach statements nobody asked to move. The choice is therefore made for one film at a time and stored as its path in `split_films`, with the installation's shared data. Account backups do not contain it.
+
+Nothing is deleted when a film is divided. Statements about the long track wait in the personal store, and find it again when the choice is taken back. The same applies to statements about chapters.
+
+## Source identity
+
+The physical `AudioFile` keeps the film's own reading, as an APE file does beside its [CUE tracks](data-images.md). Each chapter is a timed member with filesystem `matroska-chapters`, a `chapter-NNN` coordinate and its `start`/`end` in PCM frames. Before playback, the size of the film and the interval are compared with the film again.
+
+Catalogue format 6 is written only while a film is divided. Other libraries keep their earlier format.
+
+## Which films
+
+- Matroska, with AC-3 or E-AC-3 as the first supported sound track. Those frames describe and check themselves, so an interval deep inside a film opens without an index or decoding from the start. Other codecs are not offered.
+- At least two chapters in the default edition. Hidden and disabled chapters are left out, and nested ones belong to their parent.
+- Ordered editions are refused, because they can jump, repeat or open other files.
+
+## Boundaries
+
+A chapter ends where the next one starts, even when the file declares an earlier end, and the first one starts with the film. Consecutive chapters therefore join without losing or repeating a sample. A mark in the last five seconds is a navigation point. The container rounds the length of the film, so up to one second may be missing from the last chapter; a longer gap is an error.
+
+## Names
+
+A chapter's name becomes the track title. “Chapter 01” and its equivalents say nothing, so those tracks are untitled and accept [entered names](../server/library-tools.md). The album is the film's album tag, or its file name; the title inside a film is used only for the numbered files of disc copying tools, because it often names whoever made the copy. Several divided films with one album name in one folder become its discs.
+
+## Evidence
+
+A generated film covers division, return, storage, exact joins and changed files. On a real concert of 2 h 32 min with 5.1 sound, all 22 chapters opened in less than 0.1 s, and seeks close to their ends left exactly the expected number of samples. Other multiplexers, E-AC-3 films, MP4 and M4V chapters, Windows and Linux are not covered.

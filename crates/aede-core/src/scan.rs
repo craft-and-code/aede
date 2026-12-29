@@ -68,6 +68,8 @@ pub struct ScanOptions {
     /// Names entered for untitled disc tracks. They shape the graph only; the scanned tags kept
     /// with each file stay exactly as read.
     pub disc_names: Vec<crate::disc_names::DiscName>,
+    /// Films listed by chapter, see [`crate::film_chapters`].
+    pub split_films: Vec<String>,
 }
 
 impl Default for ScanOptions {
@@ -81,6 +83,7 @@ impl Default for ScanOptions {
             unavailable_roots: Vec::new(),
             same_artist: Vec::new(),
             disc_names: Vec::new(),
+            split_films: Vec::new(),
         }
     }
 }
@@ -406,6 +409,7 @@ pub fn scan(
                     .is_some_and(|path| !exclusions.contains_file(path))
         },
     );
+    crate::film_chapters::attach(&mut scanned, &options.split_films, &mut report.failures);
     // An unsuccessful walk cannot establish absence. Preserve only entries
     // below the failed paths, never excluded folders or intentionally removed
     // roots. An I/O failure while opening an audio file has the same meaning.

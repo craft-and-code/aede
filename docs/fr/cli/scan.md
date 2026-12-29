@@ -104,6 +104,10 @@ Un débit estimé hors de la plage représentable reste inconnu. Utilisez `scan 
 
 Les rapports d’analyse reconnus mais illisibles ou impossibles à importer figurent dans les erreurs par chemin. Le scan se poursuit avec les autres fichiers audio et rapports.
 
+## Films de concert
+
+Un film Matroska est une seule piste. Un administrateur peut le présenter par chapitres depuis un client compatible avec `film_chapters_v1` ; le scan suivant applique ce choix. Ses notes, commentaires et playlists restent attachés à la longue piste et reviennent avec elle si le choix est annulé. Un film dont les chapitres ne peuvent plus être lus reste une seule piste, et le scan en indique la raison.
+
 ## Dossiers Blu-ray
 
 <div id="blu-ray-folders" data-legacy-anchor></div>

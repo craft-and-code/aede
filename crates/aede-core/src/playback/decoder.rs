@@ -111,6 +111,7 @@ enum Source {
     Ffmpeg(FfmpegStream),
     CueApe(crate::cue::Playback),
     Chapter(crate::bluray::Playback),
+    Film(crate::film_chapters::Playback),
 }
 
 impl FileDecoder {
@@ -258,6 +259,12 @@ impl FileDecoder {
             if cancelled() {
                 return Err(Error::SeekCancelled);
             }
+            if crate::film_chapters::is_film(image) {
+                let film = crate::film_chapters::Playback::open(image, member, range)
+                    .map_err(|error| Error::Decode(AnalysisError::Decode(error)))?;
+                let (rate, channels) = (film.sample_rate, film.channels);
+                return Self::from_parts(Source::Film(film), rate, channels);
+            }
             let chapter = crate::bluray::Playback::open(image, member, range)
                 .map_err(|error| Error::Decode(AnalysisError::Decode(error)))?;
             let (rate, channels) = (chapter.sample_rate, chapter.channels);
@@ -285,10 +292,14 @@ impl FileDecoder {
             (_, Source::Chapter(chapter)) => {
                 ChannelLayout::from_mask(chapter.channel_mask).map_err(|_| Error::InvalidFormat)?
             }
-            (_, Source::Native(native)) => {
+            (_, Source::Native(_) | Source::Film(_)) => {
                 // Reuse the mask from the same protected probe as the decoded format.
-                let mask = native
-                    .channel_mask
+                let mask = match &inner {
+                    Source::Native(native) => native.channel_mask,
+                    Source::Film(film) => film.channel_mask,
+                    _ => None,
+                };
+                let mask = mask
                     .or(match channels {
                         1 => Some(0x4),
                         2 => Some(0x3),
@@ -350,7 +361,9 @@ impl FileDecoder {
         let mut report = match &self.inner {
             Source::Flac(source) => source.integrity(),
             Source::Native(source) => source.integrity(),
-            Source::Ffmpeg(_) | Source::CueApe(_) | Source::Chapter(_) => return None,
+            Source::Ffmpeg(_) | Source::CueApe(_) | Source::Chapter(_) | Source::Film(_) => {
+                return None;
+            }
         };
         if self.image_source.is_some() {
             report.scope = "image_selection";
@@ -414,6 +427,16 @@ impl FileDecoder {
             }
             Source::Chapter(chapter) => {
                 let actual = chapter.seek(frames);
+                self.pending.clear();
+                self.pending_offset = 0;
+                self.finished = false;
+                return Ok(SeekResult {
+                    frames: actual,
+                    reached_eof: actual < frames,
+                });
+            }
+            Source::Film(film) => {
+                let actual = film.seek(frames);
                 self.pending.clear();
                 self.pending_offset = 0;
                 self.finished = false;
@@ -490,6 +513,9 @@ impl FileDecoder {
                     .map_err(|e| Error::Decode(AnalysisError::Decode(e.to_string())))?,
                 Source::Ffmpeg(external) => external.next_chunk()?,
                 Source::CueApe(clip) => clip
+                    .next_chunk()
+                    .map_err(|error| Error::Decode(AnalysisError::Decode(error)))?,
+                Source::Film(film) => film
                     .next_chunk()
                     .map_err(|error| Error::Decode(AnalysisError::Decode(error)))?,
                 Source::Chapter(chapter) => chapter

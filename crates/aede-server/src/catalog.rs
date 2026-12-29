@@ -77,6 +77,7 @@ pub(super) async fn status(State(state): State<ApiState>) -> Json<Status> {
         "preferred_edition_covers_v1",
         "artist_artwork_import_v1",
         "disc_names_v1",
+        "film_chapters_v1",
         #[cfg(feature = "fetch")]
         "artwork_review_v1",
         "dynamic_browse_personal",

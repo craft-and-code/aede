@@ -67,7 +67,7 @@ impl Entry {
     }
 
     /// Whether this selection is an interval of a longer programme: a CUE track
-    /// or a disc chapter. It is not a separately encoded file.
+    /// or a chapter of a disc or film. It is not a separately encoded file.
     pub fn is_timed(&self) -> bool {
         self.is_cue() || self.chapter.is_some()
     }
@@ -98,7 +98,11 @@ impl Entry {
             crate::cue::Playback::open_checked_decoder(source, self, range)?;
         }
         if let Some(range) = &self.chapter {
-            crate::bluray::Playback::checked(source, self, range)?;
+            if crate::film_chapters::is_film(source) {
+                crate::film_chapters::Playback::checked(source, self, range)?;
+            } else {
+                crate::bluray::Playback::checked(source, self, range)?;
+            }
         }
         Ok(())
     }

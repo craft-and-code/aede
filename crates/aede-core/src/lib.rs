@@ -54,6 +54,7 @@ pub mod discogs;
 pub mod doctor;
 pub mod fanarttv;
 pub mod ffmpeg;
+pub mod film_chapters;
 pub mod fingerprint;
 /// Scoped read-only library directory browsing.
 pub mod folders;

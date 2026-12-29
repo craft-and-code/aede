@@ -16,6 +16,8 @@ mod credits;
 mod disc_names;
 #[path = "library_tools_documents.rs"]
 mod documents;
+#[path = "library_tools_film_chapters.rs"]
+mod film_chapters;
 #[path = "library_tools_integrity.rs"]
 mod integrity;
 #[path = "library_tools_maintenance.rs"]
@@ -34,6 +36,7 @@ pub(super) fn routes() -> Router<ApiState> {
         .merge(credits::routes())
         .merge(merges::routes())
         .merge(disc_names::routes())
+        .merge(film_chapters::routes())
         .merge(documents::routes())
         .merge(integrity::routes())
         .merge(maintenance::routes())
