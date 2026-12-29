@@ -132,6 +132,7 @@ impl StreamOutput {
     /// Poll on the control thread, including while paused and during drain.
     /// A full queue or validated short EOF starts preparation; the final caller
     /// check precedes admission of programme bits to the native output.
+    /// A confirmed drain remains observable after close while the caller is current.
     pub fn poll_admitted(
         &mut self,
         current: impl Fn() -> Result<(), String>,
@@ -150,7 +151,12 @@ impl StreamOutput {
     }
     fn poll(&mut self, current: &impl Fn() -> Result<(), String>) -> Result<Snapshot, String> {
         if self.closed {
-            return self.current().map(|()| self.snapshot());
+            let snapshot = self.snapshot();
+            if snapshot.completed && snapshot.error.is_none() {
+                current()?;
+                return Ok(snapshot);
+            }
+            return self.current().map(|()| snapshot);
         }
         current()?;
         let snapshot = self.snapshot();

@@ -226,6 +226,33 @@ struct PreparedTrack {
     album_filter: Option<aede_dsp::multichannel::Profile>,
 }
 
+fn seek_source(
+    source: &TrackSource,
+    track: &mut PcmTrack,
+    position_ms: u64,
+    cancelled: impl FnMut() -> bool,
+) -> Result<SourcePosition, ProducerStop> {
+    let seek = track
+        .seek_for_playback(Duration::from_millis(position_ms), cancelled)
+        .map_err(|failure| match failure {
+            aede_core::playback::decoder::Error::SeekCancelled => ProducerStop::Cancelled,
+            aede_core::playback::decoder::Error::InvalidPosition => {
+                ProducerStop::Failed(StreamFailure::INVALID_SEEK)
+            }
+            _ => ProducerStop::Failed(StreamFailure::DECODE_FAILED),
+        })?;
+    // The CUE decoder retains the range captured when it opened the audio.
+    // Recheck the live sheet as well as the physical file before publishing PCM.
+    validate_playback_source(source).map_err(ProducerStop::Failed)?;
+    if seek.reached_eof {
+        return Err(ProducerStop::Failed(StreamFailure::INVALID_SEEK));
+    }
+    Ok(SourcePosition {
+        frames: seek.frames,
+        sample_rate: track.source_format().sample_rate(),
+    })
+}
+
 fn prepare_track(
     source: &TrackSource,
     sources: &[TrackSource],
@@ -455,25 +482,12 @@ pub(super) fn produce(
             .as_ref()
             .map(|prepared| prepared.evidence(gain));
         if index == 0 && settings.first_position_ms > 0 {
-            let seek = track
-                .seek_for_playback(Duration::from_millis(settings.first_position_ms), || {
-                    cancelled.load(AtomicOrdering::Acquire)
-                })
-                .map_err(|failure| match failure {
-                    aede_core::playback::decoder::Error::SeekCancelled => ProducerStop::Cancelled,
-                    aede_core::playback::decoder::Error::InvalidPosition => {
-                        ProducerStop::Failed(StreamFailure::INVALID_SEEK)
-                    }
-                    _ => ProducerStop::Failed(StreamFailure::DECODE_FAILED),
-                })?;
-            if seek.reached_eof {
-                return Err(ProducerStop::Failed(StreamFailure::INVALID_SEEK));
-            }
-            validate_source(source).map_err(ProducerStop::Failed)?;
-            output.first_source_position = Some(SourcePosition {
-                frames: seek.frames,
-                sample_rate: track.source_format().sample_rate(),
-            });
+            output.first_source_position = Some(seek_source(
+                source,
+                &mut track,
+                settings.first_position_ms,
+                || cancelled.load(AtomicOrdering::Acquire),
+            )?);
         }
         let decoded_rate = track.format().sample_rate();
         let rate = if native_clock {

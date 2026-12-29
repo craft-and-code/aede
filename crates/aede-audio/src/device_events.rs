@@ -232,18 +232,45 @@ pub fn pcm_configuration_for_source(
             }
         }
     }
-    pcm_configuration(device, requested, required).or_else(|error| {
-        if source_channels <= 2 {
-            // A multi-output interface can carry stereo on its first pair without upmixing.
-            let default = device.default_output_config().map_err(|e| e.to_string())?;
-            let configs = device
-                .supported_output_configs()
-                .map_err(|e| e.to_string())?;
-            padded_stereo_configuration(default, configs, requested, required).ok_or(error)
-        } else {
-            Err(error)
-        }
-    })
+    let compact = pcm_configuration(device, requested, required);
+    if source_channels > 2
+        || compact
+            .as_ref()
+            .is_ok_and(|config| source_channels == 1 || config.channels() == 2)
+    {
+        return compact;
+    }
+
+    // A mono default can hide a usable stereo format or a wider front pair.
+    let replacement = (|| {
+        let default = device.default_output_config().map_err(|e| e.to_string())?;
+        let configs = device
+            .supported_output_configs()
+            .map_err(|e| e.to_string())?;
+        let mono_clock = compact.as_ref().ok().map(|config| config.sample_rate());
+        Ok(stereo_replacement(
+            default, configs, mono_clock, requested, required,
+        ))
+    })();
+    match replacement {
+        Ok(Some(config)) => Ok(config),
+        Err(error) if compact.is_err() => Err(error),
+        _ => compact,
+    }
+}
+fn stereo_replacement(
+    default: cpal::SupportedStreamConfig,
+    configs: impl IntoIterator<Item = cpal::SupportedStreamConfigRange>,
+    mono_clock: Option<u32>,
+    requested: Option<u32>,
+    required: bool,
+) -> Option<cpal::SupportedStreamConfig> {
+    let configs: Vec<_> = configs.into_iter().collect();
+    mono_clock
+        .and_then(|clock| {
+            source_configuration(configs.iter().cloned(), 2, clock, default.sample_format())
+        })
+        .or_else(|| padded_stereo_configuration(default, configs, requested, required))
 }
 fn padded_stereo_configuration(
     default: cpal::SupportedStreamConfig,
@@ -280,6 +307,9 @@ fn source_configuration(
     rate: u32,
     preferred: cpal::SampleFormat,
 ) -> Option<cpal::SupportedStreamConfig> {
+    if !(8000..=384000).contains(&rate) {
+        return None;
+    }
     configs
         .into_iter()
         .filter(|c| c.channels() == channels && pcm_precision_bits(c.sample_format()) > 0)

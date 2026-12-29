@@ -23,14 +23,14 @@ pub(super) fn open_pcm_clock<T>(
         other => other?,
     };
 
-    // Some hosts advertise rates they cannot open. Capture the ordinary
-    // configuration before attempting to change the device clock.
+    // Capture the ordinary configuration before a failed attempt can change
+    // the device clock. The alternative may differ in layout or sample format.
     let fallback = if required_rate.is_none() && Some(config.sample_rate()) == preferred {
         let default = select(None, false);
         current()?;
-        default
-            .ok()
-            .filter(|other| other.sample_rate() != config.sample_rate())
+        default.ok().filter(|other| {
+            other.config() != config.config() || other.sample_format() != config.sample_format()
+        })
     } else {
         None
     };
