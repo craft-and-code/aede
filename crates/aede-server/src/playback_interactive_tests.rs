@@ -420,7 +420,7 @@ fn pcm_seek_at_a_join_targets_the_last_heard_occurrence_and_preserves_resume() {
             let format = next_text(&mut socket, "format");
             assert_eq!(format["occurrence"], target);
             assert_eq!(format["position_ms"], 40);
-            if replace_tail {
+            let records = if replace_tail {
                 send(
                     &mut socket,
                     serde_json::json!({
@@ -432,10 +432,16 @@ fn pcm_seek_at_a_join_targets_the_last_heard_occurrence_and_preserves_resume() {
                 assert_eq!(reset["current_occurrence"], 1);
                 assert_eq!(reset["items"][1]["occurrence"], 3);
                 send(&mut socket, serde_json::json!({"type":"reset_ack","epoch":2}));
-                stopped(&mut socket, 2, 0);
+                stopped(&mut socket, 2, 0)
             } else {
-                stopped(&mut socket, 1, 0);
-            }
+                stopped(&mut socket, 1, 0)
+            };
+            assert_eq!(records[0]["occurrence"], 1);
+            assert_eq!(records[0]["ms_played"], 100);
+            assert_eq!(
+                records[0]["completed"], true,
+                "an abandoned seek must preserve the occurrence already heard to its end"
+            );
 
             let data = private_data(&fixture);
             let saved = data.playback_state(&alice, profile).unwrap();
@@ -1766,6 +1772,55 @@ fn resuming_a_named_single_track_retains_its_negotiated_pcm_window() {
         );
         assert!(stopped(&mut socket, 0, 0).is_empty());
         server.abort();
+    });
+}
+
+#[test]
+fn a_custom_single_track_window_cannot_be_extended_to_a_queue() {
+    test_runtime().block_on(async {
+        let fixture = Fixture::new();
+        let installed = install_wav(&fixture, 8_000).await;
+        let reference = EntityRef::parse_token(&installed.reference).unwrap();
+        let (sources, _) = current_sources(&fixture.0, &[reference]).await.unwrap();
+        let mut snapshot = PlaybackState {
+            owner: "local".into(),
+            profile: "desktop".into(),
+            session_id: "test_session".into(),
+            revision: 1,
+            entries: vec![entry(&sources[0], 1)],
+            current_occurrence: Some(1),
+            position_ms: 10,
+            settings: PlaybackSettings {
+                pcm_window_ms: 4000,
+                ..PlaybackSettings::default()
+            },
+            updated_at: 0,
+        };
+        let original = snapshot.clone();
+        let successor = || {
+            vec![Item {
+                occurrence: None,
+                track: Some(installed.reference.clone()),
+            }]
+        };
+        let mut next_id = 1;
+        assert_eq!(
+            edit(&fixture.0, &mut snapshot, 1, successor(), &mut next_id)
+                .await
+                .unwrap_err()
+                .code,
+            "invalid_control"
+        );
+        assert_eq!(snapshot, original);
+        assert_eq!(next_id, 1);
+
+        snapshot.settings.pcm_window_ms = PlaybackSettings::DEFAULT_PCM_WINDOW_MS;
+        edit(&fixture.0, &mut snapshot, 1, successor(), &mut next_id)
+            .await
+            .unwrap();
+        assert_eq!(snapshot.entries.len(), 2);
+        assert_eq!(snapshot.entries[1].occurrence, 2);
+        assert_eq!(snapshot.position_ms, 10);
     });
 }
 
