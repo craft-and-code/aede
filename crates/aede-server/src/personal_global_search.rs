@@ -8,6 +8,7 @@ struct Parameters {
     offset: Option<usize>,
     limit: Option<usize>,
     music: Option<bool>,
+    approximate: Option<bool>,
 }
 pub(super) fn routes() -> Router<ApiState> {
     Router::new().route("/api/me/v1/global-search", get(search))
@@ -51,7 +52,7 @@ async fn search(
     };
     use crate::catalog_commands::music_entities::search as music;
     use aede_core::search::CollectionScope;
-    let collection_expressions: std::collections::BTreeMap<_, _> =
+    let mut collection_expressions: std::collections::BTreeMap<_, _> =
         if let Some(expression) = expression {
             [(kind.clone(), expression.to_owned())]
                 .into_iter()
@@ -94,6 +95,7 @@ async fn search(
     if !(1..=50).contains(&limit) || offset > 1_000_000 {
         return Err(invalid_query("search page exceeds its bounds"));
     }
+    let allow_approximate = input.approximate == Some(true) && structured.is_none();
     spawn_personal(state.inspection_slots.clone(), move || {
         let (_guard, catalog, data) = locked_personal_read(&state)?;
         owner.recheck(&state)?;
@@ -104,7 +106,7 @@ async fn search(
         };
         let context =
             aede_core::query::Context::new(&catalog, &data, &owner.id).with_sources(&sources);
-        let matches = if kind == "collections" {
+        let mut matches = if kind == "collections" {
             aede_core::search::Matches {
                 collections: aede_core::search::collections(&data, &owner.id, &input.q),
                 ..Default::default()
@@ -129,10 +131,12 @@ async fn search(
             aede_core::search::catalogue(&context, &input.q)
         };
         let mut groups = serde_json::Map::new();
+        let mut music_found = false;
         for category in music::KINDS {
             if kind == category || (kind == "all" && input.music == Some(true)) {
                 let rows = music::items(&context, category, &input.q);
                 let total = rows.len();
+                music_found |= total != 0;
                 groups.insert(
                     category.into(),
                     serde_json::json!({
@@ -140,6 +144,34 @@ async fn search(
                         "total": total, "offset": offset, "limit": limit
                     }),
                 );
+            }
+        }
+        // Compare totals before pagination. A page beyond the last exact
+        // result must never turn into a different search.
+        let mut approximate = false;
+        if allow_approximate && !music_found {
+            let scope = match kind.as_str() {
+                "all"
+                    if matches.artists.is_empty()
+                        && matches.albums.is_empty()
+                        && matches.tracks.is_empty()
+                        && matches.collections.is_empty() =>
+                {
+                    Some(CollectionScope::All)
+                }
+                "artists" if matches.artists.is_empty() => Some(CollectionScope::Artists),
+                "albums" if matches.albums.is_empty() => Some(CollectionScope::Albums),
+                "tracks" if matches.tracks.is_empty() => Some(CollectionScope::Tracks),
+                _ => None,
+            };
+            if let Some(scope) = scope {
+                matches = aede_core::search::spelling_matches(&context, &input.q, scope);
+                approximate = !(matches.artists.is_empty()
+                    && matches.albums.is_empty()
+                    && matches.tracks.is_empty());
+                if approximate {
+                    collection_expressions.clear();
+                }
             }
         }
         for (name, ids, entity_kind) in [
@@ -226,14 +258,15 @@ async fn search(
                 "items": items, "total": matches.collections.len(), "offset": offset, "limit": limit
             }));
         }
-        owner.admit(
-            &state,
-            Json(serde_json::json!({
+        let mut response = serde_json::json!({
                 "q": input.q, "kind": kind, "scanned_at": catalog.scanned_at,
                 "collection_expressions": collection_expressions,
                 "catalog_revision": state.parental.catalog_revision().to_string(), "groups": groups
-            })),
-        )
+        });
+        if approximate {
+            response["approximate"] = true.into();
+        }
+        owner.admit(&state, Json(response))
     })?
     .await
     .map_err(|_| unavailable())?

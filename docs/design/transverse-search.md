@@ -20,6 +20,10 @@ Canonical work/recording/release-group matching and local track expansion share 
 
 A query consisting only of symbols, such as `?`, matches the literal spelling in catalogue titles, collection names and supported text fields. Exact titles rank first. A collection created from those results reevaluates the same literal search.
 
+## Spelling fallback
+
+Inspired by [Dominik Powirski (@Szpieg0), Aède #5](https://github.com/craft-and-code/aede/pull/5) and [Phémios #9](https://github.com/craft-and-code/phemios/pull/9). Phémios requests the optional fallback only for submitted text. Aède first checks all requested groups in the current library before pagination. If empty, it compares visible artist names, sort names and aliases, album titles and track titles with [the shared spelling matcher](../../crates/aede-query/README.md). Each kind retains its best 50 names, ordered by edits, extra words, title and ID. Suggestions preserve normal references and cannot create an unrelated collection. No automatic action opts in.
+
 ## Acceptance
 
 Core and real-HTTP regressions cover literal punctuation, aliases, graph fields, private annotation/collection isolation, authentication, pagination and malformed requests. Client tests cover per-origin offsets, source identities, partial progress, retired scopes, bounded routes and private cache replacement. Storybook exercises the actual global header and grouped renderer, duplicate titles across sources and exact Play callbacks. Provider live availability, installed native wiring and physical sound remain separate from source/fixture checks; no App rebuild is implied.
