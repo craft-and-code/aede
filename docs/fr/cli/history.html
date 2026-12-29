@@ -17,6 +17,7 @@
 <p>La CLI actuelle n’exporte pas history en CSV/JSON/--output. Utiliser backup pour le préserver. Données personnelles dans user.json ; rules les exclut volontairement.</p>
 <p>La lecture du magasin personnel et les imports personnels complets refusent les dates, durées et compteurs non nuls de type invalide ou hors de leur plage entière non signée, ainsi que les indicateurs de fin d’écoute qui ne sont pas booléens. Une preuve invalide ne peut donc pas devenir silencieusement une date à zéro, une durée ou un compteur nul, ou une écoute incomplète lors d’une sauvegarde ultérieure. Les valeurs zéro/faux par défaut des anciens champs absents ou nuls et la récupération des compteurs d’écoutes terminées restent compatibles.</p>
 <p>Chaque écoute native ou compteur doit indiquer une référence de piste lisible et non vide. Une piste absente du catalogue actuel conserve une référence valide en attente de rattachement.</p>
+<p>Le magasin personnel et ses imports acceptent un seul compteur par propriétaire et par piste. La présence d’un doublon entraîne un refus avant toute modification du magasin.</p>
 <h2 id="syntaxe-et-arguments">Syntaxe et arguments<a class="heading-link" href="#syntaxe-et-arguments" aria-label="Syntaxe et arguments">#</a></h2>
 <pre><code class="language-text">aede history
 </code></pre>

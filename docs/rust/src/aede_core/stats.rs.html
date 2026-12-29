@@ -67,14 +67,14 @@
 <a href=#67 id=67 data-nosnippet>67</a>    <span class="kw">let </span><span class="kw-2">mut </span>names = BTreeSet::new();
 <a href=#68 id=68 data-nosnippet>68</a>    <span class="kw">let </span>homonyms: BTreeSet&lt;<span class="kw">_</span>&gt; = places
 <a href=#69 id=69 data-nosnippet>69</a>        .iter()
-<a href=#70 id=70 data-nosnippet>70</a>        .map(|place| place.name.as_str())
-<a href=#71 id=71 data-nosnippet>71</a>        .filter(|name| !names.insert(<span class="kw-2">*</span>name))
+<a href=#70 id=70 data-nosnippet>70</a>        .map(|place| place.key.as_str())
+<a href=#71 id=71 data-nosnippet>71</a>        .filter(|key| !names.insert(<span class="kw-2">*</span>key))
 <a href=#72 id=72 data-nosnippet>72</a>        .collect();
 <a href=#73 id=73 data-nosnippet>73</a>    places
 <a href=#74 id=74 data-nosnippet>74</a>        .iter()
 <a href=#75 id=75 data-nosnippet>75</a>        .map(|place| {
 <a href=#76 id=76 data-nosnippet>76</a>            <span class="kw">let </span>label = <span class="kw">match </span><span class="kw-2">&amp;</span>place.code {
-<a href=#77 id=77 data-nosnippet>77</a>                <span class="prelude-val">Some</span>(code) <span class="kw">if </span>homonyms.contains(place.name.as_str()) =&gt; {
+<a href=#77 id=77 data-nosnippet>77</a>                <span class="prelude-val">Some</span>(code) <span class="kw">if </span>homonyms.contains(place.key.as_str()) =&gt; {
 <a href=#78 id=78 data-nosnippet>78</a>                    <span class="macro">format!</span>(<span class="string">"{} ({})"</span>, place.name, code.to_ascii_uppercase())
 <a href=#79 id=79 data-nosnippet>79</a>                }
 <a href=#80 id=80 data-nosnippet>80</a>                <span class="kw">_ </span>=&gt; place.name.clone(),

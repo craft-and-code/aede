@@ -388,99 +388,105 @@
 <a href=#388 id=388 data-nosnippet>388</a>                <span class="kw">let </span>actual = clip
 <a href=#389 id=389 data-nosnippet>389</a>                    .seek(frames)
 <a href=#390 id=390 data-nosnippet>390</a>                    .map_err(|error| Error::Decode(AnalysisError::Decode(error)))<span class="question-mark">?</span>;
-<a href=#391 id=391 data-nosnippet>391</a>                <span class="self">self</span>.pending.clear();
-<a href=#392 id=392 data-nosnippet>392</a>                <span class="self">self</span>.pending_offset = <span class="number">0</span>;
-<a href=#393 id=393 data-nosnippet>393</a>                <span class="self">self</span>.finished = <span class="bool-val">false</span>;
-<a href=#394 id=394 data-nosnippet>394</a>                <span class="kw">return </span><span class="prelude-val">Ok</span>(SeekResult {
-<a href=#395 id=395 data-nosnippet>395</a>                    frames: actual,
-<a href=#396 id=396 data-nosnippet>396</a>                    reached_eof: actual &lt; frames,
-<a href=#397 id=397 data-nosnippet>397</a>                });
-<a href=#398 id=398 data-nosnippet>398</a>            }
-<a href=#399 id=399 data-nosnippet>399</a>            Source::Flac(source) =&gt; source.seek_frame(frames)<span class="question-mark">?</span>.unwrap_or(<span class="number">0</span>),
-<a href=#400 id=400 data-nosnippet>400</a>            <span class="kw">_ </span>=&gt; <span class="number">0</span>,
-<a href=#401 id=401 data-nosnippet>401</a>        };
-<a href=#402 id=402 data-nosnippet>402</a>        <span class="kw">let </span>result = <span class="self">self</span>.skip_frames(frames - origin, cancelled)<span class="question-mark">?</span>;
-<a href=#403 id=403 data-nosnippet>403</a>        <span class="prelude-val">Ok</span>(SeekResult {
-<a href=#404 id=404 data-nosnippet>404</a>            frames: origin + result.frames,
-<a href=#405 id=405 data-nosnippet>405</a>            reached_eof: result.reached_eof,
-<a href=#406 id=406 data-nosnippet>406</a>        })
-<a href=#407 id=407 data-nosnippet>407</a>    }
-<a href=#408 id=408 data-nosnippet>408</a>
-<a href=#409 id=409 data-nosnippet>409</a>    <span class="doccomment">/// Discard up to `frames` complete source frames from the current position.
-<a href=#410 id=410 data-nosnippet>410</a>    ///
-<a href=#411 id=411 data-nosnippet>411</a>    /// This uses the ordinary decoder, preserving encoder-delay and end-trim
-<a href=#412 id=412 data-nosnippet>412</a>    /// handling exactly. Memory stays bounded by one decoded packet, but work
-<a href=#413 id=413 data-nosnippet>413</a>    /// grows with the traversed audio. Cancellation is checked before decoding
-<a href=#414 id=414 data-nosnippet>414</a>    /// and after at most 4096 discarded frames; an individual decoder call may
-<a href=#415 id=415 data-nosnippet>415</a>    /// still block on I/O. On cancellation or a decode error, discard this
-<a href=#416 id=416 data-nosnippet>416</a>    /// decoder: its partially advanced position is not a successful seek.
-<a href=#417 id=417 data-nosnippet>417</a>    </span><span class="kw">pub fn </span>skip_frames(
-<a href=#418 id=418 data-nosnippet>418</a>        <span class="kw-2">&amp;mut </span><span class="self">self</span>,
-<a href=#419 id=419 data-nosnippet>419</a>        frames: u64,
-<a href=#420 id=420 data-nosnippet>420</a>        <span class="kw-2">mut </span>cancelled: <span class="kw">impl </span>FnMut() -&gt; bool,
-<a href=#421 id=421 data-nosnippet>421</a>    ) -&gt; <span class="prelude-ty">Result</span>&lt;SeekResult, Error&gt; {
-<a href=#422 id=422 data-nosnippet>422</a>        <span class="kw">let </span>channels = usize::from(<span class="self">self</span>.channels);
-<a href=#423 id=423 data-nosnippet>423</a>        <span class="kw">let </span><span class="kw-2">mut </span>skipped = <span class="number">0</span>;
-<a href=#424 id=424 data-nosnippet>424</a>        <span class="kw">loop </span>{
-<a href=#425 id=425 data-nosnippet>425</a>            <span class="kw">if </span>cancelled() {
-<a href=#426 id=426 data-nosnippet>426</a>                <span class="kw">return </span><span class="prelude-val">Err</span>(Error::SeekCancelled);
-<a href=#427 id=427 data-nosnippet>427</a>            }
-<a href=#428 id=428 data-nosnippet>428</a>            <span class="kw">if </span>skipped == frames {
-<a href=#429 id=429 data-nosnippet>429</a>                <span class="kw">return </span><span class="prelude-val">Ok</span>(SeekResult {
-<a href=#430 id=430 data-nosnippet>430</a>                    frames: skipped,
-<a href=#431 id=431 data-nosnippet>431</a>                    reached_eof: <span class="bool-val">false</span>,
-<a href=#432 id=432 data-nosnippet>432</a>                });
-<a href=#433 id=433 data-nosnippet>433</a>            }
-<a href=#434 id=434 data-nosnippet>434</a>            <span class="kw">if </span>!<span class="self">self</span>.fill_pending()<span class="question-mark">? </span>{
-<a href=#435 id=435 data-nosnippet>435</a>                <span class="kw">return </span><span class="prelude-val">Ok</span>(SeekResult {
-<a href=#436 id=436 data-nosnippet>436</a>                    frames: skipped,
-<a href=#437 id=437 data-nosnippet>437</a>                    reached_eof: <span class="bool-val">true</span>,
-<a href=#438 id=438 data-nosnippet>438</a>                });
-<a href=#439 id=439 data-nosnippet>439</a>            }
-<a href=#440 id=440 data-nosnippet>440</a>            <span class="kw">let </span>available = (<span class="self">self</span>.pending.len() - <span class="self">self</span>.pending_offset) / channels;
-<a href=#441 id=441 data-nosnippet>441</a>            <span class="kw">let </span>count = available.min((frames - skipped).min(<span class="number">4096</span>) <span class="kw">as </span>usize);
-<a href=#442 id=442 data-nosnippet>442</a>            <span class="self">self</span>.pending_offset += count * channels;
-<a href=#443 id=443 data-nosnippet>443</a>            skipped += count <span class="kw">as </span>u64;
-<a href=#444 id=444 data-nosnippet>444</a>        }
-<a href=#445 id=445 data-nosnippet>445</a>    }
-<a href=#446 id=446 data-nosnippet>446</a>
-<a href=#447 id=447 data-nosnippet>447</a>    <span class="kw">fn </span>fill_pending(<span class="kw-2">&amp;mut </span><span class="self">self</span>) -&gt; <span class="prelude-ty">Result</span>&lt;bool, Error&gt; {
-<a href=#448 id=448 data-nosnippet>448</a>        <span class="kw">if </span><span class="self">self</span>.finished {
-<a href=#449 id=449 data-nosnippet>449</a>            <span class="kw">return </span><span class="prelude-val">Ok</span>(<span class="bool-val">false</span>);
+<a href=#391 id=391 data-nosnippet>391</a>                <span class="kw">if </span>cancelled() {
+<a href=#392 id=392 data-nosnippet>392</a>                    <span class="kw">return </span><span class="prelude-val">Err</span>(Error::SeekCancelled);
+<a href=#393 id=393 data-nosnippet>393</a>                }
+<a href=#394 id=394 data-nosnippet>394</a>                <span class="self">self</span>.pending.clear();
+<a href=#395 id=395 data-nosnippet>395</a>                <span class="self">self</span>.pending_offset = <span class="number">0</span>;
+<a href=#396 id=396 data-nosnippet>396</a>                <span class="self">self</span>.finished = <span class="bool-val">false</span>;
+<a href=#397 id=397 data-nosnippet>397</a>                <span class="kw">return </span><span class="prelude-val">Ok</span>(SeekResult {
+<a href=#398 id=398 data-nosnippet>398</a>                    frames: actual,
+<a href=#399 id=399 data-nosnippet>399</a>                    reached_eof: actual &lt; frames,
+<a href=#400 id=400 data-nosnippet>400</a>                });
+<a href=#401 id=401 data-nosnippet>401</a>            }
+<a href=#402 id=402 data-nosnippet>402</a>            Source::Flac(source) =&gt; source.seek_frame(frames)<span class="question-mark">?</span>.unwrap_or(<span class="number">0</span>),
+<a href=#403 id=403 data-nosnippet>403</a>            <span class="kw">_ </span>=&gt; <span class="number">0</span>,
+<a href=#404 id=404 data-nosnippet>404</a>        };
+<a href=#405 id=405 data-nosnippet>405</a>        <span class="kw">let </span>result = <span class="self">self</span>.skip_frames(frames - origin, cancelled)<span class="question-mark">?</span>;
+<a href=#406 id=406 data-nosnippet>406</a>        <span class="prelude-val">Ok</span>(SeekResult {
+<a href=#407 id=407 data-nosnippet>407</a>            frames: origin + result.frames,
+<a href=#408 id=408 data-nosnippet>408</a>            reached_eof: result.reached_eof,
+<a href=#409 id=409 data-nosnippet>409</a>        })
+<a href=#410 id=410 data-nosnippet>410</a>    }
+<a href=#411 id=411 data-nosnippet>411</a>
+<a href=#412 id=412 data-nosnippet>412</a>    <span class="doccomment">/// Discard up to `frames` complete source frames from the current position.
+<a href=#413 id=413 data-nosnippet>413</a>    ///
+<a href=#414 id=414 data-nosnippet>414</a>    /// This uses the ordinary decoder, preserving encoder-delay and end-trim
+<a href=#415 id=415 data-nosnippet>415</a>    /// handling exactly. Memory stays bounded by one decoded packet, but work
+<a href=#416 id=416 data-nosnippet>416</a>    /// grows with the traversed audio. Cancellation is checked before decoding
+<a href=#417 id=417 data-nosnippet>417</a>    /// and after at most 4096 discarded frames; an individual decoder call may
+<a href=#418 id=418 data-nosnippet>418</a>    /// still block on I/O. On cancellation or a decode error, discard this
+<a href=#419 id=419 data-nosnippet>419</a>    /// decoder: its partially advanced position is not a successful seek.
+<a href=#420 id=420 data-nosnippet>420</a>    </span><span class="kw">pub fn </span>skip_frames(
+<a href=#421 id=421 data-nosnippet>421</a>        <span class="kw-2">&amp;mut </span><span class="self">self</span>,
+<a href=#422 id=422 data-nosnippet>422</a>        frames: u64,
+<a href=#423 id=423 data-nosnippet>423</a>        <span class="kw-2">mut </span>cancelled: <span class="kw">impl </span>FnMut() -&gt; bool,
+<a href=#424 id=424 data-nosnippet>424</a>    ) -&gt; <span class="prelude-ty">Result</span>&lt;SeekResult, Error&gt; {
+<a href=#425 id=425 data-nosnippet>425</a>        <span class="kw">let </span>channels = usize::from(<span class="self">self</span>.channels);
+<a href=#426 id=426 data-nosnippet>426</a>        <span class="kw">let </span><span class="kw-2">mut </span>skipped = <span class="number">0</span>;
+<a href=#427 id=427 data-nosnippet>427</a>        <span class="kw">loop </span>{
+<a href=#428 id=428 data-nosnippet>428</a>            <span class="kw">if </span>cancelled() {
+<a href=#429 id=429 data-nosnippet>429</a>                <span class="kw">return </span><span class="prelude-val">Err</span>(Error::SeekCancelled);
+<a href=#430 id=430 data-nosnippet>430</a>            }
+<a href=#431 id=431 data-nosnippet>431</a>            <span class="kw">if </span>skipped == frames {
+<a href=#432 id=432 data-nosnippet>432</a>                <span class="kw">return </span><span class="prelude-val">Ok</span>(SeekResult {
+<a href=#433 id=433 data-nosnippet>433</a>                    frames: skipped,
+<a href=#434 id=434 data-nosnippet>434</a>                    reached_eof: <span class="bool-val">false</span>,
+<a href=#435 id=435 data-nosnippet>435</a>                });
+<a href=#436 id=436 data-nosnippet>436</a>            }
+<a href=#437 id=437 data-nosnippet>437</a>            <span class="kw">if </span>!<span class="self">self</span>.fill_pending()<span class="question-mark">? </span>{
+<a href=#438 id=438 data-nosnippet>438</a>                <span class="kw">if </span>cancelled() {
+<a href=#439 id=439 data-nosnippet>439</a>                    <span class="kw">return </span><span class="prelude-val">Err</span>(Error::SeekCancelled);
+<a href=#440 id=440 data-nosnippet>440</a>                }
+<a href=#441 id=441 data-nosnippet>441</a>                <span class="kw">return </span><span class="prelude-val">Ok</span>(SeekResult {
+<a href=#442 id=442 data-nosnippet>442</a>                    frames: skipped,
+<a href=#443 id=443 data-nosnippet>443</a>                    reached_eof: <span class="bool-val">true</span>,
+<a href=#444 id=444 data-nosnippet>444</a>                });
+<a href=#445 id=445 data-nosnippet>445</a>            }
+<a href=#446 id=446 data-nosnippet>446</a>            <span class="kw">let </span>available = (<span class="self">self</span>.pending.len() - <span class="self">self</span>.pending_offset) / channels;
+<a href=#447 id=447 data-nosnippet>447</a>            <span class="kw">let </span>count = available.min((frames - skipped).min(<span class="number">4096</span>) <span class="kw">as </span>usize);
+<a href=#448 id=448 data-nosnippet>448</a>            <span class="self">self</span>.pending_offset += count * channels;
+<a href=#449 id=449 data-nosnippet>449</a>            skipped += count <span class="kw">as </span>u64;
 <a href=#450 id=450 data-nosnippet>450</a>        }
-<a href=#451 id=451 data-nosnippet>451</a>        <span class="kw">let </span>channels = usize::from(<span class="self">self</span>.channels);
-<a href=#452 id=452 data-nosnippet>452</a>        <span class="kw">while </span><span class="self">self</span>.pending_offset == <span class="self">self</span>.pending.len() {
-<a href=#453 id=453 data-nosnippet>453</a>            <span class="kw">let </span>chunk = <span class="kw">match </span><span class="kw-2">&amp;mut </span><span class="self">self</span>.inner {
-<a href=#454 id=454 data-nosnippet>454</a>                Source::Flac(native) =&gt; native.next_chunk()<span class="question-mark">?</span>,
-<a href=#455 id=455 data-nosnippet>455</a>                Source::Native(native) =&gt; native
-<a href=#456 id=456 data-nosnippet>456</a>                    .next_chunk_f64()
-<a href=#457 id=457 data-nosnippet>457</a>                    .map_err(|e| Error::Decode(AnalysisError::Decode(e.to_string())))<span class="question-mark">?</span>,
-<a href=#458 id=458 data-nosnippet>458</a>                Source::Ffmpeg(external) =&gt; external.next_chunk()<span class="question-mark">?</span>,
-<a href=#459 id=459 data-nosnippet>459</a>                Source::CueApe(clip) =&gt; clip
-<a href=#460 id=460 data-nosnippet>460</a>                    .next_chunk()
-<a href=#461 id=461 data-nosnippet>461</a>                    .map_err(|error| Error::Decode(AnalysisError::Decode(error)))<span class="question-mark">?</span>,
-<a href=#462 id=462 data-nosnippet>462</a>            };
-<a href=#463 id=463 data-nosnippet>463</a>            <span class="kw">let </span><span class="prelude-val">Some</span>(chunk) = chunk <span class="kw">else </span>{
-<a href=#464 id=464 data-nosnippet>464</a>                <span class="self">self</span>.finished = <span class="bool-val">true</span>;
-<a href=#465 id=465 data-nosnippet>465</a>                <span class="kw">return </span><span class="prelude-val">Ok</span>(<span class="bool-val">false</span>);
-<a href=#466 id=466 data-nosnippet>466</a>            };
-<a href=#467 id=467 data-nosnippet>467</a>            <span class="kw">if </span>!chunk.len().is_multiple_of(channels) {
-<a href=#468 id=468 data-nosnippet>468</a>                <span class="kw">return </span><span class="prelude-val">Err</span>(Error::IncompleteFrame);
-<a href=#469 id=469 data-nosnippet>469</a>            }
-<a href=#470 id=470 data-nosnippet>470</a>            <span class="kw">if </span>chunk.iter().any(|sample| !sample.is_finite()) {
-<a href=#471 id=471 data-nosnippet>471</a>                <span class="kw">return </span><span class="prelude-val">Err</span>(Error::NonFiniteSample);
-<a href=#472 id=472 data-nosnippet>472</a>            }
-<a href=#473 id=473 data-nosnippet>473</a>            <span class="self">self</span>.pending = chunk;
-<a href=#474 id=474 data-nosnippet>474</a>            <span class="self">self</span>.pending_offset = <span class="number">0</span>;
-<a href=#475 id=475 data-nosnippet>475</a>        }
-<a href=#476 id=476 data-nosnippet>476</a>        <span class="prelude-val">Ok</span>(<span class="bool-val">true</span>)
-<a href=#477 id=477 data-nosnippet>477</a>    }
-<a href=#478 id=478 data-nosnippet>478</a>}
-<a href=#479 id=479 data-nosnippet>479</a>
-<a href=#480 id=480 data-nosnippet>480</a><span class="attr">#[cfg(test)]
-<a href=#481 id=481 data-nosnippet>481</a>#[path = <span class="string">"decoder_tests.rs"</span>]
-<a href=#482 id=482 data-nosnippet>482</a></span><span class="kw">mod </span>tests;
-<a href=#483 id=483 data-nosnippet>483</a>
-<a href=#484 id=484 data-nosnippet>484</a><span class="attr">#[cfg(test)]
-<a href=#485 id=485 data-nosnippet>485</a>#[path = <span class="string">"decoder_vorbis_tests.rs"</span>]
-<a href=#486 id=486 data-nosnippet>486</a></span><span class="kw">mod </span>vorbis_tests;</code></pre></div></section></main></body></html>
+<a href=#451 id=451 data-nosnippet>451</a>    }
+<a href=#452 id=452 data-nosnippet>452</a>
+<a href=#453 id=453 data-nosnippet>453</a>    <span class="kw">fn </span>fill_pending(<span class="kw-2">&amp;mut </span><span class="self">self</span>) -&gt; <span class="prelude-ty">Result</span>&lt;bool, Error&gt; {
+<a href=#454 id=454 data-nosnippet>454</a>        <span class="kw">if </span><span class="self">self</span>.finished {
+<a href=#455 id=455 data-nosnippet>455</a>            <span class="kw">return </span><span class="prelude-val">Ok</span>(<span class="bool-val">false</span>);
+<a href=#456 id=456 data-nosnippet>456</a>        }
+<a href=#457 id=457 data-nosnippet>457</a>        <span class="kw">let </span>channels = usize::from(<span class="self">self</span>.channels);
+<a href=#458 id=458 data-nosnippet>458</a>        <span class="kw">while </span><span class="self">self</span>.pending_offset == <span class="self">self</span>.pending.len() {
+<a href=#459 id=459 data-nosnippet>459</a>            <span class="kw">let </span>chunk = <span class="kw">match </span><span class="kw-2">&amp;mut </span><span class="self">self</span>.inner {
+<a href=#460 id=460 data-nosnippet>460</a>                Source::Flac(native) =&gt; native.next_chunk()<span class="question-mark">?</span>,
+<a href=#461 id=461 data-nosnippet>461</a>                Source::Native(native) =&gt; native
+<a href=#462 id=462 data-nosnippet>462</a>                    .next_chunk_f64()
+<a href=#463 id=463 data-nosnippet>463</a>                    .map_err(|e| Error::Decode(AnalysisError::Decode(e.to_string())))<span class="question-mark">?</span>,
+<a href=#464 id=464 data-nosnippet>464</a>                Source::Ffmpeg(external) =&gt; external.next_chunk()<span class="question-mark">?</span>,
+<a href=#465 id=465 data-nosnippet>465</a>                Source::CueApe(clip) =&gt; clip
+<a href=#466 id=466 data-nosnippet>466</a>                    .next_chunk()
+<a href=#467 id=467 data-nosnippet>467</a>                    .map_err(|error| Error::Decode(AnalysisError::Decode(error)))<span class="question-mark">?</span>,
+<a href=#468 id=468 data-nosnippet>468</a>            };
+<a href=#469 id=469 data-nosnippet>469</a>            <span class="kw">let </span><span class="prelude-val">Some</span>(chunk) = chunk <span class="kw">else </span>{
+<a href=#470 id=470 data-nosnippet>470</a>                <span class="self">self</span>.finished = <span class="bool-val">true</span>;
+<a href=#471 id=471 data-nosnippet>471</a>                <span class="kw">return </span><span class="prelude-val">Ok</span>(<span class="bool-val">false</span>);
+<a href=#472 id=472 data-nosnippet>472</a>            };
+<a href=#473 id=473 data-nosnippet>473</a>            <span class="kw">if </span>!chunk.len().is_multiple_of(channels) {
+<a href=#474 id=474 data-nosnippet>474</a>                <span class="kw">return </span><span class="prelude-val">Err</span>(Error::IncompleteFrame);
+<a href=#475 id=475 data-nosnippet>475</a>            }
+<a href=#476 id=476 data-nosnippet>476</a>            <span class="kw">if </span>chunk.iter().any(|sample| !sample.is_finite()) {
+<a href=#477 id=477 data-nosnippet>477</a>                <span class="kw">return </span><span class="prelude-val">Err</span>(Error::NonFiniteSample);
+<a href=#478 id=478 data-nosnippet>478</a>            }
+<a href=#479 id=479 data-nosnippet>479</a>            <span class="self">self</span>.pending = chunk;
+<a href=#480 id=480 data-nosnippet>480</a>            <span class="self">self</span>.pending_offset = <span class="number">0</span>;
+<a href=#481 id=481 data-nosnippet>481</a>        }
+<a href=#482 id=482 data-nosnippet>482</a>        <span class="prelude-val">Ok</span>(<span class="bool-val">true</span>)
+<a href=#483 id=483 data-nosnippet>483</a>    }
+<a href=#484 id=484 data-nosnippet>484</a>}
+<a href=#485 id=485 data-nosnippet>485</a>
+<a href=#486 id=486 data-nosnippet>486</a><span class="attr">#[cfg(test)]
+<a href=#487 id=487 data-nosnippet>487</a>#[path = <span class="string">"decoder_tests.rs"</span>]
+<a href=#488 id=488 data-nosnippet>488</a></span><span class="kw">mod </span>tests;
+<a href=#489 id=489 data-nosnippet>489</a>
+<a href=#490 id=490 data-nosnippet>490</a><span class="attr">#[cfg(test)]
+<a href=#491 id=491 data-nosnippet>491</a>#[path = <span class="string">"decoder_vorbis_tests.rs"</span>]
+<a href=#492 id=492 data-nosnippet>492</a></span><span class="kw">mod </span>vorbis_tests;</code></pre></div></section></main></body></html>

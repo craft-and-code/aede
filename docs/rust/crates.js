@@ -1,2 +1,2 @@
-window.ALL_CRATES = ["aede","aede_accounts","aede_audio","aede_autoeq","aede_core","aede_devices","aede_dsp","aede_mcp","aede_moods","aede_presets","aede_server"];
-//{"start":21,"fragment_lengths":[6,16,13,14,12,15,11,11,13,15,14]}
+window.ALL_CRATES = ["aede","aede_accounts","aede_annotations","aede_audio","aede_autoeq","aede_collections","aede_core","aede_devices","aede_dsp","aede_history","aede_mcp","aede_moods","aede_presets","aede_query","aede_server"];
+//{"start":21,"fragment_lengths":[6,16,19,13,14,19,12,15,11,15,11,13,15,13,14]}

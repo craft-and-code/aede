@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"enum":["Edit"],"fn":["is_empty","labels_of","updated_at"],"struct":["Change","Fields"]};

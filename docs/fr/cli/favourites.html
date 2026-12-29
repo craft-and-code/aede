@@ -12,6 +12,7 @@
 <p>query &quot;loved&quot; donne la sélection de pistes héritée ; query &quot;track.loved&quot; les pistes directement marquées. Exporter en CSV/JSON avec --output ; M3U est indisponible car les lignes ne sont pas toutes des pistes. La pagination précède l’export. Retirer avec love TYPE NOM --remove, pas cette lecture seule.</p>
 <p>Alias : <code>aede favorites</code>. Options et comportement identiques.</p>
 <p>Un export JSON vide contient <code>[]</code> ; un export CSV vide conserve son en-tête. Seuls les favoris du propriétaire courant sont inclus.</p>
+<p>Si plusieurs annotations sont conservées pour le même propriétaire et la même référence exacte, la première détermine si l’élément est un favori, comme sur sa fiche. La consultation conserve toutes les annotations enregistrées.</p>
 <h2 id="syntaxe-et-arguments">Syntaxe et arguments<a class="heading-link" href="#syntaxe-et-arguments" aria-label="Syntaxe et arguments">#</a></h2>
 <pre><code class="language-text">aede favourites
 </code></pre>

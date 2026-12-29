@@ -101,4 +101,25 @@
 <a href=#101 id=101 data-nosnippet>101</a>
 <a href=#102 id=102 data-nosnippet>102</a><span class="attr">#[cfg(test)]
 <a href=#103 id=103 data-nosnippet>103</a>#[path = <span class="string">"audio_features_budget_tests.rs"</span>]
-<a href=#104 id=104 data-nosnippet>104</a></span><span class="kw">mod </span>budget_tests;</code></pre></div></section></main></body></html>
+<a href=#104 id=104 data-nosnippet>104</a></span><span class="kw">mod </span>budget_tests;
+<a href=#105 id=105 data-nosnippet>105</a>
+<a href=#106 id=106 data-nosnippet>106</a><span class="doccomment">/// Check that a cached measurement still describes the regular original file.
+<a href=#107 id=107 data-nosnippet>107</a></span><span class="kw">pub fn </span>original_matches(input: <span class="kw-2">&amp;</span>InputIdentity) -&gt; bool {
+<a href=#108 id=108 data-nosnippet>108</a>    <span class="kw">let </span>path = Path::new(<span class="kw-2">&amp;</span>input.path);
+<a href=#109 id=109 data-nosnippet>109</a>    <span class="kw">if </span>!path.is_absolute()
+<a href=#110 id=110 data-nosnippet>110</a>        || path
+<a href=#111 id=111 data-nosnippet>111</a>            .components()
+<a href=#112 id=112 data-nosnippet>112</a>            .any(|part| <span class="macro">matches!</span>(part, std::path::Component::ParentDir))
+<a href=#113 id=113 data-nosnippet>113</a>    {
+<a href=#114 id=114 data-nosnippet>114</a>        <span class="kw">return </span><span class="bool-val">false</span>;
+<a href=#115 id=115 data-nosnippet>115</a>    }
+<a href=#116 id=116 data-nosnippet>116</a>    std::fs::symlink_metadata(path).is_ok_and(|metadata| {
+<a href=#117 id=117 data-nosnippet>117</a>        !metadata.file_type().is_symlink()
+<a href=#118 id=118 data-nosnippet>118</a>            &amp;&amp; <span class="kw">crate</span>::user::PlaybackSource {
+<a href=#119 id=119 data-nosnippet>119</a>                size: input.size,
+<a href=#120 id=120 data-nosnippet>120</a>                mtime: input.modified,
+<a href=#121 id=121 data-nosnippet>121</a>                mtime_ns: <span class="prelude-val">Some</span>(input.nanos),
+<a href=#122 id=122 data-nosnippet>122</a>            }
+<a href=#123 id=123 data-nosnippet>123</a>            .matches_metadata(<span class="kw-2">&amp;</span>metadata)
+<a href=#124 id=124 data-nosnippet>124</a>    })
+<a href=#125 id=125 data-nosnippet>125</a>}</code></pre></div></section></main></body></html>

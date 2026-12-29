@@ -469,7 +469,7 @@
 <a href=#469 id=469 data-nosnippet>469</a>
 <a href=#470 id=470 data-nosnippet>470</a><span class="doccomment">/// iTunes atom list: each entry carries one or more `data` sub-chunks.
 <a href=#471 id=471 data-nosnippet>471</a></span><span class="kw">fn </span>read_ilst(data: <span class="kw-2">&amp;</span>[u8], tags: <span class="kw-2">&amp;mut </span>RawTags) {
-<a href=#472 id=472 data-nosnippet>472</a>    tags.finish_label_pairs();
+<a href=#472 id=472 data-nosnippet>472</a>    tags.finish_positional_pairs();
 <a href=#473 id=473 data-nosnippet>473</a>    <span class="kw">let </span><span class="kw-2">mut </span>c = Cursor::new(data);
 <a href=#474 id=474 data-nosnippet>474</a>    <span class="kw">while </span>c.remaining() &gt;= <span class="number">8 </span>{
 <a href=#475 id=475 data-nosnippet>475</a>        <span class="kw">let </span><span class="prelude-val">Some</span>(size) = c.u32_be() <span class="kw">else </span>{ <span class="kw">break </span>};
@@ -635,7 +635,7 @@
 <a href=#635 id=635 data-nosnippet>635</a>            <span class="kw">_ </span>=&gt; {}
 <a href=#636 id=636 data-nosnippet>636</a>        }
 <a href=#637 id=637 data-nosnippet>637</a>    }
-<a href=#638 id=638 data-nosnippet>638</a>    <span class="comment">// Skipping a supplied label's slot would assign its ID to a later name.
+<a href=#638 id=638 data-nosnippet>638</a>    <span class="comment">// Skipping a positional name's slot could assign its ID to a later name.
 <a href=#639 id=639 data-nosnippet>639</a>    </span><span class="kw">if </span>!has_value &amp;&amp; <span class="kw">let </span><span class="prelude-val">Some</span>(key) = key {
 <a href=#640 id=640 data-nosnippet>640</a>        tags.insert(<span class="kw-2">&amp;</span>freeform_key(<span class="kw-2">&amp;</span>key), <span class="string">""</span>);
 <a href=#641 id=641 data-nosnippet>641</a>    }

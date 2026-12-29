@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"constant":["STORE_FILE_COUNT"],"enum":["Doing"],"fn":["backup","catalog_of","catch_up","conclusions_of","named","preflight_restore","restore","sources_of","state","summarise","user_of"]};
+window.SIDEBAR_ITEMS = {"constant":["STORE_FILE_COUNT"],"enum":["Doing"],"fn":["backup","catalog_of","catch_up","conclusions_of","named","preflight_restore","restore","restore_paths","sources_of","state","summarise","user_of"]};

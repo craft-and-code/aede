@@ -98,7 +98,7 @@
 <a href=#98 id=98 data-nosnippet>98</a>    <span class="doccomment">/// Place vector-style handles on the actual summed filter response, including bypass.
 <a href=#99 id=99 data-nosnippet>99</a>    </span><span class="kw">pub fn </span>curve_handles(<span class="kw-2">&amp;</span><span class="self">self</span>, rate: u32, channel: usize) -&gt; <span class="prelude-ty">Result</span>&lt;Vec&lt;PointHandle&gt;, Error&gt; {
 <a href=#100 id=100 data-nosnippet>100</a>        <span class="kw">let </span><span class="kw-2">mut </span>handles = <span class="self">self</span>.point_handles(rate, channel)<span class="question-mark">?</span>;
-<a href=#101 id=101 data-nosnippet>101</a>        <span class="kw">if </span>!<span class="self">self</span>.enabled {
+<a href=#101 id=101 data-nosnippet>101</a>        <span class="kw">if </span>!<span class="self">self</span>.channel_enabled(channel) {
 <a href=#102 id=102 data-nosnippet>102</a>            <span class="kw">for </span>h <span class="kw">in </span><span class="kw-2">&amp;mut </span>handles {
 <a href=#103 id=103 data-nosnippet>103</a>                h.y = <span class="number">0.5</span>;
 <a href=#104 id=104 data-nosnippet>104</a>            }
@@ -131,257 +131,258 @@
 <a href=#131 id=131 data-nosnippet>131</a>        } <span class="kw">else </span>{
 <a href=#132 id=132 data-nosnippet>132</a>            next.right.as_deref_mut().ok_or(Error::InvalidProfile)<span class="question-mark">?
 <a href=#133 id=133 data-nosnippet>133</a>        </span>};
-<a href=#134 id=134 data-nosnippet>134</a>        <span class="kw">if </span>target.mode == Mode::Parametric {
-<a href=#135 id=135 data-nosnippet>135</a>            target
-<a href=#136 id=136 data-nosnippet>136</a>                .bands
-<a href=#137 id=137 data-nosnippet>137</a>                .get_mut(index)
-<a href=#138 id=138 data-nosnippet>138</a>                .ok_or(Error::InvalidProfile)<span class="question-mark">?
-<a href=#139 id=139 data-nosnippet>139</a>                </span>.enabled = <span class="bool-val">true</span>;
-<a href=#140 id=140 data-nosnippet>140</a>        }
-<a href=#141 id=141 data-nosnippet>141</a>        <span class="kw">if let </span>PointEdit::Position { x, y: <span class="prelude-val">Some</span>(y) } = edit {
-<a href=#142 id=142 data-nosnippet>142</a>            <span class="kw">if </span>!y.is_finite() {
-<a href=#143 id=143 data-nosnippet>143</a>                <span class="kw">return </span><span class="prelude-val">Err</span>(Error::InvalidProfile);
-<a href=#144 id=144 data-nosnippet>144</a>            }
-<a href=#145 id=145 data-nosnippet>145</a>            <span class="kw">if let </span><span class="prelude-val">Some</span>(x) = x {
-<a href=#146 id=146 data-nosnippet>146</a>                next = next.edit_point(
-<a href=#147 id=147 data-nosnippet>147</a>                    rate,
-<a href=#148 id=148 data-nosnippet>148</a>                    channel,
-<a href=#149 id=149 data-nosnippet>149</a>                    index,
-<a href=#150 id=150 data-nosnippet>150</a>                    PointEdit::Position {
-<a href=#151 id=151 data-nosnippet>151</a>                        x: <span class="prelude-val">Some</span>(x),
-<a href=#152 id=152 data-nosnippet>152</a>                        y: <span class="prelude-val">None</span>,
-<a href=#153 id=153 data-nosnippet>153</a>                    },
-<a href=#154 id=154 data-nosnippet>154</a>                )<span class="question-mark">?</span>;
-<a href=#155 id=155 data-nosnippet>155</a>            }
-<a href=#156 id=156 data-nosnippet>156</a>            <span class="kw">let </span>bands = next.bands_for_channel(channel);
-<a href=#157 id=157 data-nosnippet>157</a>            <span class="kw">let </span>band = <span class="kw-2">*</span>bands.get(index).ok_or(Error::InvalidProfile)<span class="question-mark">?</span>;
-<a href=#158 id=158 data-nosnippet>158</a>            <span class="kw">let </span>other = bands
-<a href=#159 id=159 data-nosnippet>159</a>                .iter()
-<a href=#160 id=160 data-nosnippet>160</a>                .enumerate()
-<a href=#161 id=161 data-nosnippet>161</a>                .filter(|(i, <span class="kw">_</span>)| <span class="kw-2">*</span>i != index)
-<a href=#162 id=162 data-nosnippet>162</a>                .try_fold(<span class="number">0.</span>, |sum, (<span class="kw">_</span>, b)| {
-<a href=#163 id=163 data-nosnippet>163</a>                    <span class="kw">super</span>::curve::band_db(<span class="kw-2">*</span>b, rate, band.frequency_hz).map(|v| sum + v)
-<a href=#164 id=164 data-nosnippet>164</a>                })<span class="question-mark">?</span>;
-<a href=#165 id=165 data-nosnippet>165</a>            <span class="kw">let </span>total = <span class="number">24. </span>- <span class="number">48. </span>* y.clamp(<span class="number">0.</span>, <span class="number">1.</span>);
-<a href=#166 id=166 data-nosnippet>166</a>            <span class="kw">let </span>factor = <span class="kw">if </span><span class="macro">matches!</span>(
-<a href=#167 id=167 data-nosnippet>167</a>                band.kind,
-<a href=#168 id=168 data-nosnippet>168</a>                <span class="kw">super</span>::FilterKind::LowShelf | <span class="kw">super</span>::FilterKind::HighShelf
-<a href=#169 id=169 data-nosnippet>169</a>            ) {
-<a href=#170 id=170 data-nosnippet>170</a>                <span class="number">2.
-<a href=#171 id=171 data-nosnippet>171</a>            </span>} <span class="kw">else </span>{
-<a href=#172 id=172 data-nosnippet>172</a>                <span class="number">1.
-<a href=#173 id=173 data-nosnippet>173</a>            </span>};
-<a href=#174 id=174 data-nosnippet>174</a>            <span class="kw">let </span>gain = ((total - other) * factor).clamp(GAIN_DB_LIMITS[<span class="number">0</span>], GAIN_DB_LIMITS[<span class="number">1</span>]);
-<a href=#175 id=175 data-nosnippet>175</a>            next.edit_point(
-<a href=#176 id=176 data-nosnippet>176</a>                rate,
-<a href=#177 id=177 data-nosnippet>177</a>                channel,
-<a href=#178 id=178 data-nosnippet>178</a>                index,
-<a href=#179 id=179 data-nosnippet>179</a>                PointEdit::Position {
-<a href=#180 id=180 data-nosnippet>180</a>                    x: <span class="prelude-val">None</span>,
-<a href=#181 id=181 data-nosnippet>181</a>                    y: <span class="prelude-val">Some</span>((<span class="number">24. </span>- gain) / <span class="number">48.</span>),
-<a href=#182 id=182 data-nosnippet>182</a>                },
-<a href=#183 id=183 data-nosnippet>183</a>            )
-<a href=#184 id=184 data-nosnippet>184</a>        } <span class="kw">else </span>{
-<a href=#185 id=185 data-nosnippet>185</a>            next.edit_point(rate, channel, index, edit)
-<a href=#186 id=186 data-nosnippet>186</a>        }
-<a href=#187 id=187 data-nosnippet>187</a>    }
-<a href=#188 id=188 data-nosnippet>188</a>    <span class="doccomment">/// Add one bounded parametric curve point, preserving hidden retained settings beyond it.
-<a href=#189 id=189 data-nosnippet>189</a>    </span><span class="kw">pub fn </span>add_curve_point(
-<a href=#190 id=190 data-nosnippet>190</a>        <span class="kw-2">&amp;</span><span class="self">self</span>,
-<a href=#191 id=191 data-nosnippet>191</a>        rate: u32,
-<a href=#192 id=192 data-nosnippet>192</a>        channel: usize,
-<a href=#193 id=193 data-nosnippet>193</a>        x: f64,
-<a href=#194 id=194 data-nosnippet>194</a>        y: f64,
-<a href=#195 id=195 data-nosnippet>195</a>    ) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="self">Self</span>, Error&gt; {
-<a href=#196 id=196 data-nosnippet>196</a>        <span class="self">self</span>.validate()<span class="question-mark">?</span>;
-<a href=#197 id=197 data-nosnippet>197</a>        <span class="kw">if </span>channel &gt; <span class="number">1 </span>|| (channel == <span class="number">1 </span>&amp;&amp; <span class="self">self</span>.channels_linked) {
-<a href=#198 id=198 data-nosnippet>198</a>            <span class="kw">return </span><span class="prelude-val">Err</span>(Error::InvalidProfile);
-<a href=#199 id=199 data-nosnippet>199</a>        }
-<a href=#200 id=200 data-nosnippet>200</a>        <span class="kw">let </span><span class="kw-2">mut </span>next = <span class="self">self</span>.clone();
-<a href=#201 id=201 data-nosnippet>201</a>        <span class="kw">let </span>target = <span class="kw">if </span>channel == <span class="number">0 </span>{
-<a href=#202 id=202 data-nosnippet>202</a>            <span class="kw-2">&amp;mut </span>next
-<a href=#203 id=203 data-nosnippet>203</a>        } <span class="kw">else </span>{
-<a href=#204 id=204 data-nosnippet>204</a>            next.right.as_deref_mut().ok_or(Error::InvalidProfile)<span class="question-mark">?
-<a href=#205 id=205 data-nosnippet>205</a>        </span>};
-<a href=#206 id=206 data-nosnippet>206</a>        <span class="kw">if </span>target.mode != Mode::Parametric || target.band_count &gt;= <span class="kw">super</span>::MAX_BANDS {
-<a href=#207 id=207 data-nosnippet>207</a>            <span class="kw">return </span><span class="prelude-val">Err</span>(Error::InvalidProfile);
-<a href=#208 id=208 data-nosnippet>208</a>        }
-<a href=#209 id=209 data-nosnippet>209</a>        <span class="kw">let </span>index = target.band_count;
-<a href=#210 id=210 data-nosnippet>210</a>        <span class="kw">if </span>index == target.bands.len() {
-<a href=#211 id=211 data-nosnippet>211</a>            target.bands.push(Band::default());
-<a href=#212 id=212 data-nosnippet>212</a>        } <span class="kw">else </span>{
-<a href=#213 id=213 data-nosnippet>213</a>            target.bands[index] = Band::default();
-<a href=#214 id=214 data-nosnippet>214</a>        }
-<a href=#215 id=215 data-nosnippet>215</a>        target.band_count += <span class="number">1</span>;
-<a href=#216 id=216 data-nosnippet>216</a>        next.edit_curve_point(
-<a href=#217 id=217 data-nosnippet>217</a>            rate,
-<a href=#218 id=218 data-nosnippet>218</a>            channel,
-<a href=#219 id=219 data-nosnippet>219</a>            index,
-<a href=#220 id=220 data-nosnippet>220</a>            PointEdit::Position {
-<a href=#221 id=221 data-nosnippet>221</a>                x: <span class="prelude-val">Some</span>(x),
-<a href=#222 id=222 data-nosnippet>222</a>                y: <span class="prelude-val">Some</span>(y),
-<a href=#223 id=223 data-nosnippet>223</a>            },
-<a href=#224 id=224 data-nosnippet>224</a>        )
-<a href=#225 id=225 data-nosnippet>225</a>    }
-<a href=#226 id=226 data-nosnippet>226</a>    <span class="doccomment">/// Remove a selected parametric band, retaining hidden slots and the other channel.
-<a href=#227 id=227 data-nosnippet>227</a>    </span><span class="kw">pub fn </span>remove_curve_point(
-<a href=#228 id=228 data-nosnippet>228</a>        <span class="kw-2">&amp;</span><span class="self">self</span>,
-<a href=#229 id=229 data-nosnippet>229</a>        rate: u32,
-<a href=#230 id=230 data-nosnippet>230</a>        channel: usize,
-<a href=#231 id=231 data-nosnippet>231</a>        index: usize,
-<a href=#232 id=232 data-nosnippet>232</a>    ) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="self">Self</span>, Error&gt; {
-<a href=#233 id=233 data-nosnippet>233</a>        <span class="self">self</span>.validate()<span class="question-mark">?</span>;
-<a href=#234 id=234 data-nosnippet>234</a>        <span class="kw">if </span>channel &gt; <span class="number">1 </span>|| channel == <span class="number">1 </span>&amp;&amp; <span class="self">self</span>.channels_linked {
-<a href=#235 id=235 data-nosnippet>235</a>            <span class="kw">return </span><span class="prelude-val">Err</span>(Error::InvalidProfile);
-<a href=#236 id=236 data-nosnippet>236</a>        }
-<a href=#237 id=237 data-nosnippet>237</a>        <span class="kw">let </span><span class="kw-2">mut </span>next = <span class="self">self</span>.clone();
-<a href=#238 id=238 data-nosnippet>238</a>        <span class="kw">let </span>target = <span class="kw">if </span>channel == <span class="number">0 </span>{
-<a href=#239 id=239 data-nosnippet>239</a>            <span class="kw-2">&amp;mut </span>next
-<a href=#240 id=240 data-nosnippet>240</a>        } <span class="kw">else </span>{
-<a href=#241 id=241 data-nosnippet>241</a>            next.right.as_deref_mut().ok_or(Error::InvalidProfile)<span class="question-mark">?
-<a href=#242 id=242 data-nosnippet>242</a>        </span>};
-<a href=#243 id=243 data-nosnippet>243</a>        <span class="kw">if </span>target.mode != Mode::Parametric || target.band_count &lt;= <span class="number">1 </span>|| index &gt;= target.band_count {
-<a href=#244 id=244 data-nosnippet>244</a>            <span class="kw">return </span><span class="prelude-val">Err</span>(Error::InvalidProfile);
-<a href=#245 id=245 data-nosnippet>245</a>        }
-<a href=#246 id=246 data-nosnippet>246</a>        target.bands.remove(index);
-<a href=#247 id=247 data-nosnippet>247</a>        target.band_count -= <span class="number">1</span>;
-<a href=#248 id=248 data-nosnippet>248</a>        next.peak_bound(rate)<span class="question-mark">?</span>;
-<a href=#249 id=249 data-nosnippet>249</a>        <span class="prelude-val">Ok</span>(next)
-<a href=#250 id=250 data-nosnippet>250</a>    }
-<a href=#251 id=251 data-nosnippet>251</a>    <span class="doccomment">/// Edit a captured profile atomically. Linking, fixed graphic centres/Q and Nyquist are
-<a href=#252 id=252 data-nosnippet>252</a>    /// enforced here; renderers supply normalized input, never frequency/gain formulas.
-<a href=#253 id=253 data-nosnippet>253</a>    </span><span class="kw">pub fn </span>edit_point(
-<a href=#254 id=254 data-nosnippet>254</a>        <span class="kw-2">&amp;</span><span class="self">self</span>,
-<a href=#255 id=255 data-nosnippet>255</a>        rate: u32,
-<a href=#256 id=256 data-nosnippet>256</a>        channel: usize,
-<a href=#257 id=257 data-nosnippet>257</a>        index: usize,
-<a href=#258 id=258 data-nosnippet>258</a>        edit: PointEdit,
-<a href=#259 id=259 data-nosnippet>259</a>    ) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="self">Self</span>, Error&gt; {
-<a href=#260 id=260 data-nosnippet>260</a>        <span class="self">self</span>.validate()<span class="question-mark">?</span>;
-<a href=#261 id=261 data-nosnippet>261</a>        <span class="kw">if </span>channel &gt; <span class="number">1 </span>|| (channel == <span class="number">1 </span>&amp;&amp; <span class="self">self</span>.channels_linked) {
-<a href=#262 id=262 data-nosnippet>262</a>            <span class="kw">return </span><span class="prelude-val">Err</span>(Error::InvalidProfile);
-<a href=#263 id=263 data-nosnippet>263</a>        }
-<a href=#264 id=264 data-nosnippet>264</a>        <span class="kw">let </span>original = <span class="kw-2">*</span><span class="self">self
-<a href=#265 id=265 data-nosnippet>265</a>            </span>.bands_for_channel(channel)
-<a href=#266 id=266 data-nosnippet>266</a>            .get(index)
-<a href=#267 id=267 data-nosnippet>267</a>            .ok_or(Error::InvalidProfile)<span class="question-mark">?</span>;
-<a href=#268 id=268 data-nosnippet>268</a>        <span class="kw">let </span>h = handle(rate, index, original, <span class="self">self</span>.channel_settings(channel).mode)<span class="question-mark">?</span>;
-<a href=#269 id=269 data-nosnippet>269</a>        <span class="kw">let </span><span class="kw-2">mut </span>frequency = original.frequency_hz;
-<a href=#270 id=270 data-nosnippet>270</a>        <span class="kw">let </span><span class="kw-2">mut </span>gain = original.gain_db;
-<a href=#271 id=271 data-nosnippet>271</a>        <span class="kw">let </span><span class="kw-2">mut </span>q = original.q;
-<a href=#272 id=272 data-nosnippet>272</a>        <span class="kw">match </span>edit {
-<a href=#273 id=273 data-nosnippet>273</a>            PointEdit::Position { x, y } =&gt; {
-<a href=#274 id=274 data-nosnippet>274</a>                <span class="kw">if </span>x.is_none() &amp;&amp; y.is_none() {
-<a href=#275 id=275 data-nosnippet>275</a>                    <span class="kw">return </span><span class="prelude-val">Err</span>(Error::InvalidProfile);
-<a href=#276 id=276 data-nosnippet>276</a>                }
-<a href=#277 id=277 data-nosnippet>277</a>                <span class="kw">if let </span><span class="prelude-val">Some</span>(x) = x {
-<a href=#278 id=278 data-nosnippet>278</a>                    <span class="kw">if </span>!h.move_x || !x.is_finite() {
-<a href=#279 id=279 data-nosnippet>279</a>                        <span class="kw">return </span><span class="prelude-val">Err</span>(Error::InvalidProfile);
-<a href=#280 id=280 data-nosnippet>280</a>                    }
-<a href=#281 id=281 data-nosnippet>281</a>                    frequency =
-<a href=#282 id=282 data-nosnippet>282</a>                        <span class="number">10. </span>* (<span class="kw">super</span>::curve::display_upper_hz(rate)<span class="question-mark">? </span>/ <span class="number">10.</span>).powf(x.clamp(<span class="number">0.</span>, <span class="number">1.</span>));
-<a href=#283 id=283 data-nosnippet>283</a>                }
-<a href=#284 id=284 data-nosnippet>284</a>                <span class="kw">if let </span><span class="prelude-val">Some</span>(y) = y {
-<a href=#285 id=285 data-nosnippet>285</a>                    <span class="kw">if </span>!h.move_y || !y.is_finite() {
-<a href=#286 id=286 data-nosnippet>286</a>                        <span class="kw">return </span><span class="prelude-val">Err</span>(Error::InvalidProfile);
-<a href=#287 id=287 data-nosnippet>287</a>                    }
-<a href=#288 id=288 data-nosnippet>288</a>                    gain = (GAIN_DB_LIMITS[<span class="number">1</span>]
-<a href=#289 id=289 data-nosnippet>289</a>                        - (GAIN_DB_LIMITS[<span class="number">1</span>] - GAIN_DB_LIMITS[<span class="number">0</span>]) * y.clamp(<span class="number">0.</span>, <span class="number">1.</span>))
-<a href=#290 id=290 data-nosnippet>290</a>                    .clamp(GAIN_DB_LIMITS[<span class="number">0</span>], GAIN_DB_LIMITS[<span class="number">1</span>]);
-<a href=#291 id=291 data-nosnippet>291</a>                }
-<a href=#292 id=292 data-nosnippet>292</a>            }
-<a href=#293 id=293 data-nosnippet>293</a>            PointEdit::Width { x, right } =&gt; {
-<a href=#294 id=294 data-nosnippet>294</a>                <span class="kw">if </span>!h.adjust_q || h.clipped || !x.is_finite() {
-<a href=#295 id=295 data-nosnippet>295</a>                    <span class="kw">return </span><span class="prelude-val">Err</span>(Error::InvalidProfile);
-<a href=#296 id=296 data-nosnippet>296</a>                }
-<a href=#297 id=297 data-nosnippet>297</a>                <span class="kw">let </span>distance = <span class="kw">if </span>right { x - h.x } <span class="kw">else </span>{ h.x - x };
-<a href=#298 id=298 data-nosnippet>298</a>                <span class="kw">let </span>span = (<span class="kw">super</span>::curve::display_upper_hz(rate)<span class="question-mark">? </span>/ <span class="number">10.</span>).ln();
-<a href=#299 id=299 data-nosnippet>299</a>                <span class="comment">// Clamp before sinh: hostile finite pointer coordinates must not overflow.
-<a href=#300 id=300 data-nosnippet>300</a>                </span><span class="kw">let </span>width = (distance * span).clamp(
-<a href=#301 id=301 data-nosnippet>301</a>                    (<span class="number">1. </span>/ (<span class="number">2. </span>* Q_LIMITS[<span class="number">1</span>])).asinh(),
-<a href=#302 id=302 data-nosnippet>302</a>                    (<span class="number">1. </span>/ (<span class="number">2. </span>* Q_LIMITS[<span class="number">0</span>])).asinh(),
-<a href=#303 id=303 data-nosnippet>303</a>                );
-<a href=#304 id=304 data-nosnippet>304</a>                q = <span class="number">1. </span>/ (<span class="number">2. </span>* width.sinh());
-<a href=#305 id=305 data-nosnippet>305</a>            }
-<a href=#306 id=306 data-nosnippet>306</a>            PointEdit::Key {
-<a href=#307 id=307 data-nosnippet>307</a>                direction,
-<a href=#308 id=308 data-nosnippet>308</a>                fine,
-<a href=#309 id=309 data-nosnippet>309</a>                adjust_q,
-<a href=#310 id=310 data-nosnippet>310</a>            } =&gt; {
-<a href=#311 id=311 data-nosnippet>311</a>                <span class="kw">let </span>step = <span class="kw">if </span>fine { <span class="number">120. </span>} <span class="kw">else </span>{ <span class="number">12. </span>};
-<a href=#312 id=312 data-nosnippet>312</a>                <span class="kw">match </span>direction {
-<a href=#313 id=313 data-nosnippet>313</a>                    PointDirection::Left | PointDirection::Right =&gt; {
-<a href=#314 id=314 data-nosnippet>314</a>                        <span class="kw">if </span>adjust_q || !h.move_x {
-<a href=#315 id=315 data-nosnippet>315</a>                            <span class="kw">return </span><span class="prelude-val">Err</span>(Error::InvalidProfile);
-<a href=#316 id=316 data-nosnippet>316</a>                        }
-<a href=#317 id=317 data-nosnippet>317</a>                        <span class="kw">let </span>sign = <span class="kw">if </span><span class="macro">matches!</span>(direction, PointDirection::Right) {
-<a href=#318 id=318 data-nosnippet>318</a>                            <span class="number">1.
-<a href=#319 id=319 data-nosnippet>319</a>                        </span>} <span class="kw">else </span>{
-<a href=#320 id=320 data-nosnippet>320</a>                            -<span class="number">1.
-<a href=#321 id=321 data-nosnippet>321</a>                        </span>};
-<a href=#322 id=322 data-nosnippet>322</a>                        <span class="comment">// The display may clip a valid retained centre. Keyboard edits
-<a href=#323 id=323 data-nosnippet>323</a>                        // follow parameter limits; the actual clock is checked below.
-<a href=#324 id=324 data-nosnippet>324</a>                        </span>frequency = (frequency * <span class="number">2_f64</span>.powf(sign / step))
-<a href=#325 id=325 data-nosnippet>325</a>                            .clamp(FREQUENCY_HZ_LIMITS[<span class="number">0</span>], FREQUENCY_HZ_LIMITS[<span class="number">1</span>]);
-<a href=#326 id=326 data-nosnippet>326</a>                    }
-<a href=#327 id=327 data-nosnippet>327</a>                    PointDirection::Up | PointDirection::Down =&gt; {
-<a href=#328 id=328 data-nosnippet>328</a>                        <span class="kw">let </span>sign = <span class="kw">if </span><span class="macro">matches!</span>(direction, PointDirection::Up) {
-<a href=#329 id=329 data-nosnippet>329</a>                            <span class="number">1.
-<a href=#330 id=330 data-nosnippet>330</a>                        </span>} <span class="kw">else </span>{
-<a href=#331 id=331 data-nosnippet>331</a>                            -<span class="number">1.
-<a href=#332 id=332 data-nosnippet>332</a>                        </span>};
-<a href=#333 id=333 data-nosnippet>333</a>                        <span class="kw">if </span>adjust_q {
-<a href=#334 id=334 data-nosnippet>334</a>                            <span class="kw">if </span>!h.adjust_q {
-<a href=#335 id=335 data-nosnippet>335</a>                                <span class="kw">return </span><span class="prelude-val">Err</span>(Error::InvalidProfile);
-<a href=#336 id=336 data-nosnippet>336</a>                            }
-<a href=#337 id=337 data-nosnippet>337</a>                            q = (q * <span class="number">2_f64</span>.powf(sign / step)).clamp(Q_LIMITS[<span class="number">0</span>], Q_LIMITS[<span class="number">1</span>]);
-<a href=#338 id=338 data-nosnippet>338</a>                        } <span class="kw">else </span>{
-<a href=#339 id=339 data-nosnippet>339</a>                            <span class="kw">if </span>!h.move_y {
-<a href=#340 id=340 data-nosnippet>340</a>                                <span class="kw">return </span><span class="prelude-val">Err</span>(Error::InvalidProfile);
-<a href=#341 id=341 data-nosnippet>341</a>                            }
-<a href=#342 id=342 data-nosnippet>342</a>                            gain = (gain + sign * <span class="kw">if </span>fine { <span class="number">0.1 </span>} <span class="kw">else </span>{ <span class="number">0.5 </span>})
-<a href=#343 id=343 data-nosnippet>343</a>                                .clamp(GAIN_DB_LIMITS[<span class="number">0</span>], GAIN_DB_LIMITS[<span class="number">1</span>]);
-<a href=#344 id=344 data-nosnippet>344</a>                        }
-<a href=#345 id=345 data-nosnippet>345</a>                    }
-<a href=#346 id=346 data-nosnippet>346</a>                }
-<a href=#347 id=347 data-nosnippet>347</a>            }
-<a href=#348 id=348 data-nosnippet>348</a>        }
-<a href=#349 id=349 data-nosnippet>349</a>        <span class="kw">let </span><span class="kw-2">mut </span>band = Band::new(original.kind, frequency, gain, q)<span class="question-mark">?</span>;
-<a href=#350 id=350 data-nosnippet>350</a>        band.enabled = original.enabled;
-<a href=#351 id=351 data-nosnippet>351</a>        <span class="kw">let </span><span class="kw-2">mut </span>result = <span class="self">self</span>.clone();
-<a href=#352 id=352 data-nosnippet>352</a>        <span class="kw">let </span>target = <span class="kw">if </span>channel == <span class="number">0 </span>{
-<a href=#353 id=353 data-nosnippet>353</a>            <span class="kw-2">&amp;mut </span>result
-<a href=#354 id=354 data-nosnippet>354</a>        } <span class="kw">else </span>{
-<a href=#355 id=355 data-nosnippet>355</a>            result.right.as_deref_mut().ok_or(Error::InvalidProfile)<span class="question-mark">?
-<a href=#356 id=356 data-nosnippet>356</a>        </span>};
-<a href=#357 id=357 data-nosnippet>357</a>        <span class="kw">match </span>target.mode {
-<a href=#358 id=358 data-nosnippet>358</a>            Mode::Parametric =&gt; <span class="kw-2">*</span>target.bands.get_mut(index).ok_or(Error::InvalidProfile)<span class="question-mark">? </span>= band,
-<a href=#359 id=359 data-nosnippet>359</a>            Mode::Graphic10 =&gt; {
-<a href=#360 id=360 data-nosnippet>360</a>                <span class="kw-2">*</span>target
-<a href=#361 id=361 data-nosnippet>361</a>                    .graphic
-<a href=#362 id=362 data-nosnippet>362</a>                    .octave
-<a href=#363 id=363 data-nosnippet>363</a>                    .get_mut(index)
-<a href=#364 id=364 data-nosnippet>364</a>                    .ok_or(Error::InvalidProfile)<span class="question-mark">? </span>= band.gain_db
-<a href=#365 id=365 data-nosnippet>365</a>            }
-<a href=#366 id=366 data-nosnippet>366</a>            Mode::Graphic15 =&gt; {
-<a href=#367 id=367 data-nosnippet>367</a>                <span class="kw-2">*</span>target
-<a href=#368 id=368 data-nosnippet>368</a>                    .graphic
-<a href=#369 id=369 data-nosnippet>369</a>                    .two_thirds
-<a href=#370 id=370 data-nosnippet>370</a>                    .get_mut(index)
-<a href=#371 id=371 data-nosnippet>371</a>                    .ok_or(Error::InvalidProfile)<span class="question-mark">? </span>= band.gain_db
-<a href=#372 id=372 data-nosnippet>372</a>            }
-<a href=#373 id=373 data-nosnippet>373</a>            Mode::Graphic31 =&gt; {
-<a href=#374 id=374 data-nosnippet>374</a>                <span class="kw-2">*</span>target
-<a href=#375 id=375 data-nosnippet>375</a>                    .graphic
-<a href=#376 id=376 data-nosnippet>376</a>                    .third
-<a href=#377 id=377 data-nosnippet>377</a>                    .get_mut(index)
-<a href=#378 id=378 data-nosnippet>378</a>                    .ok_or(Error::InvalidProfile)<span class="question-mark">? </span>= band.gain_db
-<a href=#379 id=379 data-nosnippet>379</a>            }
-<a href=#380 id=380 data-nosnippet>380</a>        }
-<a href=#381 id=381 data-nosnippet>381</a>        result.peak_bound(rate)<span class="question-mark">?</span>;
-<a href=#382 id=382 data-nosnippet>382</a>        <span class="prelude-val">Ok</span>(result)
-<a href=#383 id=383 data-nosnippet>383</a>    }
-<a href=#384 id=384 data-nosnippet>384</a>}
-<a href=#385 id=385 data-nosnippet>385</a><span class="attr">#[cfg(test)]
-<a href=#386 id=386 data-nosnippet>386</a>#[path = <span class="string">"equalizer_editor_tests.rs"</span>]
-<a href=#387 id=387 data-nosnippet>387</a></span><span class="kw">mod </span>tests;</code></pre></div></section></main></body></html>
+<a href=#134 id=134 data-nosnippet>134</a>        target.bypassed = <span class="bool-val">false</span>;
+<a href=#135 id=135 data-nosnippet>135</a>        <span class="kw">if </span>target.mode == Mode::Parametric {
+<a href=#136 id=136 data-nosnippet>136</a>            target
+<a href=#137 id=137 data-nosnippet>137</a>                .bands
+<a href=#138 id=138 data-nosnippet>138</a>                .get_mut(index)
+<a href=#139 id=139 data-nosnippet>139</a>                .ok_or(Error::InvalidProfile)<span class="question-mark">?
+<a href=#140 id=140 data-nosnippet>140</a>                </span>.enabled = <span class="bool-val">true</span>;
+<a href=#141 id=141 data-nosnippet>141</a>        }
+<a href=#142 id=142 data-nosnippet>142</a>        <span class="kw">if let </span>PointEdit::Position { x, y: <span class="prelude-val">Some</span>(y) } = edit {
+<a href=#143 id=143 data-nosnippet>143</a>            <span class="kw">if </span>!y.is_finite() {
+<a href=#144 id=144 data-nosnippet>144</a>                <span class="kw">return </span><span class="prelude-val">Err</span>(Error::InvalidProfile);
+<a href=#145 id=145 data-nosnippet>145</a>            }
+<a href=#146 id=146 data-nosnippet>146</a>            <span class="kw">if let </span><span class="prelude-val">Some</span>(x) = x {
+<a href=#147 id=147 data-nosnippet>147</a>                next = next.edit_point(
+<a href=#148 id=148 data-nosnippet>148</a>                    rate,
+<a href=#149 id=149 data-nosnippet>149</a>                    channel,
+<a href=#150 id=150 data-nosnippet>150</a>                    index,
+<a href=#151 id=151 data-nosnippet>151</a>                    PointEdit::Position {
+<a href=#152 id=152 data-nosnippet>152</a>                        x: <span class="prelude-val">Some</span>(x),
+<a href=#153 id=153 data-nosnippet>153</a>                        y: <span class="prelude-val">None</span>,
+<a href=#154 id=154 data-nosnippet>154</a>                    },
+<a href=#155 id=155 data-nosnippet>155</a>                )<span class="question-mark">?</span>;
+<a href=#156 id=156 data-nosnippet>156</a>            }
+<a href=#157 id=157 data-nosnippet>157</a>            <span class="kw">let </span>bands = next.bands_for_channel(channel);
+<a href=#158 id=158 data-nosnippet>158</a>            <span class="kw">let </span>band = <span class="kw-2">*</span>bands.get(index).ok_or(Error::InvalidProfile)<span class="question-mark">?</span>;
+<a href=#159 id=159 data-nosnippet>159</a>            <span class="kw">let </span>other = bands
+<a href=#160 id=160 data-nosnippet>160</a>                .iter()
+<a href=#161 id=161 data-nosnippet>161</a>                .enumerate()
+<a href=#162 id=162 data-nosnippet>162</a>                .filter(|(i, <span class="kw">_</span>)| <span class="kw-2">*</span>i != index)
+<a href=#163 id=163 data-nosnippet>163</a>                .try_fold(<span class="number">0.</span>, |sum, (<span class="kw">_</span>, b)| {
+<a href=#164 id=164 data-nosnippet>164</a>                    <span class="kw">super</span>::curve::band_db(<span class="kw-2">*</span>b, rate, band.frequency_hz).map(|v| sum + v)
+<a href=#165 id=165 data-nosnippet>165</a>                })<span class="question-mark">?</span>;
+<a href=#166 id=166 data-nosnippet>166</a>            <span class="kw">let </span>total = <span class="number">24. </span>- <span class="number">48. </span>* y.clamp(<span class="number">0.</span>, <span class="number">1.</span>);
+<a href=#167 id=167 data-nosnippet>167</a>            <span class="kw">let </span>factor = <span class="kw">if </span><span class="macro">matches!</span>(
+<a href=#168 id=168 data-nosnippet>168</a>                band.kind,
+<a href=#169 id=169 data-nosnippet>169</a>                <span class="kw">super</span>::FilterKind::LowShelf | <span class="kw">super</span>::FilterKind::HighShelf
+<a href=#170 id=170 data-nosnippet>170</a>            ) {
+<a href=#171 id=171 data-nosnippet>171</a>                <span class="number">2.
+<a href=#172 id=172 data-nosnippet>172</a>            </span>} <span class="kw">else </span>{
+<a href=#173 id=173 data-nosnippet>173</a>                <span class="number">1.
+<a href=#174 id=174 data-nosnippet>174</a>            </span>};
+<a href=#175 id=175 data-nosnippet>175</a>            <span class="kw">let </span>gain = ((total - other) * factor).clamp(GAIN_DB_LIMITS[<span class="number">0</span>], GAIN_DB_LIMITS[<span class="number">1</span>]);
+<a href=#176 id=176 data-nosnippet>176</a>            next.edit_point(
+<a href=#177 id=177 data-nosnippet>177</a>                rate,
+<a href=#178 id=178 data-nosnippet>178</a>                channel,
+<a href=#179 id=179 data-nosnippet>179</a>                index,
+<a href=#180 id=180 data-nosnippet>180</a>                PointEdit::Position {
+<a href=#181 id=181 data-nosnippet>181</a>                    x: <span class="prelude-val">None</span>,
+<a href=#182 id=182 data-nosnippet>182</a>                    y: <span class="prelude-val">Some</span>((<span class="number">24. </span>- gain) / <span class="number">48.</span>),
+<a href=#183 id=183 data-nosnippet>183</a>                },
+<a href=#184 id=184 data-nosnippet>184</a>            )
+<a href=#185 id=185 data-nosnippet>185</a>        } <span class="kw">else </span>{
+<a href=#186 id=186 data-nosnippet>186</a>            next.edit_point(rate, channel, index, edit)
+<a href=#187 id=187 data-nosnippet>187</a>        }
+<a href=#188 id=188 data-nosnippet>188</a>    }
+<a href=#189 id=189 data-nosnippet>189</a>    <span class="doccomment">/// Add one bounded parametric curve point, preserving hidden retained settings beyond it.
+<a href=#190 id=190 data-nosnippet>190</a>    </span><span class="kw">pub fn </span>add_curve_point(
+<a href=#191 id=191 data-nosnippet>191</a>        <span class="kw-2">&amp;</span><span class="self">self</span>,
+<a href=#192 id=192 data-nosnippet>192</a>        rate: u32,
+<a href=#193 id=193 data-nosnippet>193</a>        channel: usize,
+<a href=#194 id=194 data-nosnippet>194</a>        x: f64,
+<a href=#195 id=195 data-nosnippet>195</a>        y: f64,
+<a href=#196 id=196 data-nosnippet>196</a>    ) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="self">Self</span>, Error&gt; {
+<a href=#197 id=197 data-nosnippet>197</a>        <span class="self">self</span>.validate()<span class="question-mark">?</span>;
+<a href=#198 id=198 data-nosnippet>198</a>        <span class="kw">if </span>channel &gt; <span class="number">1 </span>|| (channel == <span class="number">1 </span>&amp;&amp; <span class="self">self</span>.channels_linked) {
+<a href=#199 id=199 data-nosnippet>199</a>            <span class="kw">return </span><span class="prelude-val">Err</span>(Error::InvalidProfile);
+<a href=#200 id=200 data-nosnippet>200</a>        }
+<a href=#201 id=201 data-nosnippet>201</a>        <span class="kw">let </span><span class="kw-2">mut </span>next = <span class="self">self</span>.clone();
+<a href=#202 id=202 data-nosnippet>202</a>        <span class="kw">let </span>target = <span class="kw">if </span>channel == <span class="number">0 </span>{
+<a href=#203 id=203 data-nosnippet>203</a>            <span class="kw-2">&amp;mut </span>next
+<a href=#204 id=204 data-nosnippet>204</a>        } <span class="kw">else </span>{
+<a href=#205 id=205 data-nosnippet>205</a>            next.right.as_deref_mut().ok_or(Error::InvalidProfile)<span class="question-mark">?
+<a href=#206 id=206 data-nosnippet>206</a>        </span>};
+<a href=#207 id=207 data-nosnippet>207</a>        <span class="kw">if </span>target.mode != Mode::Parametric || target.band_count &gt;= <span class="kw">super</span>::MAX_BANDS {
+<a href=#208 id=208 data-nosnippet>208</a>            <span class="kw">return </span><span class="prelude-val">Err</span>(Error::InvalidProfile);
+<a href=#209 id=209 data-nosnippet>209</a>        }
+<a href=#210 id=210 data-nosnippet>210</a>        <span class="kw">let </span>index = target.band_count;
+<a href=#211 id=211 data-nosnippet>211</a>        <span class="kw">if </span>index == target.bands.len() {
+<a href=#212 id=212 data-nosnippet>212</a>            target.bands.push(Band::default());
+<a href=#213 id=213 data-nosnippet>213</a>        } <span class="kw">else </span>{
+<a href=#214 id=214 data-nosnippet>214</a>            target.bands[index] = Band::default();
+<a href=#215 id=215 data-nosnippet>215</a>        }
+<a href=#216 id=216 data-nosnippet>216</a>        target.band_count += <span class="number">1</span>;
+<a href=#217 id=217 data-nosnippet>217</a>        next.edit_curve_point(
+<a href=#218 id=218 data-nosnippet>218</a>            rate,
+<a href=#219 id=219 data-nosnippet>219</a>            channel,
+<a href=#220 id=220 data-nosnippet>220</a>            index,
+<a href=#221 id=221 data-nosnippet>221</a>            PointEdit::Position {
+<a href=#222 id=222 data-nosnippet>222</a>                x: <span class="prelude-val">Some</span>(x),
+<a href=#223 id=223 data-nosnippet>223</a>                y: <span class="prelude-val">Some</span>(y),
+<a href=#224 id=224 data-nosnippet>224</a>            },
+<a href=#225 id=225 data-nosnippet>225</a>        )
+<a href=#226 id=226 data-nosnippet>226</a>    }
+<a href=#227 id=227 data-nosnippet>227</a>    <span class="doccomment">/// Remove a selected parametric band, retaining hidden slots and the other channel.
+<a href=#228 id=228 data-nosnippet>228</a>    </span><span class="kw">pub fn </span>remove_curve_point(
+<a href=#229 id=229 data-nosnippet>229</a>        <span class="kw-2">&amp;</span><span class="self">self</span>,
+<a href=#230 id=230 data-nosnippet>230</a>        rate: u32,
+<a href=#231 id=231 data-nosnippet>231</a>        channel: usize,
+<a href=#232 id=232 data-nosnippet>232</a>        index: usize,
+<a href=#233 id=233 data-nosnippet>233</a>    ) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="self">Self</span>, Error&gt; {
+<a href=#234 id=234 data-nosnippet>234</a>        <span class="self">self</span>.validate()<span class="question-mark">?</span>;
+<a href=#235 id=235 data-nosnippet>235</a>        <span class="kw">if </span>channel &gt; <span class="number">1 </span>|| channel == <span class="number">1 </span>&amp;&amp; <span class="self">self</span>.channels_linked {
+<a href=#236 id=236 data-nosnippet>236</a>            <span class="kw">return </span><span class="prelude-val">Err</span>(Error::InvalidProfile);
+<a href=#237 id=237 data-nosnippet>237</a>        }
+<a href=#238 id=238 data-nosnippet>238</a>        <span class="kw">let </span><span class="kw-2">mut </span>next = <span class="self">self</span>.clone();
+<a href=#239 id=239 data-nosnippet>239</a>        <span class="kw">let </span>target = <span class="kw">if </span>channel == <span class="number">0 </span>{
+<a href=#240 id=240 data-nosnippet>240</a>            <span class="kw-2">&amp;mut </span>next
+<a href=#241 id=241 data-nosnippet>241</a>        } <span class="kw">else </span>{
+<a href=#242 id=242 data-nosnippet>242</a>            next.right.as_deref_mut().ok_or(Error::InvalidProfile)<span class="question-mark">?
+<a href=#243 id=243 data-nosnippet>243</a>        </span>};
+<a href=#244 id=244 data-nosnippet>244</a>        <span class="kw">if </span>target.mode != Mode::Parametric || target.band_count &lt;= <span class="number">1 </span>|| index &gt;= target.band_count {
+<a href=#245 id=245 data-nosnippet>245</a>            <span class="kw">return </span><span class="prelude-val">Err</span>(Error::InvalidProfile);
+<a href=#246 id=246 data-nosnippet>246</a>        }
+<a href=#247 id=247 data-nosnippet>247</a>        target.bands.remove(index);
+<a href=#248 id=248 data-nosnippet>248</a>        target.band_count -= <span class="number">1</span>;
+<a href=#249 id=249 data-nosnippet>249</a>        next.peak_bound(rate)<span class="question-mark">?</span>;
+<a href=#250 id=250 data-nosnippet>250</a>        <span class="prelude-val">Ok</span>(next)
+<a href=#251 id=251 data-nosnippet>251</a>    }
+<a href=#252 id=252 data-nosnippet>252</a>    <span class="doccomment">/// Edit a captured profile atomically. Linking, fixed graphic centres/Q and Nyquist are
+<a href=#253 id=253 data-nosnippet>253</a>    /// enforced here; renderers supply normalized input, never frequency/gain formulas.
+<a href=#254 id=254 data-nosnippet>254</a>    </span><span class="kw">pub fn </span>edit_point(
+<a href=#255 id=255 data-nosnippet>255</a>        <span class="kw-2">&amp;</span><span class="self">self</span>,
+<a href=#256 id=256 data-nosnippet>256</a>        rate: u32,
+<a href=#257 id=257 data-nosnippet>257</a>        channel: usize,
+<a href=#258 id=258 data-nosnippet>258</a>        index: usize,
+<a href=#259 id=259 data-nosnippet>259</a>        edit: PointEdit,
+<a href=#260 id=260 data-nosnippet>260</a>    ) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="self">Self</span>, Error&gt; {
+<a href=#261 id=261 data-nosnippet>261</a>        <span class="self">self</span>.validate()<span class="question-mark">?</span>;
+<a href=#262 id=262 data-nosnippet>262</a>        <span class="kw">if </span>channel &gt; <span class="number">1 </span>|| (channel == <span class="number">1 </span>&amp;&amp; <span class="self">self</span>.channels_linked) {
+<a href=#263 id=263 data-nosnippet>263</a>            <span class="kw">return </span><span class="prelude-val">Err</span>(Error::InvalidProfile);
+<a href=#264 id=264 data-nosnippet>264</a>        }
+<a href=#265 id=265 data-nosnippet>265</a>        <span class="kw">let </span>original = <span class="kw-2">*</span><span class="self">self
+<a href=#266 id=266 data-nosnippet>266</a>            </span>.bands_for_channel(channel)
+<a href=#267 id=267 data-nosnippet>267</a>            .get(index)
+<a href=#268 id=268 data-nosnippet>268</a>            .ok_or(Error::InvalidProfile)<span class="question-mark">?</span>;
+<a href=#269 id=269 data-nosnippet>269</a>        <span class="kw">let </span>h = handle(rate, index, original, <span class="self">self</span>.channel_settings(channel).mode)<span class="question-mark">?</span>;
+<a href=#270 id=270 data-nosnippet>270</a>        <span class="kw">let </span><span class="kw-2">mut </span>frequency = original.frequency_hz;
+<a href=#271 id=271 data-nosnippet>271</a>        <span class="kw">let </span><span class="kw-2">mut </span>gain = original.gain_db;
+<a href=#272 id=272 data-nosnippet>272</a>        <span class="kw">let </span><span class="kw-2">mut </span>q = original.q;
+<a href=#273 id=273 data-nosnippet>273</a>        <span class="kw">match </span>edit {
+<a href=#274 id=274 data-nosnippet>274</a>            PointEdit::Position { x, y } =&gt; {
+<a href=#275 id=275 data-nosnippet>275</a>                <span class="kw">if </span>x.is_none() &amp;&amp; y.is_none() {
+<a href=#276 id=276 data-nosnippet>276</a>                    <span class="kw">return </span><span class="prelude-val">Err</span>(Error::InvalidProfile);
+<a href=#277 id=277 data-nosnippet>277</a>                }
+<a href=#278 id=278 data-nosnippet>278</a>                <span class="kw">if let </span><span class="prelude-val">Some</span>(x) = x {
+<a href=#279 id=279 data-nosnippet>279</a>                    <span class="kw">if </span>!h.move_x || !x.is_finite() {
+<a href=#280 id=280 data-nosnippet>280</a>                        <span class="kw">return </span><span class="prelude-val">Err</span>(Error::InvalidProfile);
+<a href=#281 id=281 data-nosnippet>281</a>                    }
+<a href=#282 id=282 data-nosnippet>282</a>                    frequency =
+<a href=#283 id=283 data-nosnippet>283</a>                        <span class="number">10. </span>* (<span class="kw">super</span>::curve::display_upper_hz(rate)<span class="question-mark">? </span>/ <span class="number">10.</span>).powf(x.clamp(<span class="number">0.</span>, <span class="number">1.</span>));
+<a href=#284 id=284 data-nosnippet>284</a>                }
+<a href=#285 id=285 data-nosnippet>285</a>                <span class="kw">if let </span><span class="prelude-val">Some</span>(y) = y {
+<a href=#286 id=286 data-nosnippet>286</a>                    <span class="kw">if </span>!h.move_y || !y.is_finite() {
+<a href=#287 id=287 data-nosnippet>287</a>                        <span class="kw">return </span><span class="prelude-val">Err</span>(Error::InvalidProfile);
+<a href=#288 id=288 data-nosnippet>288</a>                    }
+<a href=#289 id=289 data-nosnippet>289</a>                    gain = (GAIN_DB_LIMITS[<span class="number">1</span>]
+<a href=#290 id=290 data-nosnippet>290</a>                        - (GAIN_DB_LIMITS[<span class="number">1</span>] - GAIN_DB_LIMITS[<span class="number">0</span>]) * y.clamp(<span class="number">0.</span>, <span class="number">1.</span>))
+<a href=#291 id=291 data-nosnippet>291</a>                    .clamp(GAIN_DB_LIMITS[<span class="number">0</span>], GAIN_DB_LIMITS[<span class="number">1</span>]);
+<a href=#292 id=292 data-nosnippet>292</a>                }
+<a href=#293 id=293 data-nosnippet>293</a>            }
+<a href=#294 id=294 data-nosnippet>294</a>            PointEdit::Width { x, right } =&gt; {
+<a href=#295 id=295 data-nosnippet>295</a>                <span class="kw">if </span>!h.adjust_q || h.clipped || !x.is_finite() {
+<a href=#296 id=296 data-nosnippet>296</a>                    <span class="kw">return </span><span class="prelude-val">Err</span>(Error::InvalidProfile);
+<a href=#297 id=297 data-nosnippet>297</a>                }
+<a href=#298 id=298 data-nosnippet>298</a>                <span class="kw">let </span>distance = <span class="kw">if </span>right { x - h.x } <span class="kw">else </span>{ h.x - x };
+<a href=#299 id=299 data-nosnippet>299</a>                <span class="kw">let </span>span = (<span class="kw">super</span>::curve::display_upper_hz(rate)<span class="question-mark">? </span>/ <span class="number">10.</span>).ln();
+<a href=#300 id=300 data-nosnippet>300</a>                <span class="comment">// Clamp before sinh: hostile finite pointer coordinates must not overflow.
+<a href=#301 id=301 data-nosnippet>301</a>                </span><span class="kw">let </span>width = (distance * span).clamp(
+<a href=#302 id=302 data-nosnippet>302</a>                    (<span class="number">1. </span>/ (<span class="number">2. </span>* Q_LIMITS[<span class="number">1</span>])).asinh(),
+<a href=#303 id=303 data-nosnippet>303</a>                    (<span class="number">1. </span>/ (<span class="number">2. </span>* Q_LIMITS[<span class="number">0</span>])).asinh(),
+<a href=#304 id=304 data-nosnippet>304</a>                );
+<a href=#305 id=305 data-nosnippet>305</a>                q = <span class="number">1. </span>/ (<span class="number">2. </span>* width.sinh());
+<a href=#306 id=306 data-nosnippet>306</a>            }
+<a href=#307 id=307 data-nosnippet>307</a>            PointEdit::Key {
+<a href=#308 id=308 data-nosnippet>308</a>                direction,
+<a href=#309 id=309 data-nosnippet>309</a>                fine,
+<a href=#310 id=310 data-nosnippet>310</a>                adjust_q,
+<a href=#311 id=311 data-nosnippet>311</a>            } =&gt; {
+<a href=#312 id=312 data-nosnippet>312</a>                <span class="kw">let </span>step = <span class="kw">if </span>fine { <span class="number">120. </span>} <span class="kw">else </span>{ <span class="number">12. </span>};
+<a href=#313 id=313 data-nosnippet>313</a>                <span class="kw">match </span>direction {
+<a href=#314 id=314 data-nosnippet>314</a>                    PointDirection::Left | PointDirection::Right =&gt; {
+<a href=#315 id=315 data-nosnippet>315</a>                        <span class="kw">if </span>adjust_q || !h.move_x {
+<a href=#316 id=316 data-nosnippet>316</a>                            <span class="kw">return </span><span class="prelude-val">Err</span>(Error::InvalidProfile);
+<a href=#317 id=317 data-nosnippet>317</a>                        }
+<a href=#318 id=318 data-nosnippet>318</a>                        <span class="kw">let </span>sign = <span class="kw">if </span><span class="macro">matches!</span>(direction, PointDirection::Right) {
+<a href=#319 id=319 data-nosnippet>319</a>                            <span class="number">1.
+<a href=#320 id=320 data-nosnippet>320</a>                        </span>} <span class="kw">else </span>{
+<a href=#321 id=321 data-nosnippet>321</a>                            -<span class="number">1.
+<a href=#322 id=322 data-nosnippet>322</a>                        </span>};
+<a href=#323 id=323 data-nosnippet>323</a>                        <span class="comment">// The display may clip a valid retained centre. Keyboard edits
+<a href=#324 id=324 data-nosnippet>324</a>                        // follow parameter limits; the actual clock is checked below.
+<a href=#325 id=325 data-nosnippet>325</a>                        </span>frequency = (frequency * <span class="number">2_f64</span>.powf(sign / step))
+<a href=#326 id=326 data-nosnippet>326</a>                            .clamp(FREQUENCY_HZ_LIMITS[<span class="number">0</span>], FREQUENCY_HZ_LIMITS[<span class="number">1</span>]);
+<a href=#327 id=327 data-nosnippet>327</a>                    }
+<a href=#328 id=328 data-nosnippet>328</a>                    PointDirection::Up | PointDirection::Down =&gt; {
+<a href=#329 id=329 data-nosnippet>329</a>                        <span class="kw">let </span>sign = <span class="kw">if </span><span class="macro">matches!</span>(direction, PointDirection::Up) {
+<a href=#330 id=330 data-nosnippet>330</a>                            <span class="number">1.
+<a href=#331 id=331 data-nosnippet>331</a>                        </span>} <span class="kw">else </span>{
+<a href=#332 id=332 data-nosnippet>332</a>                            -<span class="number">1.
+<a href=#333 id=333 data-nosnippet>333</a>                        </span>};
+<a href=#334 id=334 data-nosnippet>334</a>                        <span class="kw">if </span>adjust_q {
+<a href=#335 id=335 data-nosnippet>335</a>                            <span class="kw">if </span>!h.adjust_q {
+<a href=#336 id=336 data-nosnippet>336</a>                                <span class="kw">return </span><span class="prelude-val">Err</span>(Error::InvalidProfile);
+<a href=#337 id=337 data-nosnippet>337</a>                            }
+<a href=#338 id=338 data-nosnippet>338</a>                            q = (q * <span class="number">2_f64</span>.powf(sign / step)).clamp(Q_LIMITS[<span class="number">0</span>], Q_LIMITS[<span class="number">1</span>]);
+<a href=#339 id=339 data-nosnippet>339</a>                        } <span class="kw">else </span>{
+<a href=#340 id=340 data-nosnippet>340</a>                            <span class="kw">if </span>!h.move_y {
+<a href=#341 id=341 data-nosnippet>341</a>                                <span class="kw">return </span><span class="prelude-val">Err</span>(Error::InvalidProfile);
+<a href=#342 id=342 data-nosnippet>342</a>                            }
+<a href=#343 id=343 data-nosnippet>343</a>                            gain = (gain + sign * <span class="kw">if </span>fine { <span class="number">0.1 </span>} <span class="kw">else </span>{ <span class="number">0.5 </span>})
+<a href=#344 id=344 data-nosnippet>344</a>                                .clamp(GAIN_DB_LIMITS[<span class="number">0</span>], GAIN_DB_LIMITS[<span class="number">1</span>]);
+<a href=#345 id=345 data-nosnippet>345</a>                        }
+<a href=#346 id=346 data-nosnippet>346</a>                    }
+<a href=#347 id=347 data-nosnippet>347</a>                }
+<a href=#348 id=348 data-nosnippet>348</a>            }
+<a href=#349 id=349 data-nosnippet>349</a>        }
+<a href=#350 id=350 data-nosnippet>350</a>        <span class="kw">let </span><span class="kw-2">mut </span>band = Band::new(original.kind, frequency, gain, q)<span class="question-mark">?</span>;
+<a href=#351 id=351 data-nosnippet>351</a>        band.enabled = original.enabled;
+<a href=#352 id=352 data-nosnippet>352</a>        <span class="kw">let </span><span class="kw-2">mut </span>result = <span class="self">self</span>.clone();
+<a href=#353 id=353 data-nosnippet>353</a>        <span class="kw">let </span>target = <span class="kw">if </span>channel == <span class="number">0 </span>{
+<a href=#354 id=354 data-nosnippet>354</a>            <span class="kw-2">&amp;mut </span>result
+<a href=#355 id=355 data-nosnippet>355</a>        } <span class="kw">else </span>{
+<a href=#356 id=356 data-nosnippet>356</a>            result.right.as_deref_mut().ok_or(Error::InvalidProfile)<span class="question-mark">?
+<a href=#357 id=357 data-nosnippet>357</a>        </span>};
+<a href=#358 id=358 data-nosnippet>358</a>        <span class="kw">match </span>target.mode {
+<a href=#359 id=359 data-nosnippet>359</a>            Mode::Parametric =&gt; <span class="kw-2">*</span>target.bands.get_mut(index).ok_or(Error::InvalidProfile)<span class="question-mark">? </span>= band,
+<a href=#360 id=360 data-nosnippet>360</a>            Mode::Graphic10 =&gt; {
+<a href=#361 id=361 data-nosnippet>361</a>                <span class="kw-2">*</span>target
+<a href=#362 id=362 data-nosnippet>362</a>                    .graphic
+<a href=#363 id=363 data-nosnippet>363</a>                    .octave
+<a href=#364 id=364 data-nosnippet>364</a>                    .get_mut(index)
+<a href=#365 id=365 data-nosnippet>365</a>                    .ok_or(Error::InvalidProfile)<span class="question-mark">? </span>= band.gain_db
+<a href=#366 id=366 data-nosnippet>366</a>            }
+<a href=#367 id=367 data-nosnippet>367</a>            Mode::Graphic15 =&gt; {
+<a href=#368 id=368 data-nosnippet>368</a>                <span class="kw-2">*</span>target
+<a href=#369 id=369 data-nosnippet>369</a>                    .graphic
+<a href=#370 id=370 data-nosnippet>370</a>                    .two_thirds
+<a href=#371 id=371 data-nosnippet>371</a>                    .get_mut(index)
+<a href=#372 id=372 data-nosnippet>372</a>                    .ok_or(Error::InvalidProfile)<span class="question-mark">? </span>= band.gain_db
+<a href=#373 id=373 data-nosnippet>373</a>            }
+<a href=#374 id=374 data-nosnippet>374</a>            Mode::Graphic31 =&gt; {
+<a href=#375 id=375 data-nosnippet>375</a>                <span class="kw-2">*</span>target
+<a href=#376 id=376 data-nosnippet>376</a>                    .graphic
+<a href=#377 id=377 data-nosnippet>377</a>                    .third
+<a href=#378 id=378 data-nosnippet>378</a>                    .get_mut(index)
+<a href=#379 id=379 data-nosnippet>379</a>                    .ok_or(Error::InvalidProfile)<span class="question-mark">? </span>= band.gain_db
+<a href=#380 id=380 data-nosnippet>380</a>            }
+<a href=#381 id=381 data-nosnippet>381</a>        }
+<a href=#382 id=382 data-nosnippet>382</a>        result.peak_bound(rate)<span class="question-mark">?</span>;
+<a href=#383 id=383 data-nosnippet>383</a>        <span class="prelude-val">Ok</span>(result)
+<a href=#384 id=384 data-nosnippet>384</a>    }
+<a href=#385 id=385 data-nosnippet>385</a>}
+<a href=#386 id=386 data-nosnippet>386</a><span class="attr">#[cfg(test)]
+<a href=#387 id=387 data-nosnippet>387</a>#[path = <span class="string">"equalizer_editor_tests.rs"</span>]
+<a href=#388 id=388 data-nosnippet>388</a></span><span class="kw">mod </span>tests;</code></pre></div></section></main></body></html>

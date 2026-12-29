@@ -21,7 +21,7 @@
 <a href=#21 id=21 data-nosnippet>21</a>        }
 <a href=#22 id=22 data-nosnippet>22</a>        <span class="kw">let </span><span class="kw-2">mut </span>points = Vec::new();
 <a href=#23 id=23 data-nosnippet>23</a>        <span class="kw">for </span>line <span class="kw">in </span>text.lines() {
-<a href=#24 id=24 data-nosnippet>24</a>            <span class="kw">let </span>line = line.trim().trim_start_matches(<span class="string">'\u{feff}'</span>);
+<a href=#24 id=24 data-nosnippet>24</a>            <span class="kw">let </span>line = line.trim().trim_start_matches(<span class="string">'\u{feff}'</span>).trim_start();
 <a href=#25 id=25 data-nosnippet>25</a>            <span class="kw">if </span>line.is_empty() || line.starts_with([<span class="string">'#'</span>, <span class="string">'*'</span>]) {
 <a href=#26 id=26 data-nosnippet>26</a>                <span class="kw">continue</span>;
 <a href=#27 id=27 data-nosnippet>27</a>            }

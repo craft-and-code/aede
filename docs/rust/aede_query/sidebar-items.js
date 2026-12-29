@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"enum":["Compare","Condition","Expression","SearchText"],"fn":["error","finite_number","flag","fold_char","normalize","number","numeric_test","parse","text_test"],"struct":["ByteBound","QueryError"],"trait":["FromCondition"]};

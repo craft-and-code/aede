@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"constant":["KEY_VARIABLE","REQUEST_INTERVAL","SOURCE","WEB_SERVICE"],"enum":["LookupFailure"],"fn":["best","candidates","checked_candidates","key","lookup_url","no_key","query_key","refused"],"struct":["Heard"]};
+window.SIDEBAR_ITEMS = {"constant":["KEY_VARIABLE","REQUEST_INTERVAL","SOURCE","USER_KEY_VARIABLE","WEB_SERVICE"],"enum":["LookupFailure"],"fn":["best","candidates","checked_candidates","has_default_application_key","key","no_key","query_key","refused","user_key"],"struct":["Heard","Lookup"]};

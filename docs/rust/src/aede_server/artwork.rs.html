@@ -257,199 +257,203 @@
 <a href=#257 id=257 data-nosnippet>257</a>        <span class="kw">if </span>parameters.size.is_some() {
 <a href=#258 id=258 data-nosnippet>258</a>            <span class="kw">return </span><span class="prelude-val">Err</span>(invalid_query(<span class="string">"the spectrum preview has fixed geometry"</span>));
 <a href=#259 id=259 data-nosnippet>259</a>        }
-<a href=#260 id=260 data-nosnippet>260</a>        <span class="kw">let </span>(rendered, transfer) =
-<a href=#261 id=261 data-nosnippet>261</a>            waveform::inspect(state, identity, <span class="kw-2">&amp;</span>parameters.reference, <span class="kw">move </span>|<span class="kw">_</span>, source| {
-<a href=#262 id=262 data-nosnippet>262</a>                <span class="kw">let </span>start = std::time::Instant::now();
-<a href=#263 id=263 data-nosnippet>263</a>                <span class="kw">let </span>expired = || start.elapsed() &gt;= Duration::from_secs(<span class="number">25</span>);
-<a href=#264 id=264 data-nosnippet>264</a>                <span class="kw">let </span>bytes = aede_core::spectrum::preview(
-<a href=#265 id=265 data-nosnippet>265</a>                    <span class="kw-2">&amp;</span>source.path,
-<a href=#266 id=266 data-nosnippet>266</a>                    source.sacd,
-<a href=#267 id=267 data-nosnippet>267</a>                    source.image_member.as_ref(),
-<a href=#268 id=268 data-nosnippet>268</a>                    <span class="kw-2">&amp;</span>expired,
-<a href=#269 id=269 data-nosnippet>269</a>                )
-<a href=#270 id=270 data-nosnippet>270</a>                .map_err(|<span class="kw">_</span>| {
-<a href=#271 id=271 data-nosnippet>271</a>                    error(
-<a href=#272 id=272 data-nosnippet>272</a>                        StatusCode::CONFLICT,
-<a href=#273 id=273 data-nosnippet>273</a>                        <span class="string">"artwork_changed"</span>,
-<a href=#274 id=274 data-nosnippet>274</a>                        <span class="string">"spectrum preview unavailable"</span>,
-<a href=#275 id=275 data-nosnippet>275</a>                    )
-<a href=#276 id=276 data-nosnippet>276</a>                })<span class="question-mark">?</span>;
-<a href=#277 id=277 data-nosnippet>277</a>                <span class="prelude-val">Ok</span>((
-<a href=#278 id=278 data-nosnippet>278</a>                    coverart::RenderedImage {
-<a href=#279 id=279 data-nosnippet>279</a>                        bytes,
-<a href=#280 id=280 data-nosnippet>280</a>                        format: <span class="string">"png"</span>,
-<a href=#281 id=281 data-nosnippet>281</a>                    },
-<a href=#282 id=282 data-nosnippet>282</a>                    transfer,
-<a href=#283 id=283 data-nosnippet>283</a>                ))
-<a href=#284 id=284 data-nosnippet>284</a>            })
-<a href=#285 id=285 data-nosnippet>285</a>            .<span class="kw">await</span><span class="question-mark">?</span>;
-<a href=#286 id=286 data-nosnippet>286</a>        <span class="kw">return </span>response(rendered, transfer);
-<a href=#287 id=287 data-nosnippet>287</a>    }
-<a href=#288 id=288 data-nosnippet>288</a>    <span class="kw">let </span>indexed =
-<a href=#289 id=289 data-nosnippet>289</a>        EntityRef::parse_token(<span class="kw-2">&amp;</span>parameters.reference).filter(|reference| <span class="kw">match </span>reference.kind {
-<a href=#290 id=290 data-nosnippet>290</a>            EntityKind::Release =&gt; parameters.kind == <span class="string">"cover"</span>,
-<a href=#291 id=291 data-nosnippet>291</a>            EntityKind::Artist =&gt; <span class="macro">matches!</span>(
-<a href=#292 id=292 data-nosnippet>292</a>                parameters.kind.as_str(),
-<a href=#293 id=293 data-nosnippet>293</a>                <span class="string">"banner" </span>| <span class="string">"background" </span>| <span class="string">"portrait" </span>| <span class="string">"logo"
-<a href=#294 id=294 data-nosnippet>294</a>            </span>),
-<a href=#295 id=295 data-nosnippet>295</a>            EntityKind::Label =&gt; parameters.kind == <span class="string">"logo"</span>,
-<a href=#296 id=296 data-nosnippet>296</a>            <span class="kw">_ </span>=&gt; <span class="bool-val">false</span>,
-<a href=#297 id=297 data-nosnippet>297</a>        });
-<a href=#298 id=298 data-nosnippet>298</a>    <span class="kw">if </span>indexed.is_none() {
-<a href=#299 id=299 data-nosnippet>299</a>        runtime::ensure_graph(<span class="kw-2">&amp;</span>state).<span class="kw">await</span><span class="question-mark">?</span>;
-<a href=#300 id=300 data-nosnippet>300</a>    }
-<a href=#301 id=301 data-nosnippet>301</a>    <span class="comment">// Image reads and resizing already have bounded transfer admission. Holding
-<a href=#302 id=302 data-nosnippet>302</a>    // a general inspection slot here lets visible thumbnails delay catalogue pages.
-<a href=#303 id=303 data-nosnippet>303</a>    </span><span class="kw">let </span>(rendered, transfer) = tokio::time::timeout(
-<a href=#304 id=304 data-nosnippet>304</a>        Duration::from_secs(<span class="number">10</span>),
-<a href=#305 id=305 data-nosnippet>305</a>        tokio::task::spawn_blocking(<span class="kw">move </span>|| {
-<a href=#306 id=306 data-nosnippet>306</a>            <span class="kw">let </span>state = <span class="kw-2">&amp;</span>state;
-<a href=#307 id=307 data-nosnippet>307</a>            <span class="kw">let </span>projected = indexed
-<a href=#308 id=308 data-nosnippet>308</a>                .as_ref()
-<a href=#309 id=309 data-nosnippet>309</a>                .map(|reference| {
-<a href=#310 id=310 data-nosnippet>310</a>                    runtime::sqlite_page(state, |reader| {
-<a href=#311 id=311 data-nosnippet>311</a>                        <span class="kw">match </span>reference.kind {
-<a href=#312 id=312 data-nosnippet>312</a>                            EntityKind::Release =&gt; reader.release_artwork(<span class="kw-2">&amp;</span>reference.key),
-<a href=#313 id=313 data-nosnippet>313</a>                            EntityKind::Artist =&gt; reader.artist_artwork(<span class="kw-2">&amp;</span>reference.key),
-<a href=#314 id=314 data-nosnippet>314</a>                            EntityKind::Label =&gt; reader.label_metadata(<span class="kw-2">&amp;</span>reference.key),
-<a href=#315 id=315 data-nosnippet>315</a>                            <span class="kw">_ </span>=&gt; <span class="macro">unreachable!</span>(<span class="string">"only indexed artwork entities"</span>),
-<a href=#316 id=316 data-nosnippet>316</a>                        }
-<a href=#317 id=317 data-nosnippet>317</a>                        .map_err(runtime::sqlite_read_failed)
-<a href=#318 id=318 data-nosnippet>318</a>                    })
-<a href=#319 id=319 data-nosnippet>319</a>                })
-<a href=#320 id=320 data-nosnippet>320</a>                .transpose()<span class="question-mark">?
-<a href=#321 id=321 data-nosnippet>321</a>                </span>.flatten();
-<a href=#322 id=322 data-nosnippet>322</a>            <span class="kw">let </span>guard = projected.is_none().then(|| state.catalog.blocking_read());
-<a href=#323 id=323 data-nosnippet>323</a>            <span class="kw">let </span>catalog = projected
-<a href=#324 id=324 data-nosnippet>324</a>                .as_ref()
-<a href=#325 id=325 data-nosnippet>325</a>                .or_else(|| guard.as_ref().and_then(|graph| graph.as_ref()))
-<a href=#326 id=326 data-nosnippet>326</a>                .ok_or_else(unavailable)<span class="question-mark">?</span>;
-<a href=#327 id=327 data-nosnippet>327</a>            <span class="kw">let </span>rendered = <span class="kw">if </span>parameters.kind == <span class="string">"contributor-portrait" </span>{
-<a href=#328 id=328 data-nosnippet>328</a>                <span class="kw">let </span>reference = EntityRef::parse_token(<span class="kw-2">&amp;</span>parameters.reference)
-<a href=#329 id=329 data-nosnippet>329</a>                    .ok_or_else(|| invalid_query(<span class="string">"invalid artwork reference"</span>))<span class="question-mark">?</span>;
-<a href=#330 id=330 data-nosnippet>330</a>                contributor_portraits::read(state, catalog, <span class="kw-2">&amp;</span>reference, parameters.size)<span class="question-mark">?
-<a href=#331 id=331 data-nosnippet>331</a>            </span>} <span class="kw">else </span>{
-<a href=#332 id=332 data-nosnippet>332</a>                <span class="kw">let </span>retained = indexed
-<a href=#333 id=333 data-nosnippet>333</a>                    .as_ref()
-<a href=#334 id=334 data-nosnippet>334</a>                    .filter(|<span class="kw">_</span>| parameters.kind == <span class="string">"logo"</span>)
-<a href=#335 id=335 data-nosnippet>335</a>                    .and_then(|reference| {
-<a href=#336 id=336 data-nosnippet>336</a>                        EntityRef::of(catalog, reference.kind, reference.resolve(catalog)<span class="question-mark">?</span>)
-<a href=#337 id=337 data-nosnippet>337</a>                    })
-<a href=#338 id=338 data-nosnippet>338</a>                    .filter(|reference| {
-<a href=#339 id=339 data-nosnippet>339</a>                        aede_core::label_logo::retained_origin(
-<a href=#340 id=340 data-nosnippet>340</a>                            <span class="kw-2">&amp;</span>state.data_dir,
-<a href=#341 id=341 data-nosnippet>341</a>                            reference.kind,
-<a href=#342 id=342 data-nosnippet>342</a>                            <span class="kw-2">&amp;</span>reference.key,
-<a href=#343 id=343 data-nosnippet>343</a>                        )
-<a href=#344 id=344 data-nosnippet>344</a>                        .is_some()
-<a href=#345 id=345 data-nosnippet>345</a>                    });
-<a href=#346 id=346 data-nosnippet>346</a>                <span class="kw">let </span>image = <span class="kw">if let </span><span class="prelude-val">Some</span>(reference) = retained {
-<a href=#347 id=347 data-nosnippet>347</a>                    drop(guard);
-<a href=#348 id=348 data-nosnippet>348</a>                    aede_core::label_logo::retained_image(
-<a href=#349 id=349 data-nosnippet>349</a>                        <span class="kw-2">&amp;</span>state.data_dir,
-<a href=#350 id=350 data-nosnippet>350</a>                        reference.kind,
-<a href=#351 id=351 data-nosnippet>351</a>                        <span class="kw-2">&amp;</span>reference.key,
-<a href=#352 id=352 data-nosnippet>352</a>                        parameters.size,
-<a href=#353 id=353 data-nosnippet>353</a>                    )
-<a href=#354 id=354 data-nosnippet>354</a>                    .map_err(|<span class="kw">_</span>| ())
-<a href=#355 id=355 data-nosnippet>355</a>                } <span class="kw">else </span>{
-<a href=#356 id=356 data-nosnippet>356</a>                    <span class="kw">let </span>source = select(catalog, state, <span class="kw-2">&amp;</span>parameters)<span class="question-mark">?</span>;
-<a href=#357 id=357 data-nosnippet>357</a>                    drop(guard);
-<a href=#358 id=358 data-nosnippet>358</a>                    <span class="kw">match </span>source {
-<a href=#359 id=359 data-nosnippet>359</a>                        Cover::Beside(source) =&gt; {
-<a href=#360 id=360 data-nosnippet>360</a>                            read_image(source, parameters.size).map_err(|<span class="kw">_</span>| ())
-<a href=#361 id=361 data-nosnippet>361</a>                        }
-<a href=#362 id=362 data-nosnippet>362</a>                        Cover::Inside(source) =&gt; read_embedded(<span class="kw-2">&amp;</span>source, parameters.size),
-<a href=#363 id=363 data-nosnippet>363</a>                    }
-<a href=#364 id=364 data-nosnippet>364</a>                };
-<a href=#365 id=365 data-nosnippet>365</a>                image.map_err(|<span class="kw">_</span>| {
-<a href=#366 id=366 data-nosnippet>366</a>                    error(
-<a href=#367 id=367 data-nosnippet>367</a>                        StatusCode::CONFLICT,
-<a href=#368 id=368 data-nosnippet>368</a>                        <span class="string">"artwork_changed"</span>,
-<a href=#369 id=369 data-nosnippet>369</a>                        <span class="string">"artwork is unavailable, unsupported or changed"</span>,
-<a href=#370 id=370 data-nosnippet>370</a>                    )
-<a href=#371 id=371 data-nosnippet>371</a>                })<span class="question-mark">?
-<a href=#372 id=372 data-nosnippet>372</a>            </span>};
-<a href=#373 id=373 data-nosnippet>373</a>            auth::confirm_access(state, <span class="kw-2">&amp;</span>identity)<span class="question-mark">?</span>;
-<a href=#374 id=374 data-nosnippet>374</a>            <span class="comment">// Cancellation/timeout drops the HTTP waiter, not this blocking
-<a href=#375 id=375 data-nosnippet>375</a>            // work. Keep both its transfer slot and its eventual response
-<a href=#376 id=376 data-nosnippet>376</a>            // bytes covered until the real worker or consumer releases them.
-<a href=#377 id=377 data-nosnippet>377</a>            </span><span class="prelude-val">Ok</span>((rendered, transfer))
-<a href=#378 id=378 data-nosnippet>378</a>        }),
-<a href=#379 id=379 data-nosnippet>379</a>    )
-<a href=#380 id=380 data-nosnippet>380</a>    .<span class="kw">await
-<a href=#381 id=381 data-nosnippet>381</a>    </span>.map_err(|<span class="kw">_</span>| {
-<a href=#382 id=382 data-nosnippet>382</a>        error(
-<a href=#383 id=383 data-nosnippet>383</a>            StatusCode::REQUEST_TIMEOUT,
-<a href=#384 id=384 data-nosnippet>384</a>            <span class="string">"artwork_timeout"</span>,
-<a href=#385 id=385 data-nosnippet>385</a>            <span class="string">"artwork rendering did not finish"</span>,
-<a href=#386 id=386 data-nosnippet>386</a>        )
-<a href=#387 id=387 data-nosnippet>387</a>    })<span class="question-mark">?
-<a href=#388 id=388 data-nosnippet>388</a>    </span>.map_err(|failure| {
-<a href=#389 id=389 data-nosnippet>389</a>        <span class="macro">eprintln!</span>(<span class="string">"API artwork rendering failed: {failure}"</span>);
-<a href=#390 id=390 data-nosnippet>390</a>        error(
-<a href=#391 id=391 data-nosnippet>391</a>            StatusCode::INTERNAL_SERVER_ERROR,
-<a href=#392 id=392 data-nosnippet>392</a>            <span class="string">"artwork_failed"</span>,
-<a href=#393 id=393 data-nosnippet>393</a>            <span class="string">"artwork rendering could not finish"</span>,
-<a href=#394 id=394 data-nosnippet>394</a>        )
-<a href=#395 id=395 data-nosnippet>395</a>    })<span class="question-mark">??</span>;
-<a href=#396 id=396 data-nosnippet>396</a>    response(rendered, transfer)
-<a href=#397 id=397 data-nosnippet>397</a>}
-<a href=#398 id=398 data-nosnippet>398</a>
-<a href=#399 id=399 data-nosnippet>399</a><span class="kw">fn </span>response(
-<a href=#400 id=400 data-nosnippet>400</a>    rendered: coverart::RenderedImage,
-<a href=#401 id=401 data-nosnippet>401</a>    transfer: tokio::sync::OwnedSemaphorePermit,
-<a href=#402 id=402 data-nosnippet>402</a>) -&gt; <span class="prelude-ty">Result</span>&lt;Response, ApiError&gt; {
-<a href=#403 id=403 data-nosnippet>403</a>    <span class="kw">let </span>mime = <span class="kw">if </span>rendered.format == <span class="string">"jpg" </span>{
-<a href=#404 id=404 data-nosnippet>404</a>        <span class="string">"image/jpeg"
-<a href=#405 id=405 data-nosnippet>405</a>    </span>} <span class="kw">else </span>{
-<a href=#406 id=406 data-nosnippet>406</a>        <span class="string">"image/png"
-<a href=#407 id=407 data-nosnippet>407</a>    </span>};
-<a href=#408 id=408 data-nosnippet>408</a>    <span class="comment">// Keep the transfer admission permit until the response bytes are consumed.
-<a href=#409 id=409 data-nosnippet>409</a>    </span><span class="kw">let </span>bytes = hyper::body::Bytes::from(rendered.bytes);
-<a href=#410 id=410 data-nosnippet>410</a>    <span class="kw">let </span>length = bytes.len();
-<a href=#411 id=411 data-nosnippet>411</a>    <span class="kw">let </span>body = ArtworkBody {
-<a href=#412 id=412 data-nosnippet>412</a>        bytes: <span class="prelude-val">Some</span>(bytes),
-<a href=#413 id=413 data-nosnippet>413</a>        _transfer: transfer,
-<a href=#414 id=414 data-nosnippet>414</a>    };
-<a href=#415 id=415 data-nosnippet>415</a>    Response::builder()
-<a href=#416 id=416 data-nosnippet>416</a>        .header(header::CONTENT_TYPE, mime)
-<a href=#417 id=417 data-nosnippet>417</a>        .header(header::CONTENT_LENGTH, length)
-<a href=#418 id=418 data-nosnippet>418</a>        .header(header::CACHE_CONTROL, <span class="string">"no-store"</span>)
-<a href=#419 id=419 data-nosnippet>419</a>        .header(header::X_CONTENT_TYPE_OPTIONS, <span class="string">"nosniff"</span>)
-<a href=#420 id=420 data-nosnippet>420</a>        .body(axum::body::Body::new(body))
-<a href=#421 id=421 data-nosnippet>421</a>        .map_err(|<span class="kw">_</span>| unavailable())
-<a href=#422 id=422 data-nosnippet>422</a>}
-<a href=#423 id=423 data-nosnippet>423</a>
-<a href=#424 id=424 data-nosnippet>424</a><span class="kw">struct </span>ArtworkBody {
-<a href=#425 id=425 data-nosnippet>425</a>    bytes: <span class="prelude-ty">Option</span>&lt;hyper::body::Bytes&gt;,
-<a href=#426 id=426 data-nosnippet>426</a>    _transfer: tokio::sync::OwnedSemaphorePermit,
-<a href=#427 id=427 data-nosnippet>427</a>}
-<a href=#428 id=428 data-nosnippet>428</a><span class="kw">impl </span>hyper::body::Body <span class="kw">for </span>ArtworkBody {
-<a href=#429 id=429 data-nosnippet>429</a>    <span class="kw">type </span>Data = hyper::body::Bytes;
-<a href=#430 id=430 data-nosnippet>430</a>    <span class="kw">type </span>Error = std::convert::Infallible;
-<a href=#431 id=431 data-nosnippet>431</a>    <span class="kw">fn </span>poll_frame(
-<a href=#432 id=432 data-nosnippet>432</a>        <span class="kw-2">mut </span><span class="self">self</span>: std::pin::Pin&lt;<span class="kw-2">&amp;mut </span><span class="self">Self</span>&gt;,
-<a href=#433 id=433 data-nosnippet>433</a>        <span class="kw">_</span>: <span class="kw-2">&amp;mut </span>std::task::Context&lt;<span class="lifetime">'_</span>&gt;,
-<a href=#434 id=434 data-nosnippet>434</a>    ) -&gt; std::task::Poll&lt;<span class="prelude-ty">Option</span>&lt;<span class="prelude-ty">Result</span>&lt;hyper::body::Frame&lt;<span class="self">Self</span>::Data&gt;, <span class="self">Self</span>::Error&gt;&gt;&gt; {
-<a href=#435 id=435 data-nosnippet>435</a>        std::task::Poll::Ready(
-<a href=#436 id=436 data-nosnippet>436</a>            <span class="self">self</span>.bytes
-<a href=#437 id=437 data-nosnippet>437</a>                .take()
-<a href=#438 id=438 data-nosnippet>438</a>                .map(|bytes| <span class="prelude-val">Ok</span>(hyper::body::Frame::data(bytes))),
-<a href=#439 id=439 data-nosnippet>439</a>        )
-<a href=#440 id=440 data-nosnippet>440</a>    }
-<a href=#441 id=441 data-nosnippet>441</a>    <span class="kw">fn </span>is_end_stream(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; bool {
-<a href=#442 id=442 data-nosnippet>442</a>        <span class="self">self</span>.bytes.is_none()
-<a href=#443 id=443 data-nosnippet>443</a>    }
-<a href=#444 id=444 data-nosnippet>444</a>    <span class="kw">fn </span>size_hint(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; hyper::body::SizeHint {
-<a href=#445 id=445 data-nosnippet>445</a>        hyper::body::SizeHint::with_exact(<span class="self">self</span>.bytes.as_ref().map_or(<span class="number">0</span>, |bytes| bytes.len() <span class="kw">as </span>u64))
-<a href=#446 id=446 data-nosnippet>446</a>    }
-<a href=#447 id=447 data-nosnippet>447</a>}
-<a href=#448 id=448 data-nosnippet>448</a>
-<a href=#449 id=449 data-nosnippet>449</a><span class="attr">#[cfg(test)]
-<a href=#450 id=450 data-nosnippet>450</a>#[path = <span class="string">"artwork_tests.rs"</span>]
-<a href=#451 id=451 data-nosnippet>451</a></span><span class="kw">mod </span>tests;
+<a href=#260 id=260 data-nosnippet>260</a>        <span class="kw">let </span>(rendered, transfer) = waveform::inspect(
+<a href=#261 id=261 data-nosnippet>261</a>            state,
+<a href=#262 id=262 data-nosnippet>262</a>            identity,
+<a href=#263 id=263 data-nosnippet>263</a>            <span class="kw-2">&amp;</span>parameters.reference,
+<a href=#264 id=264 data-nosnippet>264</a>            <span class="kw">move </span>|<span class="kw">_</span>, source, <span class="kw">_</span>| {
+<a href=#265 id=265 data-nosnippet>265</a>                <span class="kw">let </span>start = std::time::Instant::now();
+<a href=#266 id=266 data-nosnippet>266</a>                <span class="kw">let </span>expired = || start.elapsed() &gt;= Duration::from_secs(<span class="number">25</span>);
+<a href=#267 id=267 data-nosnippet>267</a>                <span class="kw">let </span>bytes = aede_core::spectrum::preview(
+<a href=#268 id=268 data-nosnippet>268</a>                    <span class="kw-2">&amp;</span>source.path,
+<a href=#269 id=269 data-nosnippet>269</a>                    source.sacd,
+<a href=#270 id=270 data-nosnippet>270</a>                    source.image_member.as_ref(),
+<a href=#271 id=271 data-nosnippet>271</a>                    <span class="kw-2">&amp;</span>expired,
+<a href=#272 id=272 data-nosnippet>272</a>                )
+<a href=#273 id=273 data-nosnippet>273</a>                .map_err(|<span class="kw">_</span>| {
+<a href=#274 id=274 data-nosnippet>274</a>                    error(
+<a href=#275 id=275 data-nosnippet>275</a>                        StatusCode::CONFLICT,
+<a href=#276 id=276 data-nosnippet>276</a>                        <span class="string">"artwork_changed"</span>,
+<a href=#277 id=277 data-nosnippet>277</a>                        <span class="string">"spectrum preview unavailable"</span>,
+<a href=#278 id=278 data-nosnippet>278</a>                    )
+<a href=#279 id=279 data-nosnippet>279</a>                })<span class="question-mark">?</span>;
+<a href=#280 id=280 data-nosnippet>280</a>                <span class="prelude-val">Ok</span>((
+<a href=#281 id=281 data-nosnippet>281</a>                    coverart::RenderedImage {
+<a href=#282 id=282 data-nosnippet>282</a>                        bytes,
+<a href=#283 id=283 data-nosnippet>283</a>                        format: <span class="string">"png"</span>,
+<a href=#284 id=284 data-nosnippet>284</a>                    },
+<a href=#285 id=285 data-nosnippet>285</a>                    transfer,
+<a href=#286 id=286 data-nosnippet>286</a>                ))
+<a href=#287 id=287 data-nosnippet>287</a>            },
+<a href=#288 id=288 data-nosnippet>288</a>        )
+<a href=#289 id=289 data-nosnippet>289</a>        .<span class="kw">await</span><span class="question-mark">?</span>;
+<a href=#290 id=290 data-nosnippet>290</a>        <span class="kw">return </span>response(rendered, transfer);
+<a href=#291 id=291 data-nosnippet>291</a>    }
+<a href=#292 id=292 data-nosnippet>292</a>    <span class="kw">let </span>indexed =
+<a href=#293 id=293 data-nosnippet>293</a>        EntityRef::parse_token(<span class="kw-2">&amp;</span>parameters.reference).filter(|reference| <span class="kw">match </span>reference.kind {
+<a href=#294 id=294 data-nosnippet>294</a>            EntityKind::Release =&gt; parameters.kind == <span class="string">"cover"</span>,
+<a href=#295 id=295 data-nosnippet>295</a>            EntityKind::Artist =&gt; <span class="macro">matches!</span>(
+<a href=#296 id=296 data-nosnippet>296</a>                parameters.kind.as_str(),
+<a href=#297 id=297 data-nosnippet>297</a>                <span class="string">"banner" </span>| <span class="string">"background" </span>| <span class="string">"portrait" </span>| <span class="string">"logo"
+<a href=#298 id=298 data-nosnippet>298</a>            </span>),
+<a href=#299 id=299 data-nosnippet>299</a>            EntityKind::Label =&gt; parameters.kind == <span class="string">"logo"</span>,
+<a href=#300 id=300 data-nosnippet>300</a>            <span class="kw">_ </span>=&gt; <span class="bool-val">false</span>,
+<a href=#301 id=301 data-nosnippet>301</a>        });
+<a href=#302 id=302 data-nosnippet>302</a>    <span class="kw">if </span>indexed.is_none() {
+<a href=#303 id=303 data-nosnippet>303</a>        runtime::ensure_graph(<span class="kw-2">&amp;</span>state).<span class="kw">await</span><span class="question-mark">?</span>;
+<a href=#304 id=304 data-nosnippet>304</a>    }
+<a href=#305 id=305 data-nosnippet>305</a>    <span class="comment">// Image reads and resizing already have bounded transfer admission. Holding
+<a href=#306 id=306 data-nosnippet>306</a>    // a general inspection slot here lets visible thumbnails delay catalogue pages.
+<a href=#307 id=307 data-nosnippet>307</a>    </span><span class="kw">let </span>(rendered, transfer) = tokio::time::timeout(
+<a href=#308 id=308 data-nosnippet>308</a>        Duration::from_secs(<span class="number">10</span>),
+<a href=#309 id=309 data-nosnippet>309</a>        tokio::task::spawn_blocking(<span class="kw">move </span>|| {
+<a href=#310 id=310 data-nosnippet>310</a>            <span class="kw">let </span>state = <span class="kw-2">&amp;</span>state;
+<a href=#311 id=311 data-nosnippet>311</a>            <span class="kw">let </span>projected = indexed
+<a href=#312 id=312 data-nosnippet>312</a>                .as_ref()
+<a href=#313 id=313 data-nosnippet>313</a>                .map(|reference| {
+<a href=#314 id=314 data-nosnippet>314</a>                    runtime::sqlite_page(state, |reader| {
+<a href=#315 id=315 data-nosnippet>315</a>                        <span class="kw">match </span>reference.kind {
+<a href=#316 id=316 data-nosnippet>316</a>                            EntityKind::Release =&gt; reader.release_artwork(<span class="kw-2">&amp;</span>reference.key),
+<a href=#317 id=317 data-nosnippet>317</a>                            EntityKind::Artist =&gt; reader.artist_artwork(<span class="kw-2">&amp;</span>reference.key),
+<a href=#318 id=318 data-nosnippet>318</a>                            EntityKind::Label =&gt; reader.label_metadata(<span class="kw-2">&amp;</span>reference.key),
+<a href=#319 id=319 data-nosnippet>319</a>                            <span class="kw">_ </span>=&gt; <span class="macro">unreachable!</span>(<span class="string">"only indexed artwork entities"</span>),
+<a href=#320 id=320 data-nosnippet>320</a>                        }
+<a href=#321 id=321 data-nosnippet>321</a>                        .map_err(runtime::sqlite_read_failed)
+<a href=#322 id=322 data-nosnippet>322</a>                    })
+<a href=#323 id=323 data-nosnippet>323</a>                })
+<a href=#324 id=324 data-nosnippet>324</a>                .transpose()<span class="question-mark">?
+<a href=#325 id=325 data-nosnippet>325</a>                </span>.flatten();
+<a href=#326 id=326 data-nosnippet>326</a>            <span class="kw">let </span>guard = projected.is_none().then(|| state.catalog.blocking_read());
+<a href=#327 id=327 data-nosnippet>327</a>            <span class="kw">let </span>catalog = projected
+<a href=#328 id=328 data-nosnippet>328</a>                .as_ref()
+<a href=#329 id=329 data-nosnippet>329</a>                .or_else(|| guard.as_ref().and_then(|graph| graph.as_ref()))
+<a href=#330 id=330 data-nosnippet>330</a>                .ok_or_else(unavailable)<span class="question-mark">?</span>;
+<a href=#331 id=331 data-nosnippet>331</a>            <span class="kw">let </span>rendered = <span class="kw">if </span>parameters.kind == <span class="string">"contributor-portrait" </span>{
+<a href=#332 id=332 data-nosnippet>332</a>                <span class="kw">let </span>reference = EntityRef::parse_token(<span class="kw-2">&amp;</span>parameters.reference)
+<a href=#333 id=333 data-nosnippet>333</a>                    .ok_or_else(|| invalid_query(<span class="string">"invalid artwork reference"</span>))<span class="question-mark">?</span>;
+<a href=#334 id=334 data-nosnippet>334</a>                contributor_portraits::read(state, catalog, <span class="kw-2">&amp;</span>reference, parameters.size)<span class="question-mark">?
+<a href=#335 id=335 data-nosnippet>335</a>            </span>} <span class="kw">else </span>{
+<a href=#336 id=336 data-nosnippet>336</a>                <span class="kw">let </span>retained = indexed
+<a href=#337 id=337 data-nosnippet>337</a>                    .as_ref()
+<a href=#338 id=338 data-nosnippet>338</a>                    .filter(|<span class="kw">_</span>| parameters.kind == <span class="string">"logo"</span>)
+<a href=#339 id=339 data-nosnippet>339</a>                    .and_then(|reference| {
+<a href=#340 id=340 data-nosnippet>340</a>                        EntityRef::of(catalog, reference.kind, reference.resolve(catalog)<span class="question-mark">?</span>)
+<a href=#341 id=341 data-nosnippet>341</a>                    })
+<a href=#342 id=342 data-nosnippet>342</a>                    .filter(|reference| {
+<a href=#343 id=343 data-nosnippet>343</a>                        aede_core::label_logo::retained_origin(
+<a href=#344 id=344 data-nosnippet>344</a>                            <span class="kw-2">&amp;</span>state.data_dir,
+<a href=#345 id=345 data-nosnippet>345</a>                            reference.kind,
+<a href=#346 id=346 data-nosnippet>346</a>                            <span class="kw-2">&amp;</span>reference.key,
+<a href=#347 id=347 data-nosnippet>347</a>                        )
+<a href=#348 id=348 data-nosnippet>348</a>                        .is_some()
+<a href=#349 id=349 data-nosnippet>349</a>                    });
+<a href=#350 id=350 data-nosnippet>350</a>                <span class="kw">let </span>image = <span class="kw">if let </span><span class="prelude-val">Some</span>(reference) = retained {
+<a href=#351 id=351 data-nosnippet>351</a>                    drop(guard);
+<a href=#352 id=352 data-nosnippet>352</a>                    aede_core::label_logo::retained_image(
+<a href=#353 id=353 data-nosnippet>353</a>                        <span class="kw-2">&amp;</span>state.data_dir,
+<a href=#354 id=354 data-nosnippet>354</a>                        reference.kind,
+<a href=#355 id=355 data-nosnippet>355</a>                        <span class="kw-2">&amp;</span>reference.key,
+<a href=#356 id=356 data-nosnippet>356</a>                        parameters.size,
+<a href=#357 id=357 data-nosnippet>357</a>                    )
+<a href=#358 id=358 data-nosnippet>358</a>                    .map_err(|<span class="kw">_</span>| ())
+<a href=#359 id=359 data-nosnippet>359</a>                } <span class="kw">else </span>{
+<a href=#360 id=360 data-nosnippet>360</a>                    <span class="kw">let </span>source = select(catalog, state, <span class="kw-2">&amp;</span>parameters)<span class="question-mark">?</span>;
+<a href=#361 id=361 data-nosnippet>361</a>                    drop(guard);
+<a href=#362 id=362 data-nosnippet>362</a>                    <span class="kw">match </span>source {
+<a href=#363 id=363 data-nosnippet>363</a>                        Cover::Beside(source) =&gt; {
+<a href=#364 id=364 data-nosnippet>364</a>                            read_image(source, parameters.size).map_err(|<span class="kw">_</span>| ())
+<a href=#365 id=365 data-nosnippet>365</a>                        }
+<a href=#366 id=366 data-nosnippet>366</a>                        Cover::Inside(source) =&gt; read_embedded(<span class="kw-2">&amp;</span>source, parameters.size),
+<a href=#367 id=367 data-nosnippet>367</a>                    }
+<a href=#368 id=368 data-nosnippet>368</a>                };
+<a href=#369 id=369 data-nosnippet>369</a>                image.map_err(|<span class="kw">_</span>| {
+<a href=#370 id=370 data-nosnippet>370</a>                    error(
+<a href=#371 id=371 data-nosnippet>371</a>                        StatusCode::CONFLICT,
+<a href=#372 id=372 data-nosnippet>372</a>                        <span class="string">"artwork_changed"</span>,
+<a href=#373 id=373 data-nosnippet>373</a>                        <span class="string">"artwork is unavailable, unsupported or changed"</span>,
+<a href=#374 id=374 data-nosnippet>374</a>                    )
+<a href=#375 id=375 data-nosnippet>375</a>                })<span class="question-mark">?
+<a href=#376 id=376 data-nosnippet>376</a>            </span>};
+<a href=#377 id=377 data-nosnippet>377</a>            auth::confirm_access(state, <span class="kw-2">&amp;</span>identity)<span class="question-mark">?</span>;
+<a href=#378 id=378 data-nosnippet>378</a>            <span class="comment">// Cancellation/timeout drops the HTTP waiter, not this blocking
+<a href=#379 id=379 data-nosnippet>379</a>            // work. Keep both its transfer slot and its eventual response
+<a href=#380 id=380 data-nosnippet>380</a>            // bytes covered until the real worker or consumer releases them.
+<a href=#381 id=381 data-nosnippet>381</a>            </span><span class="prelude-val">Ok</span>((rendered, transfer))
+<a href=#382 id=382 data-nosnippet>382</a>        }),
+<a href=#383 id=383 data-nosnippet>383</a>    )
+<a href=#384 id=384 data-nosnippet>384</a>    .<span class="kw">await
+<a href=#385 id=385 data-nosnippet>385</a>    </span>.map_err(|<span class="kw">_</span>| {
+<a href=#386 id=386 data-nosnippet>386</a>        error(
+<a href=#387 id=387 data-nosnippet>387</a>            StatusCode::REQUEST_TIMEOUT,
+<a href=#388 id=388 data-nosnippet>388</a>            <span class="string">"artwork_timeout"</span>,
+<a href=#389 id=389 data-nosnippet>389</a>            <span class="string">"artwork rendering did not finish"</span>,
+<a href=#390 id=390 data-nosnippet>390</a>        )
+<a href=#391 id=391 data-nosnippet>391</a>    })<span class="question-mark">?
+<a href=#392 id=392 data-nosnippet>392</a>    </span>.map_err(|failure| {
+<a href=#393 id=393 data-nosnippet>393</a>        <span class="macro">eprintln!</span>(<span class="string">"API artwork rendering failed: {failure}"</span>);
+<a href=#394 id=394 data-nosnippet>394</a>        error(
+<a href=#395 id=395 data-nosnippet>395</a>            StatusCode::INTERNAL_SERVER_ERROR,
+<a href=#396 id=396 data-nosnippet>396</a>            <span class="string">"artwork_failed"</span>,
+<a href=#397 id=397 data-nosnippet>397</a>            <span class="string">"artwork rendering could not finish"</span>,
+<a href=#398 id=398 data-nosnippet>398</a>        )
+<a href=#399 id=399 data-nosnippet>399</a>    })<span class="question-mark">??</span>;
+<a href=#400 id=400 data-nosnippet>400</a>    response(rendered, transfer)
+<a href=#401 id=401 data-nosnippet>401</a>}
+<a href=#402 id=402 data-nosnippet>402</a>
+<a href=#403 id=403 data-nosnippet>403</a><span class="kw">fn </span>response(
+<a href=#404 id=404 data-nosnippet>404</a>    rendered: coverart::RenderedImage,
+<a href=#405 id=405 data-nosnippet>405</a>    transfer: tokio::sync::OwnedSemaphorePermit,
+<a href=#406 id=406 data-nosnippet>406</a>) -&gt; <span class="prelude-ty">Result</span>&lt;Response, ApiError&gt; {
+<a href=#407 id=407 data-nosnippet>407</a>    <span class="kw">let </span>mime = <span class="kw">if </span>rendered.format == <span class="string">"jpg" </span>{
+<a href=#408 id=408 data-nosnippet>408</a>        <span class="string">"image/jpeg"
+<a href=#409 id=409 data-nosnippet>409</a>    </span>} <span class="kw">else </span>{
+<a href=#410 id=410 data-nosnippet>410</a>        <span class="string">"image/png"
+<a href=#411 id=411 data-nosnippet>411</a>    </span>};
+<a href=#412 id=412 data-nosnippet>412</a>    <span class="comment">// Keep the transfer admission permit until the response bytes are consumed.
+<a href=#413 id=413 data-nosnippet>413</a>    </span><span class="kw">let </span>bytes = hyper::body::Bytes::from(rendered.bytes);
+<a href=#414 id=414 data-nosnippet>414</a>    <span class="kw">let </span>length = bytes.len();
+<a href=#415 id=415 data-nosnippet>415</a>    <span class="kw">let </span>body = ArtworkBody {
+<a href=#416 id=416 data-nosnippet>416</a>        bytes: <span class="prelude-val">Some</span>(bytes),
+<a href=#417 id=417 data-nosnippet>417</a>        _transfer: transfer,
+<a href=#418 id=418 data-nosnippet>418</a>    };
+<a href=#419 id=419 data-nosnippet>419</a>    Response::builder()
+<a href=#420 id=420 data-nosnippet>420</a>        .header(header::CONTENT_TYPE, mime)
+<a href=#421 id=421 data-nosnippet>421</a>        .header(header::CONTENT_LENGTH, length)
+<a href=#422 id=422 data-nosnippet>422</a>        .header(header::CACHE_CONTROL, <span class="string">"no-store"</span>)
+<a href=#423 id=423 data-nosnippet>423</a>        .header(header::X_CONTENT_TYPE_OPTIONS, <span class="string">"nosniff"</span>)
+<a href=#424 id=424 data-nosnippet>424</a>        .body(axum::body::Body::new(body))
+<a href=#425 id=425 data-nosnippet>425</a>        .map_err(|<span class="kw">_</span>| unavailable())
+<a href=#426 id=426 data-nosnippet>426</a>}
+<a href=#427 id=427 data-nosnippet>427</a>
+<a href=#428 id=428 data-nosnippet>428</a><span class="kw">struct </span>ArtworkBody {
+<a href=#429 id=429 data-nosnippet>429</a>    bytes: <span class="prelude-ty">Option</span>&lt;hyper::body::Bytes&gt;,
+<a href=#430 id=430 data-nosnippet>430</a>    _transfer: tokio::sync::OwnedSemaphorePermit,
+<a href=#431 id=431 data-nosnippet>431</a>}
+<a href=#432 id=432 data-nosnippet>432</a><span class="kw">impl </span>hyper::body::Body <span class="kw">for </span>ArtworkBody {
+<a href=#433 id=433 data-nosnippet>433</a>    <span class="kw">type </span>Data = hyper::body::Bytes;
+<a href=#434 id=434 data-nosnippet>434</a>    <span class="kw">type </span>Error = std::convert::Infallible;
+<a href=#435 id=435 data-nosnippet>435</a>    <span class="kw">fn </span>poll_frame(
+<a href=#436 id=436 data-nosnippet>436</a>        <span class="kw-2">mut </span><span class="self">self</span>: std::pin::Pin&lt;<span class="kw-2">&amp;mut </span><span class="self">Self</span>&gt;,
+<a href=#437 id=437 data-nosnippet>437</a>        <span class="kw">_</span>: <span class="kw-2">&amp;mut </span>std::task::Context&lt;<span class="lifetime">'_</span>&gt;,
+<a href=#438 id=438 data-nosnippet>438</a>    ) -&gt; std::task::Poll&lt;<span class="prelude-ty">Option</span>&lt;<span class="prelude-ty">Result</span>&lt;hyper::body::Frame&lt;<span class="self">Self</span>::Data&gt;, <span class="self">Self</span>::Error&gt;&gt;&gt; {
+<a href=#439 id=439 data-nosnippet>439</a>        std::task::Poll::Ready(
+<a href=#440 id=440 data-nosnippet>440</a>            <span class="self">self</span>.bytes
+<a href=#441 id=441 data-nosnippet>441</a>                .take()
+<a href=#442 id=442 data-nosnippet>442</a>                .map(|bytes| <span class="prelude-val">Ok</span>(hyper::body::Frame::data(bytes))),
+<a href=#443 id=443 data-nosnippet>443</a>        )
+<a href=#444 id=444 data-nosnippet>444</a>    }
+<a href=#445 id=445 data-nosnippet>445</a>    <span class="kw">fn </span>is_end_stream(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; bool {
+<a href=#446 id=446 data-nosnippet>446</a>        <span class="self">self</span>.bytes.is_none()
+<a href=#447 id=447 data-nosnippet>447</a>    }
+<a href=#448 id=448 data-nosnippet>448</a>    <span class="kw">fn </span>size_hint(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; hyper::body::SizeHint {
+<a href=#449 id=449 data-nosnippet>449</a>        hyper::body::SizeHint::with_exact(<span class="self">self</span>.bytes.as_ref().map_or(<span class="number">0</span>, |bytes| bytes.len() <span class="kw">as </span>u64))
+<a href=#450 id=450 data-nosnippet>450</a>    }
+<a href=#451 id=451 data-nosnippet>451</a>}
 <a href=#452 id=452 data-nosnippet>452</a>
 <a href=#453 id=453 data-nosnippet>453</a><span class="attr">#[cfg(test)]
-<a href=#454 id=454 data-nosnippet>454</a>#[path = <span class="string">"label_logo_tests.rs"</span>]
-<a href=#455 id=455 data-nosnippet>455</a></span><span class="kw">mod </span>label_logo_tests;</code></pre></div></section></main></body></html>
+<a href=#454 id=454 data-nosnippet>454</a>#[path = <span class="string">"artwork_tests.rs"</span>]
+<a href=#455 id=455 data-nosnippet>455</a></span><span class="kw">mod </span>tests;
+<a href=#456 id=456 data-nosnippet>456</a>
+<a href=#457 id=457 data-nosnippet>457</a><span class="attr">#[cfg(test)]
+<a href=#458 id=458 data-nosnippet>458</a>#[path = <span class="string">"label_logo_tests.rs"</span>]
+<a href=#459 id=459 data-nosnippet>459</a></span><span class="kw">mod </span>label_logo_tests;</code></pre></div></section></main></body></html>

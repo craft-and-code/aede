@@ -10,6 +10,7 @@
 <main class="guide-main" id="main"><p class="guide-eyebrow">CLI — Commandes</p><h1 id="years--explorer-par-année">years — Explorer par année</h1><p class="guide-description">Explorer par année.</p><article class="guide-prose">
 <p>years regroupe les parutions par année locale et totalise albums/pistes/durée/taille. Il décrit les métadonnées de parution, pas date d’achat/import. Tris : year, albums, tracks, duration/length, size. Ce résumé n’a pas --limit/--offset/--all ; albums --year AAAA ouvre une année.</p>
 <p>Les années inconnues sont omises, y compris une année <code>0</code> conservée dans un ancien catalogue. Chaque piste contribue une seule fois au nombre de pistes et à la durée de son année, même si une édition répète sa référence.</p>
+<p>Quand deux années ont le même total dans la colonne de tri, l’année la plus ancienne passe en premier.</p>
 <p>Cette commande de liste n’accepte pas de nom d’entité en argument. Ouvrir une entité via sa commande de détail, pas en ajoutant son nom à la liste. L’ordre est déterministe. Si disponible, --offset compte les lignes sautées depuis zéro, --limit est positif, --all est incompatible avec --limit. CSV/JSON exportent le résultat filtré/paginé, pas automatiquement toute la bibliothèque. Ajouter --all si disponible pour tout exporter. La liste reste en lecture seule.</p>
 <h2 id="syntaxe-et-arguments">Syntaxe et arguments<a class="heading-link" href="#syntaxe-et-arguments" aria-label="Syntaxe et arguments">#</a></h2>
 <pre><code class="language-text">aede years

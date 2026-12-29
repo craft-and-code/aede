@@ -105,7 +105,7 @@
 <a href=#105 id=105 data-nosnippet>105</a>        state.last.status = status.into();
 <a href=#106 id=106 data-nosnippet>106</a>        <span class="kw">return </span><span class="prelude-val">Ok</span>(state);
 <a href=#107 id=107 data-nosnippet>107</a>    }
-<a href=#108 id=108 data-nosnippet>108</a>    <span class="kw">let </span><span class="prelude-val">Ok</span>(before) = integrity_sources::stamp(path) <span class="kw">else </span>{
+<a href=#108 id=108 data-nosnippet>108</a>    <span class="kw">let </span><span class="prelude-val">Ok</span>((before, bytes)) = integrity_sources::snapshot(path) <span class="kw">else </span>{
 <a href=#109 id=109 data-nosnippet>109</a>        <span class="kw">return </span><span class="prelude-val">Ok</span>(state);
 <a href=#110 id=110 data-nosnippet>110</a>    };
 <a href=#111 id=111 data-nosnippet>111</a>    <span class="kw">let </span>digest = <span class="kw">match </span>file_digest_cancellable(path, cancelled) {
@@ -153,7 +153,7 @@
 <a href=#153 id=153 data-nosnippet>153</a>        <span class="prelude-val">Some</span>(<span class="kw">_</span>) =&gt; <span class="string">"changed"</span>,
 <a href=#154 id=154 data-nosnippet>154</a>    }
 <a href=#155 id=155 data-nosnippet>155</a>    .into();
-<a href=#156 id=156 data-nosnippet>156</a>    state.last.bytes = std::fs::metadata(path).ok().map(|m| m.len());
+<a href=#156 id=156 data-nosnippet>156</a>    state.last.bytes = <span class="prelude-val">Some</span>(bytes);
 <a href=#157 id=157 data-nosnippet>157</a>    state.last.stamp = <span class="prelude-val">Some</span>(before);
 <a href=#158 id=158 data-nosnippet>158</a>    state.last.digest = <span class="prelude-val">Some</span>(digest);
 <a href=#159 id=159 data-nosnippet>159</a>    <span class="prelude-val">Ok</span>(state)
@@ -268,49 +268,51 @@
 <a href=#268 id=268 data-nosnippet>268</a>            <span class="string">"skipped"</span>.to_string()
 <a href=#269 id=269 data-nosnippet>269</a>        } <span class="kw">else if </span>mode == Mode::Resume
 <a href=#270 id=270 data-nosnippet>270</a>            &amp;&amp; previous.is_some_and(|p| {
-<a href=#271 id=271 data-nosnippet>271</a>                p.last.run == run.id
-<a href=#272 id=272 data-nosnippet>272</a>                    &amp;&amp; p.last.digest.is_some()
-<a href=#273 id=273 data-nosnippet>273</a>                    &amp;&amp; integrity_sources::stamp(Path::new(<span class="kw-2">&amp;</span>file.path)).ok() == p.last.stamp
-<a href=#274 id=274 data-nosnippet>274</a>            })
-<a href=#275 id=275 data-nosnippet>275</a>        {
-<a href=#276 id=276 data-nosnippet>276</a>            previous
-<a href=#277 id=277 data-nosnippet>277</a>                .map(|v| v.last.status.clone())
-<a href=#278 id=278 data-nosnippet>278</a>                .ok_or(<span class="string">"missing checkpoint"</span>)<span class="question-mark">?
-<a href=#279 id=279 data-nosnippet>279</a>        </span>} <span class="kw">else </span>{
-<a href=#280 id=280 data-nosnippet>280</a>            <span class="kw">let </span>state = <span class="kw">match </span>observe(
-<a href=#281 id=281 data-nosnippet>281</a>                <span class="kw-2">&amp;</span>selection,
-<a href=#282 id=282 data-nosnippet>282</a>                Path::new(<span class="kw-2">&amp;</span>file.path),
-<a href=#283 id=283 data-nosnippet>283</a>                <span class="kw-2">&amp;</span>run,
-<a href=#284 id=284 data-nosnippet>284</a>                previous,
-<a href=#285 id=285 data-nosnippet>285</a>                legacy
-<a href=#286 id=286 data-nosnippet>286</a>                    .get(<span class="kw-2">&amp;</span>file.path)
-<a href=#287 id=287 data-nosnippet>287</a>                    .map(Vec::as_slice)
-<a href=#288 id=288 data-nosnippet>288</a>                    .unwrap_or_default(),
-<a href=#289 id=289 data-nosnippet>289</a>                cancelled,
-<a href=#290 id=290 data-nosnippet>290</a>            ) {
-<a href=#291 id=291 data-nosnippet>291</a>                <span class="prelude-val">Ok</span>(state) =&gt; state,
-<a href=#292 id=292 data-nosnippet>292</a>                <span class="prelude-val">Err</span>(<span class="kw">_</span>) <span class="kw">if </span>cancelled() =&gt; <span class="kw">break</span>,
-<a href=#293 id=293 data-nosnippet>293</a>                <span class="prelude-val">Err</span>(error) =&gt; <span class="kw">return </span><span class="prelude-val">Err</span>(error),
-<a href=#294 id=294 data-nosnippet>294</a>            };
-<a href=#295 id=295 data-nosnippet>295</a>            <span class="kw">let </span>status = state.last.status.clone();
-<a href=#296 id=296 data-nosnippet>296</a>            pending.insert(file.path.clone(), state.clone());
-<a href=#297 id=297 data-nosnippet>297</a>            held.files.insert(file.path.clone(), state);
-<a href=#298 id=298 data-nosnippet>298</a>            status
-<a href=#299 id=299 data-nosnippet>299</a>        };
-<a href=#300 id=300 data-nosnippet>300</a>        <span class="kw-2">*</span>run.counts.entry(status).or_default() += <span class="number">1</span>;
-<a href=#301 id=301 data-nosnippet>301</a>        run.done += <span class="number">1</span>;
-<a href=#302 id=302 data-nosnippet>302</a>        progress(run.done, run.total);
-<a href=#303 id=303 data-nosnippet>303</a>        <span class="kw">if </span>pending.len() &gt;= <span class="number">128 </span>|| last_checkpoint.elapsed() &gt;= Duration::from_secs(<span class="number">2</span>) {
-<a href=#304 id=304 data-nosnippet>304</a>            checkpoint(data, <span class="kw-2">&amp;</span>held, <span class="kw-2">&amp;mut </span>pending, <span class="kw-2">&amp;</span>run)<span class="question-mark">?</span>;
-<a href=#305 id=305 data-nosnippet>305</a>            last_checkpoint = Instant::now();
-<a href=#306 id=306 data-nosnippet>306</a>        }
-<a href=#307 id=307 data-nosnippet>307</a>    }
-<a href=#308 id=308 data-nosnippet>308</a>    run.cancelled = run.done &lt; run.total;
-<a href=#309 id=309 data-nosnippet>309</a>    run.finished_at = <span class="prelude-val">Some</span>(clock::now_seconds());
-<a href=#310 id=310 data-nosnippet>310</a>    checkpoint(data, <span class="kw-2">&amp;</span>held, <span class="kw-2">&amp;mut </span>pending, <span class="kw-2">&amp;</span>run)<span class="question-mark">?</span>;
-<a href=#311 id=311 data-nosnippet>311</a>    <span class="prelude-val">Ok</span>(run)
-<a href=#312 id=312 data-nosnippet>312</a>}
-<a href=#313 id=313 data-nosnippet>313</a>
-<a href=#314 id=314 data-nosnippet>314</a><span class="attr">#[cfg(test)]
-<a href=#315 id=315 data-nosnippet>315</a>#[path = <span class="string">"integrity_run_tests.rs"</span>]
-<a href=#316 id=316 data-nosnippet>316</a></span><span class="kw">mod </span>tests;</code></pre></div></section></main></body></html>
+<a href=#271 id=271 data-nosnippet>271</a>                <span class="kw">let </span>path = Path::new(<span class="kw-2">&amp;</span>file.path);
+<a href=#272 id=272 data-nosnippet>272</a>                p.last.run == run.id
+<a href=#273 id=273 data-nosnippet>273</a>                    &amp;&amp; p.last.digest.is_some()
+<a href=#274 id=274 data-nosnippet>274</a>                    &amp;&amp; selection.unavailable(path).is_none()
+<a href=#275 id=275 data-nosnippet>275</a>                    &amp;&amp; integrity_sources::stamp(path).ok() == p.last.stamp
+<a href=#276 id=276 data-nosnippet>276</a>            })
+<a href=#277 id=277 data-nosnippet>277</a>        {
+<a href=#278 id=278 data-nosnippet>278</a>            previous
+<a href=#279 id=279 data-nosnippet>279</a>                .map(|v| v.last.status.clone())
+<a href=#280 id=280 data-nosnippet>280</a>                .ok_or(<span class="string">"missing checkpoint"</span>)<span class="question-mark">?
+<a href=#281 id=281 data-nosnippet>281</a>        </span>} <span class="kw">else </span>{
+<a href=#282 id=282 data-nosnippet>282</a>            <span class="kw">let </span>state = <span class="kw">match </span>observe(
+<a href=#283 id=283 data-nosnippet>283</a>                <span class="kw-2">&amp;</span>selection,
+<a href=#284 id=284 data-nosnippet>284</a>                Path::new(<span class="kw-2">&amp;</span>file.path),
+<a href=#285 id=285 data-nosnippet>285</a>                <span class="kw-2">&amp;</span>run,
+<a href=#286 id=286 data-nosnippet>286</a>                previous,
+<a href=#287 id=287 data-nosnippet>287</a>                legacy
+<a href=#288 id=288 data-nosnippet>288</a>                    .get(<span class="kw-2">&amp;</span>file.path)
+<a href=#289 id=289 data-nosnippet>289</a>                    .map(Vec::as_slice)
+<a href=#290 id=290 data-nosnippet>290</a>                    .unwrap_or_default(),
+<a href=#291 id=291 data-nosnippet>291</a>                cancelled,
+<a href=#292 id=292 data-nosnippet>292</a>            ) {
+<a href=#293 id=293 data-nosnippet>293</a>                <span class="prelude-val">Ok</span>(state) =&gt; state,
+<a href=#294 id=294 data-nosnippet>294</a>                <span class="prelude-val">Err</span>(<span class="kw">_</span>) <span class="kw">if </span>cancelled() =&gt; <span class="kw">break</span>,
+<a href=#295 id=295 data-nosnippet>295</a>                <span class="prelude-val">Err</span>(error) =&gt; <span class="kw">return </span><span class="prelude-val">Err</span>(error),
+<a href=#296 id=296 data-nosnippet>296</a>            };
+<a href=#297 id=297 data-nosnippet>297</a>            <span class="kw">let </span>status = state.last.status.clone();
+<a href=#298 id=298 data-nosnippet>298</a>            pending.insert(file.path.clone(), state.clone());
+<a href=#299 id=299 data-nosnippet>299</a>            held.files.insert(file.path.clone(), state);
+<a href=#300 id=300 data-nosnippet>300</a>            status
+<a href=#301 id=301 data-nosnippet>301</a>        };
+<a href=#302 id=302 data-nosnippet>302</a>        <span class="kw-2">*</span>run.counts.entry(status).or_default() += <span class="number">1</span>;
+<a href=#303 id=303 data-nosnippet>303</a>        run.done += <span class="number">1</span>;
+<a href=#304 id=304 data-nosnippet>304</a>        progress(run.done, run.total);
+<a href=#305 id=305 data-nosnippet>305</a>        <span class="kw">if </span>pending.len() &gt;= <span class="number">128 </span>|| last_checkpoint.elapsed() &gt;= Duration::from_secs(<span class="number">2</span>) {
+<a href=#306 id=306 data-nosnippet>306</a>            checkpoint(data, <span class="kw-2">&amp;</span>held, <span class="kw-2">&amp;mut </span>pending, <span class="kw-2">&amp;</span>run)<span class="question-mark">?</span>;
+<a href=#307 id=307 data-nosnippet>307</a>            last_checkpoint = Instant::now();
+<a href=#308 id=308 data-nosnippet>308</a>        }
+<a href=#309 id=309 data-nosnippet>309</a>    }
+<a href=#310 id=310 data-nosnippet>310</a>    run.cancelled = run.done &lt; run.total;
+<a href=#311 id=311 data-nosnippet>311</a>    run.finished_at = <span class="prelude-val">Some</span>(clock::now_seconds());
+<a href=#312 id=312 data-nosnippet>312</a>    checkpoint(data, <span class="kw-2">&amp;</span>held, <span class="kw-2">&amp;mut </span>pending, <span class="kw-2">&amp;</span>run)<span class="question-mark">?</span>;
+<a href=#313 id=313 data-nosnippet>313</a>    <span class="prelude-val">Ok</span>(run)
+<a href=#314 id=314 data-nosnippet>314</a>}
+<a href=#315 id=315 data-nosnippet>315</a>
+<a href=#316 id=316 data-nosnippet>316</a><span class="attr">#[cfg(test)]
+<a href=#317 id=317 data-nosnippet>317</a>#[path = <span class="string">"integrity_run_tests.rs"</span>]
+<a href=#318 id=318 data-nosnippet>318</a></span><span class="kw">mod </span>tests;</code></pre></div></section></main></body></html>

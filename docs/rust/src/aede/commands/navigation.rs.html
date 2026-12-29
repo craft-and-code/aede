@@ -6,9 +6,9 @@
 <a href=#6 id=6 data-nosnippet>6</a>//! and quote names so the printed command can be pasted into a shell safely.
 <a href=#7 id=7 data-nosnippet>7</a>
 <a href=#8 id=8 data-nosnippet>8</a></span><span class="kw">use </span>std::collections::BTreeSet;
-<a href=#9 id=9 data-nosnippet>9</a><span class="kw">use </span>std::fmt::Write;
-<a href=#10 id=10 data-nosnippet>10</a>
-<a href=#11 id=11 data-nosnippet>11</a><span class="kw">use </span>aede_core::model::{Catalog, EntityKind, Id};
+<a href=#9 id=9 data-nosnippet>9</a>
+<a href=#10 id=10 data-nosnippet>10</a><span class="kw">use </span>aede_core::model::{Catalog, EntityKind, Id};
+<a href=#11 id=11 data-nosnippet>11</a><span class="kw">pub use </span>aede_core::text::shell_arg;
 <a href=#12 id=12 data-nosnippet>12</a><span class="kw">use </span>aede_core::user::EntityRef;
 <a href=#13 id=13 data-nosnippet>13</a>
 <a href=#14 id=14 data-nosnippet>14</a><span class="kw">use </span><span class="kw">crate</span>::ui::{<span class="self">self</span>, Table};
@@ -179,41 +179,11 @@
 <a href=#179 id=179 data-nosnippet>179</a>    <span class="prelude-val">Some</span>(entity_command(command, <span class="kw-2">&amp;</span>value))
 <a href=#180 id=180 data-nosnippet>180</a>}
 <a href=#181 id=181 data-nosnippet>181</a>
-<a href=#182 id=182 data-nosnippet>182</a><span class="kw">fn </span>entity_command(command: <span class="kw-2">&amp;</span>str, value: <span class="kw-2">&amp;</span>str) -&gt; String {
+<a href=#182 id=182 data-nosnippet>182</a><span class="kw">pub</span>(<span class="kw">super</span>) <span class="kw">fn </span>entity_command(command: <span class="kw-2">&amp;</span>str, value: <span class="kw-2">&amp;</span>str) -&gt; String {
 <a href=#183 id=183 data-nosnippet>183</a>    <span class="kw">let </span>separator = <span class="kw">if </span>value.starts_with(<span class="string">'-'</span>) { <span class="string">"-- " </span>} <span class="kw">else </span>{ <span class="string">"" </span>};
 <a href=#184 id=184 data-nosnippet>184</a>    <span class="macro">format!</span>(<span class="string">"aede {command} {separator}{}"</span>, shell_arg(value))
 <a href=#185 id=185 data-nosnippet>185</a>}
 <a href=#186 id=186 data-nosnippet>186</a>
-<a href=#187 id=187 data-nosnippet>187</a><span class="doccomment">/// One copyable shell argument, with control characters kept off the terminal.
-<a href=#188 id=188 data-nosnippet>188</a></span><span class="kw">pub fn </span>shell_arg(value: <span class="kw-2">&amp;</span>str) -&gt; String {
-<a href=#189 id=189 data-nosnippet>189</a>    <span class="kw">if </span>!value.chars().any(char::is_control) {
-<a href=#190 id=190 data-nosnippet>190</a>        <span class="kw">return </span><span class="macro">format!</span>(<span class="string">"'{}'"</span>, value.replace(<span class="string">'\''</span>, <span class="string">"'\\''"</span>));
-<a href=#191 id=191 data-nosnippet>191</a>    }
-<a href=#192 id=192 data-nosnippet>192</a>
-<a href=#193 id=193 data-nosnippet>193</a>    <span class="comment">// ANSI-C quoting lets Bash and Zsh restore the exact argument after copying.
-<a href=#194 id=194 data-nosnippet>194</a>    </span><span class="kw">let </span><span class="kw-2">mut </span>quoted = String::from(<span class="string">"$'"</span>);
-<a href=#195 id=195 data-nosnippet>195</a>    <span class="kw">for </span>ch <span class="kw">in </span>value.chars() {
-<a href=#196 id=196 data-nosnippet>196</a>        <span class="kw">match </span>ch {
-<a href=#197 id=197 data-nosnippet>197</a>            <span class="string">'\n' </span>=&gt; quoted.push_str(<span class="string">"\\n"</span>),
-<a href=#198 id=198 data-nosnippet>198</a>            <span class="string">'\r' </span>=&gt; quoted.push_str(<span class="string">"\\r"</span>),
-<a href=#199 id=199 data-nosnippet>199</a>            <span class="string">'\t' </span>=&gt; quoted.push_str(<span class="string">"\\t"</span>),
-<a href=#200 id=200 data-nosnippet>200</a>            <span class="string">'\'' </span>| <span class="string">'\\' </span>=&gt; {
-<a href=#201 id=201 data-nosnippet>201</a>                quoted.push(<span class="string">'\\'</span>);
-<a href=#202 id=202 data-nosnippet>202</a>                quoted.push(ch);
-<a href=#203 id=203 data-nosnippet>203</a>            }
-<a href=#204 id=204 data-nosnippet>204</a>            ch <span class="kw">if </span>ch.is_control() =&gt; {
-<a href=#205 id=205 data-nosnippet>205</a>                <span class="kw">let </span><span class="kw-2">mut </span>utf8 = [<span class="number">0</span>; <span class="number">4</span>];
-<a href=#206 id=206 data-nosnippet>206</a>                <span class="kw">for </span>byte <span class="kw">in </span>ch.encode_utf8(<span class="kw-2">&amp;mut </span>utf8).bytes() {
-<a href=#207 id=207 data-nosnippet>207</a>                    <span class="kw">let _ </span>= <span class="macro">write!</span>(quoted, <span class="string">"\\{byte:03o}"</span>);
-<a href=#208 id=208 data-nosnippet>208</a>                }
-<a href=#209 id=209 data-nosnippet>209</a>            }
-<a href=#210 id=210 data-nosnippet>210</a>            ch =&gt; quoted.push(ch),
-<a href=#211 id=211 data-nosnippet>211</a>        }
-<a href=#212 id=212 data-nosnippet>212</a>    }
-<a href=#213 id=213 data-nosnippet>213</a>    quoted.push(<span class="string">'\''</span>);
-<a href=#214 id=214 data-nosnippet>214</a>    quoted
-<a href=#215 id=215 data-nosnippet>215</a>}
-<a href=#216 id=216 data-nosnippet>216</a>
-<a href=#217 id=217 data-nosnippet>217</a><span class="attr">#[cfg(test)]
-<a href=#218 id=218 data-nosnippet>218</a>#[path = <span class="string">"navigation_tests.rs"</span>]
-<a href=#219 id=219 data-nosnippet>219</a></span><span class="kw">mod </span>tests;</code></pre></div></section></main></body></html>
+<a href=#187 id=187 data-nosnippet>187</a><span class="attr">#[cfg(test)]
+<a href=#188 id=188 data-nosnippet>188</a>#[path = <span class="string">"navigation_tests.rs"</span>]
+<a href=#189 id=189 data-nosnippet>189</a></span><span class="kw">mod </span>tests;</code></pre></div></section></main></body></html>

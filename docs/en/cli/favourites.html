@@ -12,6 +12,7 @@
 <p>Use query &quot;loved&quot; for the inherited track selection or query &quot;track.loved&quot; for directly favored tracks. Export this list with CSV/JSON and --output; M3U is deliberately unavailable because entity rows are not all playable tracks. Pagination applies before export. Remove a flag with love KIND NAME --remove, not this read-only command.</p>
 <p>Alias: <code>aede favorites</code>. Options and behavior are identical.</p>
 <p>An empty JSON export is <code>[]</code>; an empty CSV export retains its header. Only the current owner&#x27;s favourites are included.</p>
+<p>If the store contains several annotations for the same owner and exact reference, the first determines whether the entity is a favourite, as on its detail page. The listing preserves all stored annotations.</p>
 <h2 id="syntax-and-arguments">Syntax and arguments<a class="heading-link" href="#syntax-and-arguments" aria-label="Syntax and arguments">#</a></h2>
 <pre><code class="language-text">aede favourites
 </code></pre>

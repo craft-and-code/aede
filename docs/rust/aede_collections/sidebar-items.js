@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["MAX_DEFINITION_BYTES","MAX_EDIT_REFERENCES","MAX_GROUPS","MAX_MEMBERS","PREFIX"],"enum":["Mode"],"fn":["check_count","decode_manual","edit_members","encode_manual","freeze","name_key","parse_rule","reactivate","replace_rule","valid_collection_id","validate_name","write_revision"],"struct":["Frozen"]};
