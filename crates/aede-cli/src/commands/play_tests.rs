@@ -175,6 +175,30 @@ fn untagged_cli_track_uses_and_caches_measured_loudness() {
 }
 
 #[test]
+fn a_missing_image_member_does_not_append_the_whole_container_to_the_queue() {
+    let catalog = Catalog {
+        files: vec![AudioFile {
+            id: 0,
+            path: "programme.ape".into(),
+            ..AudioFile::default()
+        }],
+        ..Catalog::default()
+    };
+    let mut paths = super::CatalogPaths::from(vec![PathBuf::from("earlier.wav")]);
+    let track = Track {
+        file_id: 0,
+        image_member: Some("cue-track-01".into()),
+        ..Track::default()
+    };
+    let error = paths.push(&catalog, &track).unwrap_err();
+    assert!(error.to_string().contains("rescan"));
+    assert_eq!(paths.paths, [PathBuf::from("earlier.wav")]);
+    assert_eq!(paths.selections, [None]);
+    assert_eq!(paths.image_members.len(), 1);
+    assert!(paths.image_members[0].is_none());
+}
+
+#[test]
 fn m3u_plays_relative_and_absolute_entries_in_written_order() {
     let root = std::env::temp_dir().join(format!("aede_play_m3u_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);

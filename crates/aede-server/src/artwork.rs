@@ -257,8 +257,11 @@ async fn read(
         if parameters.size.is_some() {
             return Err(invalid_query("the spectrum preview has fixed geometry"));
         }
-        let (rendered, transfer) =
-            waveform::inspect(state, identity, &parameters.reference, move |_, source| {
+        let (rendered, transfer) = waveform::inspect(
+            state,
+            identity,
+            &parameters.reference,
+            move |_, source, _| {
                 let start = std::time::Instant::now();
                 let expired = || start.elapsed() >= Duration::from_secs(25);
                 let bytes = aede_core::spectrum::preview(
@@ -281,8 +284,9 @@ async fn read(
                     },
                     transfer,
                 ))
-            })
-            .await?;
+            },
+        )
+        .await?;
         return response(rendered, transfer);
     }
     let indexed =
