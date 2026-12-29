@@ -169,21 +169,53 @@ fn stopping_requires_the_exact_session_and_waits_for_worker_confirmation() {
 #[test]
 fn only_the_owner_heartbeat_renews_the_bounded_playback_lease() {
     let registry = NetworkAudio::default();
+    let seen = Instant::now() - Duration::from_secs(1);
     *registry.run.lock().unwrap() = Some(Run {
         id: 7,
         owner: "first-login".into(),
         cancelled: Arc::new(AtomicBool::new(false)),
         status: "running",
         failure: None,
-        last_seen: Instant::now() - Duration::from_secs(6),
+        last_seen: seen,
         telemetry: Arc::default(),
     });
-    assert!(registry.expired(7));
-    registry.snapshot("other-login").unwrap();
-    assert!(registry.expired(7));
-    registry.snapshot("first-login").unwrap();
-    assert!(!registry.expired(7));
-    assert!(registry.expired(8));
+    assert!(registry.snapshot("other-login").unwrap().is_null());
+    assert_eq!(
+        registry.run.lock().unwrap().as_ref().unwrap().last_seen,
+        seen
+    );
+    assert_eq!(
+        registry.snapshot("first-login").unwrap()["status"],
+        "running"
+    );
+    assert!(registry.run.lock().unwrap().as_ref().unwrap().last_seen > seen);
+}
+
+#[test]
+fn a_late_owner_heartbeat_cannot_revive_an_expired_playback_lease() {
+    let registry = NetworkAudio::default();
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let seen = Instant::now() - Duration::from_secs(6);
+    *registry.run.lock().unwrap() = Some(Run {
+        id: 7,
+        owner: "first-login".into(),
+        cancelled: cancelled.clone(),
+        status: "running",
+        failure: None,
+        last_seen: seen,
+        telemetry: Arc::default(),
+    });
+    for _ in 0..2 {
+        assert_eq!(
+            registry.snapshot("first-login").unwrap()["status"],
+            "stopping"
+        );
+        assert!(cancelled.load(Ordering::Acquire));
+        assert_eq!(
+            registry.run.lock().unwrap().as_ref().unwrap().last_seen,
+            seen
+        );
+    }
 }
 
 #[test]
