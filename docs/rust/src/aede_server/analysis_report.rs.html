@@ -66,52 +66,55 @@
 <a href=#66 id=66 data-nosnippet>66</a>    <span class="kw">let </span>principal = request.extensions().get::&lt;auth::Principal&gt;().cloned();
 <a href=#67 id=67 data-nosnippet>67</a>    personal::empty_body(<span class="kw-2">&amp;</span>personal::body(request).<span class="kw">await</span><span class="question-mark">?</span>)<span class="question-mark">?</span>;
 <a href=#68 id=68 data-nosnippet>68</a>    <span class="kw">let </span>indexed = state.sqlite_scan.read().<span class="kw">await</span>.is_some();
-<a href=#69 id=69 data-nosnippet>69</a>    <span class="kw">let </span>content = inspection::inspect(state, <span class="kw">move </span>|state| {
-<a href=#70 id=70 data-nosnippet>70</a>        <span class="kw">let </span>missing = || export_failure(ExportError::InvalidSelection);
-<a href=#71 id=71 data-nosnippet>71</a>        <span class="kw">let </span>render = |catalog: <span class="kw-2">&amp;</span>Catalog, id| {
-<a href=#72 id=72 data-nosnippet>72</a>            export::report(catalog, entity.kind, id).map_err(export_failure)
-<a href=#73 id=73 data-nosnippet>73</a>        };
-<a href=#74 id=74 data-nosnippet>74</a>        <span class="kw">let </span>content = <span class="kw">if </span>indexed
-<a href=#75 id=75 data-nosnippet>75</a>            &amp;&amp; <span class="kw">let </span><span class="prelude-val">Some</span>(content) = runtime::sqlite_page(state, |reader| {
-<a href=#76 id=76 data-nosnippet>76</a>                <span class="kw">if </span>entity.kind == EntityKind::Release {
-<a href=#77 id=77 data-nosnippet>77</a>                    <span class="kw">let </span>(catalog, id) = reader
-<a href=#78 id=78 data-nosnippet>78</a>                        .release_tracks(<span class="kw-2">&amp;</span>entity.key, <span class="prelude-val">Some</span>(<span class="kw-2">&amp;</span>state.data_dir))
-<a href=#79 id=79 data-nosnippet>79</a>                        .map_err(runtime::sqlite_read_failed)<span class="question-mark">?
-<a href=#80 id=80 data-nosnippet>80</a>                        </span>.ok_or_else(missing)<span class="question-mark">?</span>;
-<a href=#81 id=81 data-nosnippet>81</a>                    render(<span class="kw-2">&amp;</span>catalog, id)
-<a href=#82 id=82 data-nosnippet>82</a>                } <span class="kw">else </span>{
-<a href=#83 id=83 data-nosnippet>83</a>                    <span class="kw">let </span>catalog = reader
-<a href=#84 id=84 data-nosnippet>84</a>                        .track_sources_with_analyses(std::slice::from_ref(<span class="kw-2">&amp;</span>entity), <span class="kw-2">&amp;</span>state.data_dir)
-<a href=#85 id=85 data-nosnippet>85</a>                        .map_err(runtime::sqlite_read_failed)<span class="question-mark">?</span>;
-<a href=#86 id=86 data-nosnippet>86</a>                    <span class="kw">let </span>id = entity.resolve(<span class="kw-2">&amp;</span>catalog).ok_or_else(missing)<span class="question-mark">?</span>;
-<a href=#87 id=87 data-nosnippet>87</a>                    render(<span class="kw-2">&amp;</span>catalog, id)
-<a href=#88 id=88 data-nosnippet>88</a>                }
-<a href=#89 id=89 data-nosnippet>89</a>            })<span class="question-mark">? </span>{
-<a href=#90 id=90 data-nosnippet>90</a>            content
-<a href=#91 id=91 data-nosnippet>91</a>        } <span class="kw">else </span>{
-<a href=#92 id=92 data-nosnippet>92</a>            <span class="kw">let </span>guard = state.catalog.blocking_read();
-<a href=#93 id=93 data-nosnippet>93</a>            <span class="kw">let </span>catalog = guard.as_ref().ok_or_else(unavailable)<span class="question-mark">?</span>;
-<a href=#94 id=94 data-nosnippet>94</a>            <span class="kw">let </span>id = entity.resolve(catalog).ok_or_else(missing)<span class="question-mark">?</span>;
-<a href=#95 id=95 data-nosnippet>95</a>            render(catalog, id)<span class="question-mark">?
-<a href=#96 id=96 data-nosnippet>96</a>        </span>};
-<a href=#97 id=97 data-nosnippet>97</a>        <span class="kw">if let </span><span class="prelude-val">Some</span>(principal) = principal.as_ref() {
-<a href=#98 id=98 data-nosnippet>98</a>            auth::recheck(state, principal)<span class="question-mark">?</span>;
-<a href=#99 id=99 data-nosnippet>99</a>        }
-<a href=#100 id=100 data-nosnippet>100</a>        <span class="prelude-val">Ok</span>(content)
-<a href=#101 id=101 data-nosnippet>101</a>    })
-<a href=#102 id=102 data-nosnippet>102</a>    .<span class="kw">await</span><span class="question-mark">?
-<a href=#103 id=103 data-nosnippet>103</a>    </span>.<span class="number">0</span>;
-<a href=#104 id=104 data-nosnippet>104</a>    Response::builder()
-<a href=#105 id=105 data-nosnippet>105</a>        .header(header::CONTENT_TYPE, <span class="string">"application/json; charset=utf-8"</span>)
-<a href=#106 id=106 data-nosnippet>106</a>        .header(
-<a href=#107 id=107 data-nosnippet>107</a>            header::CONTENT_DISPOSITION,
-<a href=#108 id=108 data-nosnippet>108</a>            <span class="macro">format!</span>(<span class="string">"attachment; filename=\"{filename}\""</span>),
-<a href=#109 id=109 data-nosnippet>109</a>        )
-<a href=#110 id=110 data-nosnippet>110</a>        .header(header::CACHE_CONTROL, <span class="string">"no-store"</span>)
-<a href=#111 id=111 data-nosnippet>111</a>        .header(header::X_CONTENT_TYPE_OPTIONS, <span class="string">"nosniff"</span>)
-<a href=#112 id=112 data-nosnippet>112</a>        .body(axum::body::Body::from(content))
-<a href=#113 id=113 data-nosnippet>113</a>        .map_err(|<span class="kw">_</span>| unavailable())
-<a href=#114 id=114 data-nosnippet>114</a>}
-<a href=#115 id=115 data-nosnippet>115</a><span class="attr">#[cfg(test)]
-<a href=#116 id=116 data-nosnippet>116</a>#[path = <span class="string">"analysis_report_tests.rs"</span>]
-<a href=#117 id=117 data-nosnippet>117</a></span><span class="kw">mod </span>tests;</code></pre></div></section></main></body></html>
+<a href=#69 id=69 data-nosnippet>69</a>    <span class="kw">let </span>permit = admission::queued(<span class="kw-2">&amp;</span>state.reserved.analysis)
+<a href=#70 id=70 data-nosnippet>70</a>        .<span class="kw">await
+<a href=#71 id=71 data-nosnippet>71</a>        </span>.ok_or_else(inspection::busy)<span class="question-mark">?</span>;
+<a href=#72 id=72 data-nosnippet>72</a>    <span class="kw">let </span>content = inspection::inspect_admitted(state, permit, <span class="kw">move </span>|state| {
+<a href=#73 id=73 data-nosnippet>73</a>        <span class="kw">let </span>missing = || export_failure(ExportError::InvalidSelection);
+<a href=#74 id=74 data-nosnippet>74</a>        <span class="kw">let </span>render = |catalog: <span class="kw-2">&amp;</span>Catalog, id| {
+<a href=#75 id=75 data-nosnippet>75</a>            export::report(catalog, entity.kind, id).map_err(export_failure)
+<a href=#76 id=76 data-nosnippet>76</a>        };
+<a href=#77 id=77 data-nosnippet>77</a>        <span class="kw">let </span>content = <span class="kw">if </span>indexed
+<a href=#78 id=78 data-nosnippet>78</a>            &amp;&amp; <span class="kw">let </span><span class="prelude-val">Some</span>(content) = runtime::sqlite_page(state, |reader| {
+<a href=#79 id=79 data-nosnippet>79</a>                <span class="kw">if </span>entity.kind == EntityKind::Release {
+<a href=#80 id=80 data-nosnippet>80</a>                    <span class="kw">let </span>(catalog, id) = reader
+<a href=#81 id=81 data-nosnippet>81</a>                        .release_tracks(<span class="kw-2">&amp;</span>entity.key, <span class="prelude-val">Some</span>(<span class="kw-2">&amp;</span>state.data_dir))
+<a href=#82 id=82 data-nosnippet>82</a>                        .map_err(runtime::sqlite_read_failed)<span class="question-mark">?
+<a href=#83 id=83 data-nosnippet>83</a>                        </span>.ok_or_else(missing)<span class="question-mark">?</span>;
+<a href=#84 id=84 data-nosnippet>84</a>                    render(<span class="kw-2">&amp;</span>catalog, id)
+<a href=#85 id=85 data-nosnippet>85</a>                } <span class="kw">else </span>{
+<a href=#86 id=86 data-nosnippet>86</a>                    <span class="kw">let </span>catalog = reader
+<a href=#87 id=87 data-nosnippet>87</a>                        .track_sources_with_analyses(std::slice::from_ref(<span class="kw-2">&amp;</span>entity), <span class="kw-2">&amp;</span>state.data_dir)
+<a href=#88 id=88 data-nosnippet>88</a>                        .map_err(runtime::sqlite_read_failed)<span class="question-mark">?</span>;
+<a href=#89 id=89 data-nosnippet>89</a>                    <span class="kw">let </span>id = entity.resolve(<span class="kw-2">&amp;</span>catalog).ok_or_else(missing)<span class="question-mark">?</span>;
+<a href=#90 id=90 data-nosnippet>90</a>                    render(<span class="kw-2">&amp;</span>catalog, id)
+<a href=#91 id=91 data-nosnippet>91</a>                }
+<a href=#92 id=92 data-nosnippet>92</a>            })<span class="question-mark">? </span>{
+<a href=#93 id=93 data-nosnippet>93</a>            content
+<a href=#94 id=94 data-nosnippet>94</a>        } <span class="kw">else </span>{
+<a href=#95 id=95 data-nosnippet>95</a>            <span class="kw">let </span>guard = state.catalog.blocking_read();
+<a href=#96 id=96 data-nosnippet>96</a>            <span class="kw">let </span>catalog = guard.as_ref().ok_or_else(unavailable)<span class="question-mark">?</span>;
+<a href=#97 id=97 data-nosnippet>97</a>            <span class="kw">let </span>id = entity.resolve(catalog).ok_or_else(missing)<span class="question-mark">?</span>;
+<a href=#98 id=98 data-nosnippet>98</a>            render(catalog, id)<span class="question-mark">?
+<a href=#99 id=99 data-nosnippet>99</a>        </span>};
+<a href=#100 id=100 data-nosnippet>100</a>        <span class="kw">if let </span><span class="prelude-val">Some</span>(principal) = principal.as_ref() {
+<a href=#101 id=101 data-nosnippet>101</a>            auth::recheck(state, principal)<span class="question-mark">?</span>;
+<a href=#102 id=102 data-nosnippet>102</a>        }
+<a href=#103 id=103 data-nosnippet>103</a>        <span class="prelude-val">Ok</span>(content)
+<a href=#104 id=104 data-nosnippet>104</a>    })
+<a href=#105 id=105 data-nosnippet>105</a>    .<span class="kw">await</span><span class="question-mark">?
+<a href=#106 id=106 data-nosnippet>106</a>    </span>.<span class="number">0</span>;
+<a href=#107 id=107 data-nosnippet>107</a>    Response::builder()
+<a href=#108 id=108 data-nosnippet>108</a>        .header(header::CONTENT_TYPE, <span class="string">"application/json; charset=utf-8"</span>)
+<a href=#109 id=109 data-nosnippet>109</a>        .header(
+<a href=#110 id=110 data-nosnippet>110</a>            header::CONTENT_DISPOSITION,
+<a href=#111 id=111 data-nosnippet>111</a>            <span class="macro">format!</span>(<span class="string">"attachment; filename=\"{filename}\""</span>),
+<a href=#112 id=112 data-nosnippet>112</a>        )
+<a href=#113 id=113 data-nosnippet>113</a>        .header(header::CACHE_CONTROL, <span class="string">"no-store"</span>)
+<a href=#114 id=114 data-nosnippet>114</a>        .header(header::X_CONTENT_TYPE_OPTIONS, <span class="string">"nosniff"</span>)
+<a href=#115 id=115 data-nosnippet>115</a>        .body(axum::body::Body::from(content))
+<a href=#116 id=116 data-nosnippet>116</a>        .map_err(|<span class="kw">_</span>| unavailable())
+<a href=#117 id=117 data-nosnippet>117</a>}
+<a href=#118 id=118 data-nosnippet>118</a><span class="attr">#[cfg(test)]
+<a href=#119 id=119 data-nosnippet>119</a>#[path = <span class="string">"analysis_report_tests.rs"</span>]
+<a href=#120 id=120 data-nosnippet>120</a></span><span class="kw">mod </span>tests;</code></pre></div></section></main></body></html>
