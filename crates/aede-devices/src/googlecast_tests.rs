@@ -663,7 +663,7 @@ fn loading_is_not_an_idle_receiver_and_terminal_idle_reasons_remain_explicit() {
 
 #[tokio::test]
 async fn live_buffering_cannot_renew_the_initial_playing_deadline_forever() {
-    let (endpoint, pin, server) = fixtures::tls_receiver(Scenario::LiveBuffering).await;
+    let (endpoint, pin, server) = fixtures::tls_receiver(Scenario::Buffering { live: true }).await;
     let (_stop, signal) = watch::channel(false);
     let started = std::sync::atomic::AtomicBool::new(false);
     let result = timeout(
@@ -683,6 +683,24 @@ async fn live_buffering_cannot_renew_the_initial_playing_deadline_forever() {
     assert!(error.contains("start timed out"), "{error}");
     assert!(!started.load(std::sync::atomic::Ordering::Acquire));
     assert_eq!(server.await.unwrap().last().unwrap(), "STOP");
+}
+
+#[tokio::test]
+async fn original_cast_buffering_cannot_hold_the_startup_slot_forever() {
+    let (sender, peer) = tokio::io::duplex(4096);
+    let receiver = tokio::spawn(receiver(peer, Scenario::Buffering { live: false }, None));
+    let (_stop, signal) = watch::channel(false);
+    let tracks = [crate::test_support::track()];
+    let urls = ["http://127.0.0.1/cap/0".into()];
+    let error = timeout(
+        Duration::from_secs(35),
+        run_stream(sender, &tracks, &urls, false, signal),
+    )
+    .await
+    .expect("finite Cast startup kept waiting after the deadline")
+    .unwrap_err();
+    assert!(error.contains("start timed out"), "{error}");
+    assert_eq!(receiver.await.unwrap().last().unwrap(), "STOP");
 }
 
 #[tokio::test]
