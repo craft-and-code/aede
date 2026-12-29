@@ -1315,15 +1315,22 @@ fn disc_names_are_an_administrators_statement_about_disc_tracks_only() {
         );
         store::save_catalog_only(&catalog, &store::catalog_path(&fixture.0.data_dir)).unwrap();
         let token = |kind, id| EntityRef::of(&catalog, kind, id).unwrap().to_token();
-        let tracks: Vec<_> = catalog.releases[0]
+        // Catalogue order follows path spelling, which starts with a drive letter on Windows.
+        let ordinary = catalog
+            .releases
+            .iter()
+            .position(|release| release.title == "Ordinary")
+            .unwrap();
+        let disc = 1 - ordinary;
+        let tracks: Vec<_> = catalog.releases[disc]
             .track_ids
             .iter()
             .map(|&id| token(EntityKind::Track, id))
             .collect();
         (
-            token(EntityKind::Release, 0),
+            token(EntityKind::Release, disc as u32),
             tracks[0].clone(),
-            token(EntityKind::Release, 1),
+            token(EntityKind::Release, ordinary as u32),
             tracks,
         )
     };
