@@ -53,7 +53,8 @@ pub(crate) fn presentation_state(
     file: &AudioFile,
     timing: Option<&TimingCache>,
 ) -> (bool, Option<bool>) {
-    if track.sacd.is_some() {
+    if track.sacd.is_some() || track.image_member.is_some() && catalog.image_entry(track).is_none()
+    {
         return (false, None);
     }
     let path = Path::new(&file.path);
@@ -79,7 +80,8 @@ pub(crate) fn presentation_state(
     let available = if track.image_member.is_some() {
         // A selected member cannot borrow the container's adjacent LRC.
         tag.is_some_and(|text| {
-            text.len() <= MAX_INPUT_BYTES && lyrics::from_tag(&file.path, text).is_some()
+            text.len() <= MAX_INPUT_BYTES
+                && lyrics::from_tag(&file.path, text).is_some_and(|words| words.has_words())
         })
     } else {
         lyrics::has_source(path, tag, file.lyrics_path.as_deref().map(Path::new))
@@ -96,6 +98,9 @@ fn select(catalog: &Catalog, requested: &EntityRef) -> Result<Selected, ApiError
         )
     })?;
     let track = catalog.track(id).ok_or_else(unavailable)?;
+    if track.image_member.is_some() && catalog.image_entry(track).is_none() {
+        return Err(read_failure(ReadError::SourceChanged));
+    }
     let file = catalog.file_of_track(track).ok_or_else(unavailable)?;
     let mtime_subseconds = catalog
         .file_mtime_subseconds

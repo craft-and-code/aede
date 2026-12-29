@@ -243,6 +243,38 @@ fn blank_cues_clear_the_current_words_and_plain_text_is_a_bounded_preview() {
 }
 
 #[test]
+fn a_mixed_cue_displays_words_even_when_blank_lines_come_first() {
+    let mut display = display();
+    display
+        .enqueue(
+            1,
+            words(concat!(
+                "[00:00]\n[00:00]\n[00:00]\n[00:00]\n[00:00]Main words\n",
+                "[00:01]\n[00:01]\n",
+            )),
+            "file",
+            format(),
+            0,
+        )
+        .unwrap();
+    display.submitted(1, 48_000 * 16 * 2, 0).unwrap();
+    let opening = display.updates(Some(0), 0, 80);
+    assert!(contains(&opening, "Main words"), "{opening:?}");
+    assert!(!contains(&opening, "no active words"), "{opening:?}");
+    assert!(!contains(&opening, "…"), "{opening:?}");
+
+    let cleared = display.updates(Some(48_000), 1_000, 80);
+    assert_eq!(
+        cleared
+            .iter()
+            .filter(|row| row.contains("no active words"))
+            .count(),
+        1,
+        "{cleared:?}"
+    );
+}
+
+#[test]
 fn a_catalogued_file_discovers_new_adjacent_lyrics_without_using_them_for_a_member() {
     let folder =
         std::env::temp_dir().join(format!("aede_play_adjacent_lyrics_{}", std::process::id()));

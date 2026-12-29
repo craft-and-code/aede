@@ -1245,13 +1245,18 @@ impl Catalog {
     /// that could disagree about precedence is two too many.
     pub fn lyrics_of_track(&self, track_id: Id) -> Option<crate::lyrics::Lyrics> {
         let track = self.track(track_id)?;
-        if track.sacd.is_some() {
+        if track.sacd.is_some() || track.image_member.is_some() && self.image_entry(track).is_none()
+        {
             return None;
         }
         let file = self.file_of_track(track)?;
         file.first_tag("lyrics")
             .and_then(|text| crate::lyrics::from_tag(&file.path, text))
-            .or_else(|| crate::lyrics::read(std::path::Path::new(file.lyrics_path.as_ref()?)))
+            .filter(crate::lyrics::Lyrics::has_words)
+            .or_else(|| {
+                crate::lyrics::read(std::path::Path::new(file.lyrics_path.as_ref()?))
+                    .filter(crate::lyrics::Lyrics::has_words)
+            })
     }
 
     /// The tracks whose words carry this text, with the line that carries it.

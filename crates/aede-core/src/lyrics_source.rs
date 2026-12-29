@@ -159,7 +159,7 @@ fn confined(audio: &Path, sidecar: &Path) -> Result<(), ReadError> {
 pub fn has_source(path: &Path, tag: Option<&str>, sidecar: Option<&Path>) -> bool {
     if tag.is_some_and(|text| {
         text.len() as u64 <= MAX_INPUT_BYTES
-            && super::from_tag(&path.to_string_lossy(), text).is_some()
+            && super::from_tag(&path.to_string_lossy(), text).is_some_and(|words| words.has_words())
     }) {
         return true;
     }
@@ -180,11 +180,10 @@ fn complete(origin: &Path, text: &str, source: Source) -> Result<Option<Lyrics>,
         return Err(ReadError::TooLarge);
     }
     let lines = parse_complete(text, MAX_TEXT_BYTES).map_err(|_| ReadError::TooLarge)?;
-    Ok((!lines.is_empty()).then(|| Lyrics {
-        source,
-        origin: origin.to_string_lossy().into_owned(),
-        lines,
-    }))
+    Ok(
+        Lyrics::from_lines(source, || origin.to_string_lossy().into_owned(), lines)
+            .filter(Lyrics::has_words),
+    )
 }
 
 fn tag_lyrics(path: &Path, tag: Option<&str>) -> Result<Option<Lyrics>, ReadError> {
