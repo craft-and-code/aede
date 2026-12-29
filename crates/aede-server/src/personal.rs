@@ -161,22 +161,26 @@ struct PersonalOwner {
 fn spawn_personal<T: Send + 'static>(
     slots: Arc<Semaphore>,
     work: impl FnOnce() -> Result<T, ApiError> + Send + 'static,
-) -> Result<tokio::task::JoinHandle<Result<T, ApiError>>, ApiError> {
-    let permit = slots.try_acquire_owned().map_err(|_| personal_busy())?;
-    Ok(spawn_personal_admitted(permit, work))
+) -> Result<impl Future<Output = Result<Result<T, ApiError>, tokio::task::JoinError>>, ApiError> {
+    // Keep the wait attached to this request. A cancelled queued write must
+    // never start later in an independent task.
+    if slots.is_closed() {
+        return Err(personal_busy());
+    }
+    Ok(async move {
+        let permit = match read_personal_slot(&slots).await {
+            Ok(permit) => permit,
+            Err(failure) => return Ok(Err(failure)),
+        };
+        spawn_personal_admitted(permit, work).await
+    })
 }
 
 /// Short read bursts can wait asynchronously for the same bounded worker pool.
 async fn read_personal_slot(
     slots: &Arc<Semaphore>,
 ) -> Result<tokio::sync::OwnedSemaphorePermit, ApiError> {
-    tokio::time::timeout(
-        std::time::Duration::from_millis(300),
-        slots.clone().acquire_owned(),
-    )
-    .await
-    .map_err(|_| personal_busy())?
-    .map_err(|_| personal_busy())
+    admission::queued(slots).await.ok_or_else(personal_busy)
 }
 
 fn personal_busy() -> ApiError {

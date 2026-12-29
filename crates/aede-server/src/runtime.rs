@@ -1021,6 +1021,7 @@ fn serve_with_owner_transport(
             scan: Arc::new(on_scan),
             job: Arc::new(on_job),
         });
+        let capacity = admission::Capacity::host();
         let state = ApiState {
             #[cfg(all(test, unix))]
             source_read_pause: Default::default(),
@@ -1046,14 +1047,15 @@ fn serve_with_owner_transport(
             next_task_id: Arc::new(AtomicU64::new(1)),
             scan_activity: state::ScanActivity::default(),
             connection_slots: Arc::new(Semaphore::new(MAX_CONNECTIONS)),
-            remote_request_slots: Arc::new(Semaphore::new(MAX_REMOTE_REQUESTS)),
+            reserved: Default::default(),
+            remote_request_slots: Arc::new(Semaphore::new(capacity.requests)),
             websocket_slots: Arc::new(Semaphore::new(MAX_WEBSOCKETS)),
             playback_slots: Arc::new(Semaphore::new(MAX_PLAYBACKS)),
             artwork_slots: Arc::new(Semaphore::new(MAX_ARTWORK_TRANSFERS)),
             player_profiles: Arc::new(std::sync::Mutex::new(std::collections::BTreeSet::new())),
             audio_features: Arc::new(crate::audio_features::FeatureState::default()),
             missing_covers: Arc::new(crate::missing_cover_cache::CoverService::default()),
-            inspection_slots: Arc::new(Semaphore::new(2)),
+            inspection_slots: Arc::new(Semaphore::new(capacity.inspections)),
             #[cfg(feature = "fetch")]
             tag_musicbrainz: Arc::new(Default::default()),
             playback_preparation_slots: Arc::new(Semaphore::new(2)),

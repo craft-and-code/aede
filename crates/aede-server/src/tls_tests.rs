@@ -1148,3 +1148,48 @@ fn https_administrator_manages_parental_rules_while_users_and_tokens_are_refused
         server.abort();
     });
 }
+
+#[test]
+fn burst_admission_keeps_session_and_parental_checks_independent() {
+    test_support::test_runtime().block_on(async {
+        let cert = CertificateFixture::new();
+        let fixture = accounts_test_support::Fixture::new();
+        install_wav(&fixture, 16000).await;
+        let accounts = fixture.accounts();
+        let (principal, _) =
+            auth::start_session(&fixture.0, &accounts, accounts.find("alice").unwrap()).unwrap();
+        let token = auth::session_token(&principal);
+        let message = |path| {
+            request("GET", path, AUTHORITY, None, None, "").replace(
+                "Connection: close",
+                &format!("Authorization: Bearer {token}\r\nConnection: close"),
+            )
+        };
+        let (address, server) = start_tls(fixture.0.clone(), &cert).await;
+        let occupied = fixture.0.remote_request_slots.try_acquire_many(2).unwrap();
+        let inspections = fixture.0.inspection_slots.try_acquire_many(2).unwrap();
+        for path in ["/api/auth/v1/session", "/api/me/v1/parental"] {
+            let response = https_request(address, &cert, &message(path)).await;
+            assert!(
+                status(&response).starts_with("HTTP/1.1 200"),
+                "{path}: {response}"
+            );
+        }
+        let mut requests = tokio::task::JoinSet::new();
+        let cert = Arc::new(cert);
+        for _ in 0..18 {
+            let query = message("/api/v1/status");
+            let cert = cert.clone();
+            requests.spawn(async move { https_request(address, &cert, &query).await });
+        }
+        tokio::time::sleep(Duration::from_millis(60)).await;
+        drop(occupied);
+        drop(inspections);
+        while let Some(answer) = requests.join_next().await {
+            let response = answer.unwrap();
+            assert!(status(&response).starts_with("HTTP/1.1 200"), "{response}");
+        }
+        fixture.0.shutdown.send(()).unwrap();
+        server.await.unwrap().unwrap();
+    });
+}

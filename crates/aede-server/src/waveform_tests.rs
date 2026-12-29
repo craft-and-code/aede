@@ -599,3 +599,18 @@ fn waveform_cache_reuses_all_positive_admitted_source_clocks() {
         assert!(failures.is_empty(), "{}", failures.join("\n"));
     });
 }
+
+#[test]
+fn burst_admission_decodes_without_catalogue_workers() {
+    test_runtime().block_on(async {
+        let fixture = Fixture::new();
+        let track = install_wav(&fixture, 16000).await;
+        let _busy = fixture.0.inspection_slots.try_acquire_many(2).unwrap();
+        let (address, server) = start_server(fixture.0.clone()).await;
+        let path = format!("/api/v1/waveform?ref={}", encoded(&track.reference));
+        let result = http(address, "GET", &path, Some(ADMIN_TOKEN), "");
+        assert_eq!(result.0, 200, "{}", result.1);
+        assert_eq!(result.1["duration_ms"], 2000);
+        server.abort();
+    });
+}

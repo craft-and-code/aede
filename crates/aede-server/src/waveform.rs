@@ -128,7 +128,7 @@ async fn read(
     inspect(state, identity, &reference, render).await
 }
 
-/// Both visualizations require the same catalogue identity, inspection budget
+/// Both visualizations require the same catalogue identity, dedicated decoder
 /// and final session check. Never expose a filesystem path as a query parameter.
 pub(super) async fn inspect<T: Send + 'static>(
     state: ApiState,
@@ -141,11 +141,9 @@ pub(super) async fn inspect<T: Send + 'static>(
     let requested = EntityRef::parse_token(reference)
         .filter(|value| value.kind == EntityKind::Track && !value.key.is_empty())
         .ok_or_else(|| invalid_query("ref must name a track"))?;
-    let permit = state
-        .inspection_slots
-        .clone()
-        .try_acquire_owned()
-        .map_err(|_| {
+    let permit = admission::queued(&state.reserved.decode)
+        .await
+        .ok_or_else(|| {
             error(
                 StatusCode::SERVICE_UNAVAILABLE,
                 "waveform_busy",

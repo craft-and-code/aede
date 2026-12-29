@@ -25,6 +25,11 @@ struct Parameters {
     size: Option<u32>,
 }
 
+pub(super) fn is_spectrum_preview(uri: &axum::http::Uri) -> bool {
+    Query::<Parameters>::try_from_uri(uri)
+        .is_ok_and(|Query(parameters)| parameters.kind == "spectrum-preview")
+}
+
 pub(super) fn artist_folder(catalog: &Catalog, id: Id, data_dir: &Path) -> Option<PathBuf> {
     let artist = catalog.artist(id)?;
     let releases: Vec<_> = catalog
