@@ -157,6 +157,61 @@ fn waveform_cache_redecodes_a_replacement_with_the_same_size_and_mtime() {
 }
 
 #[test]
+#[cfg(any(unix, windows))]
+fn waveform_cache_redecodes_an_in_place_rewrite_with_restored_mtime() {
+    test_runtime().block_on(async {
+        use std::io::{Seek, SeekFrom, Write};
+
+        let fixture = Fixture::new();
+        let track = install_wav(&fixture, 16_000).await;
+        let (address, server) = start_server(fixture.0.clone()).await;
+        let request = format!("/api/v1/waveform?ref={}", encoded(&track.reference));
+        let get = || http(address, "GET", &request, Some(ADMIN_TOKEN), "");
+        let (status, first, _) = get();
+        assert_eq!(status, 200, "{first}");
+        let first: View = serde_json::from_value(first).unwrap();
+        assert!(first.peaks.iter().any(|&peak| peak > 0.0));
+
+        let original = fs::metadata(&track.path).unwrap();
+        let modified = original.modified().unwrap();
+        // Allow the Windows clock to advance since the initial write.
+        #[cfg(windows)]
+        std::thread::sleep(Duration::from_millis(32));
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .open(&track.path)
+            .unwrap();
+        file.seek(SeekFrom::Start(44)).unwrap();
+        file.write_all(&[0; 32_000]).unwrap();
+        drop(file);
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&track.path)
+            .unwrap()
+            .set_times(fs::FileTimes::new().set_modified(modified))
+            .unwrap();
+        let rewritten = fs::metadata(&track.path).unwrap();
+        assert_eq!(rewritten.len(), original.len());
+        assert_eq!(rewritten.modified().unwrap(), modified);
+        #[cfg(windows)]
+        assert_eq!(rewritten.created().unwrap(), original.created().unwrap());
+
+        let (status, second, _) = get();
+        assert_eq!(status, 200, "{second}");
+        let second: View = serde_json::from_value(second).unwrap();
+        assert_eq!(second.duration_ms, first.duration_ms);
+        assert!(second.peaks.iter().all(|&peak| peak == 0.0));
+        assert_eq!(
+            fs::read_dir(fixture.0.data_dir.join("waveforms"))
+                .unwrap()
+                .count(),
+            2
+        );
+        server.abort();
+    });
+}
+
+#[test]
 #[cfg(unix)]
 fn relocated_waveform_cache_does_not_receive_new_entries_through_its_link() {
     test_runtime().block_on(async {
