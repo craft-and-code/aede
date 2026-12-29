@@ -245,8 +245,8 @@ impl From<std::io::Error> for TagError {
 /// Extensions treated as audio tracks.
 pub const AUDIO_EXTENSIONS: &[&str] = &[
     "iso", // Parsed here.
-    "flac", "mp3", "m4a", "m4b", "mp4", "alac", "ogg", "oga", "opus", "wav", "wave", "aif", "aiff",
-    "aifc", // Handed to `lofty`.
+    "flac", "mp3", "m4a", "m4b", "m4v", "mp4", "alac", "ogg", "oga", "opus", "wav", "wave", "aif",
+    "aiff", "aifc", // Handed to `lofty`.
     "dsf", "dff", "aac", "ape", "wv", "mpc", "mp+", "mpp", "mka", "mkv", "webm", "weba",
 ];
 

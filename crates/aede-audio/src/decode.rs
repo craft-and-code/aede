@@ -33,8 +33,10 @@ mod ac3;
 mod ac3_matroska;
 #[path = "decode_ac3_mp4.rs"]
 mod ac3_mp4;
+#[path = "decode_film_chapters.rs"]
+mod film_chapters;
 pub use ac3::is_enhanced_ac3;
-pub use ac3_matroska::{Chapter, Chapters, matroska_chapters};
+pub use film_chapters::{Chapter, Chapters, film_chapters};
 #[path = "decode_adts.rs"]
 mod adts;
 pub use aac_config::{

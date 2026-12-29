@@ -29,7 +29,8 @@ impl Library {
         std::fs::create_dir_all(&folder).unwrap();
         let library = Self(folder.canonicalize().unwrap());
         for film in films {
-            std::fs::write(library.0.join(film), FILM).unwrap();
+            let data = if film.ends_with(".mkv") { FILM } else { MP4 };
+            std::fs::write(library.0.join(film), data).unwrap();
         }
         library
     }
@@ -45,6 +46,8 @@ impl Library {
     }
 }
 const FILM: &[u8] = include_bytes!("../tests/fixtures/film/concert.mkv");
+/// The same concert with the same marks; the second title is not plain ASCII.
+const MP4: &[u8] = include_bytes!("../tests/fixtures/film/concert.mp4");
 
 fn reference(catalog: &Catalog, track: u32) -> EntityRef {
     EntityRef::of(catalog, EntityKind::Track, track).unwrap()
@@ -146,6 +149,35 @@ fn a_changed_film_or_a_forged_interval_is_refused() {
     std::fs::write(&film, [FILM, &[0]].concat()).unwrap();
     assert!(entry.validate_timed_source(Path::new(&film)).is_err());
     assert!(open(&catalog, 1).is_err());
+}
+
+#[test]
+fn mp4_and_m4v_films_are_divided_like_matroska_ones() {
+    for (name, second) in [("concert.mp4", "Zażółć"), ("concert.m4v", "Zażółć")] {
+        let library = Library::new(&[name]);
+        let film = library.film(name);
+        let (whole, _) = library.scan(None, &[]);
+        assert_eq!(whole.tracks.len(), 1, "{name}");
+        // The film also has a stereo track after the one that plays.
+        assert_eq!(whole.files[0].properties.channels, Some(1), "{name}");
+        assert_eq!(count(&whole.files[0]).unwrap(), Some((3, 2)));
+        let (split, report) = library.scan(Some(&whole), std::slice::from_ref(&film));
+        assert!(report.failures.is_empty(), "{:?}", report.failures);
+        let titles: Vec<_> = split.tracks.iter().map(|row| row.title.as_str()).collect();
+        assert_eq!(titles, ["First Song", second, "Track 3"]);
+
+        let stored = crate::store::to_json(&split);
+        assert_eq!(stored.field_u32("format_version"), Some(6));
+        let restored = crate::store::from_json(&stored).unwrap();
+        assert_eq!(restored.files[0].data_image, split.files[0].data_image);
+
+        let sound = frames(&mut FileDecoder::open(Path::new(&film)).unwrap());
+        let parts = (0..3).map(|track| frames(&mut open(&restored, track).unwrap()));
+        assert!(parts.collect::<Vec<_>>().concat() == sound, "{name}");
+
+        let (back, _) = library.scan(Some(&split), &[]);
+        assert_eq!(reference(&back, 0), reference(&whole, 0));
+    }
 }
 
 #[test]

@@ -2,7 +2,7 @@
 use super::{HEADER, INVALID, index_syncframes, inspect};
 use symphonia::core::{
     codecs::{CODEC_TYPE_EAC3, CodecParameters},
-    errors::{Error, Result},
+    errors::{Error, Result, SeekErrorKind},
     formats::{Cue, FormatOptions, FormatReader, Packet, SeekMode, SeekTo, SeekedTo, Track},
     io::MediaSourceStream,
     meta::Metadata,
@@ -87,6 +87,8 @@ pub(super) struct Window {
     at: u64,
     /// Beyond this position the container contradicts its own index.
     limit: u64,
+    /// The next packet only prepares the decoder for the one after it.
+    preroll: bool,
 }
 
 impl Window {
@@ -122,6 +124,7 @@ impl Window {
             end,
             at: 0,
             limit,
+            preroll: false,
         }))
     }
 
@@ -130,7 +133,11 @@ impl Window {
             return Err(INVALID);
         }
         let next = self.at + self.unit;
-        let head = self.start.saturating_sub(self.at).min(self.unit);
+        let head = if std::mem::take(&mut self.preroll) {
+            self.unit
+        } else {
+            self.start.saturating_sub(self.at).min(self.unit)
+        };
         let tail = next.saturating_sub(self.end).min(self.unit - head);
         let kept = self.unit - head - tail;
         let time = self.at.saturating_sub(self.start);
@@ -155,6 +162,62 @@ struct Admitted {
     window: Option<Window>,
 }
 
+impl Admitted {
+    /// Next packet of the selected track, from the packet at or before `ts`.
+    fn enter(&mut self, ts: u64) -> Result<Packet> {
+        let to = SeekTo::TimeStamp {
+            ts,
+            track_id: self.selected,
+        };
+        self.inner.seek(SeekMode::Accurate, to)?;
+        loop {
+            let packet = self.inner.next_packet()?;
+            if packet.track_id() == self.selected {
+                return Ok(packet);
+            }
+        }
+    }
+
+    fn rewind(&mut self) -> Result<()> {
+        self.first = Some(self.enter(0)?);
+        if let Some(window) = &mut self.window {
+            window.at = 0;
+            window.preroll = false;
+        }
+        Ok(())
+    }
+
+    /// Leave the reader one packet before the one containing a programme frame.
+    fn position(&mut self, frame: u64) -> Result<u64> {
+        const UNSEEKABLE: Error = Error::SeekError(SeekErrorKind::Unseekable);
+        let window = self.window.as_ref().ok_or(UNSEEKABLE)?;
+        let (unit, start, end) = (window.unit, window.start, window.end);
+        let target = start
+            .checked_add(frame)
+            .filter(|at| *at < end)
+            .ok_or(UNSEEKABLE)?
+            / unit;
+        // The encoder delay is trimmed only while reading from the beginning.
+        if target * unit <= start {
+            self.rewind()?;
+            return Ok(0);
+        }
+        // The transform overlaps packets: decode one before the target.
+        let before = (target - 1) * unit;
+        let packet = self.enter(before)?;
+        // A track with unequal packets cannot be counted this way.
+        if packet.ts() != before {
+            return Err(UNSEEKABLE);
+        }
+        self.first = Some(packet);
+        if let Some(window) = &mut self.window {
+            window.at = before;
+            window.preroll = true;
+        }
+        Ok(target * unit - start)
+    }
+}
+
 impl FormatReader for Admitted {
     fn try_new(_: MediaSourceStream, _: &FormatOptions) -> Result<Self> {
         Err(INVALID)
@@ -171,10 +234,24 @@ impl FormatReader for Admitted {
     fn default_track(&self) -> Option<&Track> {
         self.tracks.iter().find(|track| track.id == self.selected)
     }
-    fn seek(&mut self, _: SeekMode, _: SeekTo) -> Result<SeekedTo> {
-        Err(Error::Unsupported(
-            "AC-3 seeks require reopening with codec pre-roll",
-        ))
+    /// Timestamps are PCM frames of the programme. The caller must reset its decoder.
+    /// A failed seek returns to the beginning, from where progressive reading still works.
+    fn seek(&mut self, _: SeekMode, to: SeekTo) -> Result<SeekedTo> {
+        let SeekTo::TimeStamp { ts, .. } = to else {
+            return Err(Error::SeekError(SeekErrorKind::InvalidTrack));
+        };
+        let actual_ts = match self.position(ts) {
+            Ok(reached) => reached,
+            Err(error) => {
+                self.rewind()?;
+                return Err(error);
+            }
+        };
+        Ok(SeekedTo {
+            track_id: self.selected,
+            required_ts: ts,
+            actual_ts,
+        })
     }
     fn next_packet(&mut self) -> Result<Packet> {
         let packet = match self.first.take() {

@@ -1,9 +1,11 @@
 //! Chapters of a film whose sound the direct AC-3 reader plays.
-use super::{CLUSTER, Elements, INVALID, child, children, open, unsigned};
+use super::{
+    super::film_chapters::{Mark, Timeline, frames},
+    CLUSTER, Elements, INVALID, child, children, open, unsigned,
+};
 use std::{
     fs::File,
-    io::{self, BufReader, Seek, SeekFrom},
-    path::Path,
+    io::{BufReader, Seek, SeekFrom},
 };
 use symphonia::core::errors::{Error, Result};
 
@@ -12,89 +14,26 @@ const SEEK_HEAD: u32 = 0x114d_9b74;
 const EDITION: u32 = 0x45b9;
 const ATOM: u32 = 0xb6;
 const MAX_CHAPTERS: usize = 999;
-/// A closing mark this near the end is a navigation point, not a track.
-const SHORTEST_LAST_SECONDS: u64 = 5;
 
-/// One chapter, in PCM frames of the film's first AC-3 track.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Chapter {
-    /// First frame.
-    pub start: u64,
-    /// First frame of the next chapter, or the end of the film.
-    pub end: u64,
-    /// The name the file gives it, if any.
-    pub title: Option<String>,
-}
-
-/// The chapters of a film and the clock that counts them.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Chapters {
-    /// Frames per second.
-    pub sample_rate: u32,
-    /// Contiguous intervals that cover the whole film; empty when it has none.
-    pub chapters: Vec<Chapter>,
-}
-
-fn failure(error: Error) -> io::Error {
-    match error {
-        Error::IoError(error) => error,
-        error => io::Error::new(io::ErrorKind::InvalidData, error.to_string()),
-    }
-}
-
-/// Read a film's chapters without decoding it. `None` means that its first
-/// supported sound track is not AC-3 or E-AC-3, so no exact interval can be played quickly.
-///
-/// # Errors
-/// `InvalidData` for malformed or ordered chapters, and the original kind for I/O failures.
-pub fn matroska_chapters(path: &Path) -> io::Result<Option<Chapters>> {
-    let file = File::open(path)?;
-    let Some(film) = open(&file).map_err(failure)? else {
+/// `None` when this is not a Matroska film the direct AC-3 reader plays.
+pub(in crate::decode) fn timeline(file: &File) -> Result<Option<Timeline>> {
+    let Some(film) = open(file)? else {
         return Ok(None);
     };
     let (rate, scale) = (film.reader.rate, film.reader.scale);
-    let frames =
-        |ns: i128| (ns.max(0) * i128::from(rate) + 500_000_000).div_euclid(1_000_000_000) as u64;
     // Frame zero is the first sound block, which may follow the first picture.
     let origin = i128::from(film.reader.origin) * i128::from(scale);
     let ticks = film.params.n_frames.unwrap_or(0);
-    let total = frames(i128::from(ticks) * i128::from(scale) - origin);
-    let mut starts: Vec<(u64, Option<String>)> = marks(file)
-        .map_err(failure)?
-        .into_iter()
-        .map(|(ns, title)| (frames(i128::from(ns) - origin), title))
-        .filter(|(start, _)| *start < total)
-        .collect();
-    starts.sort_by_key(|(start, _)| *start);
-    starts.dedup_by_key(|(start, _)| *start);
-    if starts.len() > 1
-        && let Some((last, _)) = starts.last()
-        && total - last <= SHORTEST_LAST_SECONDS * u64::from(rate)
-    {
-        starts.pop();
-    }
-    // Sound before the first mark would otherwise belong to no track.
-    if let Some((first, _)) = starts.first_mut() {
-        *first = 0;
-    }
-    let ends: Vec<u64> = starts
-        .iter()
-        .skip(1)
-        .map(|(start, _)| *start)
-        .chain([total])
-        .collect();
-    Ok(Some(Chapters {
-        sample_rate: rate,
-        chapters: starts
-            .into_iter()
-            .zip(ends)
-            .map(|((start, title), end)| Chapter { start, end, title })
-            .collect(),
+    Ok(Some(Timeline {
+        rate,
+        total: frames(i128::from(ticks) * i128::from(scale) - origin, rate),
+        origin,
+        marks: marks(file.try_clone()?)?,
     }))
 }
 
 /// Chapter starts in nanoseconds, with their first name.
-fn marks(mut file: File) -> Result<Vec<(u64, Option<String>)>> {
+fn marks(mut file: File) -> Result<Vec<Mark>> {
     file.seek(SeekFrom::Start(0))?;
     let end = file.metadata()?.len();
     let mut elements = Elements {
@@ -141,7 +80,7 @@ fn marks(mut file: File) -> Result<Vec<(u64, Option<String>)>> {
 }
 
 /// The default edition, or the first one shown.
-fn edition(data: &[u8]) -> Result<Vec<(u64, Option<String>)>> {
+fn edition(data: &[u8]) -> Result<Vec<Mark>> {
     let mut editions = Vec::new();
     for (_, body) in children(data)?.into_iter().filter(|(id, _)| *id == EDITION) {
         editions.push(children(body)?);
@@ -172,8 +111,7 @@ fn edition(data: &[u8]) -> Result<Vec<(u64, Option<String>)>> {
         let title = match child(&atom, 0x80) {
             Some(display) => child(&children(display)?, 0x85)
                 .and_then(|text| std::str::from_utf8(text).ok())
-                .map(|text| text.trim_matches(['\0', ' ']).to_owned())
-                .filter(|text| !text.is_empty() && !text.chars().any(char::is_control)),
+                .map(str::to_owned),
             None => None,
         };
         found.push((start, title));

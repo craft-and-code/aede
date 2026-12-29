@@ -24,7 +24,7 @@ Les lecteurs principaux prennent en charge :
 | AIFF / AIFC | PCM | `NAME`/`AUTH`, bloc `ID3 ` | `COMM` |
 | Matroska / WebM | FLAC, ALAC, AAC, AC-3, E-AC-3, PCM, Vorbis, Opus, MPEG audio | Titre du segment, tags Matroska | Horloge source / durée du conteneur |
 
-Extensions : `.flac`, `.mp3`, `.m4a`, `.m4b`, `.mp4`, `.alac`, `.ogg`, `.oga`, `.opus`, `.wav`, `.wave`, `.aif`, `.aiff`, `.aifc`, `.mka`, `.mkv`, `.webm`, `.weba`, `.dsf`, `.dff`, `.iso`. Un dossier `BDMV` est lu à partir de ses playlists ; voir [les dossiers Blu-ray](cli/scan.md#blu-ray-folders).
+Extensions : `.flac`, `.mp3`, `.m4a`, `.m4b`, `.m4v`, `.mp4`, `.alac`, `.ogg`, `.oga`, `.opus`, `.wav`, `.wave`, `.aif`, `.aiff`, `.aifc`, `.mka`, `.mkv`, `.webm`, `.weba`, `.dsf`, `.dff`, `.iso`. Un dossier `BDMV` est lu à partir de ses playlists ; voir [les dossiers Blu-ray](cli/scan.md#blu-ray-folders).
 
 Les autres formats reconnus passent par `lofty` lorsqu’aucun lecteur principal ne correspond :
 

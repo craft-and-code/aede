@@ -10,7 +10,7 @@ use std::{
     path::Path,
 };
 
-use aede_audio::decode::{Chapters, DecodeOptions, PcmStreamDecoder, matroska_chapters};
+use aede_audio::decode::{Chapters, DecodeOptions, PcmStreamDecoder, film_chapters};
 
 use crate::{
     bluray::Range,
@@ -22,7 +22,9 @@ use crate::{
     text,
 };
 
-pub(crate) const FORMAT: &str = "matroska-chapters";
+/// How the chapters of each container are named in the catalogue.
+pub(crate) const FORMATS: [(&str, &str); 2] =
+    [("matroska", "matroska-chapters"), ("mp4", "mp4-chapters")];
 /// The end of the last chapter comes from the container, which rounds it.
 const LONGEST_SILENCE_MS: u64 = 1_000;
 
@@ -31,16 +33,25 @@ pub(crate) fn is_film(source: &Path) -> bool {
     !crate::bluray::is_playlist(source)
 }
 
-/// Whether exact intervals of this sound can be reached without decoding what precedes them.
-fn divisible(properties: &AudioProperties) -> bool {
-    properties.container == "matroska" && matches!(properties.codec.as_str(), "ac3" | "eac3")
+/// Whether a member list holds the chapters of a film.
+pub(crate) fn is_format(filesystem: &str) -> bool {
+    FORMATS.iter().any(|(_, name)| *name == filesystem)
+}
+
+/// The catalogue name of a film's chapters, when exact intervals of its sound can be
+/// reached without decoding what precedes them.
+pub(crate) fn format(properties: &AudioProperties) -> Option<&'static str> {
+    let (_, name) = FORMATS
+        .iter()
+        .find(|(container, _)| *container == properties.container)?;
+    matches!(properties.codec.as_str(), "ac3" | "eac3" | "ac-3" | "ec-3").then_some(*name)
 }
 
 /// Whether a catalogued film is currently listed by chapter.
 pub fn is_split(file: &AudioFile) -> bool {
     file.data_image
         .as_ref()
-        .is_some_and(|image| image.filesystem == FORMAT)
+        .is_some_and(|image| is_format(&image.filesystem))
 }
 
 /// Number of tracks a film would give, and how many of them have a name of their own.
@@ -49,10 +60,10 @@ pub fn is_split(file: &AudioFile) -> bool {
 /// # Errors
 /// An I/O failure, or chapters that cannot be read.
 pub fn count(file: &AudioFile) -> io::Result<Option<(usize, usize)>> {
-    if !divisible(&file.properties) {
+    if format(&file.properties).is_none() {
         return Ok(None);
     }
-    Ok(matroska_chapters(Path::new(&file.path))?
+    Ok(film_chapters(Path::new(&file.path))?
         .filter(|film| film.chapters.len() > 1)
         .map(|film| {
             let named = film.chapters.iter().enumerate();
@@ -124,18 +135,18 @@ pub(crate) fn attach(
             .tags
             .data_image
             .as_ref()
-            .is_some_and(|image| image.filesystem == FORMAT);
-        let wanted = chosen.contains(file.path.as_str()) && divisible(&file.tags.properties);
-        if split && !wanted {
+            .is_some_and(|image| is_format(&image.filesystem));
+        let wanted = format(&file.tags.properties).filter(|_| chosen.contains(file.path.as_str()));
+        if split && wanted.is_none() {
             file.tags.data_image = None;
         }
         // An unchanged film keeps the chapters it had; a changed one was read again.
-        if split || !wanted {
+        let Some(filesystem) = wanted.filter(|_| !split) else {
             continue;
-        }
-        match matroska_chapters(Path::new(&file.path)) {
+        };
+        match film_chapters(Path::new(&file.path)) {
             Ok(Some(film)) if film.chapters.len() > 1 => {
-                file.tags.data_image = Some(metadata(file, film));
+                file.tags.data_image = Some(metadata(file, film, filesystem));
             }
             Ok(_) => failures.push((
                 file.path.clone(),
@@ -147,7 +158,7 @@ pub(crate) fn attach(
     number_discs(files);
 }
 
-fn metadata(file: &ScannedFile, film: Chapters) -> Metadata {
+fn metadata(file: &ScannedFile, film: Chapters, filesystem: &str) -> Metadata {
     let source = &file.tags;
     let album = album(source, &file.path);
     let entries = (1..)
@@ -185,7 +196,7 @@ fn metadata(file: &ScannedFile, film: Chapters) -> Metadata {
         })
         .collect();
     Metadata {
-        filesystem: FORMAT.to_owned(),
+        filesystem: filesystem.to_owned(),
         entries,
     }
 }
@@ -211,7 +222,7 @@ fn number_discs(files: &mut [ScannedFile]) {
         let Some(image) = file.tags.data_image.as_ref() else {
             continue;
         };
-        if image.filesystem == FORMAT
+        if is_format(&image.filesystem)
             && file.tags.first("discnumber").is_none()
             && let Some(album) = image
                 .entries
@@ -293,7 +304,7 @@ impl Playback {
         if size.len() != member.size {
             return Err(changed());
         }
-        let film = matroska_chapters(path).map_err(|error| error.to_string())?;
+        let film = film_chapters(path).map_err(|error| error.to_string())?;
         let found = film.is_some_and(|film| {
             member.tags.properties.sample_rate == Some(film.sample_rate)
                 && film

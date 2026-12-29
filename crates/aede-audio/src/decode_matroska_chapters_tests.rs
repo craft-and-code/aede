@@ -1,6 +1,6 @@
 use super::super::tests::{Film, Plan, element, read};
 use super::*;
-use crate::decode::PcmStreamDecoder;
+use crate::decode::{PcmStreamDecoder, film_chapters};
 
 /// Forty frames of 32 ms.
 const TOTAL: u64 = 40 * 1_536;
@@ -25,7 +25,7 @@ fn before(chapters: Vec<u8>) -> Film {
     .write()
 }
 fn found(film: &Film) -> Vec<(u64, u64, Option<String>)> {
-    let film = matroska_chapters(&film.0).unwrap().unwrap();
+    let film = film_chapters(&film.0).unwrap().unwrap();
     assert_eq!(film.sample_rate, 48_000);
     let rows = film.chapters.into_iter();
     rows.map(|row| (row.start, row.end, row.title)).collect()
@@ -109,7 +109,7 @@ fn the_default_edition_wins_and_an_ordered_one_is_refused() {
     let film = before(element(CHAPTERS, &both.concat()));
     assert_eq!(found(&film)[0].2.as_deref(), Some("Default"));
     let ordered = listed(&[atom(0, None, &[])], &element(0x45dd, &[1]));
-    let error = matroska_chapters(&before(ordered).0).unwrap_err();
+    let error = film_chapters(&before(ordered).0).unwrap_err();
     assert!(error.to_string().contains("ordered"), "{error}");
 }
 
@@ -119,7 +119,7 @@ fn a_film_without_chapters_has_none_and_damage_is_an_error() {
     let mut damaged = listed(&[atom(0, Some("Song"), &[])], &[]);
     let at = damaged.len() - 12;
     damaged[at] = 0xff;
-    assert!(matroska_chapters(&before(damaged).0).is_err());
+    assert!(film_chapters(&before(damaged).0).is_err());
 }
 
 #[test]

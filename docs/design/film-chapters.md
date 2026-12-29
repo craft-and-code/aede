@@ -10,15 +10,20 @@ Nothing is deleted when a film is divided. Statements about the long track wait 
 
 ## Source identity
 
-The physical `AudioFile` keeps the film's own reading, as an APE file does beside its [CUE tracks](data-images.md). Each chapter is a timed member with filesystem `matroska-chapters`, a `chapter-NNN` coordinate and its `start`/`end` in PCM frames. Before playback, the size of the film and the interval are compared with the film again.
+The physical `AudioFile` keeps the film's own reading, as an APE file does beside its [CUE tracks](data-images.md). Each chapter is a timed member with filesystem `matroska-chapters` or `mp4-chapters`, a `chapter-NNN` coordinate and its `start`/`end` in PCM frames. Before playback, the size of the film and the interval are compared with the film again.
 
 Catalogue format 6 is written only while a film is divided. Other libraries keep their earlier format.
 
 ## Which films
 
-- Matroska, with AC-3 or E-AC-3 as the first supported sound track. Those frames describe and check themselves, so an interval deep inside a film opens without an index or decoding from the start. Other codecs are not offered.
+- Matroska, MP4 or M4V, with AC-3 or E-AC-3 as the first supported sound track. Those frames describe and check themselves, so an interval deep inside a film opens without an index or decoding from the start. Other codecs are not offered.
 - At least two chapters in the default edition. Hidden and disabled chapters are left out, and nested ones belong to their parent.
 - Ordered editions are refused, because they can jump, repeat or open other files.
+- In MP4, the text track that the picture or the sound refers to is read first. Nero's short list is used only without one. The edit list of that track is applied: some encoders shift it with the picture, and FFmpeg then reports a first chapter that starts before the film.
+
+- An MP4 often carries stereo and surround versions of its sound. AC-3 plays only when nothing else does, and then its first track does, so the scan describes that track. The demuxer sees no other track: it would read the picture along with the sound, and refuse a seek past the end of any shorter track, such as subtitles.
+
+An `.m4v` file is scanned like an `.mp4` one, as a track of its own. Until it was admitted, it could only be watched as an album video.
 
 ## Boundaries
 
@@ -34,4 +39,4 @@ The film is also an adjacent [album video](album-booklets.md). It stays in that 
 
 ## Evidence
 
-A generated film covers division, return, storage, exact joins and changed files. On a real concert of 2 h 32 min with 5.1 sound, all 22 chapters opened in less than 0.1 s, and seeks close to their ends left exactly the expected number of samples. Other multiplexers, E-AC-3 films, MP4 and M4V chapters, Windows and Linux are not covered.
+A generated film covers division, return, storage, exact joins and changed files. On a real concert of 2 h 32 min with 5.1 sound, all 22 chapters opened in less than 0.1 s, and seeks close to their ends left exactly the expected number of samples. A real concert in two M4V files gave its 22 named songs. They have a stereo track before the 5.1 one. Each song opened in less than 0.1 s and could be read to its exact end. Other multiplexers, E-AC-3 films, films whose only sound is AAC, Windows and Linux are not covered.
