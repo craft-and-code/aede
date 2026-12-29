@@ -38,6 +38,8 @@ pub enum StoreError {
     /// The file exists but is not valid JSON, typically after being edited by
     /// hand or truncated by a full disk.
     Parse(json::ParseError),
+    /// The portable backup document is not valid JSON.
+    BackupParse(json::ParseError),
     /// The independent conclusions document is not valid JSON.
     ConclusionsParse(json::ParseError),
     /// The file was written by an incompatible version.
@@ -74,6 +76,7 @@ impl std::fmt::Display for StoreError {
         match self {
             StoreError::Io(e) => write!(f, "input/output error: {e}"),
             StoreError::Parse(e) => write!(f, "unreadable catalog: {e}"),
+            StoreError::BackupParse(e) => write!(f, "unreadable backup: {e}"),
             StoreError::ConclusionsParse(e) => write!(f, "unreadable conclusions: {e}"),
             StoreError::Version { found, expected } => write!(
                 f,

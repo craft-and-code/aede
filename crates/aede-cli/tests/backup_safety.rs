@@ -81,6 +81,33 @@ impl Drop for Fixture {
 }
 
 #[test]
+fn restore_reports_a_truncated_personal_backup_as_an_unreadable_backup() {
+    let fixture = Fixture::new("truncated_personal_backup");
+    let archive = fixture.directory.join("personal.aede");
+    let result = fixture.run("backup", &archive);
+    assert!(result.status.success(), "{result:?}");
+    let document = std::fs::read_to_string(&archive).unwrap();
+    let truncated = document.trim_end().strip_suffix('}').unwrap();
+    std::fs::write(&archive, truncated).unwrap();
+
+    let selector = user::user_path(&fixture.data);
+    let mut retained = user::UserData::default();
+    retained.client_preferences.push(user::ClientPreference {
+        owner: user::LOCAL_USER.into(),
+        key: "phemios.retained".into(),
+        value: "true".into(),
+    });
+    user::save(&retained, &selector).unwrap();
+    let before = std::fs::read(&selector).unwrap();
+    let result = fixture.run("restore", &archive);
+
+    assert!(!result.status.success(), "{result:?}");
+    let error = String::from_utf8_lossy(&result.stderr);
+    assert!(error.contains("unreadable backup: invalid JSON"), "{error}");
+    assert_eq!(std::fs::read(&selector).unwrap(), before);
+}
+
+#[test]
 fn restore_preview_names_the_selected_personal_sqlite_database() {
     let fixture = Fixture::new("personal_sqlite_destination");
     let selector = user::user_path(&fixture.data);

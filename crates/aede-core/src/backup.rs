@@ -387,7 +387,7 @@ fn read_with_open(
     let text = read_document(&mut file, opened.len())?;
     check_unchanged_source(&opened, &file.metadata()?)?;
     check_unchanged_source(&opened, &std::fs::metadata(path)?)?;
-    let value = crate::json::parse_unique_keys(&text).map_err(StoreError::Parse)?;
+    let value = crate::json::parse_unique_keys(&text).map_err(StoreError::BackupParse)?;
     let backup = from_json(&value)?;
     if !matches!(backup.accounts, Part::Empty) || !matches!(backup.parental, Part::Empty) {
         crate::accounts::validate_private_read(&path_metadata, &opened)?;

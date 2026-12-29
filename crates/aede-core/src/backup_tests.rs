@@ -24,7 +24,7 @@ fn backup_read_refuses_duplicate_store_and_nested_keys() {
     );
     for document in [duplicate_top, duplicate_nested] {
         std::fs::write(&path, &document).unwrap();
-        let Err(StoreError::Parse(error)) = read(&path) else {
+        let Err(StoreError::BackupParse(error)) = read(&path) else {
             panic!("archive with duplicate keys was not refused: {document}");
         };
         assert!(error.to_string().contains("duplicate object key"));
