@@ -47,8 +47,12 @@ pub(super) async fn import(
     if report.len() > MAX_REPORT {
         return Err(invalid_query("analysis report exceeds 16 MiB"));
     }
+    let worker = admission::queued(&state.reserved.analysis)
+        .await
+        .ok_or_else(inspection::busy)?;
+    // A report in the queue must not hold up an unrelated catalogue publication.
     let reload = state.reload_gate.clone().lock_owned().await;
-    inspection::inspect(state.clone(), move |state| {
+    inspection::inspect_admitted(state.clone(), worker, move |state| {
         let _permit = permit;
         let _reload = reload;
         let document = report;
@@ -148,7 +152,10 @@ pub(super) async fn availability(
             .get::<auth::AdministrativeAccess>()
             .is_some(),
     };
-    inspection::inspect(state.clone(), move |state| {
+    let worker = admission::queued(&state.reserved.analysis)
+        .await
+        .ok_or_else(inspection::busy)?;
+    inspection::inspect_admitted(state.clone(), worker, move |state| {
         auth::confirm_access(state, &identity)?;
         let held = state.catalog.blocking_read();
         let catalog = held.as_ref().ok_or_else(unavailable)?;

@@ -1526,3 +1526,33 @@ fn sqlite_annotation_round_trip_with_two_owners_and_shared_reader() {
     );
     server.abort();
 }
+
+#[test]
+fn burst_admission_personal_work_drops_cancelled_waiters_and_keeps_followers() {
+    crate::test_support::test_runtime().block_on(async {
+        let slots = Arc::new(Semaphore::new(1));
+        let occupied = slots.clone().acquire_owned().await.unwrap();
+        let (sent, mut received) = tokio::sync::oneshot::channel();
+        let waiting = spawn_personal(slots.clone(), move || {
+            let _ = sent.send(());
+            Ok(())
+        })
+        .unwrap_or_else(|_| panic!("short contention should queue"));
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(10), waiting)
+                .await
+                .is_err()
+        );
+        let next =
+            spawn_personal(slots.clone(), || Ok(42)).unwrap_or_else(|_| panic!("queued follower"));
+        let (result, ()) = tokio::join!(next, async {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            drop(occupied);
+        });
+        assert_eq!(result.unwrap().ok(), Some(42));
+        assert!(matches!(
+            received.try_recv(),
+            Err(tokio::sync::oneshot::error::TryRecvError::Closed)
+        ));
+    });
+}

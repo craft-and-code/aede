@@ -66,7 +66,10 @@ async fn read(
     let principal = request.extensions().get::<auth::Principal>().cloned();
     personal::empty_body(&personal::body(request).await?)?;
     let indexed = state.sqlite_scan.read().await.is_some();
-    let content = inspection::inspect(state, move |state| {
+    let permit = admission::queued(&state.reserved.analysis)
+        .await
+        .ok_or_else(inspection::busy)?;
+    let content = inspection::inspect_admitted(state, permit, move |state| {
         let missing = || export_failure(ExportError::InvalidSelection);
         let render = |catalog: &Catalog, id| {
             export::report(catalog, entity.kind, id).map_err(export_failure)

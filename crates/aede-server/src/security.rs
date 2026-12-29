@@ -225,9 +225,14 @@ pub(super) async fn enforce_remote_request_budget(
             .await
             .unwrap_or_else(|_| request_timeout());
     }
-    let permit = match state.remote_request_slots.clone().try_acquire_owned() {
-        Ok(permit) => permit,
-        Err(_) => {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+    let slots = state
+        .reserved
+        .http_slots(&request)
+        .unwrap_or(&state.remote_request_slots);
+    let permit = match admission::queued(slots).await {
+        Some(permit) => permit,
+        None => {
             return error(
                 StatusCode::SERVICE_UNAVAILABLE,
                 "request_limit",
@@ -237,14 +242,17 @@ pub(super) async fn enforce_remote_request_budget(
         }
     };
     let runtime = tokio::runtime::Handle::current();
+    // Keep the receiver here so a timeout or cancellation also withdraws
+    // pending inner admissions, without interrupting an admitted write.
+    let (response, _until_return) = tokio::sync::watch::channel(());
     let task = tokio::task::spawn_blocking(move || {
         // Keep the permit in this closure. If the caller reaches its response
         // deadline, this work may still be winding down, and admitting another
         // request early would defeat the concurrency bound.
         let _permit = permit;
-        runtime.block_on(next.run(request))
+        runtime.block_on(admission::RESPONSE.scope(response, next.run(request)))
     });
-    match tokio::time::timeout(Duration::from_secs(15), task).await {
+    match tokio::time::timeout_at(deadline, task).await {
         Ok(Ok(response)) => response,
         Ok(Err(_)) => error(
             StatusCode::SERVICE_UNAVAILABLE,

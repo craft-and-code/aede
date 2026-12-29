@@ -7,17 +7,16 @@
 /// assert_eq!(normalize("Björk"), "bjork");
 /// ```
 pub fn normalize(input: &str) -> String {
-    let folded: String = input
-        .trim()
-        .to_lowercase()
-        .chars()
-        .flat_map(fold_char)
-        .collect();
-
-    let mut cleaned = String::with_capacity(folded.len());
+    // Avoid allocating an iterator buffer for every character of every
+    // catalogue name. Keep whole-string lowercasing for contextual case rules.
+    let lower = input.trim().to_lowercase();
+    let mut cleaned = String::with_capacity(lower.len());
     let mut last_was_space = true;
-    for ch in folded.chars() {
-        if ch.is_alphanumeric() {
+    for ch in lower.chars() {
+        if let Some(letters) = replacement(ch) {
+            cleaned.push_str(letters);
+            last_was_space = false;
+        } else if ch.is_alphanumeric() {
             cleaned.push(ch);
             last_was_space = false;
         } else if !last_was_space {
@@ -25,8 +24,10 @@ pub fn normalize(input: &str) -> String {
             last_was_space = true;
         }
     }
-    let cleaned = cleaned.trim().to_string();
-    strip_leading_article(&cleaned)
+    if cleaned.ends_with(' ') {
+        cleaned.pop();
+    }
+    strip_leading_article(cleaned)
 }
 
 /// A textual search falls back to the original spelling when folding erases it.
@@ -87,32 +88,33 @@ impl<'a> SearchText<'a> {
     }
 }
 
-fn strip_leading_article(s: &str) -> String {
-    const ARTICLES: [&str; 6] = ["the ", "le ", "la ", "les ", "der ", "die "];
+fn strip_leading_article(s: String) -> String {
+    const ARTICLES: [&str; 6] = ["the", "le", "la", "les", "der", "die"];
     // The "beatles the" form produced by normalizing "Beatles, The".
-    for article in ARTICLES {
-        let suffix = format!(" {}", article.trim());
-        if let Some(base) = s.strip_suffix(&suffix)
-            && !base.is_empty()
-        {
-            return base.to_string();
-        }
+    if let Some((base, article)) = s.rsplit_once(' ')
+        && ARTICLES.contains(&article)
+    {
+        return base.to_string();
     }
-    for article in ARTICLES {
-        if let Some(rest) = s.strip_prefix(article)
-            && !rest.is_empty()
-        {
-            return rest.to_string();
-        }
+    if let Some((article, rest)) = s.split_once(' ')
+        && ARTICLES.contains(&article)
+    {
+        return rest.to_string();
     }
-    s.to_string()
+    s
 }
 
 /// ASCII folding of the accented characters most common in Western artist
 /// names. Deliberately limited: no transliteration of Cyrillic or Greek,
 /// which must stay distinct.
 pub fn fold_char(c: char) -> std::vec::IntoIter<char> {
-    let replacement: &str = match c {
+    replacement(c)
+        .map_or_else(|| vec![c], |letters| letters.chars().collect())
+        .into_iter()
+}
+
+fn replacement(c: char) -> Option<&'static str> {
+    Some(match c {
         'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' | 'ā' | 'ă' | 'ą' => "a",
         'ç' | 'ć' | 'č' => "c",
         'è' | 'é' | 'ê' | 'ë' | 'ē' | 'ė' | 'ę' | 'ě' => "e",
@@ -131,7 +133,6 @@ pub fn fold_char(c: char) -> std::vec::IntoIter<char> {
         'œ' => "oe",
         'ß' => "ss",
         'þ' => "th",
-        other => return vec![other].into_iter(),
-    };
-    replacement.chars().collect::<Vec<_>>().into_iter()
+        _ => return None,
+    })
 }

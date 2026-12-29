@@ -111,7 +111,7 @@ pub(super) enum PlaybackReadFailure {
     Shutdown,
 }
 
-/// Waveform decoding and navigation may occupy inspections for seconds. Keep
+/// Large catalogue queries may occupy inspection workers for seconds. Keep
 /// explicit playback reads bounded independently so they cannot starve startup.
 /// The actual worker retains admission even after client cancellation.
 pub(super) async fn playback_read_slot(
@@ -145,11 +145,9 @@ where
     T: Send + 'static,
     F: FnOnce(&ApiState) -> Result<T, ApiError> + Send + 'static,
 {
-    let permit = state
-        .inspection_slots
-        .clone()
-        .try_acquire_owned()
-        .map_err(|_| busy())?;
+    let permit = admission::queued(&state.inspection_slots)
+        .await
+        .ok_or_else(busy)?;
     inspect_admitted(state, permit, operation).await
 }
 
