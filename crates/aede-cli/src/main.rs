@@ -117,6 +117,12 @@ fn main() {
                             "flaccompagnon".into(),
                             aede_core::json::Json::Str(aede_core::FLACCOMPAGNON_VERSION.into())
                         ),
+                        (
+                            "acoustid_default_app_key".into(),
+                            aede_core::json::Json::Bool(
+                                aede_core::acoustid::has_default_application_key()
+                            )
+                        ),
                     ]
                     .into_iter()
                     .collect()
@@ -299,8 +305,8 @@ fn main() {
             }
         }
     }
-    // Accounts and acoustic analyses lock only their publication, then reload.
-    // Other writers retain the complete read/modify/write guard.
+    // Accounts and acoustic analyses lock only their publication. Full
+    // decoding uses a read-only snapshot and remains eligible for delegation.
     let _store_lock = if holds_command_lock(command, &args) {
         match aede_core::store_lock::StoreLock::acquire(&commands::data_dir(&args)) {
             Ok(lock) => Some(lock),
@@ -358,7 +364,11 @@ fn mutates_store(command: &str) -> bool {
 }
 
 fn holds_command_lock(command: &str, args: &args::Args) -> bool {
-    !matches!(command, "accounts" | "analyze") && mutates_store_with_args(command, args)
+    match command {
+        "accounts" | "analyze" => false,
+        "check" if args.has("decode-test") => false,
+        _ => mutates_store_with_args(command, args),
+    }
 }
 
 fn mutates_store_with_args(command: &str, args: &args::Args) -> bool {
@@ -454,6 +464,7 @@ const OPTIONS: &[&str] = &[
     "pending",
     "list",
     "members",
+    "discover",
     "no-scan",
     "lyrics",
     "simple",
@@ -737,6 +748,11 @@ const OPTION_SCOPE: &[(&str, &[&str], &str)] = &[
         "leave compilations out",
     ),
     ("role", ROLE_COMMANDS, "filter by role"),
+    (
+        "discover",
+        MEMBER_COMMANDS,
+        "show linked and similar artists in the library",
+    ),
     ("members", MEMBER_COMMANDS, "show who played in it"),
     ("country", &["artists"], "filter by where an artist is from"),
     ("artist", ARTIST_COMMANDS, "narrow to one artist"),
@@ -786,7 +802,7 @@ const OPTION_SCOPE: &[(&str, &[&str], &str)] = &[
     (
         "decode-test",
         &["check"],
-        "decode complete files without audio output; prefer flac -t for FLAC",
+        "decode complete files in read-only mode; verify any available FLAC MD5",
     ),
     (
         "full",

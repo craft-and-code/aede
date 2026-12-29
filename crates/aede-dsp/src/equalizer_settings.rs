@@ -59,6 +59,8 @@ const THIRD: [f64; 31] = [
 pub struct EqualizerProfile {
     /// Global bypass (a retained right channel must have this set to true).
     pub enabled: bool,
+    /// Bypass the selected channel while keeping its authored curve.
+    pub bypassed: bool,
     /// Number of active parametric slots, one through thirty-two.
     pub band_count: usize,
     /// Retained parametric slots, including hidden slots.
@@ -76,6 +78,7 @@ impl Default for EqualizerProfile {
     fn default() -> Self {
         Self {
             enabled: false,
+            bypassed: false,
             band_count: 6,
             bands: [31.25, 125., 500., 2000., 6000., 12000.]
                 .into_iter()
@@ -130,6 +133,10 @@ impl EqualizerProfile {
             self
         }
     }
+    /// Effective activation combines the master control with the selected channel.
+    pub fn channel_enabled(&self, channel: usize) -> bool {
+        self.enabled && !self.channel_settings(channel).bypassed
+    }
     /// Selected controls, without bypassing disabled bands. Channel zero and channels above
     /// stereo use the left settings; channel one uses the right settings when unlinked.
     pub fn bands_for_channel(&self, channel: usize) -> Vec<Band> {
@@ -162,6 +169,9 @@ impl EqualizerProfile {
     }
     /// Whether the selected left or right chain changes PCM.
     fn local_active(&self) -> bool {
+        if self.bypassed {
+            return false;
+        }
         match self.mode {
             Mode::Parametric => self
                 .bands
@@ -186,21 +196,19 @@ impl EqualizerProfile {
             return Err(Error::InvalidProfile);
         }
         let mut maximum = 1_f64;
-        if self.enabled {
-            for channel in 0..2 {
-                let mut bound = 1_f64;
-                for band in self
-                    .bands_for_channel(channel)
-                    .into_iter()
-                    .filter(|b| !b.identity())
-                {
-                    bound *= response::l1_bound(band.coefficients(rate)?)?;
-                    if !bound.is_finite() {
-                        return Err(Error::InvalidProfile);
-                    }
+        for channel in (0..2).filter(|&channel| self.channel_enabled(channel)) {
+            let mut bound = 1_f64;
+            for band in self
+                .bands_for_channel(channel)
+                .into_iter()
+                .filter(|b| !b.identity())
+            {
+                bound *= response::l1_bound(band.coefficients(rate)?)?;
+                if !bound.is_finite() {
+                    return Err(Error::InvalidProfile);
                 }
-                maximum = maximum.max(bound);
             }
+            maximum = maximum.max(bound);
         }
         Ok(maximum)
     }

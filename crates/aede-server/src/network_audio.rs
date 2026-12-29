@@ -4,6 +4,8 @@ use std::net::Ipv4Addr;
 use std::sync::Mutex as BlockingMutex;
 use std::sync::atomic::AtomicBool;
 
+const PLAYBACK_LEASE: Duration = Duration::from_secs(5);
+
 pub(super) struct NetworkAudio {
     run: BlockingMutex<Option<Run>>,
     discovery: Arc<Semaphore>,
@@ -32,6 +34,21 @@ pub(super) struct Run {
     telemetry: Arc<aede_devices::NetworkTelemetry>,
 }
 impl Run {
+    fn request_stop(&mut self) {
+        if self.status == "running" {
+            self.cancelled.store(true, Ordering::Release);
+            self.status = "stopping";
+        }
+    }
+
+    fn enforce_lease(&mut self, now: Instant) {
+        if self.cancelled.load(Ordering::Acquire)
+            || now.duration_since(self.last_seen) >= PLAYBACK_LEASE
+        {
+            self.request_stop();
+        }
+    }
+
     fn summary(&self) -> serde_json::Value {
         let mut value = serde_json::json!({"id": self.id, "status": self.status});
         if let Some(code) = self.failure {
@@ -95,15 +112,14 @@ impl NetworkAudio {
         Ok(held)
     }
 
-    fn expired(&self, id: u64) -> bool {
-        self.run
-            .lock()
-            .map(|held| {
-                held.as_ref().is_none_or(|run| {
-                    run.id != id || run.last_seen.elapsed() > Duration::from_secs(5)
-                })
-            })
-            .unwrap_or(true)
+    fn enforce_lease(&self, id: u64, cancelled: &AtomicBool) {
+        if let Ok(mut held) = self.run.lock()
+            && let Some(run) = held.as_mut().filter(|run| run.id == id)
+        {
+            run.enforce_lease(Instant::now());
+        } else {
+            cancelled.store(true, Ordering::Release);
+        }
     }
     fn stop(&self, owner: &str, id: u64) -> Result<serde_json::Value, ApiError> {
         let mut held = self.run.lock().map_err(|_| unavailable())?;
@@ -117,17 +133,18 @@ impl NetworkAudio {
                     "network session not found",
                 )
             })?;
-        if run.status == "running" {
-            run.cancelled.store(true, Ordering::Release);
-            run.status = "stopping";
-        }
+        run.request_stop();
         Ok(run.summary())
     }
     fn snapshot(&self, owner: &str) -> Result<serde_json::Value, ApiError> {
         let mut run = self.run.lock().map_err(|_| unavailable())?;
         Ok(match run.as_mut().filter(|run| run.owner == owner) {
             Some(run) => {
-                run.last_seen = Instant::now();
+                let now = Instant::now();
+                run.enforce_lease(now);
+                if run.status == "running" {
+                    run.last_seen = now;
+                }
                 run.summary()
             }
             None => serde_json::Value::Null,
@@ -470,11 +487,7 @@ fn supervise(
                 _ = &mut authorization, if !cancelled.load(Ordering::Acquire) => {
                     cancelled.store(true, Ordering::Release);
                 }
-                _ = lease.tick() => {
-                    if state.network_audio.expired(id) {
-                        cancelled.store(true, Ordering::Release);
-                    }
-                }
+                _ = lease.tick() => state.network_audio.enforce_lease(id, &cancelled),
             }
         };
         if let Ok(mut held) = state.network_audio.run.lock()

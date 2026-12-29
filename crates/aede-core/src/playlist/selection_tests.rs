@@ -84,6 +84,18 @@ fn ordered_relative_absolute_and_repeated_entries_resolve_without_opening_audio(
 
 #[cfg(unix)]
 #[test]
+fn url_like_separators_inside_an_absolute_local_path_keep_the_track() {
+    let mut c = catalog();
+    let parent = Path::new(&c.files[0].path).parent().unwrap().to_owned();
+    c.files[0].path = parent.join("Disc:/one.flac").to_str().unwrap().into();
+    let entry = format!("{}/Disc://one.flac", parent.display());
+
+    assert_eq!(resolve(&c, &entry, &parent), Ok(vec![0]));
+    assert!(resolve(&c, "https://example.invalid/one.flac", &parent).is_err());
+}
+
+#[cfg(unix)]
+#[test]
 fn windows_absolute_entries_do_not_select_lookalike_relative_paths() {
     use crate::playlist::{Style, try_render};
 
@@ -130,6 +142,44 @@ fn ordinary_windows_entries_resolve_verbatim_drive_and_share_paths_unambiguously
     let parent = Path::new(verbatim_only_name).parent().unwrap();
     assert_eq!(resolve(&c, verbatim_only_name, parent), Ok(vec![0]));
     assert!(resolve(&c, r"C:\Music\Album\one.flac. ", parent).is_err());
+}
+
+#[cfg(windows)]
+#[test]
+fn ordinary_windows_drive_paths_can_contain_repeated_forward_slashes() {
+    let mut c = catalog();
+    c.files[0].path = r"\\?\C:\Music\Album\one.flac".into();
+    let parent = Path::new(r"\\?\C:\Music\Album");
+
+    assert_eq!(resolve(&c, "C://Music/Album/one.flac", parent), Ok(vec![0]));
+}
+
+#[cfg(windows)]
+#[test]
+fn explicit_verbatim_paths_cannot_borrow_a_track_by_normalizing_dot_segments() {
+    for (exact, dot, parent_segment, ordinary_parent) in [
+        (
+            r"\\?\C:\Music\Album\one.flac",
+            r"\\?\C:\Music\Album\.\one.flac",
+            r"\\?\C:\Music\Album\Other\..\one.flac",
+            r"C:\Music\Album\Other\..\one.flac",
+        ),
+        (
+            r"\\?\UNC\nas\music\Album\one.flac",
+            r"\\?\UNC\nas\music\Album\.\one.flac",
+            r"\\?\UNC\nas\music\Album\Other\..\one.flac",
+            r"\\nas\music\Album\Other\..\one.flac",
+        ),
+    ] {
+        let mut c = catalog();
+        c.files[0].path = exact.into();
+        let parent = Path::new(exact).parent().unwrap();
+
+        assert_eq!(resolve(&c, exact, parent), Ok(vec![0]));
+        assert_eq!(resolve(&c, ordinary_parent, parent), Ok(vec![0]));
+        assert!(resolve(&c, dot, parent).is_err());
+        assert!(resolve(&c, parent_segment, parent).is_err());
+    }
 }
 
 #[test]

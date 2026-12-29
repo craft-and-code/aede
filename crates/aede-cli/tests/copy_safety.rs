@@ -75,6 +75,45 @@ impl Drop for Fixture {
 }
 
 #[test]
+fn copy_all_omits_aede_state_when_the_data_directory_is_an_album_folder() {
+    use aede_core::{store, user};
+
+    let mut fixture = Fixture::new("source_protected_store");
+    let source = fixture.audio("Album/01.flac");
+    fixture.data = fixture.music.join("Album");
+    let booklet = fixture.data.join("booklet.txt");
+    std::fs::write(&booklet, b"album companion").unwrap();
+    fixture.scan();
+    let personal = user::user_path(&fixture.data);
+    user::save(&user::UserData::default(), &personal).unwrap();
+    let graph = store::catalog_path(&fixture.data);
+    let backup = fixture.data.join("catalog-v1-0.sqlite3.bak");
+    std::fs::write(&backup, b"migration snapshot").unwrap();
+    let photo_dir = fixture.data.join(aede_core::physical::assets::DIRECTORY);
+    std::fs::create_dir(&photo_dir).unwrap();
+    let photo = photo_dir.join("private.png");
+    std::fs::write(&photo, b"private collection image").unwrap();
+
+    let private_files =
+        [personal, graph, backup, photo].map(|path| (std::fs::read(&path).unwrap(), path));
+    let result = fixture.copy(&["--replace", "--extras", "all", "--safe-names"]);
+    assert!(result.status.success(), "{result:?}");
+    assert_eq!(
+        std::fs::read(fixture.output.join("Album/01.flac")).unwrap(),
+        std::fs::read(source).unwrap()
+    );
+    assert_eq!(
+        std::fs::read(fixture.output.join("Album/booklet.txt")).unwrap(),
+        b"album companion"
+    );
+    for (bytes, path) in private_files {
+        let relative = path.strip_prefix(&fixture.music).unwrap();
+        assert!(!fixture.output.join(relative).exists(), "{relative:?}");
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    }
+}
+
+#[test]
 fn copy_preflights_private_store_collisions_before_publishing_any_files() {
     use aede_core::{store, user};
 

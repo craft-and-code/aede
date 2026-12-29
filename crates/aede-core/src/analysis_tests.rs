@@ -6,6 +6,22 @@
 
 use super::*;
 
+#[test]
+fn report_import_refuses_duplicate_keys_in_the_envelope_and_measurements() {
+    for document in [
+        r#"{"format":"other","format":"flaccompagnon-report","report":{"files":[]}}"#,
+        r#"{"format":"flaccompagnon-report","report":{"files":[{"path":"/music/01.flac","p\u0061th":"/music/02.flac"}]}}"#,
+        r#"{"format":"flaccompagnon-report","report":{"files":[{"path":"/music/01.flac","clipping":{"clipped":true,"clipped":false}}]}}"#,
+    ] {
+        let error = parse_report(document).unwrap_err();
+        let message = error.to_string();
+        assert!(message.contains("duplicate object key"), "{message}");
+    }
+
+    let distinct = r#"{"format":"flaccompagnon-report","report":{"files":[{"path":"/music/01.flac"},{"path":"/music/02.flac"}]}}"#;
+    assert_eq!(parse_report(distinct).unwrap().files.len(), 2);
+}
+
 fn file_md5(path: &Path) -> std::io::Result<String> {
     file_md5_snapshot(path, |file, _| hash_file(file))
 }
@@ -74,6 +90,39 @@ fn malformed_report_file_identity_cannot_fall_back_to_weaker_matching() {
 }
 
 #[test]
+fn clipping_reports_reject_invalid_counters_without_losing_exact_values() {
+    let report = |clipping: &str| {
+        format!(
+            r#"{{"format":"flaccompagnon-report","report":{{"files":[{{"path":"/music/song.flac","clipping":{clipping}}}]}}}}"#
+        )
+    };
+    for field in ["clipped_samples", "clip_events"] {
+        for invalid in ["-1", "1.5", "\"2\"", "false", "9007199254740993.0"] {
+            let text = report(&format!(r#"{{"{field}":{invalid}}}"#));
+            assert!(parse_report(&text).is_err(), "{field}: {invalid}");
+        }
+    }
+    assert!(parse_report(&report("false")).is_err());
+    assert!(parse_report(&report(r#"{"clipped":"false"}"#)).is_err());
+
+    let text = report(r#"{"clipped_samples":9007199254740993,"clip_events":2.0,"clipped":true}"#);
+    let parsed = parse_report(&text).unwrap();
+    assert_eq!(parsed.files[0].clipped_samples, Some(9_007_199_254_740_993));
+    assert_eq!(parsed.files[0].clip_events, Some(2));
+    assert_eq!(parsed.files[0].clipped, Some(true));
+    for missing in [
+        "{}",
+        "null",
+        r#"{"clipped_samples":null,"clip_events":null,"clipped":null}"#,
+    ] {
+        let parsed = parse_report(&report(missing)).unwrap();
+        assert_eq!(parsed.files[0].clipped_samples, None);
+        assert_eq!(parsed.files[0].clip_events, None);
+        assert_eq!(parsed.files[0].clipped, None);
+    }
+}
+
+#[test]
 fn malformed_failure_values_cannot_be_imported_as_successful_results() {
     let report = |error| example("").replace("\"error\": null", &format!("\"error\": {error}"));
     for error in ["false", "42", "{}", "[]"] {
@@ -107,6 +156,9 @@ fn report_file_identity_keeps_integer_precision_before_legacy_decimal_admission(
     assert_eq!(exact.files[0].size_bytes, u64::MAX);
     assert_eq!(exact.files[0].modified_unix, 9_007_199_254_740_993);
     assert_eq!(report("42.0").unwrap().files[0].size_bytes, 42);
+    assert_eq!(report("4.2e1").unwrap().files[0].size_bytes, 42);
+    assert!(report("9007199254740993.0").is_err());
+    assert!(report("9.007199254740993e15").is_err());
     assert!(report("18446744073709551616").is_err());
 }
 
@@ -612,6 +664,19 @@ fn waiting_reports_keep_the_newest_result_when_their_paths_converge() {
         }
     }
     assert_eq!(std::fs::read(path).unwrap(), bytes);
+}
+
+#[test]
+fn report_file_rows_must_be_objects_even_when_another_result_is_valid() {
+    for invalid in ["null", "false", "42", r#""track.flac""#, "[]"] {
+        let report = format!(
+            r#"{{"format":"flaccompagnon-report","version":1,"report":{{"files":[{{"path":"/music/track.flac"}},{invalid}]}}}}"#
+        );
+        assert!(
+            matches!(parse_report(&report), Err(ImportError::Malformed(_))),
+            "accepted a non-object report row: {invalid}"
+        );
+    }
 }
 
 #[test]

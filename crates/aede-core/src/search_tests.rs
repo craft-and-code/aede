@@ -302,6 +302,27 @@ fn music_collections_share_exact_identity_matching_without_inventing_local_works
 }
 
 #[test]
+fn music_search_keeps_case_distinct_local_recording_references_separate() {
+    let catalog = model::build(
+        ["/music/Track.flac", "/music/track.flac"]
+            .into_iter()
+            .map(|path| model::tests::track(path, &[("title", "Recording")], 1000))
+            .collect(),
+        vec!["/music".into()],
+        0,
+        &[],
+    );
+    let data = UserData::default();
+    let context = Context::new(&catalog, &data, "listener");
+    for path in ["/music/Track.flac", "/music/track.flac"] {
+        let selector = format!("local:{path}");
+        let hits = musical(&context, &selector, CollectionScope::Recordings);
+        assert_eq!(hits.len(), 1, "{selector}");
+        assert_eq!(hits[0].reference.key, selector);
+    }
+}
+
+#[test]
 fn music_work_results_and_collections_admit_only_trusted_sourced_links_and_parents() {
     use crate::sources::{
         Confidence, Facts, MUSICBRAINZ, SourceRecord, Sources, TrackFacts, WorkLink, WorkParentLink,

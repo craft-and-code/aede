@@ -75,26 +75,8 @@ fn regular(metadata: &Metadata) -> bool {
     metadata.is_file() && !metadata.file_type().is_symlink()
 }
 
-fn same_file(left: &Metadata, right: &Metadata) -> bool {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt as _;
-        left.dev() == right.dev() && left.ino() == right.ino()
-    }
-    #[cfg(not(unix))]
-    {
-        // Stable descriptor IDs are not available through the supported
-        // Windows standard-library API. Retain precise metadata checks.
-        left.len() == right.len()
-            && matches!((left.modified(), right.modified()), (Ok(left), Ok(right)) if left == right)
-    }
-}
-
 fn unchanged(before: &Metadata, after: &Metadata) -> bool {
-    regular(after)
-        && same_file(before, after)
-        && before.len() == after.len()
-        && matches!((before.modified(), after.modified()), (Ok(before), Ok(after)) if before == after)
+    regular(after) && after.modified().is_ok() && crate::scan::same_file_snapshot(before, after)
 }
 
 fn audio_matches(source: &CurrentTrack<'_>, metadata: &Metadata) -> bool {
@@ -177,7 +159,7 @@ fn confined(audio: &Path, sidecar: &Path) -> Result<(), ReadError> {
 pub fn has_source(path: &Path, tag: Option<&str>, sidecar: Option<&Path>) -> bool {
     if tag.is_some_and(|text| {
         text.len() as u64 <= MAX_INPUT_BYTES
-            && super::from_tag(&path.to_string_lossy(), text).is_some()
+            && super::from_tag(&path.to_string_lossy(), text).is_some_and(|words| words.has_words())
     }) {
         return true;
     }
@@ -198,11 +180,10 @@ fn complete(origin: &Path, text: &str, source: Source) -> Result<Option<Lyrics>,
         return Err(ReadError::TooLarge);
     }
     let lines = parse_complete(text, MAX_TEXT_BYTES).map_err(|_| ReadError::TooLarge)?;
-    Ok((!lines.is_empty()).then(|| Lyrics {
-        source,
-        origin: origin.to_string_lossy().into_owned(),
-        lines,
-    }))
+    Ok(
+        Lyrics::from_lines(source, || origin.to_string_lossy().into_owned(), lines)
+            .filter(Lyrics::has_words),
+    )
 }
 
 fn tag_lyrics(path: &Path, tag: Option<&str>) -> Result<Option<Lyrics>, ReadError> {
@@ -298,8 +279,8 @@ fn read_catalogued(
             .transpose()?
             .flatten()
     };
-    if !audio_matches(
-        &source,
+    if !unchanged(
+        &opened,
         &audio.metadata().map_err(|_| ReadError::SourceChanged)?,
     ) || !unchanged(
         &opened,

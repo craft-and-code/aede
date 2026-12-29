@@ -81,6 +81,14 @@ fn a_folder_is_the_unit_and_not_an_album() {
 }
 
 #[test]
+fn files_at_the_root_have_an_extraction_destination() {
+    assert_eq!(extraction_folder("/first.flac"), Some("/"));
+    assert_eq!(extraction_folder("first.flac"), None);
+    assert_eq!(extraction_folder(r"C:\first.flac"), Some("C:\\"));
+    assert_eq!(extraction_folder(r"\\?\C:\first.flac"), Some("\\\\?\\C:\\"));
+}
+
+#[test]
 fn a_folder_that_already_holds_an_image_is_left_alone() {
     let dir = sandbox("has_image");
     let catalog = library(&dir, &[("Kind of Blue", true)]);

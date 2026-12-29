@@ -10,13 +10,19 @@ Le scan conserve la pochette déjà associée si l’image est temporairement il
 
 Quand le scan suit les liens symboliques, il conserve aussi les pistes déjà indexées sur un volume déclaré indisponible en dehors de l’arborescence suivie. Cela couvre les points de montage disparus sous un lien suivi.
 
+Quand plusieurs alias mènent au même dossier externe, le scan conserve les anciens chemins des entrées en cache sur un volume déclaré indisponible, même si le parcours passe par un autre alias en premier.
+
+Avec `--follow-symlinks`, le scan peut importer un rapport JSON FlacCompagnon via un lien symbolique. Plusieurs liens vers le même rapport comptent pour un seul import. En cas d’erreur, le scan indique le premier chemin correspondant dans l’ordre du parcours.
+
+Lorsque l’hôte signale explicitement un alias comme indisponible, le scan conserve les entrées en cache sous le chemin déclaré et le chemin résolu dans les racines sélectionnées. Cela vaut aussi quand ce scan ignore les liens symboliques.
+
 Ajouter un dossier parent conserve un sous-dossier explicitement suivi si le scan du parent ne peut pas l’atteindre, par exemple s’il est indisponible ou si le parcours ordinaire ignore un lien symbolique sur son chemin.
 
-Un sous-dossier signalé comme indisponible par l’hôte reste surveillé même si son point de montage est accessible. Si un fichier occupe ce point de montage, le scan l’ignore tant que le volume est signalé indisponible.
+Un sous-dossier signalé comme indisponible par l’hôte reste surveillé même si son point de montage est accessible. Si un fichier occupe ce point de montage, le scan l’ignore tant que le volume est signalé indisponible, y compris lorsqu’un lien symbolique mène au dossier parent.
 
 Un sous-dossier nommé explicitement peut être scanné même si son dossier parent ne peut pas être listé. Si la liste du sous-dossier est complète, le scan peut détecter les fichiers qui en ont été retirés. Les entrées des dossiers voisins illisibles sont conservées.
 
-Le choix d’inclure ou d’ignorer les éléments cachés s’applique aussi aux entrées conservées depuis le cache quand un dossier est indisponible. Un dossier caché explicitement suivi conserve ses fichiers visibles.
+Le choix d’inclure ou d’ignorer les éléments cachés s’applique aux entrées conservées depuis le cache et aux signalements d’indisponibilité. Un sous-dossier caché hors du périmètre du scan est ignoré sans avertissement. Un dossier caché explicitement suivi conserve ses fichiers visibles.
 
 Le résumé indique fichiers, albums, artistes et problèmes de lecture. Un scan réussi produit un index, pas un verdict d’intégrité audio. Les rapports FlacCompagnon présents sont rattachés aux fichiers correspondants ; les fichiers modifiés rendent leurs anciennes conclusions obsolètes. L’audio et ses tags restent intacts.
 
@@ -38,9 +44,15 @@ Pour chaque piste, le scan parcourt dans l’ordre toutes les valeurs de la date
 
 Pour les pistes APE indexées à partir d’un fichier CUE, une date `REM DATE` exploitable reste prioritaire. À défaut, Aède consulte la date d’origine de l’APE, puis son tag de date. Cette règle s’applique aussi à la décennie de l’album dans `stats`.
 
+Si l’APE devient temporairement illisible pendant le contrôle d’une feuille CUE déjà lue, le scan signale l’erreur et conserve les pistes de cette même feuille à condition que l’état de l’audio relevé plus tôt pendant le scan corresponde au catalogue.
+
 L’année doit former un nombre entier de quatre chiffres ou ouvrir une date compacte telle que `195908` ou `19590817`. Un nombre plus long, comme un horodatage Unix, ne peut pas fournir une année prise au milieu de ses chiffres.
 
 Quand plusieurs pistes partagent un identifiant MusicBrainz d’enregistrement, celui-ci garde le premier ISRC renseigné dans l’ordre du scan, même si la première piste n’en a pas. Une œuvre qui porte un identifiant MusicBrainz prend le premier titre déclaré dans le tag d’œuvre correspondant. Dans un medley, chaque titre s’applique uniquement à l’œuvre de même position. Un scan ordinaire reconstruit ces champs à partir des tags conservés.
+
+Un identifiant d’enregistrement vide dans les tags conservés laisse la piste rattachée à son enregistrement local, sauf si une valeur suivante du même tag fournit un identifiant. Les noms et identifiants de labels vides gardent leur position. Un nom vide ne crée aucun label et un identifiant vide laisse le label correspondant sans identifiant jusqu’à ce qu’une valeur exploitable soit disponible.
+
+Les titres et identifiants d’œuvres conservent leurs positions, même lorsqu’une valeur est vide ou répétée. En ID3, les chaînes UTF‑16 sans marqueur d’ordre des octets reprennent celui de la chaîne précédente dans le même champ. Utilisez `scan --full` pour actualiser les métadonnées lues avant ces corrections.
 
 Les albums aux titres composés de signes différents, comme `!!!` et `???`, restent distincts même si leur artiste et leur dossier sont identiques. Un scan normal sépare les albums auparavant fusionnés et conserve l’ancienne référence pour le titre qu’affichait le catalogue précédent.
 
@@ -66,6 +78,8 @@ Un en-tête MP4 qui indique une durée indéfinie ou utilise une version non pri
 
 Le codec d’un MP4 sans description audio exploitable reste inconnu. Le premier scan ordinaire après ce correctif relit les entrées MP4 en cache marquées AAC, y compris les pistes d’images disque.
 
+Les champs de texte personnalisés ID3 doivent avoir une description non vide. Les champs sans description sont ignorés entièrement. Utilisez `scan --full` pour actualiser les tags déjà mis en cache par un ancien lecteur.
+
 ## Images APE accompagnées d’un CUE
 
 Un fichier CUE en UTF-8 placé à côté d’un APE stéréo 16 bits à 44,1 kHz permet d’indexer les pistes d’un même disque. La ligne `FILE` désigne le nom exact de l’APE dans le même dossier. Chaque `INDEX 01` fixe le début d’une piste. La piste suivante ou la fin de l’image fixe sa limite. Le CUE fournit les titres, les interprètes, la date et le genre lorsqu’ils sont renseignés. Les feuilles qui visent un autre format ou qui comportent plusieurs entrées `FILE` sont ignorées avant la validation des métadonnées des pistes. Une feuille APE invalide ou ambiguë laisse le fichier physique dans le catalogue et peut donner lieu à un diagnostic de scan.
@@ -76,9 +90,13 @@ Le scan incrémental prend en compte les ajouts, les modifications et les suppre
 
 Les pistes sans titre s’affichent sous le nom `Track N`. Les labels hérités du fichier APE conservent leurs identifiants MusicBrainz respectifs, même si certains labels n’en ont pas.
 
+Le numéro validé dans le CUE détermine la position de la piste au catalogue, même si les tags conservés n’indiquent aucun numéro ou en indiquent un autre. Les tags bruts restent disponibles tels qu’ils ont été lus.
+
 Si une feuille déjà indexée est temporairement illisible, le scan signale l’erreur et conserve ses pistes tant que la taille et l’horodatage précis du fichier APE correspondent et qu’aucune autre feuille ne le décrit. Cette règle vaut aussi quand le parcours ne peut pas atteindre la feuille. Un scan complet ultérieur peut confirmer sa suppression.
 
 L’indexation du CUE vérifie la taille de l’APE et la précision d’horodatage fournie par le système de fichiers. Un APE modifié pendant cette étape est signalé, afin de ne pas rattacher les limites des pistes à une autre version du fichier.
+
+Avec `--follow-symlinks`, un lien vers un CUE placé à côté de l’APE peut aussi être indexé. La ligne `FILE` désigne toujours l’APE à côté du lien. La lecture revérifie son nom et les limites indexées.
 
 Le FLAC natif exige un bloc STREAMINFO initial complet et une chaîne de métadonnées correctement terminée. Les conteneurs AIFF et AIFC exigent un bloc de description audio complet. Utilisez `scan --full` pour revérifier les fichiers déjà présents dans un ancien catalogue.
 

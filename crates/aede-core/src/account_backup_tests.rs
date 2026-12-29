@@ -409,3 +409,31 @@ fn physical_originals_are_scoped_and_missing_originals_refuse_the_snapshot() {
     archive.photos.clear();
     assert!(from_json(&to_json(&archive)).is_err());
 }
+
+#[test]
+fn personal_sqlite_stages_private_account_restore_with_physical_records() {
+    let dir = Directory::new("sqlite_account_backup");
+    let original = seed(dir.path());
+    user::sqlite::migrate(dir.path()).unwrap();
+    let document = to_json(&capture(dir.path(), "alice").unwrap());
+    assert!(!document.to_string_compact().contains("Copy bob"));
+    let mut changed = original.clone();
+    changed.annotations[0].note = Some("changed".into());
+    changed.annotations[1].note = Some("keep".into());
+    user::save(&changed, &user::user_path(dir.path())).unwrap();
+    let (prepared, _) =
+        prepare(&changed, from_json(&document).unwrap(), "alice", dir.path()).unwrap();
+    stage_replacement(dir.path(), &prepared)
+        .unwrap()
+        .publish()
+        .unwrap();
+    let saved = user::load(&user::user_path(dir.path())).unwrap().unwrap();
+    assert_eq!(
+        user::to_json(&for_owner(&saved, "alice")),
+        user::to_json(&for_owner(&original, "alice"))
+    );
+    assert_eq!(
+        user::to_json(&for_owner(&saved, "bob")),
+        user::to_json(&for_owner(&changed, "bob"))
+    );
+}

@@ -16,6 +16,8 @@ Personal-store reads and complete personal imports refuse supplied non-null list
 
 Each native listen or play counter requires a readable, nonempty track reference. A track missing from the current catalogue remains a valid waiting reference.
 
+The personal store and its imports accept one play counter per owner and track. Repeated counters are refused before the store changes.
+
 There is no CSV/JSON/--output history export in the current CLI. Use backup if the history matters to you. It is private personal data, stored with annotations in user.json; the rules bundle deliberately excludes it.
 
 ## Syntax and arguments

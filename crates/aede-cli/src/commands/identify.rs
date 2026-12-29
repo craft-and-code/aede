@@ -38,7 +38,7 @@ use aede_core::{acoustid, clock};
 use crate::ui;
 
 use super::Res;
-use super::fetch::{Ask, Refusal, ask_with_backoff, defer, queue};
+use super::fetch::{Ask, Refusal, defer, queue, request_with_backoff};
 
 fn private_refusal(why: Refusal, secrets: &[String]) -> Refusal {
     match why {
@@ -119,10 +119,9 @@ pub fn run(
     // Only a live lookup needs an application key. Fetch reads it once so
     // the pass can also run with a fake transport and independent credentials.
     let key = asked.key.as_deref().ok_or_else(acoustid::no_key)?;
-    let user = asked.user_key.as_deref();
-    let secrets: Vec<_> = [Some(key), user]
-        .into_iter()
-        .flatten()
+    let user_key = asked.acoustid_user_key.as_deref();
+    let secrets: Vec<_> = std::iter::once(key)
+        .chain(user_key)
         .map(str::to_owned)
         .collect();
 
@@ -148,24 +147,19 @@ pub fn run(
             continue;
         };
 
-        let url = acoustid::lookup_url(
+        let lookup = acoustid::Lookup::new(
             key,
-            user,
+            user_key,
             &target.fingerprint.data,
             target.fingerprint.seconds,
         );
-        let answer = match ask_with_backoff(transport, &url, backoff)
+        let answer = match request_with_backoff(|| transport.acoustid_lookup(&lookup), backoff)
             .map_err(|why| private_refusal(why, &secrets))
         {
             Ok(answer) => answer,
             Err(why @ Refusal::AuthorizationRejected(_)) => {
                 println!();
-                let advice = if user.is_none() {
-                    acoustid::no_user_key()
-                } else {
-                    "Check the configured keys.".into()
-                };
-                return Err(format!("AcoustID refused: {why}. {advice}").into());
+                return Err(format!("AcoustID refused: {why}. Check the configured key.").into());
             }
             Err(why) if why.must_stop() => return Err(why.into()),
             Err(why) if defer(&mut pending, target, retried, &why) => {
@@ -189,6 +183,14 @@ pub fn run(
                 println!();
                 let refusal = super::secret_output::redact(refusal, &secrets);
                 return Err(format!("AcoustID refused: {refusal}").into());
+            }
+            Err(
+                error @ (acoustid::LookupFailure::UserKeyRequired
+                | acoustid::LookupFailure::InvalidApplicationKey
+                | acoustid::LookupFailure::InvalidUserKey),
+            ) => {
+                println!();
+                return Err(error.to_string().into());
             }
             Err(acoustid::LookupFailure::Malformed(reason)) => {
                 invalid_response.get_or_insert_with(|| reason.to_owned());

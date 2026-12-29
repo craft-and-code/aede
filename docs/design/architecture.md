@@ -64,7 +64,7 @@ The graph is already usable at M0, with no network access at all: `aede artist "
 
 ## A few choices worth knowing about
 
-**The catalog can use embedded SQLite.** `aede migrate-sqlite` selects a per-directory SQLite catalogue with dedicated typed graph tables and indexed presentation. Tags and variable metadata remain JSON; account and personal stores remain independent JSON files. `schema.sql` is executed by catalogue publication and migration. See [Embedded SQLite catalogue](../coding/sqlite-track-prototype.md).
+**The catalog can use embedded SQLite.** `aede migrate-sqlite` selects a per-directory SQLite catalogue with dedicated typed graph tables and indexed presentation. Tags and variable metadata remain JSON. Independent personal storage defaults to JSON and can move to SQLite with [an explicit command](../cli/migrate-sqlite.md). Credentials remain in the separate accounts file. `schema.sql` is executed by catalogue publication and migration. See [Embedded SQLite catalogue](../coding/sqlite-track-prototype.md).
 
 **Raw tags are kept per file.** The graph can therefore be rebuilt entirely without touching the disk, which is what makes the incremental scan possible and will allow undoing an automatic correction.
 

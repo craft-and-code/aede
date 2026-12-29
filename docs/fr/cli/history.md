@@ -18,6 +18,8 @@ La lecture du magasin personnel et les imports personnels complets refusent les 
 
 Chaque écoute native ou compteur doit indiquer une référence de piste lisible et non vide. Une piste absente du catalogue actuel conserve une référence valide en attente de rattachement.
 
+Le magasin personnel et ses imports acceptent un seul compteur par propriétaire et par piste. La présence d’un doublon entraîne un refus avant toute modification du magasin.
+
 ## Syntaxe et arguments
 
 ```text

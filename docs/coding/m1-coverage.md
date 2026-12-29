@@ -34,6 +34,34 @@ These are reviewed scenarios and boundaries. Individual files and callers outsid
 | Label logo searches | Local MusicBrainz selectors, verified redirects, retained reviews and the fallback through tagged editions. | A rejected label identity cannot be rediscovered through a local tag or the label credit of an edition. A different exact local ID remains usable. |
 | Lyrics edition timing | MusicBrainz length lookup when the local audio lacks a usable duration and the same recording appears on more than one disc. | A local disc number of zero follows the catalogue's first-disc convention. A positive disc number still selects the exact medium. |
 
+## Focused revalidation (2026-12-28)
+
+| User path | Evidence on the validated engine |
+| --- | --- |
+| Identify a track and review the claim | Focused AcoustID and CLI review fixtures cover replacement of audio after fingerprinting, retained reviews when a provider answer fails, and persistent acceptance, rejection and undo. |
+| Preview enrichment before making a request | The combined fetch dry run checks offline, read-only behaviour. Scoped artwork fixtures cover preservation of guest credits and exact local contributor choices. |
+| Open a suggested artist and album | Nine core cases cover separate relationship and similarity rankings, private omissions, and current acoustic evidence. A disposable four-album catalogue exercised the optimized CLI: a shared performer produced a linked artist, a shared genre produced a similar artist, both exact album references opened, and the catalogue matched its pre-read bytes. The workspace gate also exercised HTTP, both OpenSubsonic artist-info methods and the MCP relay. Three Phémios development tests checked the same response contract, including source identity and stale results. |
+
+All 33 focused Aède tests and the three Phémios frontend tests passed. No new defect was confirmed on these paths. Live provider and interactive client acceptance remain tracked below.
+
+## Live validation on macOS (2026-12-28)
+
+| User path | Observed result |
+| --- | --- |
+| Open an enriched artist, album and track in Phémios | The native development executable with the frontend built from the same working tree opened a disposable catalogue. The artist page showed the biography, country and discography, including missing titles. The album showed its retrieved cover and the two tracks with synchronized lyrics. |
+| Identify a track and review or write its tags | The AcoustID service returned seven candidates with its documented temporary application key. In Phémios, the user-facing flow selected a recording, listed MusicBrainz editions, selected an edition and track position, and presented the exact changes for confirmation. A write to one disposable FLAC kept the encoded audio SHA-256 identical, backed up the prior tags and invalidated the acoustic draft. The source FLAC retained its prior edition ID. |
+| Preview Fanart.tv artwork | A native development probe used the retained key through Phémios's protected configuration and normal credential attachment. A test account received a valid PNG artist-logo candidate from the Aède preview endpoint. Previewing requires an explicit request and an accepted candidate before publication. |
+| Fetch the public sources directly | MusicBrainz stored four artist or album claims and four recording-credit results, and returned a discography after a delayed retry. Wikidata and Wikipedia supplied two portraits and two biographies. Cover Art Archive supplied both missing covers and LRCLIB supplied two synchronized lyrics sidecars. The label pass hit the provider's rate limit on both attempts, so the subsequent Discogs pass did not finish. An additional contributor portrait lookup was also rate-limited after the two artist portraits were saved. |
+
+The locked offline Aède gate passed, including 5,830 Rust tests, four doctests, six patched Vorbis tests and the optimized build. Phémios passed 168 Node tooling tests, 3,762 frontend tests and 192 native App tests, plus its frontend and native development builds. One frontend test and nine Aède cases were skipped or ignored by their suites.
+
+The bulk lyrics path omits the provider marker on an exact timed LRCLIB hit. Version-choice and fallback results already attach a marker. The missing metadata does not prevent display or synchronization of the sidecar.
+
+On the next direct attempt, MusicBrainz stored both label identities. Discogs refused the linked Blackened label biography with HTTP 401. The contributor-portrait retry remained rate-limited.
+
+The two-key Phémios build retained both keys across a restart. The first lookup surfaced AcoustID's explicit refusal of the user key. After replacing the key, the same native tag-editor lookup identified Metallica's “Battery” and opened its MusicBrainz editions, including the 1986 release of `Master of Puppets`. A separate Phémios enrichment task delegated to the Aède CLI identified all four fingerprinted tracks in the disposable catalogue.
+
 ## Still open
 
-- Acceptance remains open with a real OpenSubsonic client, interactive Phémios, fresh provider responses, the AcoustID user-key transition and other target platforms. The delegated CLI built without `fetch` still needs an end-to-end capability check.
+- Acceptance remains open for actual OpenSubsonic clients and other target platforms. The delegated CLI built without `fetch` still needs an end-to-end capability check.
+- Retry the Wikimedia contributor portrait after its rate limit clears. Discogs label biography acceptance requires a successful provider response. AcoustID's mandatory user-key policy starts on 2027-01-01.

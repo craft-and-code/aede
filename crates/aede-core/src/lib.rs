@@ -16,6 +16,7 @@ pub mod acoustic;
 pub mod acoustid;
 pub mod acoustid_submission;
 pub mod analysis;
+pub mod artist_discovery;
 pub mod artist_merge;
 pub mod artwork;
 pub mod atomic_file;

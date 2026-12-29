@@ -443,13 +443,7 @@ impl Controller {
             }
             let startup_deadline = Instant::now() + Duration::from_secs(30);
             let status = self
-                .reply(
-                    id,
-                    MEDIA,
-                    "MEDIA_STATUS",
-                    Instant::now() + Duration::from_secs(30),
-                    Some(url),
-                )
+                .reply(id, MEDIA, "MEDIA_STATUS", startup_deadline, Some(url))
                 .await?;
             let first = media_status(&status)?;
             let session = media_field(first, "mediaSessionId")
@@ -476,8 +470,12 @@ impl Controller {
             let mut last_status = Instant::now();
             let mut polls = None;
             while !finished {
-                if live && !playing && Instant::now() >= startup_deadline {
-                    return Err("Cast live start timed out before PLAYING acknowledgement".into());
+                if !playing && Instant::now() >= startup_deadline {
+                    return Err(if live {
+                        "Cast live start timed out before PLAYING acknowledgement".into()
+                    } else {
+                        "Cast start timed out before PLAYING acknowledgement".into()
+                    });
                 }
                 if Instant::now() >= next_poll {
                     let id = self
@@ -491,7 +489,7 @@ impl Controller {
                     next_poll = Instant::now() + Duration::from_secs(2);
                 }
                 let mut deadline = next_poll.min(last_status + REQUEST_TIMEOUT);
-                if live && !playing {
+                if !playing {
                     deadline = deadline.min(startup_deadline);
                 }
                 let message = match self.next(deadline).await? {

@@ -132,14 +132,15 @@ impl Fixture {
     }
 
     pub fn full_scan(&self, unavailable: Option<&Path>) -> Output {
+        self.full_scan_following(unavailable, true)
+    }
+
+    pub fn full_scan_following(&self, unavailable: Option<&Path>, follow: bool) -> Output {
         let mut command = self.command();
-        command.args([
-            "scan",
-            "--follow-symlinks",
-            "--full",
-            "--threads=1",
-            "--json",
-        ]);
+        command.args(["scan", "--full", "--threads=1", "--json"]);
+        if follow {
+            command.arg("--follow-symlinks");
+        }
         if let Some(path) = unavailable {
             command.arg("--replace").arg(&self.root);
             let roots = Json::Arr(vec![Json::Str(path.to_str().unwrap().into())]);

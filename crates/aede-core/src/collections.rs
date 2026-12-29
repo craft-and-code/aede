@@ -12,14 +12,9 @@ use std::collections::{BTreeMap, BTreeSet};
 mod radio;
 pub use radio::{CollectionRadio, validate_uuid as validate_radio_uuid};
 
-/// Versioned storage discriminator, refused as unknown grammar by older engines.
-pub const PREFIX: &str = "manual-v1:";
-/// Bounded manual membership and playback selection.
-pub const MAX_TRACKS: usize = 4096;
-/// Complete definition including retained source rule.
-pub const MAX_DEFINITION_BYTES: usize = 512 * 1024;
-/// One atomic edit may contain this many references; album selectors are capped at 128.
-pub const MAX_EDIT_REFERENCES: usize = MAX_TRACKS;
+pub use aede_collections::{
+    MAX_DEFINITION_BYTES, MAX_EDIT_REFERENCES, MAX_MEMBERS as MAX_TRACKS, PREFIX, validate_name,
+};
 
 /// A set of original catalogue references, never a positional ID or a playlist order.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -43,14 +38,7 @@ struct Document {
 impl ManualCollection {
     /// Decode and validate the reserved definition without resolving missing members.
     pub fn decode(expression: &str) -> Result<Self, String> {
-        if expression.len() > MAX_DEFINITION_BYTES {
-            return Err("Manual collection exceeds its byte budget.".into());
-        }
-        let text = expression
-            .strip_prefix(PREFIX)
-            .ok_or("Not a manual collection.")?;
-        let doc: Document =
-            serde_json::from_str(text).map_err(|_| "Invalid manual collection document.")?;
+        let doc: Document = aede_collections::decode_manual(expression)?;
         if doc.version != 1 || doc.tracks.len() > MAX_TRACKS {
             return Err("Unsupported or oversized manual collection.".into());
         }
@@ -103,37 +91,31 @@ impl ManualCollection {
             radios: self.radios.values().cloned().collect(),
             rule: self.rule.clone(),
         };
-        let result = format!(
-            "{PREFIX}{}",
-            serde_json::to_string(&doc).map_err(|e| e.to_string())?
-        );
-        if result.len() > MAX_DEFINITION_BYTES {
-            return Err("Manual collection exceeds its byte budget.".into());
-        }
-        Ok(result)
+        aede_collections::encode_manual(&doc)
     }
     /// Resolve the complete smart selection once, including attributed/private predicates.
     pub fn freeze(rule: &str, context: &query::Context<'_>) -> Result<Self, String> {
-        validate_smart_rule(rule)?;
-        let parsed = query::parse(rule).map_err(|e| e.to_string())?;
-        if let Some((kind, value)) = query::unknown_values(&parsed, context).into_iter().next() {
-            return Err(format!("No {kind} matches {value:?}."));
-        }
-        let rows = query::run(&parsed, context);
-        if rows.len() > MAX_TRACKS {
-            return Err("Manual collection exceeds 4096 tracks; nothing was changed.".into());
-        }
-        let tracks = rows
-            .into_iter()
-            .map(|id| {
-                EntityRef::of(context.catalog, EntityKind::Track, id)
-                    .ok_or("Track identity unavailable.".to_string())
-            })
-            .collect::<Result<_, _>>()?;
+        let frozen = aede_collections::freeze(rule, |rule| {
+            let parsed = query::parse(rule).map_err(|e| e.to_string())?;
+            if let Some((kind, value)) = query::unknown_values(&parsed, context).into_iter().next()
+            {
+                return Err(format!("No {kind} matches {value:?}."));
+            }
+            let rows = query::run(&parsed, context);
+            if rows.len() > MAX_TRACKS {
+                return Err("Manual collection exceeds 4096 tracks; nothing was changed.".into());
+            }
+            rows.into_iter()
+                .map(|id| {
+                    EntityRef::of(context.catalog, EntityKind::Track, id)
+                        .ok_or("Track identity unavailable.".to_string())
+                })
+                .collect::<Result<_, _>>()
+        })?;
         let result = Self {
-            tracks,
+            tracks: frozen.members,
             radios: BTreeMap::new(),
-            rule: Some(rule.to_owned()),
+            rule: Some(frozen.rule),
         };
         result.encode()?;
         Ok(result)
@@ -203,7 +185,7 @@ impl ManualCollection {
                 }
                 EntityKind::Release => {
                     albums += 1;
-                    if albums > 128 {
+                    if albums > aede_collections::MAX_GROUPS {
                         return Err("Select up to 128 albums per edit.".into());
                     }
                     let release = reference
@@ -225,13 +207,7 @@ impl ManualCollection {
                 }
                 _ => return Err("Manual collections accept albums and tracks only.".into()),
             };
-            for track in tracks {
-                if add {
-                    result.tracks.insert(track);
-                } else {
-                    result.tracks.remove(&track);
-                }
-            }
+            aede_collections::edit_members(&mut result.tracks, add, tracks);
         }
         result.encode()?;
         Ok(result)
@@ -257,10 +233,9 @@ impl Collection {
     pub fn revision(&self) -> String {
         use md5::{Digest, Md5};
         let mut hash = Md5::new();
-        hash.update(self.id.as_bytes());
-        hash.update((self.name.len() as u64).to_le_bytes());
-        hash.update(self.name.as_bytes());
-        hash.update(self.expression.as_bytes());
+        aede_collections::write_revision(&self.id, &self.name, &self.expression, |bytes| {
+            hash.update(bytes)
+        });
         format!("{:x}", hash.finalize())
     }
 }
@@ -276,9 +251,9 @@ pub fn edit_definition(
         "freeze" if references.is_empty() => {
             ManualCollection::freeze(expression, context)?.encode()
         }
-        "automatic" if references.is_empty() => ManualCollection::decode(expression)?
-            .rule
-            .ok_or_else(|| "This manual collection has no retained intelligent rule.".into()),
+        "automatic" if references.is_empty() => {
+            aede_collections::reactivate(ManualCollection::decode(expression)?.rule)
+        }
         "add" | "remove" => ManualCollection::decode(expression)?
             .edit(context.catalog, action == "add", references)?
             .encode(),
@@ -286,30 +261,14 @@ pub fn edit_definition(
     }
 }
 
-/// Admit a name supplied by an editor or API selector. Older stored names remain readable.
-pub fn validate_name(name: &str) -> Result<(), &'static str> {
-    if name.trim().is_empty() || name.len() > 256 {
-        return Err("name must contain 1 to 256 bytes");
-    }
-    Ok(())
-}
-
 /// Validate a user-editable intelligent rule without accepting opaque manual membership.
 pub fn validate_smart_rule(rule: &str) -> Result<(), String> {
-    if rule.trim().is_empty() || rule.len() > 8192 || rule.starts_with(PREFIX) {
-        return Err("An intelligent rule must contain 1 to 8192 bytes.".into());
-    }
-    query::parse(rule).map_err(|e| e.to_string())?;
-    Ok(())
+    aede_collections::parse_rule(rule, query::parse).map(|_| ())
 }
 
 /// Replace only an intelligent definition; manual membership requires explicit restoration first.
 pub fn replace_smart_rule(current: &str, replacement: &str) -> Result<String, String> {
-    if current.starts_with(PREFIX) {
-        return Err("Restore the original rule before editing a manual collection's rule.".into());
-    }
-    validate_smart_rule(replacement)?;
-    Ok(replacement.to_owned())
+    aede_collections::replace_rule(current, replacement, query::parse)
 }
 
 #[cfg(test)]

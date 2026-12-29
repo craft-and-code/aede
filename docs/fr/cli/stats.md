@@ -20,7 +20,7 @@ Les codes pays utilisent deux lettres ASCII. Si une donnée conservée fournit u
 
 Un WAV extensible dont l’identifiant de format est inconnu (`wav_0xfffe`) reste dans la catégorie `Unknown` même si son débit est disponible. Les tableaux de pistes et d’albums laissent le champ `lossless` indéterminé lorsque c’est la seule information disponible sur l’encodage.
 
-Le poids du dossier de données inclut le catalogue JSON ou SQLite actif, ses fichiers de journal et de mémoire partagée SQLite s’ils sont présents, ainsi que `conclusions.json`, `user.json` et `sources.json`. Les durées et tailles cumulées plafonnent au plus grand entier pris en charge si des mesures malformées ou importées dépassent cette capacité ; les valeurs usuelles sont additionnées exactement.
+Le poids du dossier de données inclut le catalogue JSON ou SQLite actif et ses fichiers de reprise, `conclusions.json`, `integrity.json`, `user.json`, `sources.json`, ainsi que `personal.sqlite3` et son journal d’annulation s’ils sont présents. Les durées et tailles cumulées plafonnent au plus grand entier pris en charge si des mesures malformées ou importées dépassent cette capacité ; les valeurs usuelles sont additionnées exactement.
 
 Aucune métadonnée ni musique n’est modifiée. Si un nombre surprend, consulter roots et doctor, puis refaire un scan. Un catalogue absent demande un scan ; --data ne désigne pas le dossier musical à lire.
 

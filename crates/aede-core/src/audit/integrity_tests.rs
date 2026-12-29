@@ -124,6 +124,67 @@ fn m0_audit_flac_crc_checks_reject_missing_whole_frames_when_the_sample_total_is
 }
 
 #[test]
+fn flac_checksum_verification_rejects_reordered_frames_with_unchanged_checksums() {
+    let bytes = fixture("track.flac");
+    let original = AudioCopy::new("flac", &bytes);
+    let mut source = std::fs::File::open(original.path()).unwrap();
+    let (info, audio_start) = crate::audit::flac::read_stream_info(&mut source).unwrap();
+    let audio_start = audio_start as usize;
+    let audio = &bytes[audio_start..];
+    let mut reader = BitReader::new(audio);
+    let first = crate::audit::flac::read_frame(&mut reader, &info).unwrap();
+    let second = crate::audit::flac::read_frame(&mut reader, &info).unwrap();
+    assert_eq!(check(original.path()).unwrap().verdict, Verdict::Intact);
+
+    let reordered = [
+        &bytes[..audio_start],
+        &audio[first.span.end..second.span.end],
+        &audio[..first.span.end],
+        &audio[second.span.end..],
+    ]
+    .concat();
+    let file = AudioCopy::new("flac", &reordered);
+    let report = check(file.path()).unwrap();
+    assert!(
+        matches!(&report.verdict, Verdict::Damaged { detail } if detail.contains("unexpected frame number")),
+        "{report:?}"
+    );
+    assert_eq!(std::fs::read(file.path()).unwrap(), reordered);
+}
+
+#[test]
+fn variable_flac_blocks_use_the_coded_sample_position() {
+    let mut metadata = b"fLaC\x80\0\0\x22".to_vec();
+    metadata.extend_from_slice(&192u16.to_be_bytes());
+    metadata.extend_from_slice(&192u16.to_be_bytes());
+    metadata.extend_from_slice(&[0; 6]); // frame size bounds are unknown
+    metadata.extend_from_slice(&((44_100u64 << 44) | (15 << 36) | 384).to_be_bytes());
+    metadata.extend_from_slice(&[0; 16]); // no audio MD5
+
+    let frame = |coded: &[u8]| {
+        let mut bytes = vec![0xff, 0xf9, 0x10, 0x08]; // variable, 192 samples, mono PCM16
+        bytes.extend_from_slice(coded);
+        bytes.push(crc::crc8(&bytes));
+        bytes.extend_from_slice(&[0, 0, 0]); // constant zero subframe
+        bytes.extend_from_slice(&crc::crc16(&bytes).to_be_bytes());
+        bytes
+    };
+    for (number, valid) in [([0xc3, 0x80], true), ([0xc3, 0x81], false)] {
+        let bytes = [metadata.clone(), frame(&[0]), frame(&number)].concat();
+        let file = AudioCopy::new("flac", &bytes);
+        let report = check(file.path()).unwrap();
+        if valid {
+            assert_eq!(report.verdict, Verdict::Intact);
+        } else {
+            assert!(
+                matches!(&report.verdict, Verdict::Damaged { detail } if detail.contains("unexpected sample position")),
+                "{report:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn ogg_checks_packet_boundaries_even_when_each_page_crc_matches() {
     fn page(serial: u32, sequence: u32, flags: u8, segments: &[u8]) -> Vec<u8> {
         let mut page = vec![0; 27];
@@ -175,6 +236,21 @@ fn ogg_checks_packet_boundaries_even_when_each_page_crc_matches() {
             [&first[..], &partial, &page(1, 2, 4, &[])].concat(),
             Some("unfinished packet"),
         ),
+        (
+            "an empty final page may close a complete stream",
+            [&first[..], &page(1, 1, 4, &[])].concat(),
+            None,
+        ),
+        (
+            "beginning page without a packet",
+            page(1, 0, 6, &[]),
+            Some("empty beginning"),
+        ),
+        (
+            "beginning page with an empty packet",
+            page(1, 0, 6, &[0]),
+            Some("empty beginning"),
+        ),
     ] {
         let file = AudioCopy::new("ogg", &data);
         let verdict = check(file.path()).unwrap().verdict;
@@ -187,6 +263,41 @@ fn ogg_checks_packet_boundaries_even_when_each_page_crc_matches() {
             assert_eq!(verdict, Verdict::Intact, "{name}");
         }
         assert_eq!(std::fs::read(file.path()).unwrap(), data);
+    }
+}
+
+#[test]
+fn ogg_integrity_rejects_unsupported_page_headers_with_valid_checksums() {
+    let original = fixture("track.ogg");
+    let first_page_end = {
+        let table_end = 27 + usize::from(original[26]);
+        table_end
+            + original[27..table_end]
+                .iter()
+                .copied()
+                .map(usize::from)
+                .sum::<usize>()
+    };
+    let control = AudioCopy::new("ogg", &original);
+    assert_eq!(check(control.path()).unwrap().verdict, Verdict::Intact);
+
+    for (field, invalid, reason) in [
+        (4, 1, "unsupported Ogg page version"),
+        (5, original[5] | 0x80, "reserved Ogg page flags"),
+    ] {
+        let mut bytes = original.clone();
+        bytes[field] = invalid;
+        bytes[22..26].fill(0);
+        let checksum = crc::crc32_ogg(&bytes[..first_page_end]);
+        bytes[22..26].copy_from_slice(&checksum.to_le_bytes());
+        let file = AudioCopy::new("ogg", &bytes);
+        let report = check(file.path()).unwrap();
+        assert!(
+            matches!(&report.verdict, Verdict::Damaged { detail } if detail.contains(reason)),
+            "{reason}: {report:?}"
+        );
+        assert_eq!(report.units, 0);
+        assert_eq!(std::fs::read(file.path()).unwrap(), bytes);
     }
 }
 

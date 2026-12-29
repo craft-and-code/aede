@@ -24,6 +24,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::model::{Catalog, EntityKind, Id, Release};
 use crate::text;
+pub use aede_annotations::{Change, Edit, labels_of};
 
 #[path = "user_waiting.rs"]
 mod waiting;
@@ -57,7 +58,10 @@ pub use listening_buckets::{
 };
 #[path = "user_identity.rs"]
 mod identity;
-pub(crate) use identity::{ReferenceIndex, legacy_release_parent_key};
+/// Optional per-owner SQLite storage and explicit format switches.
+#[path = "user_sqlite.rs"]
+pub mod sqlite;
+pub(crate) use identity::{ReferenceIndex, legacy_release_parent_key, personal_targets};
 #[path = "user_preferences.rs"]
 mod preferences;
 pub use preferences::{ClientPreference, valid_preference};
@@ -402,9 +406,24 @@ impl Default for EntityRef {
 }
 
 impl Annotation {
+    /// Apply a common personal edit without touching playback or release preferences.
+    pub fn edit(&mut self, edit: Edit<'_>, now: u64) -> Result<Change, &'static str> {
+        let change = aede_annotations::Fields {
+            loved: &mut self.loved,
+            rating: &mut self.rating,
+            note: &mut self.note,
+            tags: &mut self.tags,
+        }
+        .apply(edit)?;
+        if change.changed {
+            self.mark_updated(now);
+        }
+        Ok(change)
+    }
+
     /// Stamp an edit without letting a backward clock make older imports newer.
     pub fn mark_updated(&mut self, now: u64) {
-        self.updated_at = self.updated_at.max(self.created_at).max(now);
+        self.updated_at = aede_annotations::updated_at(self.created_at, self.updated_at, now);
     }
 
     /// `true` when the record says nothing at all and can be dropped.
@@ -413,20 +432,11 @@ impl Annotation {
     /// leave an empty one that a listing would then have to filter out — and
     /// that an export would carry for ever.
     pub fn is_empty(&self) -> bool {
-        // A note of `Some("")` says nothing, the same as `None` — the
-        // difference between the two is an implementation detail (typed
-        // empty text, an empty `--file`, a round trip through export and
-        // import) that nobody looking at this record should have to know
-        // about. Treating it as content would keep a record alive, and
-        // therefore visible, for having said nothing at all.
-        !self.loved
-            && !self.album_hidden
+        !self.album_hidden
             && self.excluded_videos.is_empty()
             && !self.preferred_edition
             && self.album_dsp.is_none()
-            && self.rating.is_none()
-            && self.note.as_deref().is_none_or(|n| n.trim().is_empty())
-            && self.tags.is_empty()
+            && aede_annotations::is_empty(self.loved, self.rating, self.note.as_deref(), &self.tags)
     }
 }
 
@@ -545,7 +555,7 @@ pub struct Collection {
 /// The log answers "what did I listen to last night"; the counters answer
 /// everything that needs all of history. Bounding the first keeps the file
 /// small without costing the second anything.
-pub const HISTORY_LIMIT: usize = 500;
+pub use aede_history::HISTORY_LIMIT;
 /// Global journal capacity, independent of per-owner retention. Publication
 /// refuses this bound rather than evicting another owner's records.
 pub const HISTORY_STORE_LIMIT: usize = HISTORY_LIMIT * aede_accounts::MAX_ACCOUNTS;
@@ -929,7 +939,7 @@ impl UserData {
         &mut self.relation_annotations[index]
     }
 
-    /// Copies everything said about one target onto another.
+    /// Copies annotations, transferring playback settings only between targets of the applicable kind.
     ///
     /// Returns `false` when there was nothing to copy — which is worth telling
     /// the user, since a silent success there means they typed the wrong name
@@ -940,10 +950,11 @@ impl UserData {
         };
         let target = self.entry(owner, to, now);
         target.loved = source.loved;
-        target.album_hidden = to.kind == EntityKind::Track && source.album_hidden;
-        target.album_dsp = (to.kind == EntityKind::Release)
-            .then_some(source.album_dsp)
-            .flatten();
+        match (from.kind, to.kind) {
+            (EntityKind::Track, EntityKind::Track) => target.album_hidden = source.album_hidden,
+            (EntityKind::Release, EntityKind::Release) => target.album_dsp = source.album_dsp,
+            _ => {}
+        }
         target.rating = source.rating;
         target.note = source.note.clone();
         target.tags = source.tags;
@@ -999,28 +1010,7 @@ impl UserData {
             .iter_mut()
             .find(|c| c.owner == owner && &c.track == track)
         {
-            counter.count = counter.count.saturating_sub(1);
-            counter.completed_count = counter
-                .completed_count
-                .saturating_sub(u32::from(removed.completed));
-            listening_totals::undo(counter, &removed);
-            // An imported total can carry a newer date than any retained row.
-            // Recompute only if the removed visit could account for the date.
-            if counter.last_played <= removed.at {
-                counter.last_played = self
-                    .plays
-                    .iter()
-                    .filter(|p| p.owner == owner && &p.track == track)
-                    .map(|p| p.at)
-                    .chain(
-                        self.scrobbles
-                            .iter()
-                            .filter(|p| p.owner == owner && &p.track == track)
-                            .map(|p| p.at_ms / 1000),
-                    )
-                    .max()
-                    .unwrap_or(0);
-            }
+            listening_totals::undo(counter, &removed, &self.plays, &self.scrobbles);
         }
         self.counts
             .retain(|c| c.count > 0 || c.owner != owner || &c.track != track);
@@ -1099,10 +1089,11 @@ impl UserData {
         {
             Some(counter) => {
                 listening_totals::record(counter, &play);
-                counter.count = counter.count.saturating_add(1);
-                counter.completed_count = counter
-                    .completed_count
-                    .saturating_add(u32::from(play.completed));
+                aede_history::Counts {
+                    visits: &mut counter.count,
+                    completions: &mut counter.completed_count,
+                }
+                .record(play.completed);
                 counter.last_played = counter.last_played.max(play.at);
             }
             None => self.counts.push(PlayCount {
@@ -1199,16 +1190,13 @@ pub fn user_path(data_dir: &std::path::Path) -> std::path::PathBuf {
     data_dir.join(USER_FILE)
 }
 
-/// Saves what the user wrote, atomically.
-///
-/// Written **pretty**, unlike the catalog. The catalog is machine output that
-/// nobody reads; this file is the one a user may want to open, grep, or repair
-/// by hand after a bad restore, and it is small enough for that to cost
-/// nothing.
-/// An exclusive temporary output prevents an existing temporary symlink from
-/// being followed; a symlink at the final path is refused.
+/// Save through the selected backend under the data-directory writer lock.
 pub fn save(data: &UserData, path: &std::path::Path) -> Result<(), crate::store::StoreError> {
-    stage(data, path)?
+    let document = validated_document(data)?;
+    if let Some(db) = sqlite::selected(path)? {
+        return sqlite::save(&db, document);
+    }
+    stage_json(document, path)?
         .publish()
         .map_err(std::io::Error::other)?;
     Ok(())
@@ -1218,6 +1206,24 @@ pub(crate) fn stage(
     data: &UserData,
     path: &std::path::Path,
 ) -> Result<crate::copy::TemporaryOutput, crate::store::StoreError> {
+    let document = validated_document(data)?;
+    if let Some(db) = sqlite::selected(path)? {
+        return sqlite::stage(&db, document);
+    }
+    stage_json(document, path)
+}
+
+fn stage_json(
+    document: crate::json::Json,
+    path: &std::path::Path,
+) -> Result<crate::copy::TemporaryOutput, crate::store::StoreError> {
+    let text = document
+        .to_string_pretty_bounded(USER_MAX_BYTES)
+        .map_err(|_| crate::store::StoreError::Invalid("personal store byte limit exceeded"))?;
+    Ok(crate::atomic_file::stage(path, text.as_bytes())?)
+}
+
+fn validated_document(data: &UserData) -> Result<crate::json::Json, crate::store::StoreError> {
     if data
         .annotations
         .iter()
@@ -1246,14 +1252,23 @@ pub(crate) fn stage(
     external::validate(data)?;
     crate::listen_later::codec::validate(&data.listen_later)?;
     listening_buckets::validate(data)?;
-    let text = to_json(data)
-        .to_string_pretty_bounded(USER_MAX_BYTES)
+    let document = to_json(data);
+    document
+        .check_pretty_size(USER_MAX_BYTES)
         .map_err(|_| crate::store::StoreError::Invalid("personal store byte limit exceeded"))?;
-    Ok(crate::atomic_file::stage(path, text.as_bytes())?)
+    Ok(document)
 }
 
 /// Loads what the user wrote; `Ok(None)` when nothing has been written yet.
 pub fn load(path: &std::path::Path) -> Result<Option<UserData>, crate::store::StoreError> {
+    if let Some(db) = sqlite::selected(path)? {
+        return sqlite::load(&db).map(Some);
+    }
+    load_json(path)
+}
+
+/// Read the named portable personal document without selecting a sibling database.
+pub fn load_json(path: &std::path::Path) -> Result<Option<UserData>, crate::store::StoreError> {
     let text = match crate::store::read_text_bounded(path, USER_MAX_BYTES as u64) {
         Ok(text) => text,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -1264,8 +1279,12 @@ pub fn load(path: &std::path::Path) -> Result<Option<UserData>, crate::store::St
         }
         Err(error) => return Err(error.into()),
     };
-    let value = crate::json::parse(&text).map_err(crate::store::StoreError::Parse)?;
-    from_json(&value).map(Some)
+    parse_document(&text).map(Some)
+}
+
+fn parse_document(text: &str) -> Result<UserData, crate::store::StoreError> {
+    let value = crate::json::parse_unique_keys(text).map_err(crate::store::StoreError::Parse)?;
+    from_json(&value)
 }
 
 /// The document, one array per table.
@@ -2136,10 +2155,10 @@ pub fn merge(into: &mut UserData, incoming: UserData) -> Merge {
     // A decision has no versions to arbitrate: it was taken or it was not, so
     // importing the same backup twice must not file it twice.
     for aside in incoming.set_aside {
-        let known = into
-            .set_aside
-            .iter()
-            .any(|a| a.owner == aside.owner && a.release_group == aside.release_group);
+        let known = into.set_aside.iter().any(|a| {
+            a.owner == aside.owner
+                && crate::musicbrainz::same_id(&a.release_group, &aside.release_group)
+        });
         if !known {
             into.set_aside.push(aside);
             report.added += 1;

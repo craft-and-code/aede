@@ -40,6 +40,13 @@ fn eof_seek_requires_no_device_and_keeps_the_original_bit_position() {
     assert_eq!(output.consumed_frames(), 0);
     assert_eq!(opened.load(Ordering::Acquire), 0);
     output.close().unwrap();
+    assert!(output.poll_admitted(|| Ok(())).unwrap().completed);
+    assert!(
+        output
+            .poll_admitted(|| Err("owner retired".into()))
+            .is_err()
+    );
+    assert!(!output.snapshot().completed);
 }
 #[test]
 fn malformed_packets_are_terminal_before_any_valid_prefix_is_published() {
@@ -169,6 +176,10 @@ fn original_words_survive_both_clocks_channel_counts_and_partial_tail_progress()
                 .collect();
             assert_eq!(*trace.words.lock().unwrap(), expected);
             output.close().unwrap();
+            let retired = output.poll_admitted(|| Ok(())).unwrap();
+            assert!(retired.completed);
+            assert_eq!(retired.position_samples, 149);
+            assert!(!output.is_admitted());
             assert_eq!(trace.closed.load(Ordering::Acquire), 1);
         }
     }

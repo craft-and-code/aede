@@ -1,6 +1,7 @@
 //! Explicit full decoding without audio output or persisted container verdicts.
 use super::*;
 use aede_core::playback::decoder::{FileDecoder, FlacMd5Status};
+use aede_core::tags::AudioProperties;
 use std::path::Path;
 
 struct Verification {
@@ -22,7 +23,7 @@ pub(super) fn run(catalog: &Catalog, scope: &[String], json: bool) -> Res {
             outcome: verify_source(Path::new(&file.path), |path, before| {
                 integrity::validate_catalogued_metadata(catalog, file, before)
                     .map_err(|error| error.to_string())?;
-                decode_file(path, file.properties.codec == "flac")
+                decode_file(path, &file.properties)
             }),
         });
     let failed = if json {
@@ -108,8 +109,10 @@ fn structured(rows: &[FileResult<'_>]) -> aede_core::json::Json {
     report
 }
 
-fn decode_file(path: &Path, flac: bool) -> Result<Verification, String> {
-    if flac {
+fn decode_file(path: &Path, properties: &AudioProperties) -> Result<Verification, String> {
+    // The shared MD5 verifier handles native and Ogg FLAC. Matroska's FLAC
+    // packets can be decoded through the ordinary container reader instead.
+    if properties.codec == "flac" && properties.container != "matroska" {
         analysis_flac(path)
     } else {
         native(path)
@@ -124,12 +127,18 @@ fn verify_source(
     if !before.is_file() {
         return Err("source must be a regular file, not a link".into());
     }
-    let verdict = decode(path, &before)?;
-    let after = std::fs::symlink_metadata(path).map_err(|e| e.to_string())?;
+    let verdict = decode(path, &before);
+    let after = std::fs::symlink_metadata(path).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::NotFound {
+            "source changed during verification".to_owned()
+        } else {
+            error.to_string()
+        }
+    })?;
     if !after.is_file() || !aede_core::scan::same_file_snapshot(&before, &after) {
         return Err("source changed during verification".into());
     }
-    Ok(verdict)
+    verdict
 }
 
 // The analysis crate owns integrity-only policy; the CLI never selects an external verifier.
@@ -180,7 +189,7 @@ fn native(path: &Path) -> Result<Verification, String> {
         }),
         Some(_) => Err("FLAC MD5 verification did not complete".into()),
         None => Ok(Verification {
-            method: "Rust · decoded, no FLAC MD5",
+            method: "Rust · decoded without MD5 verification",
             hash: false,
         }),
     }

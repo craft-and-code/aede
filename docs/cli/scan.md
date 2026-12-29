@@ -4,7 +4,7 @@ Scan reads supported audio files recursively, derives the graph from their tags 
 
 A folder explicitly named under a hidden directory stays watched even when an ancestor folder is already watched and skips hidden entries during ordinary scans.
 
-The hidden-entry policy also applies to cached entries retained from unavailable folders. An explicitly watched hidden folder still contributes its visible files.
+The hidden-entry policy also applies to cached entries and unavailability reports. A hidden subtree outside the scan scope is skipped without an unavailability warning. An explicitly watched hidden folder still contributes its visible files.
 
 An explicitly selected child folder can still be scanned when an ancestor cannot be listed. A complete listing of that child determines whether its files have been removed. Entries in unreadable neighbouring folders remain preserved.
 
@@ -16,9 +16,15 @@ A scan keeps a previous cover attachment if it cannot check that image and finds
 
 A scan that follows symbolic links also preserves previously indexed tracks on a declared unavailable volume outside the watched tree. This includes a missing mountpoint below a followed link.
 
+When several aliases reach the same external folder, the scan keeps cached entries under their previous names for a declared unavailable volume, even if another alias is walked first.
+
+With `--follow-symlinks`, a link to a FlacCompagnon JSON report is eligible for import. Several links to the same report count as one import, and a read error is reported at the first matching path in scan order.
+
+When the host explicitly declares an alias unavailable, a scan retains cached entries under both the declared and resolved paths within the selected roots. This also applies when that scan skips symbolic links.
+
 Adding a parent folder keeps an explicitly watched child when the parent scan cannot reach it, including an unavailable child or one behind a directory link that the ordinary walk skips.
 
-A child declared unavailable by the host keeps its own watched entry even when its mountpoint is accessible. An ordinary file occupying that mountpoint is skipped while the declaration is active.
+A child declared unavailable by the host keeps its own watched entry even when its mountpoint is accessible. An ordinary file occupying that mountpoint is skipped while the declaration is active, including when a followed link leads to its parent folder.
 
 The summary reports scanned files, albums, artists and parse issues. A successful scan is an index, not an audio integrity verdict. Imported FlacCompagnon reports beside the scanned folders are attached to matching files; changed files invalidate stale conclusions. Audio and tags are never rewritten.
 
@@ -40,9 +46,15 @@ For each track, the scan checks all values of the original date in order before 
 
 For APE tracks indexed from CUE, a usable `REM DATE` takes precedence. When the sheet supplies no usable year, Aède checks the APE’s original date and then its date tag, including for the album’s decade in `stats`.
 
+If an APE becomes temporarily unreadable while a readable CUE sheet is being checked, the scan reports the failure and keeps the previous tracks for the same sheet when the audio snapshot collected earlier in the scan still matches the catalogue.
+
 A year must appear as a complete four-digit number or at the start of a compact year-first date such as `195908` or `19590817`. A longer number such as a Unix timestamp cannot supply an accidental year from its middle.
 
 When several tracks share a MusicBrainz recording ID, the recording keeps the first known ISRC in scan order, including when the first track supplies none. A work with a MusicBrainz ID takes its first explicit title from the corresponding work tag. In a medley, a title in one position applies to that work only. A regular scan rebuilds these fields from retained tags.
+
+Blank recording identifiers in retained tags leave a track with its local recording identity unless a later value in the same tag supplies an identifier. Blank label names and identifiers still occupy their original slots. A blank name creates no label, and a blank identifier leaves its paired label unidentified until a usable identifier is available.
+
+Work titles and identifiers preserve blank and repeated slots so later entries keep their original pairing. ID3 text in UTF‑16 keeps the byte order declared at the start of the frame when later strings omit a byte-order marker. Use `scan --full` to refresh metadata read before these corrections.
 
 Albums with different titles made entirely of signs, such as `!!!` and `???`, stay separate even with the same album artist and folder. An ordinary scan splits albums that were previously merged this way and keeps the former reference attached to the title that the old catalogue displayed.
 
@@ -70,6 +82,8 @@ An MP4 without a usable audio sample description has an unknown codec. The first
 
 MPEG audio imports the ID3v2.4 mood field as `mood`. An ordinary scan rereads older MPEG entries once to pick up this field. [ID3v2.4 frame specification](https://mutagen-specs.readthedocs.io/en/latest/id3/id3v2.4.0-frames.html)
 
+ID3 user-defined text fields need a nonblank description. Unnamed fields are ignored in full. Use `scan --full` to refresh tags already cached by an older reader.
+
 ## APE programmes with CUE sheets
 
 A regular UTF-8 CUE sheet beside a single stereo 16-bit 44.1 kHz APE programme gives that source distinct catalogue tracks. `FILE` names the APE by its exact basename. `INDEX 01` determines each start and the next track or the end of the source determines its end. Disc and track titles and performers come from the sheet, along with album date and genre when supplied. Sheets for other formats and sheets with multiple `FILE` entries are skipped before validating their track metadata. Invalid or ambiguous APE sheets leave the physical file indexed and appear in the scan diagnostics when recognized.
@@ -78,11 +92,15 @@ An incremental scan picks up added, changed and removed sheets. Each track has a
 
 Tracks without a title are displayed as `Track N`. Record labels inherited from the APE retain their corresponding MusicBrainz label identifiers, including when some labels have no identifier.
 
+The validated CUE track number determines the catalogue placement, including when retained track tags omit the number or disagree with the sheet. Raw tags remain available as read from the source.
+
 When the CUE omits the album performer, Aède inherits the APE's album artists, falling back to the APE's track artists. Multiple artists keep their separate credits. A track-level `PERFORMER` takes precedence for that track.
 
 If a previously indexed sheet is temporarily unreadable, the scan reports the failure and keeps its existing track selections while the APE source stamp matches and no replacement sheet is available. This also applies when traversal cannot reach the sheet. A complete later scan can confirm its removal.
 
 CUE indexing checks the current APE size and complete modification timestamp when available. It reports an APE changed during indexing instead of attaching track boundaries from a different file version.
+
+With `--follow-symlinks`, a linked CUE beside the APE is also eligible. The `FILE` entry still names the APE beside the link. Playback rechecks that name and the indexed boundaries.
 
 Native FLAC requires a complete initial STREAMINFO block and a terminated metadata chain. AIFF and AIFC require a complete common chunk. Use `scan --full` to check files already present in an older catalogue against these rules.
 

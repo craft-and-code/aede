@@ -10,7 +10,7 @@ Every graphical control route rechecks its captured administrator session after 
 
 Network playback captures server shutdown before request/source preparation. Catalogue waits observe that signal, and completed filesystem validation must refuse admission after shutdown. Accepted supervision retains the same receiver when it is scheduled, so an intervening shutdown remains visible at its first poll and cancels transport admission; dropping even an unpolled supervisor retains its cancellation guard.
 
-Credential confirmation runs independently of shutdown and heartbeat expiry. A queued or stalled account read cannot suspend either cancellation signal. Network supervision shares the bounded socket-identity read admission; detached credential workers retain that admission until they actually exit.
+Status, Stop, discovery and certificate inspection do not load the catalogue graph. The registry checks lease expiry before renewing an owner heartbeat, and expiry transitions the run to stopping. Credential confirmation runs independently of shutdown and heartbeat expiry. A queued or stalled account read cannot suspend either cancellation signal. Network supervision shares the bounded socket-identity read admission; detached credential workers retain that admission until they actually exit.
 
 ## Ownership and input admission
 
@@ -24,6 +24,10 @@ UPnP URI ownership, OpenHome playlist token/ID checks and SlimProto framing pres
 
 ## Transport and profile admission
 
+UPnP discovery and playback use the same AVTransport and ConnectionManager pair within one renderer. An unpaired service cannot hide a valid embedded renderer. UPnP and OpenHome check the complete queue’s escaped metadata and SOAP request size before issuing any playback or playlist mutation.
+
+Original-file Cast has the same 30-second startup deadline as live Cast. Repeated buffering does not renew the deadline. The controller requests Stop for the owned media session on timeout.
+
 OpenHome starts the verified first track with `SeekId`, using its stable returned ID. An insertion by another controller after `IdArray` validation cannot retarget an index-zero seek to a foreign track. Playlist-token and ID checks still refuse external edits and relinquish ownership; separate control actions do not provide an atomic lock against other controllers. See the [Playlist service contract](https://wiki.openhome.org/wiki/Av:Developer:PlaylistService#SeekId).
 
 A failed or timed-out SlimProto write can leave a frame prefix. The controller closes the TCP write direction before cleanup can append a Stop frame into that prefix. The original error and any closure/Stop error remain explicit. Receiver/decode failures with intact outgoing framing retain the ordinary best-effort Stop.
@@ -33,6 +37,8 @@ Selected-original HTTP delivery matches the `bytes` range-unit name case-insensi
 Network DSP requests reject repeated object keys at every profile depth before building a JSON value, including escaped equivalent names. The same strict reader serves native source profiles. Each caller retains its null semantics; arrays, zero, false and signed numeric values keep their normal SDK validation. A profile refusal precedes source/transport admission and preserves private/source stores.
 
 ## Verification and limits
+
+Local verification on Apple Silicon macOS (2026-12-29) covered the 96 device tests and 26 network-audio API tests. The optimized `aede cast` binary completed the same two synthetic PCM WAV occurrences against loopback simulators for SlimProto, UPnP, OpenHome and Google Cast. Each simulator consumed a byte range and fetched the complete original bytes in selection order before acknowledging completion. The Cast simulator used a pinned X.509 certificate over TLS. The Phémios development frontend passed 70 targeted tests across its network-device controls and Cast and AirPlay adapters.
 
 UPnP/OpenHome cancellation also covers the initial device-description request, before any transport ownership or playback command. A pending Stop, revoked owner or lost lease must not wait for the description's network timeout; an already cancelled controller does not contact that endpoint.
 

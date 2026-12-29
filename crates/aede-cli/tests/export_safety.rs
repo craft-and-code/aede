@@ -14,6 +14,36 @@ impl Drop for OutputDirectory {
     }
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn export_reports_a_failed_standard_output_write() {
+    let fixture = OutputDirectory(
+        std::env::temp_dir().join(format!("aede-catalogue-full-stdout-{}", std::process::id())),
+    );
+    let catalogue = store::catalog_path(&fixture.0);
+    store::save_catalog_only(&model::Catalog::default(), &catalogue).unwrap();
+
+    for format in ["--json", "--csv"] {
+        let stdout = std::fs::OpenOptions::new()
+            .write(true)
+            .open("/dev/full")
+            .unwrap();
+        let result = Command::new(env!("CARGO_BIN_EXE_aede"))
+            .args(["export", format, "--data"])
+            .arg(&fixture.0)
+            .env("NO_COLOR", "1")
+            .stdout(stdout)
+            .output()
+            .unwrap();
+        let error = String::from_utf8_lossy(&result.stderr);
+        assert_eq!(result.status.code(), Some(1), "{format}: {error}");
+        assert!(
+            error.contains("cannot write export to standard output"),
+            "{format}: {error}"
+        );
+    }
+}
+
 #[test]
 fn export_preserves_sqlite_migration_backups_and_future_catalogue_paths() {
     let directory = OutputDirectory(std::env::temp_dir().join(format!(
@@ -150,6 +180,37 @@ fn exports_and_backups_preserve_retained_eac_observations() {
         assert!(String::from_utf8_lossy(&output.stderr).contains("EAC observation"));
         assert_eq!(std::fs::read(&observation).unwrap(), original);
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_broken_store_link_does_not_block_an_independent_structural_export() {
+    let fixture = OutputDirectory(
+        std::env::temp_dir().join(format!("aede-cyclic-store-link-{}", std::process::id())),
+    );
+    let data = fixture.0.join("data");
+    store::save_catalog_only(&model::Catalog::default(), &store::catalog_path(&data)).unwrap();
+    let sources = aede_core::sources::sources_path(&data);
+    let name = sources.file_name().unwrap();
+    std::os::unix::fs::symlink(name, &sources).unwrap();
+    let report = fixture.0.join("catalogue-export.json");
+    let run = |option: &str, destination: &std::path::Path| {
+        Command::new(env!("CARGO_BIN_EXE_aede"))
+            .args(["export", option, "--data"])
+            .arg(&data)
+            .arg("--output")
+            .arg(destination)
+            .env("NO_COLOR", "1")
+            .output()
+            .unwrap()
+    };
+    let exported = run("--json", &report);
+    assert!(exported.status.success(), "{exported:?}");
+    let original = std::fs::read(&report).unwrap();
+    assert!(!run("--graph", &report).status.success());
+    assert!(!run("--json", &sources).status.success());
+    assert_eq!(std::fs::read(&report).unwrap(), original);
+    assert_eq!(std::fs::read_link(&sources).unwrap(), PathBuf::from(name));
 }
 
 #[cfg(unix)]

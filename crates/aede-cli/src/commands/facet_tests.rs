@@ -114,3 +114,30 @@ fn no_artist_can_carry_more_tracks_than_the_page_holds() {
         assert!(count <= tracks.len(), "{count} of {}", tracks.len());
     }
 }
+
+#[test]
+fn a_facet_counts_recording_performers_once_per_selected_placement() {
+    use aede_core::model::Recording;
+
+    let recording_credit = |artist_id, role| Credit {
+        entity_kind: EntityKind::Recording,
+        ..credit(artist_id, 0, role)
+    };
+    let catalog = Catalog {
+        artists: vec![artist(0, "Lead"), artist(1, "Guest"), artist(2, "Writer")],
+        recordings: vec![Recording {
+            id: 0,
+            track_ids: vec![0, 1, 2],
+            ..Default::default()
+        }],
+        credits: vec![
+            credit(0, 0, "main"),
+            credit(1, 0, "performer"),
+            recording_credit(1, "performer"),
+            recording_credit(2, "composer"),
+        ],
+        ..Default::default()
+    };
+
+    assert_eq!(tracks_per_artist(&catalog, &[0, 2]), vec![(1, 2), (0, 1)]);
+}

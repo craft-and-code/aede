@@ -85,8 +85,8 @@ fn a_name_search_is_confirmed_by_lookup_and_keeps_the_wikidata_link() {
         images: false,
         fanart: Default::default(),
         key: None,
+        acoustid_user_key: None,
         portrait_key: None,
-        user_key: None,
         langs: vec!["en".to_string()],
         size_requested: false,
     };
@@ -140,8 +140,8 @@ fn a_merged_label_search_result_retains_its_match_and_receives_biography_links()
         images: false,
         fanart: Default::default(),
         key: None,
+        acoustid_user_key: None,
         portrait_key: None,
-        user_key: None,
         langs: vec!["en".into()],
         size_requested: false,
     };
@@ -226,8 +226,8 @@ fn a_redirected_known_label_lookup_keeps_its_identity_and_review() {
                     images: false,
                     fanart: Default::default(),
                     key: None,
+                    acoustid_user_key: None,
                     portrait_key: None,
-                    user_key: None,
                     langs: vec!["en".into()],
                     size_requested: false,
                 };
@@ -729,8 +729,8 @@ fn a_full_label_refresh_reuses_an_accepted_identity_without_upgrading_its_score(
         images: false,
         fanart: Default::default(),
         key: None,
+        acoustid_user_key: None,
         portrait_key: None,
-        user_key: None,
         langs: vec!["en".into()],
         size_requested: false,
     };

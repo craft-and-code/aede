@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 use std::error::Error;
 
 use aede_core::model::{Catalog, EntityKind, Id};
-use aede_core::user::{self, Annotation, EntityRef, LOCAL_USER, Play, UserData};
+use aede_core::user::{self, Annotation, Edit, EntityRef, LOCAL_USER, Play, UserData, labels_of};
 use aede_core::{clock, store, text};
 
 use super::{Res, data_dir, load};
@@ -282,13 +282,10 @@ pub fn love(args: &Args) -> Res {
     let wanted = !args.has("remove");
     let owner = owner(args);
     let changed = data
-        .find(&owner, &reference)
-        .is_some_and(|entry| entry.loved)
-        != wanted;
+        .entry(&owner, &reference, now)
+        .edit(Edit::Favourite(wanted), now)?
+        .changed;
     if changed {
-        let entry = data.entry(&owner, &reference, now);
-        entry.loved = wanted;
-        entry.mark_updated(now);
         write(args, &mut data, &catalog)?;
     }
 
@@ -329,10 +326,11 @@ pub fn rate(args: &Args) -> Res {
     };
 
     let owner = owner(args);
-    if data.find(&owner, &reference).and_then(|entry| entry.rating) != stars {
-        let entry = data.entry(&owner, &reference, now);
-        entry.rating = stars;
-        entry.mark_updated(now);
+    if data
+        .entry(&owner, &reference, now)
+        .edit(Edit::Rating(stars), now)?
+        .changed
+    {
         write(args, &mut data, &catalog)?;
     }
 
@@ -346,7 +344,19 @@ pub fn rate(args: &Args) -> Res {
 
 /// `aede note <kind> <name> --text "…"`, `--remove`, or `--from <token>`.
 pub fn note(args: &Args) -> Res {
-    let (catalog, reference, mut data, now) = editable_target(args)?;
+    let catalog = load(args)?;
+    let mut data = read(args, &catalog)?;
+    let owner = owner(args);
+    let reference = if let [token] = args.positionals.as_slice()
+        && let Some(reference) = parse_reference(token)
+        && reference.resolve(&catalog).is_none()
+        && data.find(&owner, &reference).is_some()
+    {
+        reference
+    } else {
+        target(&args.positionals, &catalog)?
+    };
+    let now = clock::now_seconds();
     let name = ui::literal(&reference.display_name(&catalog));
 
     if args.has("append") && !args.has("text") && !args.has("file") {
@@ -382,7 +392,7 @@ pub fn note(args: &Args) -> Res {
         let source = EntityRef::new(kind, rest);
         // Exact personal references can still be waiting. Otherwise resolve
         // catalog aliases before trying the documented kind:name form.
-        let source = if data.find(&owner(args), &source).is_some() {
+        let source = if data.find(&owner, &source).is_some() {
             source
         } else if let Some(canonical) = source
             .resolve(&catalog)
@@ -392,7 +402,7 @@ pub fn note(args: &Args) -> Res {
         } else {
             find(&catalog, kind, rest)?
         };
-        if !data.copy(&owner(args), &source, &reference, now) {
+        if !data.copy(&owner, &source, &reference, now) {
             return Err(format!(
                 "nothing has been written about {}, so there is nothing to copy",
                 source.display_name(&catalog)
@@ -418,47 +428,34 @@ pub fn note(args: &Args) -> Res {
         }
         (Some(text), None) => Some(text.to_string()),
         (None, Some("-")) => Some(read_note_text(std::io::stdin().lock())?),
-        (None, Some(path)) => {
-            aede_core::copy::validate_source(std::path::Path::new(path))?;
-            let file = std::fs::File::open(path).map_err(|e| format!("cannot read {path}: {e}"))?;
-            if file.metadata()?.len() > user::USER_MAX_BYTES as u64 {
-                return Err(NOTE_INPUT_TOO_LARGE.into());
-            }
-            Some(read_note_text(file).map_err(|e| format!("cannot read {path}: {e}"))?)
-        }
+        (None, Some(path)) => Some(
+            store::read_text_bounded(std::path::Path::new(path), user::USER_MAX_BYTES as u64)
+                .map_err(|error| {
+                    if error.kind() == std::io::ErrorKind::FileTooLarge {
+                        NOTE_INPUT_TOO_LARGE.to_owned()
+                    } else {
+                        format!("cannot read {path}: {error}")
+                    }
+                })?,
+        ),
         (None, None) => None,
     };
-    // Typed or read, empty is not a note: writing it anyway would create a
-    // record that looks noted — a heading, a timestamp — over nothing at
-    // all, the same wrong answer `tag`'s trailing comma is refused for.
-    if let Some(text) = &written
-        && text.trim().is_empty()
-    {
-        return Err(
-            "a note with nothing written in it is not a note: pass real text, \
-             or --remove to take one away"
-                .into(),
-        );
-    }
-
-    let entry = data.entry(&owner(args), &reference, now);
+    let entry = data.entry(&owner, &reference, now);
     match (written, args.has("remove")) {
         (Some(text), _) => {
-            // Appending keeps a note growing without retyping it, with a blank
-            // line between what was there and what is added: two thoughts a
-            // month apart are not one paragraph.
-            let note = match (args.has("append"), entry.note.as_deref()) {
-                (true, Some(existing)) if !existing.trim().is_empty() => {
-                    format!("{existing}\n\n{text}")
-                }
-                _ => text,
-            };
-            if entry.note.as_deref() == Some(note.as_str()) {
+            if !entry
+                .edit(
+                    Edit::Note {
+                        text,
+                        append: args.has("append"),
+                    },
+                    now,
+                )?
+                .changed
+            {
                 println!("{} note on {name} already up to date", ui::dim("—"));
                 return Ok(());
             }
-            entry.note = Some(note);
-            entry.mark_updated(now);
             write(args, &mut data, &catalog)?;
             println!(
                 "{} {} on {name}",
@@ -472,8 +469,7 @@ pub fn note(args: &Args) -> Res {
         }
         (None, true) => {
             let had = entry.note.as_deref().is_some_and(|n| !n.trim().is_empty());
-            if entry.note.take().is_some() {
-                entry.mark_updated(now);
+            if entry.edit(Edit::ClearNote, now)?.changed {
                 write(args, &mut data, &catalog)?;
             }
             println!(
@@ -523,7 +519,7 @@ fn read_note_text(input: impl std::io::Read) -> std::io::Result<String> {
 ///
 /// **The comma is what says so.** A comma binds the words around it into one
 /// list, so the walk goes from the end and keeps taking words while a comma
-/// joins them to what follows:
+/// joins them to what follows, leaving the first argument for the name:
 ///
 /// | typed                                    | name          | tags               |
 /// |------------------------------------------|---------------|--------------------|
@@ -544,27 +540,11 @@ fn split_tags(rest: &[String]) -> (Vec<String>, Vec<String>) {
         return (Vec::new(), Vec::new());
     }
     let mut first = rest.len() - 1;
-    while first > 0 && (rest[first - 1].ends_with(',') || rest[first].starts_with(',')) {
+    while first > 1 && (rest[first - 1].ends_with(',') || rest[first].starts_with(',')) {
         first -= 1;
     }
-    // Every word was swallowed by the comma walk, so nothing is left to name
-    // the target. The caller reads that as "the tail was the name after all",
-    // which is what makes `aede tag album Scream --remove` mean the album.
+    // A single final argument can be the whole name in the clear-all form.
     (rest[..first].to_vec(), labels_of(&rest[first..]))
-}
-
-/// The labels a run of words holds, however the commas were spaced.
-///
-/// Empty pieces are dropped rather than stored: a trailing comma is a slip, and
-/// a tag whose name is nothing would be invisible on every screen that shows it
-/// while still matching `tag:` in a query.
-fn labels_of(words: &[String]) -> Vec<String> {
-    words
-        .join(" ")
-        .split(',')
-        .map(|label| label.trim().to_string())
-        .filter(|label| !label.is_empty())
-        .collect()
 }
 
 pub(super) fn has_label(labels: &BTreeSet<String>, wanted: &str) -> bool {
@@ -609,13 +589,7 @@ pub fn tag(args: &Args) -> Res {
         // [`split_tags`]'s whole subject.
         let (head, labels) = split_tags(&words[1..]);
         if head.is_empty() {
-            // The comma walk can consume the name when a separate label list
-            // contains only separators. Only an omitted list may clear all tags.
-            let trailing_empty_list = words.len() > 2
-                && words
-                    .last()
-                    .is_some_and(|word| word.chars().all(|ch| ch == ',' || ch.is_whitespace()));
-            (words, Vec::new(), trailing_empty_list)
+            (words, Vec::new(), false)
         } else {
             let mut named = vec![words[0].clone()];
             named.extend(head);
@@ -635,19 +609,17 @@ pub fn tag(args: &Args) -> Res {
     let entry = data.entry(&owner(args), &reference, now);
     let name = ui::literal(&reference.display_name(&catalog));
 
+    let edit = if labels.is_empty() {
+        Edit::ClearTags
+    } else {
+        Edit::Tags {
+            labels: &labels,
+            remove: removing,
+        }
+    };
+    let changed = entry.edit(edit, now)?.labels;
     if removing {
-        // Nothing named means all of them. Collected first: a set cannot be
-        // iterated while it is being emptied, and the message has to name what
-        // went — "every tag removed" is unverifiable, and the whole point of
-        // this branch is that the user did not type the list.
-        let taken: Vec<String> = match labels.is_empty() {
-            true => std::mem::take(&mut entry.tags).into_iter().collect(),
-            false => labels
-                .iter()
-                .filter(|label| entry.tags.remove(*label))
-                .cloned()
-                .collect(),
-        };
+        let taken = changed;
         let missed: Vec<&String> = labels
             .iter()
             .filter(|label| !taken.contains(label))
@@ -662,7 +634,6 @@ pub fn tag(args: &Args) -> Res {
                 }
             );
         } else {
-            entry.mark_updated(now);
             write(args, &mut data, &catalog)?;
             println!(
                 "{} {name} no longer carries {}",
@@ -683,11 +654,7 @@ pub fn tag(args: &Args) -> Res {
             );
         }
     } else {
-        let added: Vec<String> = labels
-            .iter()
-            .filter(|label| entry.tags.insert((*label).clone()))
-            .cloned()
-            .collect();
+        let added = changed;
         if added.is_empty() {
             println!(
                 "{} {name} already carried {}",
@@ -695,7 +662,6 @@ pub fn tag(args: &Args) -> Res {
                 quoted(&labels)
             );
         } else {
-            entry.mark_updated(now);
             write(args, &mut data, &catalog)?;
             println!("{} {name} is tagged {}", ui::green("→"), quoted(&added));
             let already: Vec<String> = labels
@@ -917,7 +883,7 @@ fn run_query(args: &Args, expression: &str, shown: &str) -> Res {
         return result;
     }
     if tracks.is_empty() {
-        println!("{}", ui::dim(&format!("nothing matches {expression:?}")));
+        println!("{}", ui::dim(&format!("nothing matches {shown:?}")));
         elsewhere(&parsed, &context, expression);
         return Ok(());
     }
@@ -1056,7 +1022,6 @@ pub fn collection(args: &Args) -> Res {
         }
         .into());
     };
-    aede_core::collections::require_catalogue_only(&saved.expression)?;
     let (title, expression) = (saved.name.clone(), saved.expression.clone());
     run_query(args, &expression, &title)
 }
@@ -1118,10 +1083,13 @@ pub fn favourites(args: &Args) -> Res {
     let catalog = load(args)?;
     let data = read(args, &catalog)?;
     let owner = owner(args);
+    // Older stores can retain more than one exact annotation. Use the same
+    // first row as the entity panel and the direct favourite predicate.
+    let mut seen = BTreeSet::new();
     let rows: Vec<&Annotation> = data
         .annotations
         .iter()
-        .filter(|a| a.owner == owner && a.loved)
+        .filter(|&a| a.owner == owner && seen.insert(&a.target) && a.loved)
         .collect();
     if rows.is_empty() && !args.has("json") && !args.has("csv") {
         super::refuse_output_without_a_format(args)?;
@@ -1138,7 +1106,12 @@ pub fn favourites(args: &Args) -> Res {
 pub fn notes(args: &Args) -> Res {
     validate_notes_options(args)?;
     args.window(DEFAULT_LIMIT)?;
-    let catalog = load(args)?;
+    let catalog = if args.has("export") || args.has("import") {
+        // The personal store survives a reset and can be restored before scanning.
+        store::load(&store::catalog_path(&data_dir(args)))?.unwrap_or_default()
+    } else {
+        load(args)?
+    };
     let mut data = read(args, &catalog)?;
     if args.has("relink") || args.has("undo-relink") || args.has("relinks") {
         return relink_notes(args, &catalog, &mut data);
@@ -1156,7 +1129,7 @@ pub fn notes(args: &Args) -> Res {
         return super::export::emit(args, &user::to_json(&data).to_string_pretty());
     }
     if let Some(path) = args.value("import") {
-        let mut incoming = user::load(std::path::Path::new(path))?
+        let mut incoming = user::load_json(std::path::Path::new(path))?
             .ok_or_else(|| format!("cannot read {path}: personal export does not exist"))?;
         user::reconcile_import(&mut incoming, &data, &catalog);
         let report = user::merge(&mut data, incoming);

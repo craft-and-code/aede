@@ -109,7 +109,7 @@ Track genres take precedence. Release genres supply fallback only for non-compil
 
 The planner draws from bounded candidate pools near the current genres and applies soft penalties for recently played artists, albums and repeated track identities. Limited lookahead favors an available onward step. Every occurrence remains eligible and is played once per cycle. Missing, exhausted or unavailable bridge tracks can force a stylistic break; the report distinguishes such planned breaks from transitions whose tags are unknown. With no usable genres, smart reports the lack of evidence and uses uniform order.
 
-There is no promise that every transition stays below a fixed distance, no timed widening or forced drift, and no global route-optimality guarantee. The bounded graph and candidates avoid a full all-track distance matrix; prepared metadata is reused across cycles. The [play manual's Expert section](../cli/play.md) is the single reference for smart version 1's graph bounds, evidence rules, weighting, seeded sampling and reproducibility limits.
+There is no promise that every transition stays below a fixed distance, no timed widening or forced drift, and no global route-optimality guarantee. The bounded graph and candidates avoid a full all-track distance matrix; prepared metadata is reused across cycles. The [play manual's Expert section](../cli/play.md) is the single reference for smart version 2's graph bounds, evidence rules, weighting, seeded sampling and reproducibility limits.
 
 ## Decision: keep direct CPAL output rather than introduce Rodio
 

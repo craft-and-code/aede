@@ -315,6 +315,54 @@ fn duplicate_size_estimates_saturate_instead_of_panicking() {
 }
 
 #[test]
+fn duplicate_album_space_counts_unique_files_exclusive_to_the_edition() {
+    let mut files = Vec::new();
+    for (folder, size) in [("a", 1000), ("b", 2000)] {
+        for number in ["1", "2"] {
+            let mut scanned = file(
+                &format!("/m/{folder}/{number}.flac"),
+                &[
+                    ("title", number),
+                    ("artist", "A"),
+                    ("album", "Album"),
+                    ("tracknumber", number),
+                ],
+                Some(1000),
+                "flac",
+            );
+            scanned.size = size;
+            files.push(scanned);
+        }
+    }
+    let built = model::build(files, vec!["/m".into()], 0, &[]);
+    let tracks_in = |folder| {
+        &built
+            .releases
+            .iter()
+            .find(|release| release.folder == folder)
+            .unwrap()
+            .track_ids
+    };
+    let first = tracks_in("/m/a");
+    let second = tracks_in("/m/b");
+    let file_id = built.track(first[0]).unwrap().file_id;
+
+    for (shared, expected) in [(false, "1.0 kB recoverable"), (true, "0 B recoverable")] {
+        let mut catalog = built.clone();
+        catalog.tracks[first[1] as usize].file_id = file_id;
+        if shared {
+            catalog.tracks[second[0] as usize].file_id = file_id;
+        }
+        let catalog = crate::store::from_json(&crate::store::to_json(&catalog)).unwrap();
+        let mut issues = Vec::new();
+        check_duplicate_albums(&catalog, &mut issues);
+
+        assert_eq!(issues.len(), 1);
+        assert!(issues[0].detail.contains(expected), "{issues:?}");
+    }
+}
+
+#[test]
 fn virtual_track_diagnostics_use_member_tags_without_container_fallback() {
     fn image(
         path: &str,
@@ -415,8 +463,23 @@ fn virtual_track_diagnostics_use_member_tags_without_container_fallback() {
                     "{phase}, {kind:?}: {paths:?}, expected {expected:?}"
                 ));
             }
+            assert!(issues.iter().any(|issue| {
+                issue.kind == kind
+                    && issue.files == ["/music/incomplete/disc.iso"]
+                    && issue.detail.contains("Image member \"Album/01.flac\"")
+            }));
         }
     }
+    let cue_only = model::build(
+        vec![image("/music/cue/incomplete.ape", true, &[], &[])],
+        vec!["/music".into()],
+        0,
+        &[],
+    );
+    let issues = diagnose(&cue_only, &crate::sources::Sources::default());
+    assert!(issues.iter().any(|issue| {
+        issue.kind == IssueKind::MissingTitle && issue.detail.contains("CUE \"disc.cue\" track 1")
+    }));
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
@@ -469,6 +532,9 @@ fn sacd_title_diagnostics_use_the_selected_track_table() {
     let issues = diagnose(&catalog, &sources);
     assert_eq!(count(&issues, IssueKind::MissingTitle), 1);
     assert_eq!(count(&issues, IssueKind::DuplicateTrack), 0);
+    assert!(issues.iter().any(|issue| {
+        issue.kind == IssueKind::MissingTitle && issue.detail.contains("SACD track 2")
+    }));
 
     let mut same_titles = image;
     let entries = &mut same_titles.tags.sacd.as_mut().unwrap().tracks;
@@ -656,6 +722,69 @@ fn duplicate_tracks_within_one_album_are_not_hidden_by_album_deduplication() {
 }
 
 #[test]
+fn album_diagnostics_do_not_hide_a_track_pair_without_a_direct_edition_link() {
+    let mut files = Vec::new();
+    for (folder, closing_duration) in [("A", 82_000), ("B", 80_000), ("C", 84_000)] {
+        for (number, title, duration) in
+            [("1", "Opening", 80_000), ("2", "Closing", closing_duration)]
+        {
+            files.push(file(
+                &format!("/m/{folder}/{number}.flac"),
+                &[
+                    ("album", "Three Copies"),
+                    ("artist", "The Example Group"),
+                    ("tracknumber", number),
+                    ("title", title),
+                ],
+                Some(duration),
+                "flac",
+            ));
+        }
+    }
+    let catalog = model::build(files, vec!["/m".into()], 0, &[]);
+    let issues = diagnose(&catalog, &crate::sources::Sources::default());
+    assert_eq!(count(&issues, IssueKind::DuplicateAlbum), 2);
+    let tracks: Vec<_> = issues
+        .iter()
+        .filter(|issue| issue.kind == IssueKind::DuplicateTrack)
+        .collect();
+    assert_eq!(tracks.len(), 1);
+    assert_eq!(
+        tracks[0].files,
+        ["/m/A/1.flac", "/m/B/1.flac", "/m/C/1.flac"]
+    );
+}
+
+#[test]
+fn retained_self_links_cannot_make_an_album_its_own_duplicate_or_other_edition() {
+    let mut catalog = model::build(
+        vec![file(
+            "/m/A/01.flac",
+            &[("title", "Song"), ("artist", "Artist"), ("album", "Album")],
+            Some(80_000),
+            "flac",
+        )],
+        vec!["/m".into()],
+        0,
+        &[],
+    );
+    for kind in [model::DUPLICATE, model::OTHER_EDITION] {
+        catalog.relations.push(model::Relation {
+            source_kind: model::EntityKind::Release,
+            source_id: 0,
+            target_kind: model::EntityKind::Release,
+            target_id: 0,
+            kind: kind.into(),
+            weight: 1,
+            source: "tags".into(),
+        });
+    }
+    let issues = diagnose(&catalog, &crate::sources::Sources::default());
+    assert_eq!(count(&issues, IssueKind::DuplicateAlbum), 0);
+    assert_eq!(count(&issues, IssueKind::OtherEdition), 0);
+}
+
+#[test]
 fn a_copied_album_is_reported_once_and_not_per_track() {
     // The same three tracks in two folders. Before, this produced three
     // "likely duplicate" lines saying the same thing.
@@ -828,6 +957,81 @@ fn later_number_tags_still_supply_the_declared_track_and_disc_totals() {
         BTreeSet::from([
             "\"Album\" disc 1: missing tracks 2, 3",
             "\"Album\": missing discs 2, 3 of 3",
+        ])
+    );
+}
+
+#[test]
+fn malformed_positions_do_not_inflate_track_or_disc_totals() {
+    let catalog = model::build(
+        vec![file(
+            "/m/Album/first.flac",
+            &[
+                ("title", "First"),
+                ("artist", "A"),
+                ("album", "Album"),
+                ("tracknumber", "1/2"),
+                ("tracknumber", "unknown/99"),
+                ("discnumber", "1/1"),
+                ("discnumber", "-1/99"),
+                ("discnumber", "/2"),
+            ],
+            Some(1000),
+            "flac",
+        )],
+        vec!["/m".into()],
+        0,
+        &[],
+    );
+    let issues = diagnose(&catalog, &crate::sources::Sources::default());
+    let gaps: BTreeSet<_> = issues
+        .iter()
+        .filter(|issue| issue.kind == IssueKind::IncompleteAlbum)
+        .map(|issue| issue.detail.as_str())
+        .collect();
+    assert_eq!(
+        gaps,
+        BTreeSet::from([
+            "\"Album\" disc 1: missing tracks 2",
+            "\"Album\": missing disc 2 of 2",
+        ])
+    );
+}
+
+#[test]
+fn malformed_totals_do_not_announce_tracks_or_discs() {
+    let catalog = model::build(
+        vec![file(
+            "/m/Album/first.flac",
+            &[
+                ("title", "First"),
+                ("artist", "A"),
+                ("album", "Album"),
+                ("tracknumber", "1/ 2 "),
+                ("tracknumber", "1/12.5"),
+                ("tracktotal", "2024-01-01"),
+                ("discnumber", "/ 2 "),
+                ("discnumber", "1/20/21"),
+                ("disctotal", "9broken"),
+            ],
+            Some(1000),
+            "flac",
+        )],
+        vec!["/m".into()],
+        0,
+        &[],
+    );
+    let issues = diagnose(&catalog, &crate::sources::Sources::default());
+    let gaps: BTreeSet<_> = issues
+        .iter()
+        .filter(|issue| issue.kind == IssueKind::IncompleteAlbum)
+        .map(|issue| issue.detail.as_str())
+        .collect();
+    assert_eq!(
+        gaps,
+        BTreeSet::from([
+            "\"Album\" disc 1: missing tracks 2",
+            "\"Album\": missing disc 2 of 2",
         ])
     );
 }
@@ -1041,6 +1245,35 @@ fn discs_with_the_same_edition_id_are_present_despite_different_names() {
     assert_eq!(catalog.releases.len(), 2);
     let issues = diagnose(&catalog, &crate::sources::Sources::default());
     assert_eq!(count(&issues, IssueKind::IncompleteAlbum), 0);
+}
+
+#[test]
+fn fallback_disc_matching_keeps_two_known_edition_years_separate() {
+    const EDITION: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    for (second_year, same_edition, missing) in [
+        (Some("2004"), false, 2),
+        (None, false, 0),
+        (Some("1997"), false, 0),
+        (Some("2004"), true, 0),
+    ] {
+        let mut first = disc("/m/Box CD1/01.flac", "1", "2");
+        let mut second = disc("/m/Box CD2/01.flac", "2", "2");
+        second.tags.fields.remove("date");
+        if let Some(year) = second_year {
+            second.tags.insert("date", year);
+        }
+        if same_edition {
+            first.tags.insert("musicbrainz_albumid", EDITION);
+            second.tags.insert("musicbrainz_albumid", EDITION);
+        }
+        let catalog = model::build(vec![first, second], vec!["/m".into()], 0, &[]);
+        let issues = diagnose(&catalog, &crate::sources::Sources::default());
+        assert_eq!(
+            count(&issues, IssueKind::IncompleteAlbum),
+            missing,
+            "year={second_year:?}, same edition={same_edition}: {issues:?}"
+        );
+    }
 }
 
 #[test]
@@ -1787,7 +2020,7 @@ fn an_initial_standing_for_a_first_name_is_worth_asking_about() {
     assert!(found[0].contains("O. Osbourne"), "{found:?}");
     assert!(found[0].contains("Ozzy Osbourne"), "{found:?}");
     assert!(
-        found[0].contains("aede merge \"O. Osbourne\" \"Ozzy Osbourne\""),
+        found[0].contains("aede merge -- 'O. Osbourne' 'Ozzy Osbourne'"),
         "the shorter spelling gives way, and the line is the command: {found:?}"
     );
 }
@@ -1805,11 +2038,42 @@ fn artist_initials_must_identify_one_consistently_shorter_spelling() {
         ]));
         if expect_match {
             assert_eq!(issues.len(), 1, "{issues:?}");
-            assert!(issues[0].contains(&format!("aede merge \"{variant}\" \"{name}\"")));
+            assert!(issues[0].contains(&format!("aede merge -- '{variant}' '{name}'")));
         } else {
             assert!(issues.is_empty(), "{issues:?}");
         }
     }
+}
+
+#[test]
+fn merge_suggestions_keep_quoted_and_option_like_artist_names_as_arguments() {
+    let short = "-O. D'Arcy";
+    let full = "\"Orla\" D'Arcy";
+    let tagged_short = "O. D'Arcy";
+    let mut catalog = shelf(&[
+        (
+            "/m/A/1.flac",
+            tagged_short,
+            tagged_short,
+            "First release",
+            None,
+        ),
+        ("/m/B/1.flac", full, full, "Second release", None),
+    ]);
+    // The tag splitter removes boundary punctuation. Use a retained display
+    // name to exercise the exact arguments that doctor reads from the catalogue.
+    catalog
+        .artists
+        .iter_mut()
+        .find(|artist| artist.name == tagged_short)
+        .unwrap()
+        .name = short.into();
+    let issues = suggestions(&catalog);
+    assert_eq!(issues.len(), 1, "{issues:?}");
+    assert!(
+        issues[0].contains(r#"aede merge -- '-O. D'\''Arcy' '"Orla" D'\''Arcy'"#),
+        "{issues:?}"
+    );
 }
 
 #[test]

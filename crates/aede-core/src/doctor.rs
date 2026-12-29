@@ -178,25 +178,24 @@ impl IssueKind {
 /// half of a `9/12` written into the number itself, which many taggers do.
 /// `field` names the total, `numbered` the field that may carry the pair.
 ///
-/// The largest usable total across repeated values wins. Only leading digits
-/// are used, and malformed values supply no evidence. The names are canonical
+/// The largest usable total across repeated values wins. A total must be
+/// a complete integer; malformed values supply no evidence. The names are canonical
 /// ones: `tags::canonical_key` has already folded `totaltracks`, `disctotal`
 /// and the rest into a single spelling, so this must not keep a second list of
 /// aliases that would then have to be maintained beside it.
 fn announced(tags: &BTreeMap<String, Vec<String>>, field: &str, numbered: &str) -> Option<u32> {
     let values = |key: &str| tags.get(key).into_iter().flatten().map(String::as_str);
-    let leading = |value: &str| {
-        let digits: String = value
-            .trim()
-            .chars()
-            .take_while(|c| c.is_ascii_digit())
-            .collect();
-        digits.parse::<u32>().ok()
-    };
+    let total = |value: &str| value.trim().parse::<u32>().ok();
     let from_pair = values(numbered)
         .filter_map(|value| value.split_once('/'))
-        .filter_map(|(_, total)| leading(total));
-    from_pair.chain(values(field).filter_map(leading)).max()
+        // `/12` declares a total without a position, but a malformed
+        // supplied position is not evidence that the file declares 12 parts.
+        .filter(|(index, _)| {
+            let index = index.trim();
+            index.is_empty() || index.parse::<u32>().is_ok()
+        })
+        .filter_map(|(_, value)| total(value));
+    from_pair.chain(values(field).filter_map(total)).max()
 }
 
 /// How many tracks the file says its disc holds, if it says so at all.
@@ -422,6 +421,26 @@ fn check_tracks(catalog: &Catalog, issues: &mut Vec<Issue>) {
         };
         let path = file.path.clone();
         let untagged_source = rarely_tagged(catalog, track, &path);
+        let cue = catalog
+            .image_entry(track)
+            .and_then(|entry| entry.cue.as_ref());
+        // Tracks of one image share its path, so the sentence says which one is meant.
+        let report = |kind, detail: String| {
+            let detail = if let Some(selection) = track.sacd {
+                format!(
+                    "SACD track {} (area {}) — {detail}",
+                    u16::from(selection.track) + 1,
+                    u16::from(selection.area) + 1
+                )
+            } else if let Some(cue) = cue {
+                format!("CUE {:?} track {} — {detail}", cue.sheet, cue.number)
+            } else if let Some(member) = &track.image_member {
+                format!("Image member {member:?} — {detail}")
+            } else {
+                detail
+            };
+            Issue::new(kind, detail, vec![path.clone()]).about(model::EntityKind::Track, track.id)
+        };
 
         if tagged_track_title(&file, track).is_none() && !named_by_hand(catalog, track) {
             let detail = if track.sacd.is_some() {
@@ -429,10 +448,7 @@ fn check_tracks(catalog: &Catalog, issues: &mut Vec<Issue>) {
                     "no title in the SACD track table; shown as \"{}\"",
                     track.title
                 )
-            } else if catalog
-                .image_entry(track)
-                .is_some_and(crate::data_image::Entry::is_cue)
-            {
+            } else if cue.is_some() {
                 format!(
                     "no track title in the CUE sheet; shown as \"{}\"",
                     track.title
@@ -449,8 +465,7 @@ fn check_tracks(catalog: &Catalog, issues: &mut Vec<Issue>) {
                 format!("title inferred from the file name: \"{}\"", track.title)
             };
             issues.push(
-                Issue::new(IssueKind::MissingTitle, detail, vec![path.clone()])
-                    .about(model::EntityKind::Track, track.id)
+                report(IssueKind::MissingTitle, detail)
                     .with("shown_as", &track.title)
                     .routine_when(untagged_source),
             );
@@ -459,61 +474,41 @@ fn check_tracks(catalog: &Catalog, issues: &mut Vec<Issue>) {
             && !(crate::disc_names::accepts(catalog, track) && credited.contains(&track.id))
         {
             issues.push(
-                Issue::new(
+                report(
                     IssueKind::MissingArtist,
                     "no usable artist in the tags".into(),
-                    vec![path.clone()],
                 )
-                .about(model::EntityKind::Track, track.id)
                 .routine_when(untagged_source),
             );
         }
         if track.release_id.is_none() {
             issues.push(
-                Issue::new(
+                report(
                     IssueKind::MissingAlbum,
                     "track cannot be attached to an album".into(),
-                    vec![path.clone()],
                 )
-                .about(model::EntityKind::Track, track.id)
                 .routine_when(untagged_source),
             );
         }
         if track.duration_ms.is_none() {
-            issues.push(
-                Issue::new(
-                    IssueKind::MissingDuration,
-                    "duration not determined: file possibly corrupted".into(),
-                    vec![path.clone()],
-                )
-                .about(model::EntityKind::Track, track.id),
-            );
+            issues.push(report(
+                IssueKind::MissingDuration,
+                "duration not determined: file possibly corrupted".into(),
+            ));
         }
         if track.release_id.is_some() && track.track_no.is_none() {
-            issues.push(
-                Issue::new(
-                    IssueKind::MissingTrackNumber,
-                    "playback order not guaranteed within the album".into(),
-                    vec![path.clone()],
-                )
-                .about(model::EntityKind::Track, track.id),
-            );
+            issues.push(report(
+                IssueKind::MissingTrackNumber,
+                "playback order not guaranteed within the album".into(),
+            ));
         }
 
         let year = catalog.track_date(track).and_then(|(_, year)| year);
         match year {
-            None => issues.push(
-                Issue::new(IssueKind::MissingDate, "no usable year".into(), vec![path])
-                    .about(model::EntityKind::Track, track.id),
-            ),
+            None => issues.push(report(IssueKind::MissingDate, "no usable year".into())),
             Some(year) if !(1860..=2100).contains(&year) => issues.push(
-                Issue::new(
-                    IssueKind::SuspiciousYear,
-                    format!("year announced: {year}"),
-                    vec![path],
-                )
-                .about(model::EntityKind::Track, track.id)
-                .with("year", year),
+                report(IssueKind::SuspiciousYear, format!("year announced: {year}"))
+                    .with("year", year),
             ),
             Some(_) => {}
         }
@@ -620,7 +615,7 @@ fn check_source_quality(
         .map(|coverage| coverage.recording_id)
         .collect();
     let mut reported_recordings = BTreeSet::new();
-    let mut incomplete_files = Vec::new();
+    let mut incomplete_files = BTreeSet::new();
     for record in &sources.records {
         let Facts::Track(facts) = &record.facts else {
             continue;
@@ -632,17 +627,16 @@ fn check_source_quality(
             continue;
         }
         let entity = record.entity();
-        let Some(track_id) = entity.resolve(catalog) else {
+        let Some(track) = entity.resolve(catalog).and_then(|id| catalog.track(id)) else {
             continue;
         };
-        let Some(recording_id) = catalog.track(track_id).map(|track| track.recording_id) else {
-            continue;
-        };
-        if complete_recordings.contains(&recording_id) || !reported_recordings.insert(recording_id)
-        {
+        if complete_recordings.contains(&track.recording_id) {
             continue;
         }
-        incomplete_files.extend(files_for_entity(catalog, &entity));
+        reported_recordings.insert(track.recording_id);
+        if let Some(file) = catalog.file(track.file_id) {
+            incomplete_files.insert(&file.path);
+        }
     }
     if !reported_recordings.is_empty() {
         issues.push(Issue::new(IssueKind::IncompleteSourceCredits, format!(
@@ -651,7 +645,7 @@ fn check_source_quality(
                     1 => "1 recording is".to_string(),
                     count => format!("{count} recordings are"),
                 }
-            ), incomplete_files).with("recordings", reported_recordings.len()));
+            ), incomplete_files.into_iter().cloned().collect()).with("recordings", reported_recordings.len()));
     }
 }
 
@@ -877,6 +871,12 @@ fn check_sources(
                     .track_ids
                     .iter()
                     .filter_map(|&id| catalog.track(id))
+                    .filter(|track| {
+                        what != "date"
+                            || catalog
+                                .track_date(track)
+                                .is_some_and(|(date, _)| date.trim() == yours.as_str())
+                    })
                     .find_map(|track| catalog.file(track.file_id))
                     .map(|file| file.path.as_str())
             });
@@ -942,16 +942,15 @@ fn check_imported_analyses(catalog: &Catalog, issues: &mut Vec<Issue>) {
 /// CD rip is a deliberate second copy and not something to fix.
 fn check_duplicate_albums(catalog: &Catalog, issues: &mut Vec<Issue>) {
     let mut seen: std::collections::BTreeSet<(Id, Id)> = Default::default();
+    let mut sizes = None;
     for relation in &catalog.relations {
-        if relation.source_kind == model::EntityKind::Release
-            && relation.target_kind == model::EntityKind::Release
-            && relation.kind == model::DUPLICATE
+        if relation.kind == model::DUPLICATE
+            && let Some(pair) = release_pair(relation)
         {
             let Some(release) = catalog.release(relation.source_id) else {
                 continue;
             };
             let other_id = relation.target_id;
-            let pair = (release.id.min(other_id), release.id.max(other_id));
             if !seen.insert(pair) {
                 continue;
             }
@@ -960,7 +959,12 @@ fn check_duplicate_albums(catalog: &Catalog, issues: &mut Vec<Issue>) {
             };
             // The smaller of the two is what deleting one would free; both are
             // named, since only the user knows which folder to keep.
-            let wasted = release_size(catalog, release.id).min(release_size(catalog, other_id));
+            let sizes = sizes.get_or_insert_with(|| exclusive_release_sizes(catalog));
+            let wasted = sizes
+                .get(&release.id)
+                .copied()
+                .unwrap_or(0)
+                .min(sizes.get(&other_id).copied().unwrap_or(0));
             issues.push(
                 Issue::new(
                     IssueKind::DuplicateAlbum,
@@ -979,13 +983,25 @@ fn check_duplicate_albums(catalog: &Catalog, issues: &mut Vec<Issue>) {
     }
 }
 
-/// `true` when each track comes from a distinct release already linked by the model.
+fn release_pair(relation: &model::Relation) -> Option<(Id, Id)> {
+    let (left, right) = (relation.source_id, relation.target_id);
+    (relation.source_kind == model::EntityKind::Release
+        && relation.target_kind == model::EntityKind::Release
+        && left != right)
+        .then_some((left.min(right), left.max(right)))
+}
+
+/// True when the album diagnostics already cover every pair of occurrences.
 ///
 /// A copied album would otherwise be reported once per track, and so would a
 /// hi-res edition sitting beside its CD rip — which is not a defect at all. The
 /// album-level lines say both things once, and name the folders.
-fn covered_by_the_album(catalog: &Catalog, cluster: &[(Id, u64)]) -> bool {
-    let releases: Vec<Id> = cluster
+fn covered_by_the_album(
+    catalog: &Catalog,
+    linked: &BTreeSet<(Id, Id)>,
+    cluster: &[(Id, u64)],
+) -> bool {
+    let releases: BTreeSet<Id> = cluster
         .iter()
         .filter_map(|&(id, _)| catalog.track(id))
         .filter_map(|t| t.release_id)
@@ -993,17 +1009,18 @@ fn covered_by_the_album(catalog: &Catalog, cluster: &[(Id, u64)]) -> bool {
     if releases.len() != cluster.len() || releases.len() < 2 {
         return false;
     }
-    let first = releases[0];
-    let linked: std::collections::BTreeSet<Id> = catalog
-        .related_releases(first, model::DUPLICATE)
-        .into_iter()
-        .chain(catalog.related_releases(first, model::OTHER_EDITION))
-        .collect();
-    let mut seen = BTreeSet::from([first]);
-    releases
-        .iter()
-        .skip(1)
-        .all(|other| linked.contains(other) && seen.insert(*other))
+    // Two editions can each agree with an incomplete third edition without
+    // agreeing with one another. Keep the track diagnosis for an uncovered pair.
+    let mut remaining = releases.iter().copied();
+    while let Some(left) = remaining.next() {
+        if !remaining
+            .clone()
+            .all(|right| linked.contains(&(left, right)))
+        {
+            return false;
+        }
+    }
+    true
 }
 
 /// Notes the albums kept in two encodings. Not a defect: a hi-res copy beside
@@ -1012,15 +1029,13 @@ fn covered_by_the_album(catalog: &Catalog, cluster: &[(Id, u64)]) -> bool {
 fn check_other_editions(catalog: &Catalog, issues: &mut Vec<Issue>) {
     let mut seen: std::collections::BTreeSet<(Id, Id)> = Default::default();
     for relation in &catalog.relations {
-        if relation.source_kind == model::EntityKind::Release
-            && relation.target_kind == model::EntityKind::Release
-            && relation.kind == model::OTHER_EDITION
+        if relation.kind == model::OTHER_EDITION
+            && let Some(pair) = release_pair(relation)
         {
             let Some(release) = catalog.release(relation.source_id) else {
                 continue;
             };
             let other_id = relation.target_id;
-            let pair = (release.id.min(other_id), release.id.max(other_id));
             if !seen.insert(pair) {
                 continue;
             }
@@ -1063,19 +1078,33 @@ fn quality_summary(catalog: &Catalog, release_id: Id) -> String {
     labels.into_iter().collect::<Vec<_>>().join(", ")
 }
 
-fn release_size(catalog: &Catalog, release_id: Id) -> u64 {
-    catalog
-        .release(release_id)
-        .map(|r| {
-            r.track_ids
-                .iter()
-                .filter_map(|&id| catalog.track(id))
-                .filter(|track| track.image_member.is_none() && track.sacd.is_none())
-                .filter_map(|t| catalog.file(t.file_id))
-                .map(|f| f.size)
-                .fold(0u64, u64::saturating_add)
-        })
-        .unwrap_or(0)
+fn exclusive_release_sizes(catalog: &Catalog) -> BTreeMap<Id, u64> {
+    let mut whole_files = BTreeMap::new();
+    for track in &catalog.tracks {
+        // A shared file cannot be recovered by removing just one edition.
+        // Image members do not establish that their container can be removed.
+        let release = track
+            .release_id
+            .filter(|_| track.image_member.is_none() && track.sacd.is_none());
+        whole_files
+            .entry(track.file_id)
+            .and_modify(|previous| {
+                if *previous != release {
+                    *previous = None;
+                }
+            })
+            .or_insert(release);
+    }
+    let mut sizes = BTreeMap::<Id, u64>::new();
+    for (file_id, release) in whole_files {
+        if let Some(release) = release
+            && let Some(file) = catalog.file(file_id)
+        {
+            let total = sizes.entry(release).or_default();
+            *total = total.saturating_add(file.size);
+        }
+    }
+    sizes
 }
 
 /// Identical retained acoustic fingerprints, shared by diagnosis and the dedicated duplicate report.
@@ -1151,6 +1180,17 @@ fn check_duplicates(catalog: &Catalog, issues: &mut Vec<Issue>) {
     // releases they appear on.
     let mut shared = BTreeMap::<BTreeSet<Id>, Vec<Vec<Id>>>::new();
     let mut names = BTreeMap::<Id, String>::new();
+    let linked_albums: BTreeSet<_> = catalog
+        .relations
+        .iter()
+        .filter(|relation| {
+            matches!(
+                relation.kind.as_str(),
+                model::DUPLICATE | model::OTHER_EDITION
+            )
+        })
+        .filter_map(release_pair)
+        .collect();
     for ((artists, title), entries) in groups {
         if entries.len() < 2 {
             continue;
@@ -1162,7 +1202,7 @@ fn check_duplicates(catalog: &Catalog, issues: &mut Vec<Issue>) {
             // A copied album would otherwise be reported once per track: the
             // album-level issue already names the two folders, and thirteen
             // lines saying the same thing bury everything else.
-            if covered_by_the_album(catalog, &cluster) {
+            if covered_by_the_album(catalog, &linked_albums, &cluster) {
                 continue;
             }
             let ids: Vec<Id> = cluster.iter().map(|&(id, _)| id).collect();
@@ -1324,6 +1364,7 @@ fn edition_key(release: &model::Release) -> Option<Cow<'_, str>> {
 struct DiscEvidence<'a> {
     group: Option<Cow<'a, str>>,
     identified_edition: bool,
+    year: Option<u32>,
 }
 
 type AlbumDiscs<'a> = BTreeMap<u32, BTreeSet<DiscEvidence<'a>>>;
@@ -1350,6 +1391,7 @@ fn discs_by_album(catalog: &Catalog) -> DiscIndex<'_> {
                 .valid_release_group_mbid(release)
                 .map(crate::musicbrainz::id_key),
             identified_edition: edition.is_some(),
+            year: release.year.filter(|&year| year > 0),
         };
         if let Some(edition) = edition {
             out.editions.entry(edition).or_default().extend(&discs);
@@ -1489,6 +1531,7 @@ fn check_releases(catalog: &Catalog, issues: &mut Vec<Issue>) {
             .valid_release_group_mbid(release)
             .map(crate::musicbrainz::id_key);
         let same_album = album_key(release).and_then(|key| discs_elsewhere.albums.get(&key));
+        let year = release.year.filter(|&year| year > 0);
         let missing: Vec<u32> = (1..=ceiling)
             .filter(|n| !present.contains(n))
             // Not missing, merely somewhere else: a set laid out as two folders
@@ -1504,6 +1547,7 @@ fn check_releases(catalog: &Catalog, issues: &mut Vec<Issue>) {
                         evidence.iter().any(|disc| {
                             (edition.is_none() || !disc.identified_edition)
                                 && (group.is_none() || disc.group.is_none() || disc.group == group)
+                                && !matches!((year, disc.year), (Some(year), Some(other)) if year != other)
                         })
                     })
             })
@@ -1664,14 +1708,14 @@ fn check_same_person(catalog: &Catalog, issues: &mut Vec<Issue>) {
                     IssueKind::SameArtistMaybe,
                     format!(
                         "\"{}\" ({}) and \"{}\" ({}): {why}. \
-                     If they are, aede merge \"{}\" \"{}\" says so — \
+                     If they are, aede merge -- {} {} says so — \
                      nothing in your files changes",
                         short.name,
                         crate::text::plural(catalog.tracks_of_artist(short.id).len(), "track"),
                         long.name,
                         crate::text::plural(catalog.tracks_of_artist(long.id).len(), "track"),
-                        short.name,
-                        long.name,
+                        text::shell_arg(&short.name),
+                        text::shell_arg(&long.name),
                     ),
                     // A couple of files from the lesser spelling, because the way
                     // to settle this is to look at what they are tagged with.

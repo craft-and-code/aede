@@ -32,6 +32,53 @@ fn a_completed_empty_answer_is_not_an_unfilled_template_row() {
 }
 
 #[test]
+fn a_rules_bundle_refuses_malformed_source_decision_dates() {
+    for (table, field, fields) in [
+        (
+            "reviews",
+            "reviewed_at",
+            r#""entity":"artist:example","source":"manual","decision":"accepted""#,
+        ),
+        (
+            "credit_exclusions",
+            "excluded_at",
+            r#""source":"artist:example","target":"track:/music/example.flac","relation":"credit:performer","provenance":"manual""#,
+        ),
+    ] {
+        let bundle = |date: Option<&str>| {
+            let mut root = to_json(&UserData::default(), &Sources::default());
+            let row = format!(
+                "{{{fields}{}}}",
+                date.map(|value| format!(",\"{field}\":{value}"))
+                    .unwrap_or_default()
+            );
+            let mut evidence = root.get("sources").unwrap().clone();
+            evidence.set(table, Json::Arr(vec![crate::json::parse(&row).unwrap()]));
+            root.set("sources", evidence);
+            root
+        };
+        for invalid in ["false", "-1", "1.5", "\"12\"", "{}"] {
+            let error = parse(&bundle(Some(invalid))).unwrap_err();
+            assert!(error.contains("date"), "{table}: {error}");
+        }
+        for (value, expected) in [
+            (None, 0),
+            (Some("null"), 0),
+            (Some("0"), 0),
+            (Some("12"), 12),
+        ] {
+            let (_, evidence) = parse(&bundle(value)).unwrap();
+            let actual = if table == "reviews" {
+                evidence.reviews[0].reviewed_at
+            } else {
+                evidence.credit_exclusions[0].excluded_at
+            };
+            assert_eq!(actual, expected, "{table}");
+        }
+    }
+}
+
+#[test]
 fn rules_publication_stages_both_stores_before_replacing_either() {
     let directory = crate::store_lock::test_support::Directory::new("rules-store-preflight");
     let data = directory.path();

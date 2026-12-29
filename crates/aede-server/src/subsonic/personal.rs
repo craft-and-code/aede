@@ -115,7 +115,15 @@ async fn locked(
             ) {
                 let sources = crate::inspection::held_sources(&state)
                     .map_err(|_| failure("stored source information is unavailable"))?;
-                super::catalog::info::dispatch(&method, &parameters, &index, &sources)?
+                let policy = user::AlbumSelection::new(&data, &identity.owner);
+                super::catalog::info::dispatch(
+                    &method,
+                    &parameters,
+                    &index,
+                    &sources,
+                    &policy,
+                    &state,
+                )?
             } else {
                 super::catalog::dispatch_index(&method, &parameters, &index)?
             };

@@ -21,6 +21,49 @@ fn sorted_inventories_measure_each_row_once_before_tie_breaking() {
 }
 
 #[test]
+fn tied_year_export_totals_keep_numeric_chronological_order() {
+    use aede_core::{json, model, store};
+
+    let output = aede_core::copy::TemporaryOutput::new(
+        &std::env::temp_dir().join("aede-year-count-ties.json"),
+    )
+    .unwrap();
+    let directory = output.path().parent().unwrap();
+    let catalog = model::Catalog {
+        releases: [1990, 10001, 999]
+            .into_iter()
+            .enumerate()
+            .map(|(id, year)| model::Release {
+                id: id as Id,
+                title: format!("Edition {year}"),
+                year: Some(year),
+                ..Default::default()
+            })
+            .collect(),
+        ..Default::default()
+    };
+    store::save_catalog_only(&catalog, &store::catalog_path(directory)).unwrap();
+    for sort in ["albums", "albums-", "duration-", "size"] {
+        let args = Args::parse([
+            "years".into(),
+            "--json".into(),
+            format!("--sort={sort}"),
+            format!("--data={}", directory.display()),
+            format!("--output={}", output.path().display()),
+        ]);
+        list_years(&args).unwrap();
+        let result = json::parse(&std::fs::read_to_string(output.path()).unwrap()).unwrap();
+        let years: Vec<_> = result
+            .as_arr()
+            .unwrap()
+            .iter()
+            .map(|row| row.field_u64("year").unwrap())
+            .collect();
+        assert_eq!(years, [999, 1990, 10001], "{sort}");
+    }
+}
+
+#[test]
 fn an_album_listing_asks_for_the_album_artist_and_not_any_credit() {
     // The one mapping that is a decision rather than a transcription, and
     // the one no end-to-end test on this library could catch: the fixtures

@@ -434,8 +434,8 @@
       "fr": "migrate-sqlite — Activer le catalogue SQLite intégré"
     },
     "description": {
-      "en": "Select SQLite for an Aède data directory.",
-      "fr": "Activer SQLite pour un dossier de données Aède."
+      "en": "Select SQLite for the catalogue or switch personal data between JSON and SQLite.",
+      "fr": "Activer SQLite pour le catalogue ou basculer les données personnelles entre JSON et SQLite."
     },
     "source": {
       "en": "docs/cli/migrate-sqlite.md",

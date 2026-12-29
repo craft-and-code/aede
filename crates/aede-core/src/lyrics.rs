@@ -78,6 +78,23 @@ pub struct Lyrics {
 }
 
 impl Lyrics {
+    fn from_lines(
+        source: Source,
+        origin: impl FnOnce() -> String,
+        lines: Vec<Line>,
+    ) -> Option<Self> {
+        (!lines.is_empty()).then(|| Self {
+            source,
+            origin: origin(),
+            lines,
+        })
+    }
+
+    /// Clearing cues may be retained by readers without supplying words for display.
+    pub fn has_words(&self) -> bool {
+        self.lines.iter().any(|line| !line.text.trim().is_empty())
+    }
+
     /// `true` when at least one line carries a time.
     ///
     /// Not "every line": real `.lrc` files carry untimed headers, blank lines
@@ -124,14 +141,11 @@ pub fn read(path: &Path) -> Option<Lyrics> {
     }
     let text = read_text(file).ok()?;
     let lines = parse_with_budget(&text, MAX_TEXT_BYTES);
-    match lines.is_empty() {
-        true => None,
-        false => Some(Lyrics {
-            source: Source::Sidecar,
-            origin: path.to_string_lossy().to_string(),
-            lines,
-        }),
-    }
+    Lyrics::from_lines(
+        Source::Sidecar,
+        || path.to_string_lossy().into_owned(),
+        lines,
+    )
 }
 
 fn read_text(reader: impl Read) -> std::io::Result<String> {
@@ -142,15 +156,7 @@ fn read_text(reader: impl Read) -> std::io::Result<String> {
 
 /// The lyrics a tag carries, if it carries any.
 pub fn from_tag(origin: &str, tag: &str) -> Option<Lyrics> {
-    let lines = parse(tag);
-    match lines.is_empty() {
-        true => None,
-        false => Some(Lyrics {
-            source: Source::Tag,
-            origin: origin.to_string(),
-            lines,
-        }),
-    }
+    Lyrics::from_lines(Source::Tag, || origin.to_owned(), parse(tag))
 }
 
 /// Reads lyrics text, timed or not.

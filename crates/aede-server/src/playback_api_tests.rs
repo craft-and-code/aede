@@ -836,6 +836,34 @@ fn playback_source_snapshots_preserve_identity_without_large_raw_tags() {
 }
 
 #[test]
+fn remote_playback_refuses_a_missing_member_before_announcing_container_audio() {
+    test_runtime().block_on(async {
+        let fixture = Fixture::new();
+        install_wav(&fixture, 800).await;
+        let reference = {
+            let mut catalog = fixture.0.catalog.write().await;
+            let catalog = catalog.as_mut().unwrap();
+            catalog.tracks[0].image_member = Some("missing.wav".into());
+            EntityRef::of(catalog, EntityKind::Track, catalog.tracks[0].id)
+                .unwrap()
+                .to_token()
+        };
+        let (address, server) = start_server(fixture.0.clone()).await;
+        let token = login(address, "alice");
+        let mut socket = upgraded_socket(address, &token);
+        start(&mut socket, &reference);
+        let ServerFrame::Text(frame) = socket.next() else {
+            panic!("expected an explicit source refusal before audio");
+        };
+        assert_eq!(frame["type"], "error", "{frame}");
+        assert_eq!(frame["code"], "source_changed", "{frame}");
+        assert!(matches!(socket.next(), ServerFrame::Close));
+        socket.close();
+        server.abort();
+    });
+}
+
+#[test]
 fn remote_sources_refuse_relative_paths_and_parent_traversal_before_opening() {
     test_runtime().block_on(async {
         let fixture = Fixture::new();

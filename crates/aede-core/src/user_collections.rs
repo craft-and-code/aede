@@ -2,29 +2,8 @@
 use super::*;
 use crate::{json::Json, store::StoreError};
 
-/// Recognize opaque random IDs and deterministic IDs assigned to legacy rows.
-pub fn valid_collection_id(id: &str) -> bool {
-    let digits = id
-        .strip_prefix("collection-")
-        .filter(|s| s.len() == 64)
-        .or_else(|| {
-            id.strip_prefix("collection-legacy-")
-                .filter(|s| s.len() == 32)
-        });
-    digits.is_some_and(|s| {
-        s.bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-    })
-}
-
-pub(super) fn name_key(name: &str) -> String {
-    let key = text::normalize(name);
-    if key.is_empty() {
-        name.trim().to_owned()
-    } else {
-        key
-    }
-}
+pub(super) use aede_collections::name_key;
+pub use aede_collections::valid_collection_id;
 
 impl UserData {
     /// Resolve an immutable collection ID only within its owner's namespace.
@@ -39,7 +18,7 @@ pub(super) fn validate(data: &UserData) -> Result<(), StoreError> {
     let mut ids = BTreeSet::new();
     let mut names = BTreeSet::new();
     for row in &data.collections {
-        if row.expression.starts_with(crate::collections::PREFIX) {
+        if aede_collections::Mode::of(&row.expression) == aede_collections::Mode::Manual {
             crate::collections::ManualCollection::decode(&row.expression)
                 .map_err(|_| StoreError::Invalid("invalid manual collection"))?;
         }

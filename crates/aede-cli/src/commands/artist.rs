@@ -191,7 +191,7 @@ pub fn show_artist(args: &Args) -> Res {
         return Err("give a name: aede artist \"Miles Davis\"".into());
     }
     let window = args.window(50)?;
-    let questions: Vec<_> = ["with", "members", "role"]
+    let questions: Vec<_> = ["with", "members", "role", "discover"]
         .into_iter()
         .filter(|option| args.has(option))
         .collect();
@@ -205,6 +205,15 @@ pub fn show_artist(args: &Args) -> Res {
                 .join(", ")
         )
         .into());
+    }
+    if args.has("discover")
+        && ["csv", "m3u", "output", "limit", "offset", "all"]
+            .iter()
+            .any(|flag| args.has(flag))
+    {
+        return Err(
+            "--discover is a short artist selection and supports only text or --json".into(),
+        );
     }
     if args.has("members") && !["csv", "json", "m3u"].iter().any(|option| args.has(option)) {
         super::refuse_output_without_a_format(args)?;
@@ -224,10 +233,60 @@ pub fn show_artist(args: &Args) -> Res {
     let contributors = contributors::sourced(&catalog, &held);
     let artist = match resolve_artist(&catalog, &artists, &contributors, &name)? {
         ArtistPage::Local(artist) => artist,
+        ArtistPage::Sourced(_) if args.has("discover") => {
+            return Err("--discover requires a local artist".into());
+        }
         ArtistPage::Sourced(artist) => {
             return super::sourced_artist::show(args, &catalog, &held, artist);
         }
     };
+
+    if args.has("discover") {
+        let data = super::user_data(args, &catalog)?;
+        let policy = aede_core::user::AlbumSelection::new(&data, aede_core::user::LOCAL_USER);
+        let result = aede_core::artist_discovery::discover(
+            &catalog,
+            &held,
+            &policy,
+            artist.id,
+            &super::data_dir(args),
+            8,
+        );
+        if args.has("json") {
+            let reference =
+                aede_core::user::EntityRef::new(EntityKind::Artist, artist.key.clone()).to_token();
+            println!("{}", result.json(&reference));
+        } else {
+            for (heading, rows) in [
+                ("Linked artists", result.linked),
+                ("Similar artists", result.similar),
+            ] {
+                println!("{} ({})", ui::bold(heading), rows.len());
+                for row in rows {
+                    let reasons = row
+                        .reasons
+                        .iter()
+                        .map(|r| match r.kind {
+                            "musician" => format!("shared musician {}", r.detail),
+                            "collaboration" => "shared track".into(),
+                            "period" => "nearby release years".into(),
+                            "label" => "shared label".into(),
+                            "sound" => "similar tempo and timbre".into(),
+                            _ => format!("{} {}", r.kind, r.detail),
+                        })
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    println!(
+                        "  {} · {} · {}",
+                        ui::literal(&row.name),
+                        ui::literal(&row.title),
+                        ui::literal(&reasons)
+                    );
+                }
+            }
+        }
+        return Ok(());
+    }
 
     // `--with` turns one line of the collaboration table into the tracks it
     // counts: the graph is only useful if one can walk down it.

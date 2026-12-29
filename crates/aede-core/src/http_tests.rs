@@ -407,6 +407,11 @@ fn explicit_provider_key_headers_do_not_follow_redirects_or_enter_the_url() {
                 .to_ascii_lowercase()
                 .contains("acoustid-app-key: fictional-key")
         );
+        assert!(
+            request
+                .to_ascii_lowercase()
+                .contains("acoustid-user-key: fictional-user")
+        );
         assert!(request.starts_with("POST /lookup HTTP/1.1"));
         let body = request
             .split_once("\r\n\r\n")
@@ -418,7 +423,8 @@ fn explicit_provider_key_headers_do_not_follow_redirects_or_enter_the_url() {
             body.contains("meta=recordings+releasegroups")
                 || body.contains("meta=recordings%20releasegroups")
         );
-        assert!(!request.lines().next().unwrap().contains("fictional-key"));
+        assert!(!request.lines().next().unwrap().contains("fictional"));
+        assert!(!body.contains("fictional"));
         write!(stream,"HTTP/1.1 302 Found\r\nLocation: http://{redirect}/leak\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
     });
     let mut client = Client::new("Aede fixture", Duration::ZERO);
@@ -431,7 +437,10 @@ fn explicit_provider_key_headers_do_not_follow_redirects_or_enter_the_url() {
                     ("duration", "123"),
                     ("meta", "recordings releasegroups")
                 ],
-                &[("Acoustid-App-Key", "fictional-key")]
+                &[
+                    ("Acoustid-App-Key", "fictional-key"),
+                    ("Acoustid-User-Key", "fictional-user"),
+                ]
             )
             .is_err()
     );

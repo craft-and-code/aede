@@ -1,7 +1,7 @@
 //! Transactional upgrade of the catalogue alone; independent JSON stores stay separate.
 use super::*;
 
-pub(super) fn validate(sql: &Connection) -> Result<(), StoreError> {
+pub(crate) fn validate(sql: &Connection) -> Result<(), StoreError> {
     if sql.prepare("PRAGMA foreign_key_check")?.exists([])? {
         return Err(StoreError::Invalid("catalogue foreign key violation"));
     }
@@ -56,8 +56,8 @@ pub(super) fn upgrade(path: &Path) -> Result<bool, StoreError> {
          DROP INDEX IF EXISTS browse_genre_target;
          DROP INDEX IF EXISTS browse_relation_artist;
          DROP INDEX IF EXISTS browse_track_file;
-         DROP TABLE track_search;
-         DROP TABLE track_text;",
+         DROP TABLE IF EXISTS track_search;
+         DROP TABLE IF EXISTS track_text;",
     )?;
     transaction.execute_batch(SCHEMA)?;
     if let Some(catalog) = &catalog {

@@ -8,6 +8,8 @@ Alias: `aede favorites`. Options and behavior are identical.
 
 An empty JSON export is `[]`; an empty CSV export retains its header. Only the current owner's favourites are included.
 
+If the store contains several annotations for the same owner and exact reference, the first determines whether the entity is a favourite, as on its detail page. The listing preserves all stored annotations.
+
 ## Syntax and arguments
 
 ```text

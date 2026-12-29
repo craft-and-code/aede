@@ -1,5 +1,5 @@
 //! Durable native-duration evidence; legacy counters never acquire invented coverage.
-use super::{Play, PlayCount};
+use super::{Play, PlayCount, Scrobble};
 use crate::{json::Json, store::StoreError};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -36,13 +36,62 @@ pub(super) fn record(counter: &mut PlayCount, play: &Play) {
     }
 }
 
-pub(super) fn undo(counter: &mut PlayCount, play: &Play) {
+pub(super) fn undo(
+    counter: &mut PlayCount,
+    removed: &Play,
+    plays: &[Play],
+    scrobbles: &[Scrobble],
+) {
+    aede_history::Counts {
+        visits: &mut counter.count,
+        completions: &mut counter.completed_count,
+    }
+    .undo(removed.completed);
     counter.native_ms = counter
         .native_ms
-        .and_then(|value| value.checked_sub(play.ms_played));
+        .and_then(|value| value.checked_sub(removed.ms_played));
     counter.native_count = counter.native_count.and_then(|value| value.checked_sub(1));
-    if counter.native_ms.is_none() {
-        counter.native_count = None;
+
+    // Merging backups unions visits but takes the maximum of overlapping totals.
+    // Undo must never reduce those totals below the evidence still in the journals.
+    let mut native = 0u32;
+    let mut completed = 0u32;
+    let mut measured = 0u64;
+    let mut latest = 0;
+    for play in plays
+        .iter()
+        .filter(|p| p.owner == removed.owner && p.track == removed.track)
+    {
+        native += 1;
+        completed += u32::from(play.completed);
+        measured = measured.saturating_add(play.ms_played);
+        latest = latest.max(play.at);
+    }
+    let mut declared = 0u32;
+    for row in scrobbles
+        .iter()
+        .filter(|p| p.owner == removed.owner && p.track == removed.track)
+    {
+        declared += 1;
+        latest = latest.max(row.at_ms / 1000);
+    }
+    counter.completed_count = counter.completed_count.max(completed);
+    let known_native = native
+        .max(counter.completed_count)
+        .max(counter.native_count.unwrap_or(0));
+    counter.count = counter.count.max(known_native.saturating_add(declared));
+    let measured_is_storable = measured < (1u64 << 53);
+    if measured_is_storable && native != 0 {
+        counter.native_ms = Some(counter.native_ms.unwrap_or(0).max(measured));
+    }
+    counter.native_count = counter.native_count.filter(|count| {
+        measured_is_storable
+            && *count >= known_native
+            && counter.native_ms.is_some_and(|ms| *count > 0 || ms == 0)
+    });
+    // An imported total can carry a newer date than any retained row.
+    if counter.last_played <= removed.at {
+        counter.last_played = latest;
     }
 }
 

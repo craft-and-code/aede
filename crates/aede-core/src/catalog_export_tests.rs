@@ -67,6 +67,55 @@ fn table_json_preserves_wide_integer_cells_and_existing_scalar_types() {
 }
 
 #[test]
+fn track_exports_prefer_the_tracks_own_year_and_use_the_edition_as_a_fallback() {
+    use crate::model::{AudioFile, Release};
+
+    let catalog = Catalog {
+        releases: vec![Release {
+            year: Some(2000),
+            ..Default::default()
+        }],
+        tracks: [Some(0), Some(0), None, None]
+            .into_iter()
+            .enumerate()
+            .map(|(id, release_id)| Track {
+                id: id as Id,
+                file_id: id as Id,
+                release_id,
+                ..Default::default()
+            })
+            .collect(),
+        files: [Some("1972-06"), None, Some("1993"), Some("unknown")]
+            .into_iter()
+            .enumerate()
+            .map(|(id, date)| AudioFile {
+                id: id as Id,
+                tags: date
+                    .map(|date| ("date".into(), vec![date.into()]))
+                    .into_iter()
+                    .collect(),
+                ..Default::default()
+            })
+            .collect(),
+        ..Default::default()
+    };
+
+    let (header, rows) = track_rows(&catalog, &[0, 1, 2, 3]);
+    let year = header.iter().position(|&name| name == "year").unwrap();
+    let cells: Vec<_> = rows.iter().map(|row| row[year].as_str()).collect();
+    assert_eq!(cells, ["1972", "2000", "1993", ""]);
+    let json: Value = serde_json::from_str(&rows_json(&header, &rows)).unwrap();
+    assert_eq!(json[0]["year"], 1972);
+    assert_eq!(json[1]["year"], 2000);
+    assert_eq!(json[2]["year"], 1993);
+    assert!(json[3]["year"].is_null());
+
+    let (header, rows) = album_rows(&catalog, &[0]);
+    let year = header.iter().position(|&name| name == "year").unwrap();
+    assert_eq!(rows[0][year], "2000");
+}
+
+#[test]
 fn lossless_export_is_unknown_without_audio_properties() {
     use crate::model::{AudioFile, Release, Track};
     use crate::tags::AudioProperties;
@@ -182,6 +231,43 @@ fn album_exports_keep_label_order_without_repeating_the_same_association() {
     assert_eq!(rows[0][column], "Label / Other / Label");
     let json: Value = serde_json::from_str(&rows_json(&header, &rows)).unwrap();
     assert_eq!(json[0]["label"].as_str(), Some("Label / Other / Label"));
+}
+
+#[test]
+fn album_tables_distinguish_unknown_duration_from_zero_and_partial_totals() {
+    let catalog = Catalog {
+        releases: [vec![0], vec![1], vec![2, 3], vec![]]
+            .into_iter()
+            .enumerate()
+            .map(|(id, track_ids)| crate::model::Release {
+                id: id as Id,
+                track_ids,
+                ..Default::default()
+            })
+            .collect(),
+        tracks: [None, Some(0), None, Some(1250)]
+            .into_iter()
+            .enumerate()
+            .map(|(id, duration_ms)| Track {
+                id: id as Id,
+                duration_ms,
+                ..Default::default()
+            })
+            .collect(),
+        ..Default::default()
+    };
+    let (header, rows) = album_rows(&catalog, &[0, 1, 2, 3]);
+    let column = header
+        .iter()
+        .position(|&name| name == "duration_ms")
+        .unwrap();
+    let displayed: Vec<_> = rows.iter().map(|row| row[column].as_str()).collect();
+    assert_eq!(displayed, ["", "0", "1250", "0"]);
+    let json: Value = serde_json::from_str(&rows_json(&header, &rows)).unwrap();
+    assert!(json[0]["duration_ms"].is_null());
+    assert_eq!(json[1]["duration_ms"].as_u64(), Some(0));
+    assert_eq!(json[2]["duration_ms"].as_u64(), Some(1250));
+    assert_eq!(json[3]["duration_ms"].as_u64(), Some(0));
 }
 
 #[test]

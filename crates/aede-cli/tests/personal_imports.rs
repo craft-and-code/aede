@@ -10,6 +10,36 @@ use aede_core::user::{
 use support::PersonalLibrary;
 
 #[test]
+fn notes_import_reads_the_named_user_json_beside_an_unrelated_database() {
+    let library = PersonalLibrary::new();
+    let folder = library.dir.join("archive");
+    std::fs::create_dir(&folder).unwrap();
+    let path = user::user_path(&folder);
+    let database = folder.join(user::sqlite::FILE);
+    let mut incoming = UserData::default();
+    incoming.entry(LOCAL_USER, &library.track, 2).note = Some("note from the export".into());
+    let document = user::to_json(&incoming).to_string_pretty();
+    std::fs::write(&path, document.as_bytes()).unwrap();
+    std::fs::write(&database, b"unrelated database bytes").unwrap();
+
+    let result = library.run(&["notes", "--import", path.to_str().unwrap()]);
+    assert!(result.status.success(), "{result:?}");
+    let held = library.data();
+    assert_eq!(
+        held.find(LOCAL_USER, &library.track)
+            .unwrap()
+            .note
+            .as_deref(),
+        Some("note from the export")
+    );
+    assert_eq!(std::fs::read(path).unwrap(), document.as_bytes());
+    assert_eq!(
+        std::fs::read(database).unwrap(),
+        b"unrelated database bytes"
+    );
+}
+
+#[test]
 fn saved_browsing_criteria_use_the_same_unknown_values_as_ordinary_queries() {
     for sqlite in [false, true] {
         let library = PersonalLibrary::new();

@@ -375,10 +375,21 @@ pub fn data_dir(args: &Args) -> PathBuf {
 }
 
 pub fn migrate_sqlite(args: &Args) -> Res {
-    if !args.positionals.is_empty() {
-        return Err("usage: aede migrate-sqlite".into());
-    }
     let dir = data_dir(args);
+    match args.positionals.as_slice() {
+        [] => {}
+        [target] if target == "personal" => {
+            aede_core::user::sqlite::migrate(&dir)?;
+            println!("Personal storage uses personal.sqlite3.");
+            return Ok(());
+        }
+        [target] if target == "personal-json" => {
+            aede_core::user::sqlite::revert(&dir)?;
+            println!("Personal storage uses user.json.");
+            return Ok(());
+        }
+        _ => return Err("usage: aede migrate-sqlite [personal|personal-json]".into()),
+    }
     if store::sqlite::migrate(&dir)? {
         println!(
             "SQLite catalog selected: {}",

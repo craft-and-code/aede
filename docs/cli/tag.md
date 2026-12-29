@@ -4,6 +4,8 @@ tag KIND NAME LABEL[,LABEL] adds one or more personal labels. Quote the complete
 
 `--remove` with named labels removes only those. Omit the label argument to clear every personal label on that entity. An explicit empty list, such as `","`, is refused. Quote a multiword title in the clear-all form. Ratings, notes and favorites remain.
 
+A title passed as one argument can end with a comma. For example, `aede tag track "Wait," evening --remove` removes only the `evening` label from the track named `Wait,`.
+
 query tag:LABEL targets track labels; album.tag:LABEL or artist.tag:LABEL selects those levels. Labels need no external taxonomy and can support your own curation.
 
 Personal annotations are stored separately in user.json. They never retag or rename music. The kind can be artist, album, track, genre or label. Use the displayed catalog spelling and quote a multiword name; if the selection is ambiguous, refine it rather than guessing.

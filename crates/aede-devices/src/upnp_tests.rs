@@ -447,6 +447,82 @@ fn openhome_rejects_nonempty_queue_without_stopping_or_deleting_it() {
 }
 
 #[test]
+fn upnp_selects_a_complete_renderer_after_an_unpaired_avtransport() {
+    let target = DeviceUrl::parse("http://127.0.0.1:8123/description.xml").unwrap();
+    let body = format!(
+        r#"<root xmlns="{DESCRIPTION_NAMESPACE}"><device><friendlyName>Root renderer</friendlyName>
+        <serviceList><service><serviceType>urn:schemas-upnp-org:service:AVTransport:1</serviceType>
+        <controlURL>/unpaired-transport</controlURL></service></serviceList>
+        <deviceList><device><friendlyName>Child renderer</friendlyName><serviceList>
+        <service><serviceType>urn:schemas-upnp-org:service:AVTransport:1</serviceType>
+        <controlURL>/child-transport</controlURL></service>
+        <service><serviceType>urn:schemas-upnp-org:service:ConnectionManager:1</serviceType>
+        <controlURL>/child-manager</controlURL></service>
+        </serviceList></device></deviceList></device></root>"#
+    );
+    let device = description(&body, &target).unwrap();
+    let (transport, manager) = device.upnp_services().unwrap();
+    assert_eq!(
+        transport.control.location(),
+        "http://127.0.0.1:8123/child-transport"
+    );
+    assert_eq!(
+        manager.control.location(),
+        "http://127.0.0.1:8123/child-manager"
+    );
+}
+
+#[test]
+fn openhome_validates_the_entire_queue_before_replacing_the_playlist() {
+    runtime().block_on(async {
+        for (invalid, diagnosis) in [
+            (
+                "Invalid\u{0001} title".to_owned(),
+                "invalid character in XML value",
+            ),
+            (
+                "&".repeat(MAX_BODY / 4),
+                "device SOAP request exceeds its limit",
+            ),
+        ] {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let status = |action: &str, fields: &str| {
+                (action.to_owned(), reply(OPENHOME_PLAYLIST, action, fields))
+            };
+            // The renderer exposes an existing playlist and is already playing.
+            // The script accepts only reads, even with replacement consent.
+            let replies = vec![
+                ("GET".into(), device_description(port, true)),
+                status("ProtocolInfo", "<Value>http-get:*:audio/flac:*</Value>"),
+                status("TracksMax", "<Value>1000</Value>"),
+                status("IdArray", "<Token>1</Token><Array>AAAAAQ==</Array>"),
+                status("Repeat", "<Value>0</Value>"),
+                status("Shuffle", "<Value>0</Value>"),
+                status("TransportState", "<Value>Playing</Value>"),
+            ];
+            let mock = tokio::spawn(scripted_device(listener, replies));
+            let (_keep, signal) = watch::channel(false);
+            let error = run(
+                DeviceProtocol::Openhome,
+                &format!("http://127.0.0.1:{port}/description.xml"),
+                &[track("First"), track(&invalid)],
+                &[
+                    "http://127.0.0.1:9876/token/0".into(),
+                    "http://127.0.0.1:9876/token/1".into(),
+                ],
+                true,
+                signal,
+            )
+            .await
+            .unwrap_err();
+            assert_eq!(error, diagnosis);
+            assert_eq!(mock.await.unwrap().len(), 7);
+        }
+    });
+}
+
+#[test]
 fn openhome_loads_ordered_ids_and_retains_completed_queue() {
     runtime().block_on(async {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();

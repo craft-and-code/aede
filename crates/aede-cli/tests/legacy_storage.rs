@@ -329,8 +329,12 @@ fn reset_preserves_legacy_conclusions_before_removing_the_catalog() {
             .any(|ch| ch.is_control() && !matches!(ch, '\n' | '\t')),
         "reset emitted terminal instructions from a stored root: {displayed:?}"
     );
+    let data = std::path::absolute(&library.data).unwrap();
+    let quoted = data.to_string_lossy().replace('\'', "'\\''");
+    let expected =
+        format!(r"aede scan --data '{quoted}' -- $'/music/\033]52;c;dGVzdA==\007\rname'");
     assert!(
-        displayed.contains(r"aede scan $'/music/\033]52;c;dGVzdA==\007\rname'"),
+        displayed.lines().any(|line| line.trim_start() == expected),
         "reset did not show a reusable scan command: {displayed:?}"
     );
     assert!(!store::catalog_path(&library.data).exists());
@@ -365,6 +369,26 @@ fn reset_keeps_the_catalog_when_legacy_conclusions_cannot_be_published() {
     assert!(!result.status.success());
     assert_eq!(std::fs::read(catalog).unwrap(), before);
     assert!(!target.exists());
+}
+
+#[test]
+fn reset_refuses_to_discard_inline_evidence_beside_unreadable_conclusions() {
+    let library = LegacyLibrary::new();
+    let catalog = store::catalog_path(&library.data);
+    let before = std::fs::read(&catalog).unwrap();
+    let conclusions = conclusions::conclusions_path(&library.data);
+    let damaged = b"{ interrupted document";
+    std::fs::write(&conclusions, damaged).unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_aede"))
+        .args(["reset", "--yes", "--data"])
+        .arg(&library.data)
+        .env("NO_COLOR", "1")
+        .output()
+        .unwrap();
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("unreadable conclusions"));
+    assert_eq!(std::fs::read(catalog).unwrap(), before);
+    assert_eq!(std::fs::read(conclusions).unwrap(), damaged);
 }
 
 #[test]

@@ -81,9 +81,7 @@ pub(super) const FACET_INDEXES: &str = "
           AND role='composer' LIMIT 1
       ) present
       CROSS JOIN catalog_track t
-      JOIN catalog_recording r
-        ON r.kind='recording' AND r.ordinal=t.recording_id
-      JOIN json_each(r.payload,'$.work_ids') w
+      CROSS JOIN recording_work_ids w ON w.owner=t.recording_id
       CROSS JOIN catalog_credit c
         ON c.kind='credit' AND c.entity_kind='work'
         AND c.entity_id=w.value

@@ -11,9 +11,9 @@
 //! are a **selection**, so `--csv` and `--m3u` apply to them as they do to an
 //! album or an artist.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use aede_core::model::{Catalog, Id, TitleMatch};
+use aede_core::model::{Catalog, EntityKind, Id, TitleMatch, is_performing_role};
 use aede_core::sources::{self, LabelIdentityResolution};
 use aede_core::text;
 
@@ -346,19 +346,30 @@ fn print_albums(catalog: &Catalog, releases: &[Id], args: &Args) -> Res {
 /// a figure the albums table directly above visibly contradicted. Any column
 /// headed with a unit counts that unit, not the rows that mention it.
 fn tracks_per_artist(catalog: &Catalog, tracks: &[Id]) -> Vec<(Id, usize)> {
-    let mut counts: BTreeMap<Id, usize> = BTreeMap::new();
-    for &track in tracks {
-        let mut on_this_track: std::collections::BTreeSet<Id> = Default::default();
-        for (artist, role) in catalog.credits_on(aede_core::model::EntityKind::Track, track) {
-            if aede_core::model::is_performing_role(role) {
-                on_this_track.insert(artist.id);
+    if tracks.is_empty() {
+        return Vec::new();
+    }
+    let selected: BTreeSet<_> = tracks.iter().copied().collect();
+    let mut by_artist: BTreeMap<Id, BTreeSet<Id>> = BTreeMap::new();
+    for credit in &catalog.credits {
+        if matches!(
+            credit.entity_kind,
+            EntityKind::Track | EntityKind::Recording
+        ) && is_performing_role(&credit.role)
+            && catalog.artist(credit.artist_id).is_some()
+        {
+            for id in catalog
+                .tracks_for_credit(credit)
+                .filter(|id| selected.contains(id))
+            {
+                by_artist.entry(credit.artist_id).or_default().insert(id);
             }
         }
-        for artist in on_this_track {
-            *counts.entry(artist).or_insert(0) += 1;
-        }
     }
-    let mut rows: Vec<(Id, usize)> = counts.into_iter().collect();
+    let mut rows: Vec<_> = by_artist
+        .into_iter()
+        .map(|(artist, placements)| (artist, placements.len()))
+        .collect();
     rows.sort_by(|a, b| {
         b.1.cmp(&a.1).then_with(|| {
             catalog

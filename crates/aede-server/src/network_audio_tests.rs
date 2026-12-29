@@ -169,21 +169,115 @@ fn stopping_requires_the_exact_session_and_waits_for_worker_confirmation() {
 #[test]
 fn only_the_owner_heartbeat_renews_the_bounded_playback_lease() {
     let registry = NetworkAudio::default();
+    let seen = Instant::now() - Duration::from_secs(1);
     *registry.run.lock().unwrap() = Some(Run {
         id: 7,
         owner: "first-login".into(),
         cancelled: Arc::new(AtomicBool::new(false)),
         status: "running",
         failure: None,
-        last_seen: Instant::now() - Duration::from_secs(6),
+        last_seen: seen,
         telemetry: Arc::default(),
     });
-    assert!(registry.expired(7));
-    registry.snapshot("other-login").unwrap();
-    assert!(registry.expired(7));
-    registry.snapshot("first-login").unwrap();
-    assert!(!registry.expired(7));
-    assert!(registry.expired(8));
+    assert!(registry.snapshot("other-login").unwrap().is_null());
+    assert_eq!(
+        registry.run.lock().unwrap().as_ref().unwrap().last_seen,
+        seen
+    );
+    assert_eq!(
+        registry.snapshot("first-login").unwrap()["status"],
+        "running"
+    );
+    assert!(registry.run.lock().unwrap().as_ref().unwrap().last_seen > seen);
+}
+
+#[test]
+fn a_late_owner_heartbeat_cannot_revive_an_expired_playback_lease() {
+    let registry = NetworkAudio::default();
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let seen = Instant::now() - Duration::from_secs(6);
+    *registry.run.lock().unwrap() = Some(Run {
+        id: 7,
+        owner: "first-login".into(),
+        cancelled: cancelled.clone(),
+        status: "running",
+        failure: None,
+        last_seen: seen,
+        telemetry: Arc::default(),
+    });
+    for _ in 0..2 {
+        assert_eq!(
+            registry.snapshot("first-login").unwrap()["status"],
+            "stopping"
+        );
+        assert!(cancelled.load(Ordering::Acquire));
+        assert_eq!(
+            registry.run.lock().unwrap().as_ref().unwrap().last_seen,
+            seen
+        );
+    }
+}
+
+#[test]
+fn network_status_and_stop_do_not_wait_for_cold_sqlite_graph_loading() {
+    use tower::ServiceExt;
+
+    crate::test_support::test_runtime().block_on(async {
+        let fixture = crate::accounts_test_support::Fixture::new();
+        let path = store::catalog_path(&fixture.0.data_dir);
+        let mut stamp = runtime::storage_stamp(&path);
+        {
+            let _lock = StoreLock::acquire(&fixture.0.data_dir).unwrap();
+            assert!(store::sqlite::migrate(&fixture.0.data_dir).unwrap());
+        }
+        runtime::refresh_catalog(&path, &fixture.0, &mut stamp, &mut None).await;
+        assert!(fixture.0.catalog.read().await.is_none());
+        assert!(fixture.0.sqlite_scan.read().await.is_some());
+
+        let accounts = fixture.accounts();
+        let (principal, _) =
+            auth::start_session(&fixture.0, &accounts, accounts.find("operator").unwrap()).unwrap();
+        let login = auth::session_token(&principal);
+        let cancelled = Arc::new(AtomicBool::new(false));
+        *fixture.0.network_audio.run.lock().unwrap() = Some(Run {
+            id: 7,
+            owner: login.into(),
+            cancelled: cancelled.clone(),
+            status: "running",
+            failure: None,
+            last_seen: Instant::now(),
+            telemetry: Arc::default(),
+        });
+        let address = "127.0.0.1:8787".parse::<std::net::SocketAddr>().unwrap();
+        let app = crate::router(fixture.0.clone(), address);
+        let _reload = fixture.0.reload_gate.lock().await;
+        for (method, tail, body, expected) in [
+            ("GET", "", "", "running"),
+            ("POST", "/stop", r#"{"id":7}"#, "stopping"),
+        ] {
+            let request = Request::builder()
+                .method(method)
+                .uri(format!("/api/admin/v1/network-audio{tail}"))
+                .header(header::HOST, address.to_string())
+                .header(header::AUTHORIZATION, format!("Bearer {login}"))
+                .body(axum::body::Body::from(body))
+                .unwrap();
+            let response =
+                tokio::time::timeout(Duration::from_secs(2), app.clone().oneshot(request))
+                    .await
+                    .expect("network controls must not wait for graph hydration")
+                    .unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            let bytes = axum::body::to_bytes(response.into_body(), 4096)
+                .await
+                .unwrap();
+            let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(value["id"], 7);
+            assert_eq!(value["status"], expected);
+        }
+        assert!(cancelled.load(Ordering::Acquire));
+        assert!(fixture.0.catalog.read().await.is_none());
+    });
 }
 
 #[test]

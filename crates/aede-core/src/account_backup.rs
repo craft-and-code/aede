@@ -242,18 +242,7 @@ pub fn from_json(value: &Json) -> Result<Archive, StoreError> {
         serde_json::from_str(&value.get("photos").ok_or_else(invalid)?.to_string_compact())
             .map_err(|_| invalid())?;
     assets::validate_archive(&photos)?;
-    let wanted: Vec<_> = personal
-        .physical_items
-        .iter()
-        .flat_map(|item| item.photos.iter().map(move |photo| (&item.id, photo)))
-        .collect();
-    if wanted.len() != photos.len()
-        || photos
-            .iter()
-            .any(|asset| asset.owner != OWNER || !wanted.contains(&(&asset.item, &asset.photo)))
-    {
-        return Err(invalid());
-    }
+    assets::match_records(&personal.physical_items, &photos).map_err(|_| invalid())?;
     Ok(Archive {
         personal,
         photos,

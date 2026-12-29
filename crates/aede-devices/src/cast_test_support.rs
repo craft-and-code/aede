@@ -13,7 +13,7 @@ pub(super) enum Scenario {
     Wait,
     Live,
     LiveLoading,
-    LiveBuffering,
+    Buffering { live: bool },
     LiveRefuse,
     LiveRefuseAfterLoading,
 }
@@ -83,7 +83,7 @@ pub(super) async fn receiver_with_original<S: AsyncRead + AsyncWrite + Unpin>(
                     scenario,
                     Scenario::Live
                         | Scenario::LiveLoading
-                        | Scenario::LiveBuffering
+                        | Scenario::Buffering { live: true }
                         | Scenario::LiveRefuse
                         | Scenario::LiveRefuseAfterLoading
                 ) {
@@ -149,7 +149,7 @@ pub(super) async fn receiver_with_original<S: AsyncRead + AsyncWrite + Unpin>(
                     )
                 } else {
                     let mut status = json!({"type":"MEDIA_STATUS", "requestId":id,
-                        "status":[{"mediaSessionId":occurrence, "playerState":if matches!(scenario, Scenario::LiveBuffering) { "BUFFERING" } else { "PLAYING" }, "media":message.payload["media"]}]});
+                        "status":[{"mediaSessionId":occurrence, "playerState":if matches!(scenario, Scenario::Buffering { .. }) { "BUFFERING" } else { "PLAYING" }, "media":message.payload["media"]}]});
                     if matches!(
                         scenario,
                         Scenario::LiveLoading | Scenario::LiveRefuseAfterLoading
@@ -192,7 +192,7 @@ pub(super) async fn receiver_with_original<S: AsyncRead + AsyncWrite + Unpin>(
                         Scenario::Wait
                         | Scenario::Live
                         | Scenario::LiveLoading
-                        | Scenario::LiveBuffering
+                        | Scenario::Buffering { .. }
                         | Scenario::InitialForeign => continue,
                         Scenario::Foreign => (
                             MEDIA,
@@ -236,7 +236,7 @@ pub(super) async fn receiver_with_original<S: AsyncRead + AsyncWrite + Unpin>(
                     MEDIA,
                     "web-test",
                     json!({"type":"MEDIA_STATUS", "requestId":id,
-                    "status":[{"mediaSessionId":occurrence, "playerState":if matches!(scenario, Scenario::LiveBuffering) { "BUFFERING" } else { "PLAYING" }}]}),
+                    "status":[{"mediaSessionId":occurrence, "playerState":if matches!(scenario, Scenario::Buffering { .. }) { "BUFFERING" } else { "PLAYING" }}]}),
                 )
             }
             "STOP" => {

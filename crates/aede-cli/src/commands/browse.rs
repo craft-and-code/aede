@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use aede_core::model::{EntityKind, Id};
+use aede_core::model::Id;
 use aede_core::stats;
 use aede_core::text;
 
@@ -215,7 +215,7 @@ pub fn list_artists(args: &Args) -> Res {
         }
     };
 
-    // Project matched tracks onto credits from both the tracks and their editions.
+    // Project matched tracks onto credits at all applicable catalog scopes.
     let matched: Option<std::collections::BTreeSet<Id>> = match args.value("query") {
         None => None,
         Some(expression) => {
@@ -229,19 +229,15 @@ pub fn list_artists(args: &Args) -> Res {
             let tracks: BTreeSet<_> = aede_core::query::run(&parsed, &context)
                 .into_iter()
                 .collect();
-            let releases: BTreeSet<_> = tracks
-                .iter()
-                .filter_map(|&id| catalog.track(id).and_then(|track| track.release_id))
-                .collect();
             Some(
                 catalog
                     .credits
                     .iter()
                     .filter(|credit| role.as_deref().is_none_or(|key| credit.role == key))
-                    .filter(|credit| match credit.entity_kind {
-                        EntityKind::Track => tracks.contains(&credit.entity_id),
-                        EntityKind::Release => releases.contains(&credit.entity_id),
-                        _ => false,
+                    .filter(|credit| {
+                        catalog
+                            .tracks_for_credit(credit)
+                            .any(|id| tracks.contains(&id))
                     })
                     .map(|credit| credit.artist_id)
                     .collect(),
@@ -770,10 +766,10 @@ pub fn list_years(args: &Args) -> Res {
     if let Some(ordering) = ordering {
         put_in_order(&mut by_year, ordering, |(year, (albums, tracks))| {
             let (duration, size) = totals(&catalog, tracks);
-            let name = year.to_string();
+            // Equal measures keep the map's numeric year order through the stable sort.
             (
-                name.clone(),
-                name,
+                String::new(),
+                String::new(),
                 tracks.len(),
                 *albums,
                 duration,

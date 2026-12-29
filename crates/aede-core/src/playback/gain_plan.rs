@@ -81,17 +81,8 @@ fn measured_plan(measurement: Measurement, album: bool, imported: bool) -> GainP
     }
 }
 
-fn is_requested_scope(source: Source, mode: NormalizationMode) -> bool {
-    matches!(
-        (source, mode),
-        (
-            Source::ReplayGainTrack | Source::OpusR128Track,
-            NormalizationMode::Track
-        ) | (
-            Source::ReplayGainAlbum | Source::OpusR128Album,
-            NormalizationMode::Album
-        )
-    )
+fn is_album_gain(source: Source) -> bool {
+    matches!(source, Source::ReplayGainAlbum | Source::OpusR128Album)
 }
 
 fn album_metadata_plan(
@@ -99,7 +90,7 @@ fn album_metadata_plan(
 ) -> Option<GainPlan> {
     let mut tags = tags.into_iter();
     let first = tags.next()??;
-    if !is_requested_scope(first.source, NormalizationMode::Album) {
+    if !is_album_gain(first.source) {
         return None;
     }
     let mut plan = metadata_plan(first);
@@ -107,8 +98,7 @@ fn album_metadata_plan(
     let mut all_peaks_known = first.source_peak.is_some();
     for tag in tags {
         let tag = tag?;
-        if !is_requested_scope(tag.source, NormalizationMode::Album) || tag.gain_db != plan.gain_db
-        {
+        if !is_album_gain(tag.source) || tag.gain_db != plan.gain_db {
             return None;
         }
         maximum_peak = maximum_peak.max(tag.source_peak.unwrap_or(1.0));
@@ -201,27 +191,15 @@ pub fn plan_normalization(
         .iter()
         .map(|path| loudness::identity(path))
         .collect::<Result<Vec<_>, _>>()?;
-    let tags = paths
-        .iter()
-        .map(|path| tags::read(path))
-        .collect::<Result<Vec<_>, _>>()?;
-    let metadata = tags
-        .iter()
-        .map(|raw| {
-            if mode == NormalizationMode::Album {
-                normalization::select_album_raw(raw, normalization::DEFAULT_TARGET_LUFS)
-            } else {
-                normalization::select_raw(raw, mode, normalization::DEFAULT_TARGET_LUFS)
-            }
-        })
-        .collect::<Result<Vec<_>, _>>()?;
     let cache_path = conclusions::conclusions_path(directory);
     let cache = conclusions::load(&cache_path)?.unwrap_or_default();
     let mut new_tracks: BTreeMap<String, CachedTrack> = BTreeMap::new();
     let mut new_programmes = Vec::new();
     if mode == NormalizationMode::Track {
         for (index, file) in identities.iter().enumerate() {
-            if let Some(gain) = metadata[index].filter(|gain| is_requested_scope(gain.source, mode))
+            let raw = tags::read(&paths[index])?;
+            if let Some(gain) =
+                normalization::select_track_raw(&raw, normalization::DEFAULT_TARGET_LUFS)?
             {
                 plans[index] = Some(metadata_plan(gain));
                 continue;
@@ -251,37 +229,44 @@ pub fn plan_normalization(
                 );
                 measured
             };
-            plans[index] = measurement
-                .map(|value| measured_plan(value, false, imported.is_some()))
-                .or_else(|| metadata[index].map(metadata_plan));
+            plans[index] = if let Some(value) = measurement {
+                Some(measured_plan(value, false, imported.is_some()))
+            } else {
+                normalization::select_album_raw(&raw, normalization::DEFAULT_TARGET_LUFS)?
+                    .map(metadata_plan)
+            };
         }
     } else {
         for group in album_groups(paths, is_album, catalog, &[], &[]) {
-            let imported_files = group
+            let files = group
                 .iter()
                 .map(|&i| identities[i].clone())
                 .collect::<Vec<_>>();
-            let imported = super::album_report::preferred(&cache.analyses, &imported_files)
-                .or_else(|| {
-                    catalog
-                        .and_then(|c| super::album_report::preferred(&c.analyses, &imported_files))
-                });
+            let imported = super::album_report::preferred(&cache.analyses, &files).or_else(|| {
+                catalog.and_then(|c| super::album_report::preferred(&c.analyses, &files))
+            });
             if let Some(value) = imported {
                 for &i in &group {
                     plans[i] = value.map(|value| measured_plan(value, true, true));
                 }
                 continue;
             }
-            if let Some(plan) = album_metadata_plan(group.iter().map(|&index| metadata[index])) {
+            let metadata = group
+                .iter()
+                .map(|&index| {
+                    let raw = tags::read(&paths[index])?;
+                    Ok(normalization::select_album_raw(
+                        &raw,
+                        normalization::DEFAULT_TARGET_LUFS,
+                    )?)
+                })
+                .collect::<Result<Vec<_>, Box<dyn Error>>>()?;
+            if let Some(plan) = album_metadata_plan(metadata) {
                 for &index in &group {
                     plans[index] = Some(plan);
                 }
                 continue;
             }
-            let files = group
-                .iter()
-                .map(|&index| identities[index].clone())
-                .collect::<Vec<ProgrammeFile>>();
             let measurement = if let Some(cached) = cache
                 .loudness_programmes
                 .iter()

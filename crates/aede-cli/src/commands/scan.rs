@@ -97,7 +97,7 @@ fn scan_from(
         disc_names: super::merge::disc_names(&dir)?,
         unavailable_roots: unavailable_roots
             .iter()
-            .map(|(_, identity)| identity.clone())
+            .flat_map(|(declared, identity)| [declared.clone(), identity.clone()])
             .collect(),
     };
 
@@ -346,15 +346,29 @@ pub fn roots(args: &Args) -> Res {
     let exclusion = args.value("exclude");
     let remove = args.has("remove");
     let deferred = args.has("no-scan");
+    if exclusion == Some("") {
+        return Err("--exclude requires a nonempty path".into());
+    }
     if deferred && exclusion.is_none() && !remove {
         return Err("--no-scan requires --remove or --exclude".into());
     }
     let removal = if remove && exclusion.is_none() {
-        let [target] = args.positionals.as_slice() else {
+        if let [target] = args.positionals.as_slice()
+            && !target.is_empty()
+        {
+            Some(target.as_str())
+        } else {
             return Err("--remove requires exactly one folder: aede roots --remove ~/Music".into());
-        };
-        Some(target.as_str())
+        }
     } else {
+        if !args.positionals.is_empty() {
+            return Err(if exclusion.is_some() {
+                "--exclude takes one path as its value, with no positional arguments"
+            } else {
+                "roots takes no path when listing; use aede scan FOLDER to add a watched folder"
+            }
+            .into());
+        }
         None
     };
     let dir = data_dir(args);
@@ -380,6 +394,23 @@ pub fn roots(args: &Args) -> Res {
             catalog.excluded.retain(|f| f != &wanted);
             if catalog.excluded.len() == before {
                 return Err(format!("\"{folder}\" is not excluded").into());
+            }
+            if let Some(parent) = catalog
+                .excluded
+                .iter()
+                .find(|parent| text::is_under(&wanted, parent))
+            {
+                return take_effect(
+                    args,
+                    &catalog,
+                    &format!(
+                        "{} removed the rule for {}; it remains excluded by {}",
+                        ui::green("->"),
+                        ui::literal(folder),
+                        ui::literal(parent)
+                    ),
+                    "the enclosing exclusion still applies",
+                );
             }
             return take_effect(
                 args,

@@ -2,6 +2,8 @@
 
 search finds catalog artists, albums, tracks, recordings, works, release groups, labels and genres by free text. It also keeps source-only contributors and parent works separate from local identities. For name matches, the Open column gives a command you can copy to select the result. Bash and Zsh also accept these commands when the selected path contains a tab or newline.
 
+An exact MusicBrainz ID also finds local catalogue entries carrying that ID. UUIDs match regardless of letter case. Legacy opaque IDs keep their original spelling. Commands for source-only results preserve the full identifier, including a leading hyphen.
+
 An artist can match by their canonical name or any retained alias. Each matching artist appears once under their catalogue name.
 
 Comments, personal notes and lyrics are opt-in with --comments, --notes and --lyrics. Lyrics search shows matching lines rather than flooding the screen with entire songs. --json includes match origin (found_in) for prose matches. Search only reads stored/source-sidecar information; it does not fetch missing biographies or lyrics.
@@ -12,7 +14,7 @@ Personal notes remain searchable while their targets are absent from the catalog
 
 If the search text consists only of punctuation or symbols, comments, notes, lyrics and sourced parent-work titles must contain those exact characters. Ordinary text searches ignore case and accents.
 
-CSV and M3U exports combine track matches by name, comment, lyrics and personal notes, using the requested search options. A note contributes a row only when it points to a track in the current catalogue. The exports remove duplicate tracks before applying the offset and limit. JSON and human output page each result category separately; JSON retains match origins and honours --output, including an empty array when nothing matches. Use query when you need numeric ranges, OR, exclusions or graph-role criteria rather than a plain text match.
+CSV and M3U exports combine local track matches by name, recording ID, comment, lyrics and personal notes, using the requested search options. They do not read the external source store. A note contributes a row only when it points to a track in the current catalogue. The exports remove duplicate tracks before applying the offset and limit. JSON and human output page each result category separately; JSON retains match origins and honours --output, including an empty array when nothing matches. Use query when you need numeric ranges, OR, exclusions or graph-role criteria rather than a plain text match.
 
 ## Syntax and arguments
 

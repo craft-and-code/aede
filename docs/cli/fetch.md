@@ -24,7 +24,7 @@ Ordinary runs reuse stored answers and existing local artwork; --full asks again
 
 A completed Discogs label batch with unavailable profiles reports a final partial failure but lets subsequent selected artwork passes run. Provider throttling and unusable passes still stop the run. Discogs label profiles do not supply artist biographies or banners. For a newly added band, run ordinary `fetch` first, then `fetch --summaries --covers --images --fanart`; Fanart.tv needs `AEDE_FANARTTV_KEY`, and uncertain MusicBrainz proposals need explicit review before secondary services may use them. Desktop administration can request this ordering within one task using `musicbrainz:true`.
 
-Known MusicBrainz identifiers support precise recording/work/edition credits; fuzzy name proposals and conflicting identities remain separate evidence for review. Secondary discography, summary and artwork passes follow only exact or explicitly accepted identities; rejected proposals are skipped. Accepting a match preserves its original confidence score. --credits and --recordings are aliases, and recording requests match artist names, album titles and track titles. --identify uses stored acoustic fingerprints and AEDE_ACOUSTID_KEY; --fanart/--logos require AEDE_FANARTTV_KEY. Put service keys in the process environment, never a public page or URL.
+Known MusicBrainz identifiers support precise recording/work/edition credits; fuzzy name proposals and conflicting identities remain separate evidence for review. Secondary discography, summary and artwork passes follow only exact or explicitly accepted identities; rejected proposals are skipped. Accepting a match preserves its original confidence score. --credits and --recordings are aliases, and recording requests match artist names, album titles and track titles. --identify uses stored acoustic fingerprints and the AcoustID keys; --fanart/--logos require AEDE_FANARTTV_KEY. Put service keys in the process environment, never a public page or URL.
 
 `aede fetch --credits --credit-ref REF --yes` limits the pass to an exact track or edition reference. A track selects its recording and work; an edition selects its own release and identified recordings in that edition. Do not combine this option with a name, path, or other pass. Reused completed answers need no requests.
 
@@ -118,7 +118,7 @@ A MusicBrainz rejection under the current artist reference blocks link completio
 
 Release type fields are checked in name searches, exact group/edition lookups and discography browsing: unreadable primary/secondary types cannot become a studio album by default. A failed refresh preserves the earlier answer and its review. The same check reopens an unreadable cached discography; unknown future type names remain readable. AcoustID recording metadata likewise requires valid MusicBrainz UUIDs, preserving existing evidence and reviews on failure rather than storing an unusable match or a miss.
 
-The [AcoustID service documentation](https://acoustid.org/webservice#api-keys) announces a user key requirement for lookups from 2027-01-01. Set the application key in `AEDE_ACOUSTID_KEY` and your personal user key, from [your AcoustID account](https://acoustid.org/api-key), in `AEDE_ACOUSTID_USER_KEY`. Without a user key, a refused lookup says which key is missing.
+Set `AEDE_ACOUSTID_KEY` to the application key and `AEDE_ACOUSTID_USER_KEY` to the personal key shown on [your AcoustID account page](https://acoustid.org/api-key). Distributors can build Aède with an application default using the compile-time `AEDE_ACOUSTID_DEFAULT_APP_KEY`. A valid runtime `AEDE_ACOUSTID_KEY` overrides that default. `aede --version --json` reports its presence as `acoustid_default_app_key` without returning the value. The personal key can be reused across applications. AcoustID requires both keys for lookups from January 1, 2027. Aède sends them in HTTPS headers and the fingerprint and duration in the request body. [AcoustID web service documentation](https://acoustid.org/webservice#api-keys).
 
 ## Syntax and arguments
 
@@ -140,7 +140,7 @@ An optional `--artist-ref REF` narrows `--summaries` alone to one exact local ar
 | `--summaries` | Fetch Wikipedia introductory prose via Wikidata, with language, attribution and licence. |
 | `--discography` | Fetch MusicBrainz releases credited to artists; missing compares these with the local catalog. |
 | `--covers` | Fetch missing front covers from Cover Art Archive; local images are never replaced. |
-| `--identify` | Ask AcoustID about stored fingerprints; first compute them with fingerprint. Requires AEDE_ACOUSTID_KEY, and AEDE_ACOUSTID_USER_KEY from 2027. |
+| `--identify` | Ask AcoustID about stored fingerprints; first compute them with fingerprint. Uses `AEDE_ACOUSTID_KEY` and `AEDE_ACOUSTID_USER_KEY`. |
 | `--credits` | Fetch recording, composition and exact-edition MusicBrainz credits and explicit work/part relationships using known IDs. |
 | `--credit-ref REF` | Restrict `--credits` to one exact track or edition; no positional targets or other passes. |
 | `--lyrics-choice ID` | For one exact audio file with `--lyrics` alone: 0 searches versions; a positive LRCLIB ID selects and revalidates that version. A unique compatible version with known duration can be saved during search. |

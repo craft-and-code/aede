@@ -30,6 +30,10 @@ impl Ask for Canned {
         }
     }
 
+    fn acoustid_lookup(&mut self, lookup: &acoustid::Lookup<'_>) -> Result<Json, Refusal> {
+        self.get_json(&format!("{:?}", lookup.fields()))
+    }
+
     fn get_bytes(&mut self, url: &str) -> Result<Vec<u8>, Refusal> {
         self.asked.push(url.to_string());
         Err(Refusal::Failed("this pass downloads nothing".to_string()))
@@ -115,7 +119,7 @@ fn with_key(
         images: false,
         fanart: Default::default(),
         key: key.map(str::to_string),
-        user_key: None,
+        acoustid_user_key: None,
         portrait_key: None,
         langs: vec!["en".to_string()],
         size_requested: false,
@@ -159,6 +163,10 @@ fn replaced_audio_cannot_send_or_receive_an_identification_for_the_old_fingerpri
             self.requests += 1;
             std::fs::write(&self.path, b"replacement audio").unwrap();
             Ok(aede_core::json::parse(HEARD).unwrap())
+        }
+
+        fn acoustid_lookup(&mut self, _: &acoustid::Lookup<'_>) -> Result<Json, Refusal> {
+            self.get_json(acoustid::WEB_SERVICE)
         }
 
         fn get_bytes(&mut self, _: &str) -> Result<Vec<u8>, Refusal> {
@@ -360,8 +368,11 @@ fn m1_audit_acoustic_receipts_follow_both_fingerprint_data_and_duration() {
             } else {
                 fingerprint.seconds += 1;
             }
-            let expected =
-                acoustid::lookup_url("TESTKEY", None, &fingerprint.data, fingerprint.seconds);
+            let expected = format!(
+                "{:?}",
+                acoustid::Lookup::new("TESTKEY", None, &fingerprint.data, fingerprint.seconds)
+                    .fields()
+            );
             let raw = fingerprint.data.clone();
             let mut failed = Canned {
                 answers: vec![Err(Refusal::Failed("temporary fixture failure".into()))],
@@ -584,7 +595,7 @@ fn what_it_heard_is_stored_as_a_guess_and_never_as_a_certainty() {
     // The fingerprint went out escaped, or the service would answer about a
     // file it never saw.
     assert!(
-        transport.asked[0].contains("AQAA%2Bbc%2Fde"),
+        transport.asked[0].contains("AQAA+bc/de"),
         "{:?}",
         transport.asked
     );
@@ -806,7 +817,15 @@ fn a_bad_key_stops_the_run_instead_of_condemning_the_whole_library() {
     for (answer, message) in [
         (
             Ok(r#"{"status":"error","error":{"code":4,"message":"invalid API key"}}"#.into()),
-            "invalid API key",
+            "refused the application key",
+        ),
+        (
+            Ok(r#"{"status":"error","error":{"code":6,"message":"invalid user API key"}}"#.into()),
+            "refused the user key",
+        ),
+        (
+            Ok(r#"{"status":"error","error":{"code":21,"message":"user_key_required"}}"#.into()),
+            "requires a user key",
         ),
         (Err(Refusal::AuthorizationRejected(401)), "401"),
         (Err(Refusal::AuthorizationRejected(403)), "403"),
@@ -826,11 +845,6 @@ fn a_bad_key_stops_the_run_instead_of_condemning_the_whole_library() {
         )
         .expect_err("it must stop");
         assert!(error.to_string().contains(message), "{error}");
-        assert_eq!(
-            error.to_string().contains("AEDE_ACOUSTID_USER_KEY"),
-            message != "invalid API key",
-            "a refused lookup without a user key says which key is missing: {error}"
-        );
         assert_eq!(transport.asked.len(), 1);
         assert!(layer.records.is_empty());
     }

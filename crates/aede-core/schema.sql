@@ -3,10 +3,6 @@ CREATE TABLE IF NOT EXISTS catalog_header (
         payload TEXT NOT NULL, revision INTEGER NOT NULL,
         scanned_at INTEGER NOT NULL, track_count INTEGER NOT NULL
     );
-    CREATE TABLE IF NOT EXISTS track_text (id INTEGER PRIMARY KEY, searchable TEXT NOT NULL);
-    CREATE VIRTUAL TABLE IF NOT EXISTS track_search USING fts5(
-        searchable, content='track_text', content_rowid='id', tokenize='trigram'
-    );
 
 -- Executed catalogue schema v2. Personal/account data is NOT stored here.
 -- Scalar columns are authoritative; metadata_json holds tags, variable and unknown fields.

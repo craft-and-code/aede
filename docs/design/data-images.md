@@ -10,9 +10,13 @@ The format-3 catalogue retains the image filesystem metadata and member selectio
 
 Track normalization keeps the selected member's own ReplayGain/R128 policy. Album normalization requires complete album-scope tags for the selected programme or catalogue edition. If a group includes an image or CUE member, missing or partial album tags leave the whole group unchanged; whole-file reports/caches do not replace member evidence and no programme capture starts. Separate editions within one image remain separate groups, while an explicit whole-selection programme remains one group. Member tags read from the catalogue are checked against their physical source before the group's gain is admitted.
 
+Local album playback also checks the current CUE intervals for every selected member before choosing or reusing the album gain. Title edits with unchanged intervals remain admissible.
+
 Ordinary image members derive their release date and year from their own `originaldate`, then `date`, using the earliest announced year within an edition. A missing member date stays unknown rather than inheriting a container date. CUE selections retain their explicit sheet-date priority and ordinary files retain their existing original-date precedence. Missing-tag diagnostics likewise inspect each selected member’s cached tags while keeping the physical source path, size and timestamp. Existing catalogue dates are rebuilt by the next ordinary scan, using cached member metadata for unchanged images.
 
 ## Reading and export
+
+Playback resolves the member in the current catalogue view before opening an image or CUE source. If that view lacks the selected member, playback requests a rescan.
 
 Metadata inspection and PCM playback stream the selected member to a private, automatically removed regular temporary file because the existing audio parsers require one. Staging has bounded memory, checks the source snapshot and supports cancellation between chunks and after the final read/flush. A pending cancellation cannot return a successful staged member. It can require temporary disk space equal to that member's encoded size. The complete image is never extracted. PCM decoding, source-relative seeks and waveform generation then reuse the ordinary codec contracts.
 

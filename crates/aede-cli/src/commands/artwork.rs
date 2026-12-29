@@ -250,10 +250,9 @@ fn survey(catalog: &Catalog, scope: &[String], images: bool) -> Survey {
         if !super::in_scope(&file.path, scope) {
             continue;
         }
-        let folder = text::folder(&file.path);
-        if folder.is_empty() {
+        let Some(folder) = extraction_folder(&file.path) else {
             continue;
-        }
+        };
         let index = *positions.entry(folder).or_insert_with(|| {
             folders.push((folder, None));
             folders.len() - 1
@@ -281,6 +280,19 @@ fn survey(catalog: &Catalog, scope: &[String], images: bool) -> Survey {
         }
     }
     out
+}
+
+fn extraction_folder(path: &str) -> Option<&str> {
+    let grouped = text::folder(path);
+    if !grouped.is_empty() {
+        return Some(grouped);
+    }
+    // The catalog groups files at the filesystem root without a folder key.
+    // Extraction still needs their actual on-disk parent.
+    std::path::Path::new(path)
+        .parent()
+        .filter(|parent| parent.has_root())
+        .and_then(std::path::Path::to_str)
 }
 
 /// Says what was left alone and why — the lesson `fetch --covers` had to learn

@@ -38,6 +38,38 @@ impl PlaybackOutput for CannotResume {
     }
 }
 
+struct UnsupportedPause;
+
+impl Write for UnsupportedPause {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl PlaybackOutput for UnsupportedPause {
+    fn pause(&self) -> Res {
+        Err(io::Error::new(io::ErrorKind::Unsupported, "pause unavailable").into())
+    }
+
+    fn resume(&self) -> Res {
+        panic!("an unsupported pause must leave the clock playing")
+    }
+}
+
+#[test]
+fn an_unsupported_pause_leaves_playback_active() {
+    let mut clock = PlaybackClock::new();
+    for _ in 0..2 {
+        clock.toggle_pause(&UnsupportedPause).unwrap();
+        assert!(clock.paused_since.is_none());
+        assert_eq!(clock.paused_duration, Duration::ZERO);
+    }
+}
+
 #[test]
 fn failed_resume_preserves_the_pause_boundary_in_partial_history() {
     let format = PcmFormat::new(48_000, 2).unwrap();

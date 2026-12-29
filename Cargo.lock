@@ -17,6 +17,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "aede-annotations"
+version = "0.1.0"
+
+[[package]]
 name = "aede-audio"
 version = "0.8.0"
 dependencies = [
@@ -61,6 +65,7 @@ dependencies = [
  "aede-core",
  "aede-devices",
  "aede-dsp",
+ "aede-history",
  "aede-server",
  "alsa",
  "cpal",
@@ -68,13 +73,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "aede-collections"
+version = "0.1.0"
+dependencies = [
+ "aede-query",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "aede-core"
 version = "0.8.0"
 dependencies = [
  "aede-accounts",
+ "aede-annotations",
  "aede-audio",
+ "aede-collections",
  "aede-dsp",
+ "aede-history",
  "aede-moods",
+ "aede-query",
  "flaccompagnon-core",
  "hadris-iso",
  "hadris-udf",
@@ -120,6 +138,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "aede-history"
+version = "0.1.0"
+
+[[package]]
 name = "aede-mcp"
 version = "0.8.0"
 dependencies = [
@@ -147,6 +169,10 @@ dependencies = [
  "serde",
  "serde_json",
 ]
+
+[[package]]
+name = "aede-query"
+version = "0.1.0"
 
 [[package]]
 name = "aede-server"

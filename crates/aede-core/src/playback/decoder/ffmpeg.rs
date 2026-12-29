@@ -150,12 +150,15 @@ impl FfmpegStream {
             let complete = self.pending_bytes.len() / self.frame_bytes * self.frame_bytes;
             if complete > 0 {
                 let bytes = self.pending_bytes.drain(..complete).collect::<Vec<_>>();
-                let chunk = bytes
+                let chunk: Vec<_> = bytes
                     .as_chunks::<8>()
                     .0
                     .iter()
                     .map(|bytes| f64::from_le_bytes(*bytes))
                     .collect();
+                if chunk.iter().any(|sample| !sample.is_finite()) {
+                    return Err(Error::NonFiniteSample);
+                }
                 return Ok(Some(chunk));
             }
             let count = self

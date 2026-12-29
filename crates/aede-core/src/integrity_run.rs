@@ -105,7 +105,7 @@ fn observe(
         state.last.status = status.into();
         return Ok(state);
     }
-    let Ok(before) = integrity_sources::stamp(path) else {
+    let Ok((before, bytes)) = integrity_sources::snapshot(path) else {
         return Ok(state);
     };
     let digest = match file_digest_cancellable(path, cancelled) {
@@ -153,7 +153,7 @@ fn observe(
         Some(_) => "changed",
     }
     .into();
-    state.last.bytes = std::fs::metadata(path).ok().map(|m| m.len());
+    state.last.bytes = Some(bytes);
     state.last.stamp = Some(before);
     state.last.digest = Some(digest);
     Ok(state)
@@ -268,9 +268,11 @@ pub fn check(
             "skipped".to_string()
         } else if mode == Mode::Resume
             && previous.is_some_and(|p| {
+                let path = Path::new(&file.path);
                 p.last.run == run.id
                     && p.last.digest.is_some()
-                    && integrity_sources::stamp(Path::new(&file.path)).ok() == p.last.stamp
+                    && selection.unavailable(path).is_none()
+                    && integrity_sources::stamp(path).ok() == p.last.stamp
             })
         {
             previous

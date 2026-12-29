@@ -63,11 +63,12 @@ impl EqualizerProfile {
         let frequencies_hz = display_frequencies(rate, points)?;
         let mut channels = Vec::with_capacity(2);
         for channel in 0..2 {
+            let enabled = self.channel_enabled(channel);
             let mut sum_db = vec![0.; points];
             let mut bands_db = Vec::new();
             for band in self.bands_for_channel(channel) {
                 let mut values = vec![0.; points];
-                if self.enabled && !band.identity() {
+                if enabled && !band.identity() {
                     let coefficients = band.coefficients(rate)?;
                     for (i, &frequency) in frequencies_hz.iter().enumerate() {
                         let gain = response_db(coefficients, rate, frequency)?;

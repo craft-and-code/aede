@@ -1,0 +1,13 @@
+[package]
+name = "aede-collections"
+version = "0.1.0"
+description = "Shared rules for manual collections, saved queries and snapshots"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+aede-query = { version = "0.1", path = "../aede-query" }
+serde.workspace = true
+serde_json.workspace = true

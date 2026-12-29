@@ -475,13 +475,16 @@ pub(super) fn source_from_catalog(
         .ok_or(StreamFailure::SOURCE_CHANGED)?;
     let reference = EntityRef::of(catalog, EntityKind::Track, track_id)
         .ok_or(StreamFailure::TRACK_NOT_FOUND)?;
+    let member = catalog.image_entry(track);
+    if track.image_member.is_some() && member.is_none() {
+        return Err(StreamFailure::SOURCE_CHANGED);
+    }
     Ok(TrackSource {
         album: track
             .release_id
             .and_then(|id| EntityRef::of(catalog, EntityKind::Release, id)),
         album_dsp: None,
-        image_member: catalog
-            .image_entry(track)
+        image_member: member
             .map(aede_core::data_image::Entry::for_playback)
             .transpose()
             .map_err(|_| StreamFailure::INVALID_START)?,
@@ -497,9 +500,8 @@ pub(super) fn source_from_catalog(
             mtime: file.mtime,
             fingerprint: file.fingerprint.clone(),
             properties: {
-                let mut properties = catalog
-                    .image_entry(track)
-                    .map_or_else(|| file.properties.clone(), |e| e.tags.properties.clone());
+                let mut properties =
+                    member.map_or_else(|| file.properties.clone(), |e| e.tags.properties.clone());
                 if let Some(selection) = track.sacd {
                     properties.duration_ms = Some(selection.duration_ms());
                 }
@@ -688,6 +690,12 @@ fn selected_sources(
 /// caller-supplied path, and detects a replacement before it can become an
 /// acknowledged listen.
 pub(super) fn validate_source(source: &TrackSource) -> Result<(), StreamFailure> {
+    validated_source_metadata(source).map(|_| ())
+}
+
+pub(super) fn validated_source_metadata(
+    source: &TrackSource,
+) -> Result<fs::Metadata, StreamFailure> {
     if !source.path.is_absolute()
         || source
             .path
@@ -711,7 +719,7 @@ pub(super) fn validate_source(source: &TrackSource) -> Result<(), StreamFailure>
     if metadata.file_type().is_symlink() || !identity.matches_metadata(&metadata) {
         return Err(StreamFailure::SOURCE_CHANGED);
     }
-    Ok(())
+    Ok(metadata)
 }
 
 fn validate_playback_source(source: &TrackSource) -> Result<(), StreamFailure> {

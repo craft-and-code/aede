@@ -164,10 +164,12 @@ impl PlaybackProfile {
                 .as_deref_mut()
                 .ok_or("Missing right equalizer.")?
         };
+        selected.bypassed = false;
         selected.mode = Mode::Parametric;
         selected.band_count = settings.bands.len();
         selected.bands = settings.bands.clone();
         next.preamp = settings.preamp;
+        next.room_corrections[channel] = None;
         next.corrections[channel] = Some(Arc::new(AutoEqOrigin {
             metadata,
             preamp: settings.preamp,

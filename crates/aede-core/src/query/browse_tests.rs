@@ -602,6 +602,18 @@ fn malformed_filters_and_unknown_fields_are_refused() {
 }
 
 #[test]
+fn a_saved_browse_query_rejects_duplicate_fields_including_escaped_keys() {
+    let valid = filters().to_string();
+    let prefix = valid.strip_suffix('}').unwrap();
+    assert!(crate::query::parse(&format!("browse-v1:{valid}")).is_ok());
+    for key in ["mode", r"\u006dode"] {
+        let input = format!(r#"browse-v1:{prefix},"{key}":"none"}}"#);
+        let result = crate::query::parse(&input);
+        assert!(result.is_err(), "accepted two mode values: {input}");
+    }
+}
+
+#[test]
 fn extra_conditions_intersect_the_browsing_selection_in_its_original_order() {
     let c = Catalog {
         releases: vec![

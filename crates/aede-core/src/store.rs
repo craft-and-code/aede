@@ -38,6 +38,8 @@ pub enum StoreError {
     /// The file exists but is not valid JSON, typically after being edited by
     /// hand or truncated by a full disk.
     Parse(json::ParseError),
+    /// The portable backup document is not valid JSON.
+    BackupParse(json::ParseError),
     /// The independent conclusions document is not valid JSON.
     ConclusionsParse(json::ParseError),
     /// The file was written by an incompatible version.
@@ -74,6 +76,7 @@ impl std::fmt::Display for StoreError {
         match self {
             StoreError::Io(e) => write!(f, "input/output error: {e}"),
             StoreError::Parse(e) => write!(f, "unreadable catalog: {e}"),
+            StoreError::BackupParse(e) => write!(f, "unreadable backup: {e}"),
             StoreError::ConclusionsParse(e) => write!(f, "unreadable conclusions: {e}"),
             StoreError::Version { found, expected } => write!(
                 f,
@@ -225,7 +228,7 @@ fn publish_new(temporary: &Path, path: &Path) -> io::Result<bool> {
 pub fn save(catalog: &Catalog, path: &Path) -> Result<(), StoreError> {
     let conclusions_path = conclusions::conclusions_path(path.parent().unwrap_or(Path::new(".")));
     let gathered = gather_conclusions(catalog, path, &conclusions_path)?;
-    save_catalog_before_publish(catalog, path, || {
+    save_catalog_before_publish(catalog, path, true, || {
         if let Some(gathered) = gathered {
             conclusions::save(&gathered, &conclusions_path)?;
         }
@@ -279,7 +282,7 @@ fn migrate_conclusions(catalog: &Catalog, path: &Path) -> Result<(), StoreError>
 
 /// Writes only the rebuildable catalog, for a restore that handles each store independently.
 pub fn save_catalog_only(catalog: &Catalog, path: &Path) -> Result<(), StoreError> {
-    save_catalog_before_publish(catalog, path, || Ok(()))
+    save_catalog_before_publish(catalog, path, false, || Ok(()))
 }
 
 /// Publish a catalogue policy edit, extracting legacy inline evidence only if necessary.
@@ -288,16 +291,17 @@ pub fn save_catalog_preserving_conclusions(
     catalog: &Catalog,
     path: &Path,
 ) -> Result<(), StoreError> {
-    save_catalog_before_publish(catalog, path, || migrate_conclusions(catalog, path))
+    save_catalog_before_publish(catalog, path, false, || migrate_conclusions(catalog, path))
 }
 
 fn save_catalog_before_publish(
     catalog: &Catalog,
     path: &Path,
+    scan: bool,
     before_publish: impl FnOnce() -> Result<(), StoreError>,
 ) -> Result<(), StoreError> {
     if sqlite::is_catalog(path) {
-        return sqlite::save_before_publish(path, Some(catalog), true, before_publish);
+        return sqlite::save_before_publish(path, Some(catalog), true, scan, before_publish);
     }
     let staged = crate::atomic_file::stage(path, to_json(catalog).to_string_compact().as_bytes())?;
     before_publish()?;
@@ -346,7 +350,7 @@ pub fn load_catalog_only(path: &Path) -> Result<Option<Catalog>, StoreError> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error.into()),
     };
-    let value = json::parse(&text).map_err(StoreError::Parse)?;
+    let value = json::parse_unique_keys(&text).map_err(StoreError::Parse)?;
     from_json(&value).map(Some)
 }
 
@@ -379,7 +383,8 @@ pub fn read_text(path: &Path) -> io::Result<String> {
     read_text_bounded(path, u64::MAX)
 }
 
-pub(crate) fn read_text_bounded(path: &Path, max_bytes: u64) -> io::Result<String> {
+/// Like [`read_text`], with an explicit input byte limit checked before reading.
+pub fn read_text_bounded(path: &Path, max_bytes: u64) -> io::Result<String> {
     read_text_with_open(path, max_bytes, |path| std::fs::File::open(path))
 }
 
@@ -393,7 +398,7 @@ fn read_text_with_open(
     if !inspected.is_file() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            "store must be a regular file",
+            "source is not an ordinary file",
         ));
     }
     if inspected.len() > max_bytes {
@@ -810,6 +815,26 @@ pub(crate) fn valid_file_path(path: &str) -> bool {
     !path.is_empty() && !path.contains('\0')
 }
 
+fn validate_catalogue_folder_paths(value: &Json) -> Result<(), StoreError> {
+    for key in ["roots", "excluded"] {
+        let Some(paths) = value.get(key) else {
+            continue;
+        };
+        let paths = paths
+            .as_arr()
+            .ok_or(StoreError::Invalid("catalog tables must be arrays"))?;
+        if paths
+            .iter()
+            .any(|path| !path.as_str().is_some_and(valid_file_path))
+        {
+            return Err(StoreError::Invalid(
+                "invalid catalogue root or exclusion path",
+            ));
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn stored_fields(
     item: &Json,
     fields: &[&str],
@@ -1126,10 +1151,9 @@ fn decode_catalog(value: &Json, projection: bool) -> Result<Catalog, StoreError>
         |value| value.as_u32().is_some(),
         "invalid catalog relation rules",
     )?;
+    validate_catalogue_folder_paths(value)?;
 
     for table in [
-        "roots",
-        "excluded",
         "file",
         "artist",
         "release",
@@ -1884,7 +1908,7 @@ fn rebuild_legacy_recordings(catalog: &mut Catalog) {
                     id,
                     title: track.title.clone(),
                     key: crate::text::normalize(&track.title),
-                    isrc: track.isrc.clone(),
+                    isrc: None,
                     mbid: track.mbid.clone(),
                     track_ids: Vec::new(),
                     work_ids: Vec::new(),
@@ -1894,10 +1918,12 @@ fn rebuild_legacy_recordings(catalog: &mut Catalog) {
             }
         };
         let track_id = catalog.tracks[index].id;
+        let recording = &mut catalog.recordings[recording_id as usize];
+        if let Some(isrc) = track.isrc.as_deref().and_then(crate::tags::nonblank_text) {
+            recording.isrc.get_or_insert_with(|| isrc.to_owned());
+        }
+        recording.track_ids.push(track_id);
         catalog.tracks[index].recording_id = recording_id;
-        catalog.recordings[recording_id as usize]
-            .track_ids
-            .push(track_id);
     }
 }
 

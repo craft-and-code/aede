@@ -349,7 +349,7 @@ fn run_one(
     execute_with_progress(command, cancellation, &secrets, check, progress)
 }
 
-/// Set only the two supported service variables for this child, preserving the parent environment.
+/// Set supported service variables for this child, preserving the parent environment.
 fn service_environment(command: &mut Command, request: &JobRequest) -> Vec<String> {
     let mut secrets = Vec::new();
     if let JobRequest::Fetch(fetch) = request

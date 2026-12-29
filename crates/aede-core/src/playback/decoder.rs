@@ -401,6 +401,9 @@ impl FileDecoder {
                 let actual = clip
                     .seek(frames)
                     .map_err(|error| Error::Decode(AnalysisError::Decode(error)))?;
+                if cancelled() {
+                    return Err(Error::SeekCancelled);
+                }
                 self.pending.clear();
                 self.pending_offset = 0;
                 self.finished = false;
@@ -459,6 +462,9 @@ impl FileDecoder {
                 });
             }
             if !self.fill_pending()? {
+                if cancelled() {
+                    return Err(Error::SeekCancelled);
+                }
                 return Ok(SeekResult {
                     frames: skipped,
                     reached_eof: true,

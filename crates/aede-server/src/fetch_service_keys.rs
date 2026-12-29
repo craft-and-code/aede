@@ -9,7 +9,7 @@ pub struct FetchServiceKeys {
     pub fanarttv: Option<String>,
     /// AcoustID application key; absent retains the server's configured key.
     pub acoustid: Option<String>,
-    /// AcoustID user key; absent retains the server's configured key.
+    /// AcoustID account key; absent retains the server's configured key.
     pub acoustid_user: Option<String>,
 }
 impl std::fmt::Debug for FetchServiceKeys {

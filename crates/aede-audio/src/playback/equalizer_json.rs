@@ -12,6 +12,7 @@ fn parse_channel(value: Option<&Value>, allow_right: bool) -> Result<EqualizerPr
     if object.keys().any(|k| {
         ![
             "enabled",
+            "bypassed",
             "band_count",
             "bands",
             "mode",
@@ -26,6 +27,11 @@ fn parse_channel(value: Option<&Value>, allow_right: bool) -> Result<EqualizerPr
     let enabled = value["enabled"]
         .as_bool()
         .ok_or("Invalid equalizer activation.")?;
+    let bypassed = object
+        .get("bypassed")
+        .map(|value| value.as_bool().ok_or("Invalid equalizer channel bypass."))
+        .transpose()?
+        .unwrap_or(false);
     let band_count = value["band_count"]
         .as_u64()
         .and_then(|v| usize::try_from(v).ok())
@@ -100,6 +106,7 @@ fn parse_channel(value: Option<&Value>, allow_right: bool) -> Result<EqualizerPr
     };
     let profile = EqualizerProfile {
         enabled,
+        bypassed,
         band_count,
         bands,
         mode,
@@ -137,6 +144,9 @@ pub(crate) fn legacy_value(profile: &EqualizerProfile) -> Value {
 }
 pub(crate) fn value(profile: &EqualizerProfile) -> Value {
     let mut out = legacy_value(profile);
+    if profile.bypassed {
+        out["bypassed"] = json!(true);
+    }
     out["mode"] = json!(profile.mode.as_str());
     out["graphic"] = json!({"octave":profile.graphic.octave,"two_thirds":profile.graphic.two_thirds,"third":profile.graphic.third});
     out["channels_linked"] = json!(profile.channels_linked);

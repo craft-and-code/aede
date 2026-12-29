@@ -67,14 +67,14 @@ pub fn country_buckets(catalog: &Catalog, held: &crate::sources::Sources) -> Vec
     let mut names = BTreeSet::new();
     let homonyms: BTreeSet<_> = places
         .iter()
-        .map(|place| place.name.as_str())
-        .filter(|name| !names.insert(*name))
+        .map(|place| place.key.as_str())
+        .filter(|key| !names.insert(*key))
         .collect();
     places
         .iter()
         .map(|place| {
             let label = match &place.code {
-                Some(code) if homonyms.contains(place.name.as_str()) => {
+                Some(code) if homonyms.contains(place.key.as_str()) => {
                     format!("{} ({})", place.name, code.to_ascii_uppercase())
                 }
                 _ => place.name.clone(),

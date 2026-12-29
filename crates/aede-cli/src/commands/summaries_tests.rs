@@ -84,8 +84,8 @@ pub(super) fn asked(again: bool) -> crate::commands::fetch::Asked<'static> {
         images: false,
         fanart: Default::default(),
         key: None,
+        acoustid_user_key: None,
         portrait_key: None,
-        user_key: None,
         langs: vec!["en".to_string()],
         size_requested: false,
     }

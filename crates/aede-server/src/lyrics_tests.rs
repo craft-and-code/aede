@@ -284,7 +284,7 @@ fn native_lyrics_bound_input_timestamp_expansion_and_json_overhead() {
         for words in [
             "x".repeat(MAX_INPUT_BYTES + 1),
             format!("{}{}", "[00:01]".repeat(1000), "x".repeat(2000)),
-            "[0:0]".repeat(52_000),
+            format!("{}\n[00:01]Words", "[0:0]".repeat(52_000)),
         ] {
             set_words(&fixture, Some(&words), None).await;
             failure(
@@ -536,6 +536,75 @@ fn album_and_track_report_current_lyric_timing_before_opening_words() {
 }
 
 #[test]
+fn a_missing_image_member_has_no_container_lyrics_in_any_view() {
+    test_runtime().block_on(async {
+        let fixture = Fixture::new();
+        let source =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../aede-core/tests/data-images/bridge.iso");
+        crate::playback_test_support::install_native_fixture(&fixture, source, "disc.iso").await;
+        let (reference, release) = {
+            let mut held = fixture.0.catalog.write().await;
+            let catalog = held.as_mut().unwrap();
+            let track = catalog
+                .tracks
+                .iter()
+                .find(|track| {
+                    track
+                        .image_member
+                        .as_ref()
+                        .is_some_and(|member| member.to_ascii_lowercase().ends_with(".flac"))
+                })
+                .unwrap();
+            let id = track.id;
+            let reference = EntityRef::of(catalog, EntityKind::Track, id).unwrap();
+            let member = track.image_member.clone().unwrap();
+            let release = EntityRef::of(catalog, EntityKind::Release, track.release_id.unwrap())
+                .unwrap()
+                .to_token();
+            let file_id = track.file_id;
+            let file = catalog
+                .files
+                .iter_mut()
+                .find(|file| file.id == file_id)
+                .unwrap();
+            file.data_image
+                .as_mut()
+                .unwrap()
+                .entries
+                .retain(|entry| entry.path != member);
+            file.tags
+                .insert("lyrics".into(), vec!["[00:00]Container words".into()]);
+            assert!(catalog.image_entry(catalog.track(id).unwrap()).is_none());
+            assert!(catalog.lyrics_of_track(id).is_none());
+            (reference, release)
+        };
+        let (address, server) = start_server(fixture.0.clone()).await;
+        let ref_token = reference.to_token();
+        let request = path(&ref_token);
+        let summary = format!("{request}&summary=true");
+        for request in [&request, &summary] {
+            failure(address, request, Some(ADMIN_TOKEN), 409, "source_changed");
+        }
+        for request in [
+            "/api/v1/presentation/tracks?limit=200".to_owned(),
+            format!("/api/v1/presentation/tracks?ref={}", encoded(&release)),
+        ] {
+            let (status, page, _) = http(address, "GET", &request, Some(ADMIN_TOKEN), "");
+            assert_eq!(status, 200, "{page}");
+            let row = page["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["reference"] == ref_token)
+                .unwrap();
+            assert_eq!(row["lyrics_available"], false, "{row}");
+            assert!(row["lyrics_synced"].is_null(), "{row}");
+        }
+        server.abort();
+    });
+}
+
+#[test]
 fn m3_audit_image_member_lyric_hints_never_discover_the_containers_sidecar() {
     test_runtime().block_on(async {
         let mut actual = Vec::new();
@@ -544,6 +613,7 @@ fn m3_audit_image_member_lyric_hints_never_discover_the_containers_sidecar() {
             ("absent", None),
             ("metadata", Some("[ar:Metadata only]\n[ti:No words]")),
             ("blank", Some("\n \t\n")),
+            ("timed blanks", Some("[00:01]\n[00:02]")),
         ] {
             let fixture = Fixture::new();
             let state = fixture.0.clone();

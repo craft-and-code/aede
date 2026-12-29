@@ -174,6 +174,44 @@ fn full_decode_refuses_worker_options_it_cannot_honor_without_touching_stores() 
 }
 
 #[test]
+fn full_decode_uses_the_catalog_even_when_cached_conclusions_are_unreadable() {
+    let library = PersonalLibrary::new();
+    store::save(&Catalog::default(), &store::catalog_path(&library.dir)).unwrap();
+    let album = library.dir.join("album");
+    std::fs::create_dir(&album).unwrap();
+    let audio = album.join("track.flac");
+    std::fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../aede-core/tests/fixtures/track.flac"),
+        &audio,
+    )
+    .unwrap();
+    let scanned = run(&library.dir, &["scan", album.to_str().unwrap()]);
+    assert!(scanned.status.success(), "{scanned:?}");
+
+    let conclusions = aede_core::conclusions::conclusions_path(&library.dir);
+    std::fs::write(&conclusions, b"{").unwrap();
+    let before = snapshots(&library.dir);
+    let decode = run(
+        &library.dir,
+        &["check", "--decode-test", "--json", audio.to_str().unwrap()],
+    );
+    assert!(decode.status.success(), "{decode:?}");
+    let document = aede_core::json::parse(std::str::from_utf8(&decode.stdout).unwrap()).unwrap();
+    let files = document.get("files").unwrap().as_arr().unwrap();
+    assert_eq!(files.len(), 1);
+    assert_eq!(
+        files[0]
+            .get("status")
+            .and_then(aede_core::json::Json::as_str),
+        Some("ok")
+    );
+
+    let integrity = run(&library.dir, &["check"]);
+    assert!(!integrity.status.success(), "{integrity:?}");
+    assert_eq!(snapshots(&library.dir), before);
+}
+
+#[test]
 fn spectrum_refuses_invalid_workers_for_empty_current_and_preview_selections() {
     let mut failures = Vec::new();
     for mode in ["empty", "current", "preview"] {
@@ -286,6 +324,42 @@ fn reset_and_missing_data_diagnostics_escape_the_data_path_and_preserve_the_cata
         assert_eq!(snapshots(&data), before);
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn roots_refuses_stray_paths_before_listing_or_editing_exclusions() {
+    let library = PersonalLibrary::new();
+    let excluded = library.dir.join("Separate shelf");
+    std::fs::create_dir(&excluded).unwrap();
+    let folder = excluded.to_str().unwrap();
+    let before = snapshots(&library.dir);
+    for args in [
+        vec!["roots", "Shelf"],
+        vec!["roots", "--exclude", folder, "extra", "--no-scan"],
+        vec!["roots", "--exclude=", "--no-scan"],
+        vec!["roots", "--remove", "", "--no-scan"],
+    ] {
+        let result = run(&library.dir, &args);
+        assert!(!result.status.success(), "{args:?}: {result:?}");
+        assert_eq!(snapshots(&library.dir), before, "{args:?}");
+    }
+
+    let added = run(&library.dir, &["roots", "--exclude", folder, "--no-scan"]);
+    assert!(added.status.success(), "{added:?}");
+    let before_removal = snapshots(&library.dir);
+    let removal = run(
+        &library.dir,
+        &[
+            "roots",
+            "--exclude",
+            folder,
+            "--remove",
+            "extra",
+            "--no-scan",
+        ],
+    );
+    assert!(!removal.status.success(), "{removal:?}");
+    assert_eq!(snapshots(&library.dir), before_removal);
 }
 
 #[test]
@@ -840,4 +914,35 @@ fn explicit_spectrum_settings_reach_the_renderer_through_the_real_cli() {
     let bad = run(&library.dir, &["spectrum", "--spectrum-settings={}"]);
     assert!(!bad.status.success());
     assert_eq!(std::fs::read(&picture).unwrap(), saved);
+}
+
+#[test]
+fn artist_discovery_is_read_only_and_refuses_track_exports_and_other_questions() {
+    let library = PersonalLibrary::new();
+    let before = snapshots(&library.dir);
+    let result = run(&library.dir, &["artist", "Artist", "--discover", "--json"]);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let out = String::from_utf8(result.stdout).unwrap();
+    assert!(
+        out.contains("\"linked\":[]") && out.contains("\"similar\":[]"),
+        "{out}"
+    );
+    for extra in [
+        "--members",
+        "--limit=1",
+        "--csv",
+        "--m3u",
+        "--role=producer",
+    ] {
+        assert!(
+            !run(&library.dir, &["artist", "Artist", "--discover", extra])
+                .status
+                .success()
+        );
+    }
+    assert_eq!(snapshots(&library.dir), before);
 }

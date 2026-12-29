@@ -27,11 +27,17 @@ impl Reader {
         self.releases(&mut tables, ids)?;
         let mut catalog = self.graph(tables)?;
         let mut cues = Tables::new();
-        self.rows(&mut cues, "release",
+        self.rows(
+            &mut cues,
+            "release",
             "SELECT r.ordinal,r.payload FROM catalog_release r
-             JOIN catalog_track t ON t.kind='track' AND t.ordinal=json_extract(r.payload,'$.track_ids[0]')
+             CROSS JOIN track t ON t.ordinal=(
+               SELECT value FROM release_track_ids WHERE owner=r.ordinal ORDER BY position LIMIT 1
+             )
              WHERE r.kind='release' AND r.release_group_id IS NULL
-             AND r.mbid IS NULL AND json_extract(t.metadata_json,'$.image_member') IS NOT NULL", [])?;
+             AND r.mbid IS NULL AND json_extract(t.metadata_json,'$.image_member') IS NOT NULL",
+            [],
+        )?;
         let candidates = self.graph(cues)?;
         if !candidates.releases.is_empty() {
             let keys: BTreeSet<_> = candidates

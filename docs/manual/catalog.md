@@ -23,7 +23,7 @@ Titles alone do not establish shared identities. MusicBrainz IDs and explicit re
 | --- | --- | --- |
 | `catalog.json` or `catalog.sqlite3` | Tag-derived graph and watched/excluded folders | Rebuild by scan; roots must be supplied after reset |
 | `conclusions.json` | Integrity, fingerprints, imported/derived analyses | Back up; changed sources make old results stale |
-| `user.json` | Owner-private notes, stars, favorites, history, collections, choices, physical items and preferences | Irreplaceable personal work; back up |
+| `user.json` or `personal.sqlite3` with marker in `user.json` | Owner-private notes, stars, favorites, history, collections, choices, physical items and preferences | Irreplaceable personal work; back up |
 | `sources.json` | Attributed external claims and review decisions | Back up; some facts can be fetched again |
 | `accounts.json` | Private identities, roles and password verifiers | Private backup; restore invalidates sessions |
 | `parental.json` | Administrator-owned policies and listening usage | Private backup; separate from personal preferences |

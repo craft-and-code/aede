@@ -198,20 +198,3 @@ fn edition_paging_returns_one_canonical_spelling_for_each_uuid() {
     assert_eq!(page["items"][0]["id"], id);
     assert_eq!(page["items"][1]["id"], A);
 }
-
-#[test]
-fn a_lookup_refused_for_lack_of_a_user_key_names_that_key() {
-    for (status, code, expected) in [
-        (400, 21, "file_tags_acoustid_user_key_required"),
-        (400, 6, "file_tags_acoustid_user_key_required"),
-        (400, 4, "file_tags_acoustid_refused"),
-        (429, 14, "file_tags_acoustid_unavailable"),
-        (500, 5, "file_tags_acoustid_unavailable"),
-    ] {
-        let reply = aede_core::json::parse(
-            &json!({"status":"error","error":{"code":code,"message":"refused"}}).to_string(),
-        )
-        .unwrap();
-        assert_eq!(acoustid_status_failure(status, &reply).code, expected);
-    }
-}

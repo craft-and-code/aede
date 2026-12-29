@@ -140,7 +140,7 @@ fn remap(
         }
         // A file URI can also have one slash, which would otherwise collapse
         // to the same lookup key as an explicitly relative native path.
-        if line.contains("://")
+        if crate::playlist::looks_like_url(line)
             || crate::playlist::file_scheme_tail(line).is_some_and(|tail| tail.starts_with('/'))
             || line.contains('\r')
         {
@@ -171,6 +171,19 @@ fn remap(
 }
 
 fn playlist_entry_key(source: Option<&Path>, entry: &str) -> Option<PathKey> {
+    let verbatim = entry.strip_prefix(r"\\?\");
+    // The native verbatim prefix disables Win32 separator translation.
+    if verbatim.is_some_and(|tail| tail.contains('/')) {
+        return None;
+    }
+    // Both verbatim spellings also disable dot-segment normalization.
+    if let Some(tail) = verbatim.or_else(|| entry.strip_prefix("//?/"))
+        && tail
+            .split(['/', '\\'])
+            .any(|part| matches!(part, "." | ".."))
+    {
+        return None;
+    }
     let Some(source) = source.map(Path::to_string_lossy) else {
         return Some(path_key(entry));
     };

@@ -224,8 +224,20 @@ fn legacy_personal_stores_need_no_checkpoint_and_malformed_tables_fail_closed() 
                 .is_empty()
         );
     }
-    document.set("playback_states", Json::Null);
-    assert!(crate::user::from_json(&document).is_err());
+    document.set("playback_states", Json::Arr(vec![]));
+    assert!(
+        crate::user::from_json(&document)
+            .unwrap()
+            .playback_states
+            .is_empty()
+    );
+    for malformed in [Json::Null, Json::obj(), "damaged".into()] {
+        document.set("playback_states", malformed);
+        assert!(matches!(
+            crate::user::from_json(&document),
+            Err(StoreError::Invalid("user playback states must be an array"))
+        ));
+    }
     document.set("playback_states", Json::Arr(vec![Json::obj()]));
     assert!(crate::user::from_json(&document).is_err());
     let checkpoint = to_json(&state("owner-one", "desktop"));

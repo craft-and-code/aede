@@ -2,6 +2,8 @@
 
 **A query language is an interface, not a storage engine.** The grammar evaluates against the in-memory catalog independently of persistence. SQLite remains a measured M2 decision; changing storage must preserve query meaning.
 
+The [`aede-query` library](../../crates/aede-query/README.md) owns tokenization, the boolean expression tree, depth and part limits, comparisons and text folding. Aède resolves terms as it parses them and maps this tree into its existing public `Query` type. The `aede_core::query` entry points retain the collection document formats and music-specific fields, including exact identifiers and duration units. Zénodote uses the same parser with its own book fields. Neither catalogue depends on the other's application core.
+
 Where things actually stand:
 
 | Capability                       | Today                                                                                                                               |

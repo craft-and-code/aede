@@ -577,6 +577,75 @@ fn global_search_includes_the_canonical_graph_objects() {
 }
 
 #[test]
+fn global_search_resolves_exact_local_musicbrainz_identities() {
+    let c = build(
+        vec![track(
+            "/music/edition/01.flac",
+            &[
+                ("title", "Song"),
+                ("artist", "Band"),
+                (
+                    "musicbrainz_artistid",
+                    "abcdefab-cdef-4abc-8def-000000000001",
+                ),
+                ("album", "Edition"),
+                (
+                    "musicbrainz_albumid",
+                    "abcdefab-cdef-4abc-8def-000000000002",
+                ),
+                (
+                    "musicbrainz_recordingid",
+                    "abcdefab-cdef-4abc-8def-000000000003",
+                ),
+                ("musicbrainz_workid", "abcdefab-cdef-4abc-8def-000000000004"),
+                (
+                    "musicbrainz_releasegroupid",
+                    "abcdefab-cdef-4abc-8def-000000000005",
+                ),
+                ("label", "Label"),
+                ("musicbrainz_labelid", "Legacy-Label"),
+            ],
+            1,
+        )],
+        vec!["/music".into()],
+        1,
+        &[],
+    );
+    for (selector, expected) in [
+        (
+            " ABCDEFAB-CDEF-4ABC-8DEF-000000000001 ",
+            &[EntityKind::Artist][..],
+        ),
+        (
+            "ABCDEFAB-CDEF-4ABC-8DEF-000000000002",
+            &[EntityKind::Release][..],
+        ),
+        (
+            "ABCDEFAB-CDEF-4ABC-8DEF-000000000003",
+            &[EntityKind::Track, EntityKind::Recording][..],
+        ),
+        (
+            "ABCDEFAB-CDEF-4ABC-8DEF-000000000004",
+            &[EntityKind::Work][..],
+        ),
+        (
+            "ABCDEFAB-CDEF-4ABC-8DEF-000000000005",
+            &[EntityKind::ReleaseGroup][..],
+        ),
+        ("Legacy-Label", &[EntityKind::Label][..]),
+        ("legacy-label", &[][..]),
+        ("CDEF-4ABC-8DEF", &[][..]),
+    ] {
+        let hits: Vec<_> = c
+            .search(selector, 20)
+            .into_iter()
+            .map(|hit| hit.kind)
+            .collect();
+        assert_eq!(hits.as_slice(), expected, "{selector}");
+    }
+}
+
+#[test]
 fn the_shared_tracks_match_the_collaboration_weight() {
     // The weight of a `collaborated` relation is a count; the tracks it
     // counts must be reachable, or the graph cannot be walked.

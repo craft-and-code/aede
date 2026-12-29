@@ -127,6 +127,8 @@ During interactive playback, terminal input has no echo. Aède restores the orig
 
 Windows accepts AltGr brackets on French keyboards. Classic-console mouse selection is disabled during playback to prevent it from freezing console I/O and starving audio; the original setting is restored afterward.
 
+On Windows, Pause requires native output. With ffplay, pressing Pause reports that it is unavailable and playback continues.
+
 Repeat and shuffle can be changed while paused. Changing shuffle retains the current occurrence and the already-played prefix; it reorders only the remaining occurrences. Turning shuffle off restores their original relative order. A mode change does not cut the current audio. Previous follows the actual playing order, including the preceding repeat-all cycle while it is retained.
 
 After a track change or seek while ffplay is paused, Resume lets playback start with the replacement process. On native output, Next, Previous and seek continue to target the last heard track until the output consumes the first frame of the next one.
@@ -167,7 +169,7 @@ These modes control `aede play`. Subsonic clients such as Submariner handle thei
 
 Every occurrence is retained. If a bridge is missing, already played or exhausted, smart still plays the remaining styles and reports the planned breaks, then names a discontinuity when that transition starts. It also reports transitions it cannot assess because genre tags are missing. This is a bounded heuristic, so a reported break does not prove that no better global route exists. It never invents intermediate tracks or filters the selection to one genre.
 
-## Expert — smart shuffle version 1
+## Expert — smart shuffle version 2
 
 ### Metadata and genre graph
 
@@ -175,7 +177,7 @@ Profiles retain up to eight canonical genre names, eight main/featured artists a
 
 An undirected affinity backbone contains 69 genre nodes and 96 edges, with costs from 90 to 280. These links and costs are listening design choices, not scientifically measured similarities or ancestry claims. The graph adds frequent custom selected genres up to 512 total nodes; omitted or capped metadata is reported. Raw and normalized genre labels above 256 UTF-8 bytes are omitted and counted as limited metadata; a rejected direct tag does not acquire a release's genre union instead. Canonical labels are cached and shared, and bounded label profiles are prepared once per selected release.
 
-Local co-occurrence evidence supplements this backbone: direct co-tags use base cost 140, release contexts 220 and artist contexts 240. Repeated identical genre sets within one release count once. Release/artist associations need at least two contexts and cannot create shortcuts between established styles whose prior distance exceeds 300. For a pair observed together `c` times, with frequencies `fA` and `fB`, the integer Dice score is `s = floor(1000 × 2c / (fA + fB))`; an edge costs `base + floor(180 × (1000 − s) / 1000)`. The shortest available edge wins.
+Local co-occurrence evidence supplements this backbone: direct co-tags use base cost 140, release contexts 220 and artist contexts 240. Repeated identical genre sets within one release count once. Tracks with no release contribute their genre sets independently. Release/artist associations need at least two contexts and cannot create shortcuts between established styles whose prior distance exceeds 300. For a pair observed together `c` times, with frequencies `fA` and `fB`, the integer Dice score is `s = floor(1000 × 2c / (fA + fB))`; an edge costs `base + floor(180 × (1000 − s) / 1000)`. The shortest available edge wins.
 
 Shortest-path distances use Dijkstra and cap at 1000; disconnected genres have distance 1000, and missing genres yield an unknown result. For multi-genre tracks, the distance is one quarter of three times the closest genre pair plus the mean of both directional nearest-genre distances. This allows a hybrid recording to act as a bridge without treating one shared tag as complete similarity.
 
@@ -183,7 +185,7 @@ Shortest-path distances use Dijkstra and cap at 1000; disconnected genres have d
 
 Each step examines at most 96 candidates: up to six from each of the twelve nearest active genre pools, eight without genres and sixteen from the global pool, using seeded priorities. When the current track has no genres, the pool comes from the remaining selection. The nearest known candidate defines a local band of its distance plus 60, capped at the preferred maximum step of 300. If no preferred step is available, broader candidates remain eligible and the discontinuity is recorded.
 
-The base integer weight is `(1100 − distance)²`, with unknown distance treated as 600 for weighting only. Shared labels add 10%; a release-year gap below fifty years adds up to 10%; known artist collaborations add 12.5%. These adjustments cannot make a candidate outside the chosen genre band eligible.
+The base integer weight is `(1100 − distance)²`, with unknown distance treated as 600 for weighting only. Shared labels add 10% and known artist collaborations add 12.5%. A gap below fifty years adds up to 10% when both release years are known. Older catalogues can encode an unknown year as zero. These adjustments cannot make a candidate outside the chosen genre band eligible.
 
 Recent artists over five occurrences and albums over three receive soft, age-dependent penalties. A recently used track identity has its weight divided by sixteen, preserving intentional playlist duplicates while tending to space them. One-step lookahead also divides a candidate's weight by sixteen when the remaining genre pools have no preferred onward step. All weights stay positive: no artist, album or occurrence is excluded.
 
@@ -213,7 +215,7 @@ Use the separate output-meter and guard reports to inspect overloads. The visual
 
 ## Lyrics during playback
 
-`--lyrics` prints the active LRC cue when it changes, in place of the spectrum. Equal timestamps appear together, in source order, with up to four lines per cue. A timestamped blank clears the active words. Plain lyrics produce a four-line preview once per occurrence; unavailable or invalid lyrics give a diagnostic without stopping the music. Long lines are clipped to the terminal width. Cue output scrolls with playback; it is a compact display, not a full karaoke screen.
+`--lyrics` prints the active LRC cue when it changes, in place of the spectrum. Equal timestamps show up to four lines containing words, in source order. A cue clears the active words when all its lines are blank. Plain lyrics produce a four-line preview once per occurrence. Unavailable or invalid lyrics give a diagnostic without stopping the music. Long lines are clipped to the terminal width. Cues scroll with playback.
 
 A nonempty lyrics tag takes precedence over an adjacent `.lrc`. For a selected data-image or CUE track, lyrics come from that member’s complete catalogue tags; an absent member tag does not select the physical source’s lyrics or sidecar. Missing precise evidence in an older catalogue and individual SACD selections also forbid that physical-source fallback: the display reports unavailable lyrics and starts an empty visit instead of retaining the preceding words. Reads are bounded to 256 KiB of source text and 1 MiB after timestamp expansion. Existing catalog evidence must still match the audio; files played directly are read afresh. No request to LRCLIB or other service occurs. Use [fetch --lyrics](fetch.md) separately to retrieve missing words, or [track --lyrics](track.md) for a complete static listing. Redirected output refuses `play --lyrics`; playback without this option remains available.
 

@@ -88,6 +88,36 @@ fn opus_r128_uses_q7_8_and_its_own_reference_level() {
 }
 
 #[test]
+fn opus_requested_scope_takes_priority_over_r128_from_the_fallback_scope() {
+    for (mode, wanted, other, source) in [
+        (
+            Mode::Track,
+            "replaygain_track_gain",
+            "r128_album_gain",
+            Source::ReplayGainTrack,
+        ),
+        (
+            Mode::Album,
+            "replaygain_album_gain",
+            "r128_track_gain",
+            Source::ReplayGainAlbum,
+        ),
+    ] {
+        for fallback in ["256", "malformed"] {
+            let audio = file("opus", &[(wanted, "-3 dB"), (other, fallback)]);
+            assert_eq!(
+                select(&audio, mode, -18.),
+                Ok(Some(Selection {
+                    gain_db: -3.,
+                    source,
+                    source_peak: None,
+                }))
+            );
+        }
+    }
+}
+
+#[test]
 fn programme_gain_prefers_album_tags_and_ignores_track_only_values() {
     let album_gain = |codec, entries: &[(&str, &str)]| {
         let audio = file(codec, entries);

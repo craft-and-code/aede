@@ -135,8 +135,8 @@ fn m1_failures_audit_partial_fanart_images_remain_counted_when_the_logo_fails() 
         fanart: options,
         langs: vec!["en".into()],
         key: None,
+        acoustid_user_key: None,
         portrait_key: None,
-        user_key: None,
     };
     let mut transport = Partial {
         response: aede_core::json::parse(r#"{"mbid_id":"a1a1a1a1-1111-4111-8111-111111111111","musicbanner":[{"url":"https://images.example/banner.png"}],"artistbackground":[{"url":"https://images.example/background.png"}],"hdmusiclogo":[{"url":"https://images.example/logo.png"}]}"#).unwrap(),
@@ -292,8 +292,8 @@ fn ordinary_fanart_runs_only_the_pending_families_in_a_shared_answer() {
         },
         langs: vec!["en".into()],
         key: None,
+        acoustid_user_key: None,
         portrait_key: None,
-        user_key: None,
     };
     let mut transport = Artwork { asked: vec![] };
     run(
@@ -380,8 +380,8 @@ fn m1_audit_a_label_logo_directory_cannot_publish_a_receipt_and_block_its_retry(
         },
         langs: vec!["en".into()],
         key: None,
+        acoustid_user_key: None,
         portrait_key: None,
-        user_key: None,
     };
     let mut provider = Provider {
         metadata: 0,
@@ -511,8 +511,8 @@ fn m1_audit_deleted_positive_label_logos_resume_without_reopening_negative_or_re
                 },
                 langs: vec!["en".into()],
                 key: None,
+                acoustid_user_key: None,
                 portrait_key: None,
-                user_key: None,
             };
             let mut provider = Provider {
                 metadata: 0,
@@ -1778,8 +1778,8 @@ fn existing_label_logos_are_reused_before_image_transfer() {
             },
             langs: vec!["en".into()],
             key: None,
+            acoustid_user_key: None,
             portrait_key: None,
-            user_key: None,
         };
 
         for refresh in [false, false, true] {
@@ -1967,8 +1967,8 @@ fn changed_artwork_identity_reopens_fanart_families_without_repeating_current_an
                 fanart: selected,
                 langs: vec!["en".into()],
                 key: None,
+                acoustid_user_key: None,
                 portrait_key: None,
-                user_key: None,
             };
             let path = sources::sources_path(&dir);
             sources::save(&layer, &path).unwrap();
@@ -2170,8 +2170,8 @@ fn malformed_fanart_families_preserve_answers_and_completion_eligibility() {
                 fanart: options,
                 langs: vec!["en".into()],
                 key: None,
+                acoustid_user_key: None,
                 portrait_key: None,
-                user_key: None,
             };
             let mut transport = Metadata {
                 doc: aede_core::json::parse(&invalid).unwrap(),
@@ -2466,8 +2466,8 @@ fn m1_audit_album_fanart_uses_only_admissible_release_group_selectors() {
                     fanart: selected,
                     langs: vec!["en".into()],
                     key: None,
+                    acoustid_user_key: None,
                     portrait_key: None,
-                    user_key: None,
                 };
                 run(
                     &catalog,
@@ -2680,8 +2680,8 @@ fn m1_audit_artwork_selectors_are_validated_after_the_existing_identity_policy()
                         },
                         langs: vec!["en".into()],
                         key: None,
+                        acoustid_user_key: None,
                         portrait_key: None,
-                        user_key: None,
                     };
                     let mut transport = Missing(Vec::new());
                     run(
@@ -2786,8 +2786,8 @@ fn m1_audit_label_logo_reviews_apply_without_a_matching_provider_receipt() {
                 },
                 langs: vec!["en".into()],
                 key: None,
+                acoustid_user_key: None,
                 portrait_key: None,
-                user_key: None,
             };
             let mut transport = Image {
                 requested: Vec::new(),
@@ -2943,8 +2943,8 @@ fn assert_fanart_family_reviews(receipt: &str, legacy: bool) {
                     fanart: all_options(),
                     langs: vec!["en".into()],
                     key: None,
+                    acoustid_user_key: None,
                     portrait_key: None,
-                    user_key: None,
                 };
                 let mut transport = RecordingTransport {
                     asked: Vec::new(),
@@ -3103,8 +3103,8 @@ fn assert_logo_recovery_respects_reviews(banner: bool) {
                 fanart: selected,
                 langs: vec!["en".into()],
                 key: None,
+                acoustid_user_key: None,
                 portrait_key: None,
-                user_key: None,
             };
             let mut transport = RecordingTransport(Vec::new());
             run(

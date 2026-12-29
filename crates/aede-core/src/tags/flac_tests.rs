@@ -182,6 +182,74 @@ fn truncated_vorbis_comments() {
 }
 
 #[test]
+fn medley_work_tags_keep_empty_and_repeated_slots_through_cataloguing() {
+    use crate::model::{ScannedFile, build};
+
+    let original = include_bytes!("../../tests/fixtures/track.flac");
+    let comments = vorbis_block(&[
+        ("TITLE", "Medley"),
+        ("MUSICBRAINZ_WORKID", "work-a"),
+        ("MUSICBRAINZ_WORKID", ""),
+        ("MUSICBRAINZ_WORKID", "work-b"),
+        ("MUSICBRAINZ_WORKID", "work-b"),
+        ("MUSICBRAINZ_WORKID", "work-c"),
+        ("WORK", "Shared title"),
+        ("WORK", "Unidentified work"),
+        ("WORK", ""),
+        ("WORK", "Shared title"),
+        ("WORK", "Final work"),
+    ]);
+    let bytes = with_comments(original, &comments);
+    let fixture = super::super::test_support::BinaryFile::new("flac", &bytes);
+    for tags in [fixture.read().unwrap(), fixture.read_from_file().unwrap()] {
+        assert_eq!(
+            tags.all("musicbrainz_workid"),
+            ["work-a", "", "work-b", "work-b", "work-c"]
+        );
+        assert_eq!(
+            tags.all("grouping"),
+            [
+                "Shared title",
+                "Unidentified work",
+                "",
+                "Shared title",
+                "Final work"
+            ]
+        );
+        let catalogue = build(
+            vec![ScannedFile {
+                path: fixture.path().to_str().unwrap().into(),
+                size: bytes.len() as u64,
+                mtime: 1,
+                tags,
+                folder_cover: None,
+                sidecar: None,
+                integrity: None,
+                fingerprint: None,
+            }],
+            Vec::new(),
+            1,
+            &[],
+        );
+        let works: Vec<_> = catalogue
+            .works
+            .iter()
+            .map(|w| (w.mbid.as_str(), w.title.as_str()))
+            .collect();
+        assert_eq!(
+            works,
+            [
+                ("work-a", "Shared title"),
+                ("work-b", "Shared title"),
+                ("work-c", "Final work")
+            ]
+        );
+        assert_eq!(catalogue.recordings[0].work_ids, [0, 1, 2]);
+    }
+    assert_eq!(std::fs::read(fixture.path()).unwrap(), bytes);
+}
+
+#[test]
 fn streaminfo_cd() {
     // 44100 Hz, 2 channels, 16 bits, 44100 samples = 1 second.
     let packed: u64 = (44_100u64 << 44) | (1u64 << 41) | (15u64 << 36) | 44_100;

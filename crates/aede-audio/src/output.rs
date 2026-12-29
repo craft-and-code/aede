@@ -259,6 +259,10 @@ impl MinimalPlayer {
                 current()?;
                 let stream =
                     render::build(&device, config, consumer, signals.clone(), gain.clone())?;
+                // Start paused so a failed host start can still retry the
+                // default configuration before the decoder submits any PCM.
+                current()?;
+                stream.play().map_err(|e| e.to_string())?;
                 Ok((rate, converter, producer, signals, stream))
             },
         )?;
@@ -296,8 +300,6 @@ impl MinimalPlayer {
             source_rate,
             profile,
         };
-        current()?;
-        player._stream.play().map_err(|e| e.to_string())?;
         current()?;
         Ok(player)
     }

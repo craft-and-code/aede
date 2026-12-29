@@ -4417,8 +4417,8 @@ fn unavailable_discogs_labels_do_not_skip_the_following_cover_pass() {
         fanart: Default::default(),
         langs: vec!["en".into()],
         key: None,
+        acoustid_user_key: None,
         portrait_key: None,
-        user_key: None,
     };
     let mut transport = Trace(Vec::new());
     let result = second_passes(

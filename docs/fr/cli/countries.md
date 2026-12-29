@@ -8,6 +8,8 @@ Seules les identités d’artiste fiables contribuent une origine. Les listes hu
 
 Si l’origine se résume à un code ISO, la liste affiche ce code comme nom. Les zones de même nom associées à des codes différents ont chacune leur ligne. Une origine qui indique seulement le nom rejoint la ligne avec code si ce nom est associé à un seul code connu. Si plusieurs pays partagent ce nom, l’origine garde une ligne distincte avec un code vide. Le nom complet peut sélectionner plusieurs lignes. Les initiales s’affichent uniquement si elles sélectionnent une seule ligne et ne reprennent aucun nom complet ni code ISO.
 
+La liste des pays et les statistiques regroupent les noms de zones qui diffèrent seulement par la casse. Chaque ligne conserve la première graphie dans l’ordre du catalogue. Les codes ISO distincts continuent de distinguer les zones.
+
 Une zone enregistrée dont le nom contient uniquement de la ponctuation reste sélectionnable par sa graphie exacte.
 
 Un code pays nouvellement récupéré peut remplacer une zone absente s’il contient deux lettres ASCII. Un refus enregistré sur la référence actuelle de l’artiste masque aussi l’origine portée par une ancienne référence à la même identité MusicBrainz.

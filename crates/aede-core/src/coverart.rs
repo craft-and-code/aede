@@ -723,7 +723,12 @@ pub fn named_artist_folder(
     if wanted.is_empty() {
         return None;
     }
-    let is_root = |path: &std::path::Path| catalog.roots.iter().any(|root| path == root);
+    let is_root = |path: &std::path::Path| {
+        catalog
+            .roots
+            .iter()
+            .any(|root| path == std::path::Path::new(root))
+    };
     releases.iter().find_map(|release| {
         std::path::Path::new(&release.folder)
             .ancestors()

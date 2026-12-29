@@ -452,7 +452,15 @@ async fn edit(
         return Err(StreamFailure::INVALID_CONTROL);
     }
     let prefix = selected_index(snapshot).map_or(snapshot.entries.len(), |index| index + 1);
-    if prefix + items.len() > MAX_QUEUE_TRACKS {
+    let length = prefix + items.len();
+    if length > MAX_QUEUE_TRACKS {
+        return Err(StreamFailure::INVALID_CONTROL);
+    }
+    // The wider PCM window is admitted for a single source. Checkpoints
+    // written before this check can still keep or shorten an existing tail.
+    if snapshot.settings.pcm_window_ms != PlaybackSettings::DEFAULT_PCM_WINDOW_MS
+        && length > snapshot.entries.len().max(1)
+    {
         return Err(StreamFailure::INVALID_CONTROL);
     }
     let mut references = Vec::with_capacity(items.len());
@@ -807,11 +815,9 @@ pub(super) async fn run(
                         failure = Some(StreamFailure::INVALID_SEEK);
                         break;
                     };
+                    // Attribute the seek to history only when accumulate sees
+                    // newly acknowledged programme frames for this occurrence.
                     moved.insert(id);
-                    if let Some(visit) = visits.get_mut(&id) {
-                        visit.moved = true;
-                        visit.listen.completed = false
-                    }
                     seek_backup.get_or_insert_with(|| (snapshot.clone(), position_samples));
                     snapshot.current_occurrence = Some(id);
                     if matches!(control, Control::SeekSamples { .. }) {

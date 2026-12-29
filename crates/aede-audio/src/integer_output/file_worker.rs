@@ -116,6 +116,8 @@ fn run_with(
         if skipped.frames != origin {
             return Err("integer seek extends beyond the source".into());
         }
+        // Progressive pre-roll can outlive the file revision checked at open.
+        identity.check(path)?;
         let mut output = open(info.format, device, settings)?;
         let channels = usize::from(info.format.channels());
         let mut buffer = vec![0; 4096 * channels];

@@ -1,6 +1,6 @@
 # Personal annotations, history and collections
 
-These administrative routes require [administrative authentication](administration.md) and address `local`. Only the trusted installation token or an administrator session owning `local` can use them; other administrator sessions receive `403 forbidden`. [Account sessions](accounts.md) use the same operations at `/api/me/v1` for their own authenticated owner. Requests cannot select another owner. An `auditor` session may use the `GET` and `HEAD` forms only; every `PUT`, `POST` or `DELETE` personal operation returns `403 forbidden`. Operations read the current disk catalog and `user.json` under the shared lock, so selection and atomic updates use one completed catalog version.
+These administrative routes require [administrative authentication](administration.md) and address `local`. Only the trusted installation token or an administrator session owning `local` can use them; other administrator sessions receive `403 forbidden`. [Account sessions](accounts.md) use the same operations at `/api/me/v1` for their own authenticated owner. Requests cannot select another owner. An `auditor` session may use the `GET` and `HEAD` forms only; every `PUT`, `POST` or `DELETE` personal operation returns `403 forbidden`. Operations read the current on-disk catalogue and the [selected personal store](../cli/migrate-sqlite.md) under the directory lock. Single annotation reads take a shared lock. Updates retain the exclusive lock through publication. Indexed lookups fall back to full reconciliation for ambiguous or supervised cases.
 
 ## GET /api/admin/v1/annotation
 
@@ -195,7 +195,7 @@ Listing without `artwork=true` does not open playlist content. Invalid or oversi
 
 On SQLite, metadata-only listing and file detail use the stored roots and exclusions without populating the server's full catalogue cache. Optional artwork uses the catalogue when available. A file above the individual 8 MiB limit is skipped before it consumes the shared artwork read budget, so other playlists on the page can still show their covers.
 
-A read whose byte count differs from the opened file's size is refused as a changed playlist, even when the returned text is valid UTF-8.
+A read whose byte count differs from the opened file's size is refused as a changed playlist, even when the returned text is valid UTF-8. Carriage returns are accepted as part of CRLF line endings. A bare carriage return makes the playlist invalid.
 
 Traversal is bounded to 10,000 playlist files, 250,000 filesystem entries, depth 64 and a cooperative three-second inspection deadline. A limit refuses the response instead of publishing a partial successful total. Missing roots and inaccessible directory operations/entries increment the two diagnostic counts, so a successful page may explicitly describe an incomplete accessible subset. Detail input is limited to 8 MiB and 4096 entry lines; serialized JSON is limited to 16 MiB, including escaping. Blocking inspections use the existing bounded worker slots and retain their slot after client disconnection. The deadline cannot interrupt an already blocked filesystem syscall, including a network filesystem operation.
 
