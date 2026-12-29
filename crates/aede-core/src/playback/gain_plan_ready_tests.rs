@@ -567,6 +567,94 @@ fn invalid_track_only_gain_does_not_block_album_preparation_or_offline_planning(
     std::fs::remove_dir_all(directory).unwrap();
 }
 
+#[test]
+fn a_ready_track_measurement_takes_priority_over_a_malformed_album_fallback() {
+    let directory = crate::store_lock::test_support::Directory::new("track_gain_fallback");
+    let path = tagged_flac_fixture(directory.path(), &["REPLAYGAIN_ALBUM_GAIN=malformed"]);
+    let paths = [path.clone()];
+    let mut unmeasured = ReadyNormalization::new(
+        &paths,
+        false,
+        None,
+        directory.path(),
+        NormalizationMode::Track,
+    )
+    .unwrap();
+    assert!(matches!(
+        unmeasured.prepare(0),
+        Err(error) if error.to_string().contains("replaygain_album_gain")
+    ));
+
+    save_analysis(directory.path(), fresh_analysis(&path));
+    let mut ready = ReadyNormalization::new(
+        &paths,
+        false,
+        None,
+        directory.path(),
+        NormalizationMode::Track,
+    )
+    .unwrap();
+    let gain = ready.prepare(0).unwrap().unwrap();
+    assert_eq!((gain.label, gain.gain_db), ("FlacCompagnon track", -2.));
+    assert!(!ready.is_measuring());
+    let offline = super::super::plan_normalization(
+        &paths,
+        false,
+        None,
+        directory.path(),
+        NormalizationMode::Track,
+    )
+    .unwrap()[0]
+        .unwrap();
+    assert_eq!((offline.label, offline.gain_db), (gain.label, gain.gain_db));
+}
+
+#[test]
+fn offline_album_planning_reuses_a_complete_report_before_reading_fallback_tags() {
+    let directory = crate::store_lock::test_support::Directory::new("album_report_fallback");
+    let path = tagged_flac_fixture(directory.path(), &["REPLAYGAIN_ALBUM_GAIN=malformed"]);
+    let paths = [path];
+    let programme = aede_audio::loudness::ProgrammeCache::default()
+        .measure(&paths, || Ok(()))
+        .unwrap();
+    let evidence = programme
+        .report(crate::PCM_DECODER_PROVENANCE, || Ok(()))
+        .unwrap();
+    let payload = serde_json::json!({"format":"flaccompagnon-report","version":1,"report":{"root":directory.path(),"files":[{"path":paths[0],"album_loudness":evidence}]}});
+    let imported = crate::analysis::parse_report(&payload.to_string()).unwrap();
+    conclusions::save(
+        &Conclusions {
+            analyses: imported.files,
+            ..Default::default()
+        },
+        &conclusions::conclusions_path(directory.path()),
+    )
+    .unwrap();
+
+    let known = ReadyNormalization::new(
+        &paths,
+        false,
+        None,
+        directory.path(),
+        NormalizationMode::Album,
+    )
+    .unwrap()
+    .reuse_album_gain()
+    .unwrap();
+    let offline = super::super::plan_normalization(
+        &paths,
+        false,
+        None,
+        directory.path(),
+        NormalizationMode::Album,
+    )
+    .unwrap();
+    assert_eq!(
+        offline[0].map(|plan| (plan.label, plan.gain_db, plan.source_peak)),
+        known.map(|plan| (plan.label, plan.gain_db, plan.source_peak))
+    );
+}
+
 fn replaygain_fixture(directory: &Path) -> PathBuf {
     tagged_flac_fixture(
         directory,
@@ -1605,4 +1693,80 @@ fn image_album_groups_follow_exact_members_and_preserve_explicit_programme_scope
     assert_eq!(std::fs::read(&ordinary).unwrap(), ordinary_before);
     assert!(!conclusions::conclusions_path(directory.path()).exists());
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn local_album_gain_checks_later_cue_intervals_before_selection_and_reuse() {
+    let directory = crate::store_lock::test_support::Directory::new("local_cue_album_gain");
+    let audio = directory.path().join("disc.ape");
+    let sheet = directory.path().join("disc.cue");
+    let original_audio = include_bytes!("../../../aede-audio/tests/fixtures/native-extra/ramp.ape");
+    std::fs::write(&audio, original_audio).unwrap();
+    let original_sheet = concat!(
+        "TITLE Edition\nPERFORMER Artist\nFILE disc.ape WAVE\n",
+        "TRACK 01 AUDIO\nTITLE First\nINDEX 01 00:00:00\n",
+        "TRACK 02 AUDIO\nTITLE Second\nINDEX 01 00:00:25\n",
+        "TRACK 03 AUDIO\nTITLE Third\nINDEX 01 00:00:50\n"
+    );
+    std::fs::write(&sheet, original_sheet).unwrap();
+    let (catalog, report) = crate::scan::scan(
+        &[directory.path().to_path_buf()],
+        None,
+        &Default::default(),
+        |_| {},
+    )
+    .unwrap();
+    assert!(report.failures.is_empty(), "{report:?}");
+    let members = catalog
+        .files
+        .iter()
+        .find_map(|file| file.data_image.as_ref())
+        .unwrap()
+        .entries
+        .iter()
+        .cloned()
+        .map(|mut member| {
+            member
+                .tags
+                .fields
+                .insert("replaygain_album_gain".into(), vec!["-5 dB".into()]);
+            Some(member)
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(members.len(), 3);
+    let paths = vec![audio.clone(); members.len()];
+    let ready = || {
+        ReadyNormalization::new(
+            &paths,
+            false,
+            Some(&catalog),
+            directory.path(),
+            NormalizationMode::Album,
+        )
+        .unwrap()
+        .with_image_members(&members)
+        .unwrap()
+    };
+
+    let mut frozen = ready();
+    assert_eq!(frozen.prepare(0).unwrap().unwrap().gain_db, -5.);
+    let retitled = original_sheet.replace("TITLE Third", "TITLE Retitled");
+    std::fs::write(&sheet, &retitled).unwrap();
+    assert_eq!(frozen.prepare(0).unwrap().unwrap().gain_db, -5.);
+
+    let retimed = retitled.replace("INDEX 01 00:00:50", "INDEX 01 00:00:51");
+    std::fs::write(&sheet, &retimed).unwrap();
+    members[0]
+        .as_ref()
+        .unwrap()
+        .validate_cue_source(&audio)
+        .unwrap();
+    for mut session in [frozen, ready()] {
+        assert!(matches!(
+            session.prepare(0),
+            Err(error) if error.to_string().contains("CUE track boundaries changed")
+        ));
+    }
+    assert_eq!(std::fs::read(&audio).unwrap(), original_audio);
+    assert!(!conclusions::conclusions_path(directory.path()).exists());
 }

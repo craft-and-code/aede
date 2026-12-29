@@ -96,6 +96,14 @@ pub fn select_raw(raw: &RawTags, mode: Mode, target_lufs: f64) -> Result<Option<
     select_values(&raw.properties.codec, &raw.fields, mode, target_lufs)
 }
 
+/// Inspect only track tags so the caller can try measured evidence before album fallback.
+pub(super) fn select_track_raw(
+    raw: &RawTags,
+    target_lufs: f64,
+) -> Result<Option<Selection>, Error> {
+    select_scopes(&raw.properties.codec, &raw.fields, &[true], target_lufs)
+}
+
 /// A programme gain requires album tags. Track fallback is only for single-file selection.
 pub(super) fn select_album_raw(
     raw: &RawTags,
@@ -127,8 +135,8 @@ fn select_scopes(
     if !target_lufs.is_finite() || !(-100.0..=0.0).contains(&target_lufs) {
         return Err(Error::InvalidTarget);
     }
-    if codec == "opus" {
-        for &track in scopes {
+    for &track in scopes {
+        if codec == "opus" {
             let key = if track {
                 "r128_track_gain"
             } else {
@@ -147,9 +155,6 @@ fn select_scopes(
                 }));
             }
         }
-    }
-
-    for &track in scopes {
         let key = if track {
             "replaygain_track_gain"
         } else {
