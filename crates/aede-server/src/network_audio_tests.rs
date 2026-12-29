@@ -187,6 +187,68 @@ fn only_the_owner_heartbeat_renews_the_bounded_playback_lease() {
 }
 
 #[test]
+fn network_status_and_stop_do_not_wait_for_cold_sqlite_graph_loading() {
+    use tower::ServiceExt;
+
+    crate::test_support::test_runtime().block_on(async {
+        let fixture = crate::accounts_test_support::Fixture::new();
+        let path = store::catalog_path(&fixture.0.data_dir);
+        let mut stamp = runtime::storage_stamp(&path);
+        {
+            let _lock = StoreLock::acquire(&fixture.0.data_dir).unwrap();
+            assert!(store::sqlite::migrate(&fixture.0.data_dir).unwrap());
+        }
+        runtime::refresh_catalog(&path, &fixture.0, &mut stamp, &mut None).await;
+        assert!(fixture.0.catalog.read().await.is_none());
+        assert!(fixture.0.sqlite_scan.read().await.is_some());
+
+        let accounts = fixture.accounts();
+        let (principal, _) =
+            auth::start_session(&fixture.0, &accounts, accounts.find("operator").unwrap()).unwrap();
+        let login = auth::session_token(&principal);
+        let cancelled = Arc::new(AtomicBool::new(false));
+        *fixture.0.network_audio.run.lock().unwrap() = Some(Run {
+            id: 7,
+            owner: login.into(),
+            cancelled: cancelled.clone(),
+            status: "running",
+            failure: None,
+            last_seen: Instant::now(),
+            telemetry: Arc::default(),
+        });
+        let address = "127.0.0.1:8787".parse::<std::net::SocketAddr>().unwrap();
+        let app = crate::router(fixture.0.clone(), address);
+        let _reload = fixture.0.reload_gate.lock().await;
+        for (method, tail, body, expected) in [
+            ("GET", "", "", "running"),
+            ("POST", "/stop", r#"{"id":7}"#, "stopping"),
+        ] {
+            let request = Request::builder()
+                .method(method)
+                .uri(format!("/api/admin/v1/network-audio{tail}"))
+                .header(header::HOST, address.to_string())
+                .header(header::AUTHORIZATION, format!("Bearer {login}"))
+                .body(axum::body::Body::from(body))
+                .unwrap();
+            let response =
+                tokio::time::timeout(Duration::from_secs(2), app.clone().oneshot(request))
+                    .await
+                    .expect("network controls must not wait for graph hydration")
+                    .unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            let bytes = axum::body::to_bytes(response.into_body(), 4096)
+                .await
+                .unwrap();
+            let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(value["id"], 7);
+            assert_eq!(value["status"], expected);
+        }
+        assert!(cancelled.load(Ordering::Acquire));
+        assert!(fixture.0.catalog.read().await.is_none());
+    });
+}
+
+#[test]
 fn network_audio_requires_a_named_administrator_not_a_legacy_token_or_user() {
     use crate::accounts_test_support::{ADMIN_TOKEN, Fixture};
     let fixture = Fixture::new();
