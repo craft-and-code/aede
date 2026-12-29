@@ -301,3 +301,31 @@ fn scoped_upload_archives_once_and_refuses_a_foreign_scope_before_importing() {
     assert_eq!(std::fs::read_to_string(saved).unwrap(), report);
     server.abort();
 }
+
+#[test]
+fn burst_admission_report_queue_leaves_catalogue_reload_available() {
+    test_runtime().block_on(async {
+        let fixture = Fixture::new();
+        let _held = fixture.0.reserved.analysis.try_acquire().unwrap();
+        let request = axum::http::Request::builder()
+            .uri("/api/admin/v1/analysis/import")
+            .method("POST")
+            .header(
+                header::AUTHORIZATION,
+                format!("Bearer {}", crate::accounts_test_support::ADMIN_TOKEN),
+            )
+            .body(axum::body::Body::from(r#"{"report":"{}"}"#))
+            .unwrap();
+        let pending = import(State(fixture.0.clone()), request);
+        tokio::pin!(pending);
+        assert!(
+            tokio::time::timeout(Duration::from_millis(15), &mut pending)
+                .await
+                .is_err()
+        );
+        assert!(
+            fixture.0.reload_gate.try_lock().is_ok(),
+            "an upload waiting for a worker must not block catalogue publication"
+        );
+    });
+}

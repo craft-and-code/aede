@@ -47,7 +47,7 @@ Unknown/duplicate parameters and unsupported combinations are refused. `/status`
 
 Catalog `q`, `name` and `mbid` values accept at most 2048 UTF-8 bytes after URL decoding and before normalization. Stable references, including `ref` and reference filters, accept at most 16384 UTF-8 bytes. Selectors that accept either a name or a reference apply the 2048-byte limit to names and the 16384-byte limit to recognized reference-kind prefixes; references must still have the kind required by the route. Oversized values return `400 invalid_query`.
 
-Catalog lists and entity details, including the original `/artists`, `/releases`, `/tracks`, `/recordings` and `/entities`, share two blocking workers with navigation, inspection and personal operations. Catalog/navigation/inspection saturation returns `429 inspection_busy`; personal saturation returns `503 personal_busy`. `/status` and `/library` read snapshot metadata and counts in constant time outside this worker budget. Authentication and transport admission still apply.
+Catalog lists and entity details, including the original `/artists`, `/releases`, `/tracks`, `/recordings` and `/entities`, share two to four workers with navigation, inspection and personal operations (half the available logical CPUs, rounded down and clamped). Ordinary inspection and personal operations queue for up to five seconds per admission. Catalog/navigation/inspection saturation returns `429 inspection_busy`; personal saturation returns `503 personal_busy`. `/status` and `/library` read snapshot metadata and counts in constant time outside this worker budget. Authentication and transport admission still apply.
 
 ## Read errors
 
@@ -68,7 +68,7 @@ After transport, authentication and policy admission, an unknown native route re
 | 405 `method_not_allowed` | The route does not support this HTTP method. |
 | 409 `ambiguous_entity` | Pick one returned reference. |
 | 409 `store_busy` | Wait for the current writer and retry a read; do not remove its lock. |
-| 429 `inspection_busy` | The two shared catalog/navigation/inspection/personal workers are occupied; retry later. |
+| 429 `inspection_busy` | Retry when the shared catalogue workers are available. |
 | 500 `sources_unavailable`, `catalog_read_failed`, `inspection_failed`, `store_error` | Inspect the server's error log and preserve data before recovery. |
 | 503 `catalog_unavailable` | The catalog was removed/unavailable; restore it or scan, then retry. |
 

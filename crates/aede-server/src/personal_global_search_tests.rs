@@ -3,6 +3,56 @@ use crate::test_support::{encoded, start_server, test_runtime};
 use crate::{EntityKind, EntityRef, StoreLock};
 
 #[test]
+fn global_search_offers_spelling_only_for_empty_opted_in_text_searches() {
+    let runtime = test_runtime();
+    let fixture = Fixture::new();
+    let (address, server) = runtime.block_on(start_server(fixture.0.clone()));
+    let alice = login(address, "alice");
+    let get = |params: &str| {
+        let (status, page, _) = http(
+            address,
+            "GET",
+            &format!("/api/me/v1/global-search?{params}"),
+            Some(&alice),
+            "",
+        );
+        assert_eq!(status, 200, "{page}");
+        page
+    };
+    let literal = get("q=Balck&kind=albums");
+    assert_eq!(literal["groups"]["albums"]["total"], 0);
+    assert!(literal.get("approximate").is_none());
+    let close = get("q=Balck&music=true&approximate=true");
+    assert_eq!(close["approximate"], true);
+    assert_eq!(close["q"], "Balck");
+    assert_eq!(
+        close["groups"]["albums"]["items"][0]["title"],
+        "Back in Black"
+    );
+    assert_eq!(close["groups"]["tracks"]["total"], 0);
+    assert_eq!(close["groups"]["release_groups"]["total"], 0);
+    assert_eq!(close["collection_expressions"], serde_json::json!({}));
+    let later = get("q=Bells&kind=tracks&approximate=true&limit=1&offset=1");
+    assert_eq!(later["groups"]["tracks"]["total"], 1);
+    assert!(later.get("approximate").is_none());
+    assert!(later["collection_expressions"]["tracks"].is_string());
+    let track = get("q=Hells%20Blels&kind=tracks&approximate=true");
+    assert_eq!(track["approximate"], true);
+    assert_eq!(
+        track["groups"]["tracks"]["items"][0]["title"],
+        "Hells Bells"
+    );
+    let rule = literal["collection_expressions"]["albums"]
+        .as_str()
+        .unwrap();
+    let saved = get(&format!("q={}&kind=albums&approximate=true", encoded(rule)));
+    assert_eq!(saved["groups"]["albums"]["total"], 0);
+    assert!(saved.get("approximate").is_none());
+    assert_eq!(saved["collection_expressions"]["albums"], rule);
+    server.abort();
+}
+
+#[test]
 fn m2_collections_audit_global_artist_pages_keep_local_names_and_complete_rules() {
     use aede_core::{
         model::{self, ScannedFile},

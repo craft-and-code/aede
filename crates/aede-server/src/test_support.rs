@@ -131,6 +131,7 @@ pub(crate) fn sample_state() -> ApiState {
         next_task_id: Arc::new(AtomicU64::new(1)),
         scan_activity: state::ScanActivity::default(),
         connection_slots: Arc::new(Semaphore::new(MAX_CONNECTIONS)),
+        reserved: Default::default(),
         remote_request_slots: Arc::new(Semaphore::new(MAX_REMOTE_REQUESTS)),
         websocket_slots: Arc::new(Semaphore::new(MAX_WEBSOCKETS)),
         playback_slots: Arc::new(Semaphore::new(MAX_PLAYBACKS)),
