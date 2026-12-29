@@ -447,6 +447,32 @@ fn openhome_rejects_nonempty_queue_without_stopping_or_deleting_it() {
 }
 
 #[test]
+fn upnp_selects_a_complete_renderer_after_an_unpaired_avtransport() {
+    let target = DeviceUrl::parse("http://127.0.0.1:8123/description.xml").unwrap();
+    let body = format!(
+        r#"<root xmlns="{DESCRIPTION_NAMESPACE}"><device><friendlyName>Root renderer</friendlyName>
+        <serviceList><service><serviceType>urn:schemas-upnp-org:service:AVTransport:1</serviceType>
+        <controlURL>/unpaired-transport</controlURL></service></serviceList>
+        <deviceList><device><friendlyName>Child renderer</friendlyName><serviceList>
+        <service><serviceType>urn:schemas-upnp-org:service:AVTransport:1</serviceType>
+        <controlURL>/child-transport</controlURL></service>
+        <service><serviceType>urn:schemas-upnp-org:service:ConnectionManager:1</serviceType>
+        <controlURL>/child-manager</controlURL></service>
+        </serviceList></device></deviceList></device></root>"#
+    );
+    let device = description(&body, &target).unwrap();
+    let (transport, manager) = device.upnp_services().unwrap();
+    assert_eq!(
+        transport.control.location(),
+        "http://127.0.0.1:8123/child-transport"
+    );
+    assert_eq!(
+        manager.control.location(),
+        "http://127.0.0.1:8123/child-manager"
+    );
+}
+
+#[test]
 fn openhome_loads_ordered_ids_and_retains_completed_queue() {
     runtime().block_on(async {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();

@@ -181,6 +181,23 @@ struct Description {
     services: Vec<Service>,
 }
 
+impl Description {
+    fn upnp_services(&self) -> Option<(&Service, &Service)> {
+        self.services
+            .iter()
+            .filter(|service| service_version(&service.kind, "AVTransport").is_some())
+            .find_map(|transport| {
+                self.services
+                    .iter()
+                    .find(|candidate| {
+                        candidate.device_scope == transport.device_scope
+                            && service_version(&candidate.kind, "ConnectionManager").is_some()
+                    })
+                    .map(|manager| (transport, manager))
+            })
+    }
+}
+
 fn description(body: &str, location: &DeviceUrl) -> Result<Description, String> {
     let root = xml::parse(body)?;
     if root.name != "root" || root.namespace != DESCRIPTION_NAMESPACE {
@@ -323,11 +340,7 @@ pub(super) async fn discover(bind: Ipv4Addr) -> Result<Vec<DeviceDescription>, S
                 .map_err(|_| "device description timed out".to_owned())??;
             let device = description(&body, &target)?;
             let mut protocols = Vec::new();
-            if device
-                .services
-                .iter()
-                .any(|service| service_version(&service.kind, "AVTransport").is_some())
-            {
+            if device.upnp_services().is_some() {
                 protocols.push("upnp".into());
             }
             if device
@@ -750,27 +763,32 @@ pub(super) async fn run_observed(
         result = request(&target, "GET", None, None) => result?,
     };
     let device = description(&body, &target)?;
-    let service = match protocol {
-        DeviceProtocol::Upnp => device
-            .services
-            .iter()
-            .find(|service| service_version(&service.kind, "AVTransport").is_some()),
-        DeviceProtocol::Openhome => device
-            .services
-            .iter()
-            .find(|service| service.kind == OPENHOME_PLAYLIST),
+    let (service, manager) = match protocol {
+        DeviceProtocol::Upnp => {
+            let (transport, manager) = device
+                .upnp_services()
+                .ok_or("UPnP renderer needs matching AVTransport and ConnectionManager services")?;
+            (transport, Some(manager))
+        }
+        DeviceProtocol::Openhome => (
+            device
+                .services
+                .iter()
+                .find(|service| service.kind == OPENHOME_PLAYLIST)
+                .ok_or("device does not advertise the requested protocol")?,
+            None,
+        ),
         DeviceProtocol::Slimproto | DeviceProtocol::Googlecast => {
             return Err("requested protocol does not use UPnP control".into());
         }
-    }
-    .ok_or("device does not advertise the requested protocol")?;
+    };
     let controlled = AtomicBool::new(false);
     let (result, was_cancelled) = {
         let playback = async {
-            match protocol {
-                DeviceProtocol::Upnp => {
+            match manager {
+                Some(manager) => {
                     upnp_play(
-                        &device,
+                        manager,
                         service,
                         tracks,
                         urls,
@@ -779,7 +797,7 @@ pub(super) async fn run_observed(
                     )
                     .await
                 }
-                DeviceProtocol::Openhome => {
+                None => {
                     openhome_play(
                         service,
                         tracks,
@@ -789,9 +807,6 @@ pub(super) async fn run_observed(
                         telemetry.as_deref(),
                     )
                     .await
-                }
-                DeviceProtocol::Slimproto | DeviceProtocol::Googlecast => {
-                    Err("invalid device protocol".into())
                 }
             }
         };
@@ -842,21 +857,13 @@ async fn cancelled(receiver: &mut watch::Receiver<bool>) {
 }
 
 async fn upnp_play(
-    device: &Description,
+    manager: &Service,
     service: &Service,
     tracks: &[DeviceTrack],
     urls: &[String],
     controlled: &AtomicBool,
     telemetry: Option<&crate::NetworkTelemetry>,
 ) -> Result<(), String> {
-    let manager = device
-        .services
-        .iter()
-        .find(|candidate| {
-            candidate.device_scope == service.device_scope
-                && service_version(&candidate.kind, "ConnectionManager").is_some()
-        })
-        .ok_or("UPnP renderer needs ConnectionManager/GetProtocolInfo")?;
     let formats = soap(manager, "GetProtocolInfo", &[]).await?;
     let sink = formats.value("Sink")?;
     let mimes = tracks
