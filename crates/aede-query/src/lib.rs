@@ -7,10 +7,12 @@ use std::cmp::Ordering;
 
 mod byte_bound;
 mod parsing;
+mod spelling;
 mod text;
 
 pub use byte_bound::ByteBound;
 pub use parsing::parse;
+pub use spelling::{Spelling, SpellingScore};
 pub use text::{SearchText, fold_char, normalize};
 
 /// The boolean structure of a query with application-specific leaves.
