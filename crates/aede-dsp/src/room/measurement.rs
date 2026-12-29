@@ -21,7 +21,7 @@ impl Measurement {
         }
         let mut points = Vec::new();
         for line in text.lines() {
-            let line = line.trim().trim_start_matches('\u{feff}');
+            let line = line.trim().trim_start_matches('\u{feff}').trim_start();
             if line.is_empty() || line.starts_with(['#', '*']) {
                 continue;
             }

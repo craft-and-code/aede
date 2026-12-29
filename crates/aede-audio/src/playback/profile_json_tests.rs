@@ -53,6 +53,23 @@ fn version_legacy_and_resource_limits_are_explicit() {
     assert!(PlaybackProfile::from_json(&" ".repeat(4 * 1024 * 1024 + 1)).is_err());
 }
 #[test]
+fn a_versioned_patch_changes_processing_policy_only_when_explicit() {
+    let legacy = PlaybackProfile::default();
+    let updated = legacy.merge_json(r#"{"version":1,"bass":2}"#).unwrap();
+    assert_eq!(updated.bass, 2.);
+    assert!(updated.legacy);
+    assert_eq!(
+        PlaybackProfile::parse(&updated.document().unwrap()).unwrap(),
+        updated
+    );
+
+    let shared = legacy
+        .merge_json(r#"{"version":1,"bass":2,"processing":"shared"}"#)
+        .unwrap();
+    assert_eq!(shared.bass, updated.bass);
+    assert!(!shared.legacy);
+}
+#[test]
 fn profile_json_refuses_repeated_settings_at_each_nesting_level() {
     let profile = PlaybackProfile::neutral();
     let full = r#"{"version":1,"normalize":"off","bass":2,"bass":0,"treble":0,"preamp":0}"#;
