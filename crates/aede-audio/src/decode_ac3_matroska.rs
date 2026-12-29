@@ -18,6 +18,10 @@ use symphonia::core::{
     units::TimeBase,
 };
 
+#[path = "decode_matroska_chapters.rs"]
+mod chapters;
+pub use chapters::{Chapter, Chapters, matroska_chapters};
+
 const INVALID: Error = Error::DecodeError("invalid or oversized Matroska structure");
 const CLUSTER: u32 = 0x1f43_b675;
 const TAGS: u32 = 0x1254_c367;
