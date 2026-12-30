@@ -28,6 +28,8 @@ aede-preferences = { version = "0.1", path = "../aede-preferences" }
 aede-roots = { version = "0.1", path = "../aede-roots" }
 aede-artwork = { version = "0.1", path = "../aede-artwork" }
 aede-copy = { version = "0.1", path = "../aede-copy" }
+aede-file-edit = { version = "0.1", path = "../aede-file-edit" }
+aede-metadata = { version = "0.1", path = "../aede-metadata" }
 aede-reconciliation = { version = "0.1", path = "../aede-reconciliation" }
 aede-annotations = { version = "0.1", path = "../aede-annotations" }
 aede-collections = { version = "0.1", path = "../aede-collections" }

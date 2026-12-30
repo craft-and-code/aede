@@ -86,12 +86,10 @@ impl Prepared {
         std::fs::copy(path, output.path()).map_err(|e| e.to_string())?;
         save(output.path(), fields)?;
         let after = read(output.path())?;
-        for (key, values) in fields {
-            if after.fields.get(key).cloned().unwrap_or_default() != *values {
-                return Err(format!(
-                    "field {key} did not round-trip; original file kept"
-                ));
-            }
+        if let Some(key) = aede_metadata::first_mismatch(fields, &after.fields) {
+            return Err(format!(
+                "field {key} did not round-trip; original file kept"
+            ));
         }
         if before != audio(output.path())? || revision(path)? != expected {
             return Err("encoded media or original file changed; original kept".into());
@@ -115,73 +113,26 @@ impl Prepared {
         mut admit: impl FnMut() -> Result<(), String>,
     ) -> Result<Snapshot, String> {
         admit()?;
-        if revision(&self.path)? != self.revision {
-            return Err("file changed before publication".into());
-        }
-        if !backup.exists() {
-            let mut builder = std::fs::DirBuilder::new();
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::DirBuilderExt;
-                builder.mode(0o700);
-            }
-            builder.create(backup).map_err(|e| e.to_string())?;
-        }
-        if std::fs::symlink_metadata(backup)
-            .map_err(|e| e.to_string())?
-            .file_type()
-            .is_symlink()
-        {
-            return Err("backup directory cannot be a symlink".into());
-        }
-        let backup = backup.canonicalize().map_err(|e| e.to_string())?;
-        let original = backup.join(&self.revision);
-        if original.exists() {
-            if revision(&original)? != self.revision {
-                return Err("original backup failed verification".into());
-            }
-        } else {
-            let staged = TemporaryOutput::new(&original)?;
-            std::fs::copy(&self.path, staged.path()).map_err(|e| e.to_string())?;
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                std::fs::set_permissions(staged.path(), std::fs::Permissions::from_mode(0o600))
-                    .map_err(|e| e.to_string())?;
-            }
-            if revision(staged.path())? != self.revision {
-                return Err("original changed during backup".into());
-            }
-            File::options()
-                .write(true)
-                .open(staged.path())
-                .and_then(|f| f.sync_all())
-                .map_err(|e| e.to_string())?;
-            staged.publish()?;
-        }
-        let mut path_hash = aede_audio::integrity::TransportDigest::new(0, 1)?;
-        path_hash.push(0, self.path.as_os_str().as_encoded_bytes())?;
-        let recovery = serde_json::json!({
-            "version":1, "original_path":self.path,
-            "original_sha256":self.revision, "proposed_sha256":self.snapshot.revision,
-            "publication":"prepared",
-        });
-        let receipt = backup.join(format!(
-            "{}-{}-{}.json",
-            path_hash.digest(),
-            self.revision,
-            self.snapshot.revision
-        ));
-        crate::atomic_file::write(
-            &receipt,
-            &serde_json::to_vec_pretty(&recovery).map_err(|e| e.to_string())?,
-        )
-        .map_err(|e| e.to_string())?;
-        admit()?;
-        if revision(&self.path)? != self.revision {
-            return Err("file changed before replacement".into());
-        }
-        self.output.publish()?;
+        aede_file_edit::publish_reviewed(
+            &self.path,
+            &self.revision,
+            self.output.path(),
+            &self.snapshot.revision,
+            backup,
+            |original| {
+                let backup = original.parent().ok_or("missing backup directory")?;
+                let record = aede_file_edit::recovery::PreparedRecord::create(backup, |id| {
+                    serde_json::to_vec_pretty(&serde_json::json!({
+                        "version":1, "operation_id":id, "original_path":self.path,
+                        "original_sha256":self.revision, "proposed_sha256":self.snapshot.revision,
+                        "publication":"prepared",
+                    }))
+                    .map_err(|e| e.to_string())
+                })?;
+                admit()?;
+                Ok(record)
+            },
+        )?;
         Ok(self.snapshot)
     }
 }

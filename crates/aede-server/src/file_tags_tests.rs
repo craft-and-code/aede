@@ -299,3 +299,99 @@ fn acoustic_routes_require_a_named_admin_and_refuse_invalid_requests_without_pro
         server.abort();
     });
 }
+
+#[test]
+fn reviewed_batch_rejects_repeated_paths_and_reports_only_the_committed_prefix() {
+    test_runtime().block_on(async {
+        let f = Fixture::new();
+        let wav = crate::playback_test_support::install_stereo_wav(&f, 100).await;
+        let audio = wav.path.canonicalize().unwrap();
+        let folder = audio.parent().unwrap();
+        let clip = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../aede-core/tests/tag-edit-fixtures/tag-edit-video.mp4");
+        for name in ["first.mp4", "last.mp4"] {
+            std::fs::copy(&clip, folder.join(name)).unwrap();
+        }
+        let references = {
+            let mut held = f.0.catalog.write().await;
+            let catalog = held.as_mut().unwrap();
+            catalog.files[0].path = audio.to_str().unwrap().into();
+            catalog.roots = vec![folder.to_str().unwrap().into()];
+            catalog.releases[0].folder = folder.to_str().unwrap().into();
+            let album = EntityRef::of(catalog, EntityKind::Release, 0)
+                .unwrap()
+                .to_token();
+            let track = EntityRef::of(catalog, EntityKind::Track, 0)
+                .unwrap()
+                .to_token();
+            let videos = aede_core::booklets::AlbumSource::new(catalog, &catalog.releases[0])
+                .unwrap()
+                .videos()
+                .unwrap();
+            let video = |name| {
+                let key = &videos
+                    .iter()
+                    .find(|v| v.name == name)
+                    .unwrap()
+                    .selection_key;
+                format!("video:{album}#{key}")
+            };
+            store::save_catalog_only(catalog, &store::catalog_path(&f.0.data_dir)).unwrap();
+            [video("first.mp4"), track, video("last.mp4")]
+        };
+        let original = std::fs::read(&audio).unwrap();
+        let movie = std::fs::read(clip).unwrap();
+        let (address, server) = start_server(f.0.clone()).await;
+        let admin = login(address, "operator");
+        let (status, read) = send(address, "read", &admin, json!({"references":references}));
+        assert_eq!(status, 200, "{read}");
+        let changes: Vec<_> = read["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| {
+                json!({
+                    "reference":row["reference"],"revision":row["snapshot"]["revision"],
+                    "fields":{"title":["Verified title"]}
+                })
+            })
+            .collect();
+        let write = |changes: Value| {
+            send(
+                address,
+                "write",
+                &admin,
+                json!({"confirmed":true,"changes":changes}),
+            )
+        };
+        let backups = f.0.data_dir.join("original-tag-files");
+        let (status, denied) = write(json!([changes[0], changes[1], changes[0]]));
+        assert_eq!(status, 400, "{denied}");
+        assert!(
+            denied.to_string().contains("duplicate file in batch"),
+            "{denied}"
+        );
+        assert!(!backups.exists());
+        assert_eq!(std::fs::read(folder.join("first.mp4")).unwrap(), movie);
+
+        // A damaged original for item two must stop publication before item three.
+        std::fs::create_dir(&backups).unwrap();
+        let damaged = backups.join(changes[1]["revision"].as_str().unwrap());
+        std::fs::write(&damaged, b"damaged").unwrap();
+        let (status, partial) = write(json!(changes));
+        server.abort();
+        assert_eq!(status, 200, "{partial}");
+        assert!(partial["error"].is_string());
+        assert_eq!(partial["rescan_required"], true);
+        assert_eq!(partial["items"].as_array().unwrap().len(), 1);
+        assert_eq!(partial["items"][0]["reference"], references[0]);
+        assert_eq!(
+            std::fs::read(backups.join(changes[0]["revision"].as_str().unwrap())).unwrap(),
+            movie
+        );
+        assert_ne!(std::fs::read(folder.join("first.mp4")).unwrap(), movie);
+        assert_eq!(std::fs::read(&audio).unwrap(), original);
+        assert_eq!(std::fs::read(damaged).unwrap(), b"damaged");
+        assert_eq!(std::fs::read(folder.join("last.mp4")).unwrap(), movie);
+    });
+}

@@ -1,6 +1,63 @@
 use super::test_support::Fixture;
 use super::*;
 use std::fs;
+
+#[cfg(unix)]
+#[test]
+fn missing_record_during_final_admission_keeps_audio_unchanged() {
+    let fixture = Fixture::new();
+    let path = fixture.path();
+    let backup = fixture.0.join("backups");
+    let original = fs::read(&path).unwrap();
+    let revision = read(&path).unwrap().revision;
+    let changes = Fields::from([("title".into(), vec!["Changed".into()])]);
+    let prepared = Prepared::new(&path, &revision, &changes).unwrap();
+    let mut checks = 0;
+    let result = prepared.publish(&backup, || {
+        checks += 1;
+        if checks == 2 {
+            let record = fs::read_dir(&backup)
+                .unwrap()
+                .map(|entry| entry.unwrap().path())
+                .find(|path| path.extension().is_some_and(|ext| ext == "json"))
+                .unwrap();
+            fs::remove_file(record).unwrap();
+        }
+        Ok(())
+    });
+    assert_eq!(checks, 2);
+    assert!(result.is_err());
+    assert_eq!(fs::read(path).unwrap(), original);
+    assert_eq!(fs::read(backup.join(revision)).unwrap(), original);
+}
+
+#[cfg(unix)]
+#[test]
+fn permission_revocation_after_staging_keeps_audio_read_only() {
+    use std::os::unix::fs::PermissionsExt;
+    let fixture = Fixture::new();
+    let path = fixture.path();
+    let original = fs::read(&path).unwrap();
+    let revision = read(&path).unwrap().revision;
+    let changes = Fields::from([("title".into(), vec!["Changed".into()])]);
+    let prepared = Prepared::new(&path, &revision, &changes).unwrap();
+    let mut checks = 0;
+    let result = prepared.publish(&fixture.0.join("backups"), || {
+        checks += 1;
+        if checks == 2 {
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o444)).unwrap();
+        }
+        Ok(())
+    });
+    assert_eq!(checks, 2);
+    assert!(result.is_err());
+    assert_eq!(fs::read(&path).unwrap(), original);
+    assert!(fs::metadata(&path).unwrap().permissions().readonly());
+    assert_eq!(
+        fs::read(fixture.0.join("backups").join(revision)).unwrap(),
+        original
+    );
+}
 #[test]
 fn explicit_roundtrip_retains_audio_and_byte_exact_backup() {
     let f = Fixture::new();
@@ -23,8 +80,16 @@ fn explicit_roundtrip_retains_audio_and_byte_exact_backup() {
         .map(|entry| entry.unwrap().path())
         .find(|path| path.extension().is_some_and(|ext| ext == "json"))
         .unwrap();
-    let recovery: serde_json::Value = serde_json::from_slice(&fs::read(receipt).unwrap()).unwrap();
+    let recovery: serde_json::Value = serde_json::from_slice(&fs::read(&receipt).unwrap()).unwrap();
     assert_eq!(recovery["original_path"], serde_json::json!(path));
+    let id = recovery["operation_id"].as_str().unwrap();
+    let backups = f.0.join("backups");
+    assert_eq!(receipt, backups.join(format!("prepared-{id}.json")));
+    assert_eq!(
+        aede_file_edit::recovery::observe(&path, &backups, &before.revision, &after.revision)
+            .unwrap(),
+        aede_file_edit::recovery::Observed::Proposed
+    );
     assert_eq!(recovery["original_sha256"], before.revision);
     assert_eq!(recovery["proposed_sha256"], after.revision);
     assert_eq!(

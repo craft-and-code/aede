@@ -70,8 +70,7 @@ pub(super) fn save(path: &Path, fields: &Fields) -> Result<bool, String> {
             &basic,
         )?;
     }
-    if fields.is_empty()
-        || fields.len() > 128
+    if !aede_metadata::valid_field_count(fields.len())
         || fields.values().any(|values| !valid_text_values(values))
     {
         return Err("tag text exceeds its limits".into());

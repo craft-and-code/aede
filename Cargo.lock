@@ -134,7 +134,9 @@ dependencies = [
  "aede-copy",
  "aede-db",
  "aede-dsp",
+ "aede-file-edit",
  "aede-history",
+ "aede-metadata",
  "aede-moods",
  "aede-physical",
  "aede-playlists",
@@ -195,6 +197,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "aede-file-edit"
+version = "0.1.0"
+dependencies = [
+ "sha2 0.11.1",
+ "tempfile",
+]
+
+[[package]]
 name = "aede-history"
 version = "0.1.0"
 
@@ -221,6 +231,10 @@ dependencies = [
  "tokio",
  "windows",
 ]
+
+[[package]]
+name = "aede-metadata"
+version = "0.1.0"
 
 [[package]]
 name = "aede-moods"

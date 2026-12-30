@@ -1,0 +1,8 @@
+[package]
+name = "aede-metadata"
+version = "0.1.0"
+description = "Bounded ordered text edits and metadata round-trip checks"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
