@@ -1,7 +1,7 @@
 //! Response-only thumbnails; downloaded and stored originals stay untouched.
 
 use super::{MAX_OUTPUT, TIME_BUDGET, TimeBudget, TimedCursor};
-use crate::coverart::{RenderedImage, image_kind};
+use crate::{RenderedImage, image_kind};
 use std::time::Instant;
 
 struct Pixels {
@@ -12,7 +12,8 @@ struct Pixels {
     depth: png::BitDepth,
 }
 
-pub(crate) fn render(bytes: &[u8], size: Option<u32>) -> Result<RenderedImage, String> {
+/// Validate the original and optionally bound its longest axis to 1–2048 pixels.
+pub fn render(bytes: &[u8], size: Option<u32>) -> Result<RenderedImage, String> {
     let started = Instant::now();
     let elapsed = || started.elapsed();
     render_with_budget(bytes, size, &TimeBudget::new(&elapsed, TIME_BUDGET))
@@ -74,6 +75,19 @@ fn finish(
         return Err("thumbnail exceeds the 32 MiB image limit".into());
     }
     Ok(RenderedImage { bytes, format })
+}
+
+/// Validate an original image and return its extension, width and height.
+/// Dimensions are in encoded pixel order, before display orientation.
+pub fn inspect(bytes: &[u8]) -> Result<(&'static str, usize, usize), String> {
+    let started = Instant::now();
+    let elapsed = || started.elapsed();
+    let budget = TimeBudget::new(&elapsed, TIME_BUDGET);
+    let format = image_kind(bytes).ok_or("image is not a JPEG or PNG")?;
+    super::validate_with_deadline(bytes, format, &budget)?;
+    let (width, height) = dimensions(bytes, format, &budget)?;
+    budget.check()?;
+    Ok((format, width, height))
 }
 
 fn dimensions(

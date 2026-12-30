@@ -206,3 +206,30 @@ fn exhausted_time_budget_prevents_validation_and_publication() {
         );
     }
 }
+
+#[test]
+fn raster_samples_are_bounded_and_pngs_are_complete() {
+    for (rgb, pixels) in [(true, &[0, 38, 77][..]), (false, &[179][..])] {
+        let bytes = encode_png(1, 1, pixels, rgb).unwrap();
+        assert_eq!(validated_format(&bytes), Ok("png"));
+        assert!(validated_format(&bytes[..bytes.len() - 1]).is_err());
+    }
+    assert!(encode_png(1, 1, &[1, 2], true).is_err());
+    assert!(encode_png(usize::MAX, 2, &[], false).is_err());
+}
+
+#[test]
+fn different_kinds_are_numbered_independently() {
+    let places = positions(&["page", "front", "page"]);
+    assert_eq!(places, [(0, 2), (0, 1), (1, 2)]);
+    assert_eq!(image_name("page", "jpg", 1, 2), "page-02.jpg");
+    assert_eq!(image_name("front", "png", 0, 1), "front.png");
+}
+
+#[test]
+fn inspection_returns_validated_raster_dimensions() {
+    assert_eq!(inspect(JPEG), Ok(("jpg", 32, 32)));
+    assert_eq!(inspect(PNG), Ok(("png", 1, 1)));
+    assert!(inspect(&JPEG[..JPEG.len() - 2]).is_err());
+    assert!(inspect(ANIMATED).is_err());
+}

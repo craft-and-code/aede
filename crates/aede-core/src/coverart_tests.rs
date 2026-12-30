@@ -695,3 +695,25 @@ fn a_folder_never_ends_up_with_two_covers() {
         Ok(Written::New(_))
     ));
 }
+
+#[test]
+fn overlarge_artwork_keeps_the_archive_size_hint_without_publishing() {
+    let dir = ImageFolder::new();
+    let mut oversized = PNG.to_vec();
+    oversized[16..20].copy_from_slice(&8193_u32.to_be_bytes());
+    let message = render_image(&oversized, Some(250)).unwrap_err();
+    assert!(
+        message.contains("choose a smaller Cover Art Archive --size"),
+        "{message}"
+    );
+    assert_eq!(
+        write_image(dir.path(), Kind::Front, (0, 1), &oversized),
+        Err(format!("{message}, so nothing was written"))
+    );
+    assert!(
+        !write_image(dir.path(), Kind::Front, (0, 1), b"bad")
+            .unwrap_err()
+            .contains("--size")
+    );
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+}

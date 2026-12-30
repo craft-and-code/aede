@@ -1,0 +1,12 @@
+[package]
+name = "aede-artwork"
+version = "0.1.0"
+description = "Bounded JPEG and PNG validation, thumbnails and artwork naming"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+png = "=0.18.1"
+zune-jpeg = { version = "=0.5.15", default-features = false, features = ["std"] }

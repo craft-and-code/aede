@@ -58,7 +58,7 @@ pub mod graph;
 pub mod home_statistics;
 #[cfg(feature = "fetch")]
 pub mod http;
-mod image;
+use aede_artwork as image;
 /// Shared owner-private listen-later selections and acknowledged source coverage.
 pub mod listen_later;
 pub mod listening;

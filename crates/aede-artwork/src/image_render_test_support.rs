@@ -5,7 +5,7 @@
 pub(super) fn render_with_frozen_clock(
     bytes: &[u8],
     size: Option<u32>,
-) -> Result<crate::coverart::RenderedImage, String> {
+) -> Result<crate::RenderedImage, String> {
     let elapsed = || std::time::Duration::ZERO;
     let budget = super::super::TimeBudget::new(&elapsed, super::super::TIME_BUDGET);
     super::super::render_with_budget(bytes, size, &budget)

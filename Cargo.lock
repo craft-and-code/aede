@@ -21,6 +21,14 @@ name = "aede-annotations"
 version = "0.1.0"
 
 [[package]]
+name = "aede-artwork"
+version = "0.1.0"
+dependencies = [
+ "png",
+ "zune-jpeg",
+]
+
+[[package]]
 name = "aede-audio"
 version = "0.8.0"
 dependencies = [
@@ -118,6 +126,7 @@ version = "0.8.0"
 dependencies = [
  "aede-accounts",
  "aede-annotations",
+ "aede-artwork",
  "aede-audio",
  "aede-backup",
  "aede-catalogue",
@@ -142,7 +151,6 @@ dependencies = [
  "serde_json",
  "symphonia",
  "ureq",
- "zune-jpeg",
 ]
 
 [[package]]

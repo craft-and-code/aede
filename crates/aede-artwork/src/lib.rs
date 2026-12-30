@@ -8,7 +8,8 @@
 use std::io::{self, BufRead, Cursor, Read, Seek, SeekFrom};
 use std::time::{Duration, Instant};
 
-const MAX_BYTES: usize = 32 * 1024 * 1024;
+/// Maximum accepted encoded image length.
+pub const MAX_BYTES: usize = 32 * 1024 * 1024;
 const MAX_AXIS: usize = 8192;
 const MAX_PIXELS: usize = 16_000_000;
 const MAX_OUTPUT: usize = 128 * 1024 * 1024;
@@ -18,7 +19,7 @@ const TIME_BUDGET: Duration = Duration::from_secs(5);
 
 #[path = "image_render.rs"]
 mod rendering;
-pub(crate) use rendering::render;
+pub use rendering::{inspect, render};
 
 /// Validates all image rows before any filesystem mutation.
 ///
@@ -29,7 +30,7 @@ pub(crate) use rendering::render;
 /// allocation limit is best effort; the output budget is not a total RSS cap.
 /// The deadline is cooperative at reads and PNG rows, with a final check before
 /// publication; it cannot interrupt a codec's computation between those points.
-pub(crate) fn validate(bytes: &[u8], format: &str) -> Result<(), String> {
+pub fn validate(bytes: &[u8], format: &str) -> Result<(), String> {
     validate_with_budget(bytes, format, TIME_BUDGET)
 }
 
@@ -78,14 +79,19 @@ impl<'a> TimeBudget<'a> {
     }
 }
 
-fn dimensions(width: usize, height: usize) -> Result<(), String> {
+/// A host may attach advice about requesting a smaller image to this diagnostic.
+pub const DIMENSION_LIMIT_ERROR: &str =
+    "image exceeds the limits of 8192 pixels per axis and 16 million pixels";
+
+/// Check raster dimensions before allocating or decoding samples.
+pub fn dimensions(width: usize, height: usize) -> Result<(), String> {
     if width == 0
         || height == 0
         || width > MAX_AXIS
         || height > MAX_AXIS
         || width.checked_mul(height).is_none_or(|n| n > MAX_PIXELS)
     {
-        Err("image exceeds the limits of 8192 pixels per axis and 16 million pixels; choose a smaller Cover Art Archive --size if needed".into())
+        Err(DIMENSION_LIMIT_ERROR.into())
     } else {
         Ok(())
     }
@@ -368,3 +374,102 @@ mod test_support;
 #[cfg(test)]
 #[path = "image_tests.rs"]
 mod tests;
+
+/// Recognise a container signature only. Use [validated_format] before publication.
+pub fn image_kind(bytes: &[u8]) -> Option<&'static str> {
+    match bytes {
+        // JPEG: SOI marker, then the start of the first segment.
+        [0xFF, 0xD8, 0xFF, ..] => Some("jpg"),
+        [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, ..] => Some("png"),
+        _ => None,
+    }
+}
+
+/// A validated original or a derived PNG thumbnail kept only in memory.
+///
+/// Rendering never changes the source bytes or writes a file. Thumbnails keep
+/// the aspect ratio, never enlarge the original and retain PNG sample depth.
+#[derive(Debug)]
+pub struct RenderedImage {
+    /// Original JPEG/PNG bytes, or a losslessly encoded PNG thumbnail.
+    pub bytes: Vec<u8>,
+    /// Validated container, either `jpg` or `png`.
+    pub format: &'static str,
+}
+
+/// Number within one kind in source order. The first index is zero.
+pub fn positions<Kind: Copy + Eq + std::hash::Hash>(kinds: &[Kind]) -> Vec<(usize, usize)> {
+    let mut totals = std::collections::HashMap::<Kind, usize>::new();
+    for kind in kinds {
+        *totals.entry(*kind).or_default() += 1;
+    }
+    let mut seen = std::collections::HashMap::<Kind, usize>::new();
+    let mut out = Vec::with_capacity(kinds.len());
+    for kind in kinds {
+        let index = seen.entry(*kind).or_default();
+        out.push((*index, totals.get(kind).copied().unwrap_or_default()));
+        *index += 1;
+    }
+    out
+}
+
+/// Subfolder reserved for non-cover artwork.
+pub const EXTRAS: &str = "artwork";
+
+/// Companion directory for non-cover images.
+pub fn extras_in(folder: &std::path::Path) -> std::path::PathBuf {
+    folder.join(EXTRAS)
+}
+
+/// Name a trusted stem and extension. Multiple images of a kind start at 01.
+pub fn image_name(stem: &str, format: &str, index: usize, of: usize) -> String {
+    if of <= 1 {
+        format!("{stem}.{format}")
+    } else {
+        format!("{stem}-{:02}.{format}", index.saturating_add(1))
+    }
+}
+
+/// Determine the extension from the bytes and check the complete image.
+pub fn validated_format(bytes: &[u8]) -> Result<&'static str, String> {
+    let format = image_kind(bytes).ok_or_else(|| {
+        format!(
+            "what came back is not a JPEG or a PNG ({} bytes)",
+            bytes.len()
+        )
+    })?;
+    validate(bytes, format)?;
+    Ok(format)
+}
+
+/// Encode packed 8-bit grayscale or RGB samples, with no row padding.
+pub fn encode_png(
+    width: usize,
+    height: usize,
+    samples: &[u8],
+    rgb: bool,
+) -> Result<Vec<u8>, String> {
+    dimensions(width, height)?;
+    let color = if rgb {
+        png::ColorType::Rgb
+    } else {
+        png::ColorType::Grayscale
+    };
+    if samples.len() != width * height * color.samples() {
+        return Err("wrong number of image samples".into());
+    }
+    let mut bytes = Vec::new();
+    {
+        let mut encoder = png::Encoder::new(&mut bytes, width as u32, height as u32);
+        encoder.set_color(color);
+        let mut writer = encoder.write_header().map_err(|e| e.to_string())?;
+        writer
+            .write_image_data(samples)
+            .map_err(|e| e.to_string())?;
+        writer.finish().map_err(|e| e.to_string())?;
+    }
+    if bytes.len() > MAX_BYTES {
+        return Err("encoded PNG exceeds 32 MiB".into());
+    }
+    Ok(bytes)
+}

@@ -24,6 +24,7 @@ aede-reset = { version = "0.1", path = "../aede-reset" }
 aede-backup = { version = "0.1", path = "../aede-backup" }
 aede-catalogue = { version = "0.1", path = "../aede-catalogue" }
 aede-roots = { version = "0.1", path = "../aede-roots" }
+aede-artwork = { version = "0.1", path = "../aede-artwork" }
 aede-copy = { version = "0.1", path = "../aede-copy" }
 aede-annotations = { version = "0.1", path = "../aede-annotations" }
 aede-collections = { version = "0.1", path = "../aede-collections" }
@@ -37,9 +38,8 @@ md-5 = "0.10"
 aede-dsp = { path = "../aede-dsp" }
 aede-moods = { path = "../aede-moods" }
 symphonia = { version = "0.5.5", features = ["all"] }
-# Validate artwork before publishing it, without an external helper or SIMD.
+# Spectrum output.
 png = "=0.18.1"
-zune-jpeg = { version = "=0.5.15", default-features = false, features = ["std"] }
 # Account domain and adapters to the existing JSON store representation.
 aede-accounts = { path = "../aede-accounts" }
 serde_json = { workspace = true }
