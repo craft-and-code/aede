@@ -678,3 +678,15 @@ fn a_place_with_no_code_is_counted_so_the_listing_can_say_why() {
     assert_eq!(without_code(&all), 1);
     assert_eq!(without_code(&[]), 0);
 }
+
+#[test]
+fn printed_initials_resolve_even_when_the_last_letter_changes_case_in_context() {
+    let catalog = library(&["Artist"]);
+    let mut held = Sources::default();
+    says(&mut held, &catalog, "Artist", Some("Νότιο Σουδάν"));
+    let all = countries(&catalog, &held);
+    assert_eq!(all[0].short_forms(), ["ΝΣ"]);
+    let (found, how) = find(&all, "ΝΣ");
+    assert_eq!(how, TitleMatch::Exact);
+    assert_eq!(found, all);
+}

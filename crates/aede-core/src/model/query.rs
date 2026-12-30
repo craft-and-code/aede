@@ -11,6 +11,7 @@
 //! about an artist says which class of role it counts: being audible on a
 //! record and having written it are not the same fact.
 
+pub use aede_contents::TitleMatch;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::{tags::AudioProperties, text};
@@ -954,33 +955,7 @@ impl Catalog {
     /// titles containing the text, so that a half-remembered title still leads
     /// somewhere; [`TitleMatch`] says which of the two happened.
     pub fn find_tracks(&self, title: &str) -> (Vec<&Track>, TitleMatch) {
-        let title = title.trim();
-        if title.is_empty() {
-            return (Vec::new(), TitleMatch::Exact);
-        }
-        let key = text::normalize(title);
-        if key.is_empty() {
-            let exact = self
-                .tracks
-                .iter()
-                .filter(|t| t.title.trim() == title)
-                .collect();
-            return (exact, TitleMatch::Exact);
-        }
-        let exact: Vec<&Track> = self
-            .tracks
-            .iter()
-            .filter(|t| text::normalize(&t.title) == key)
-            .collect();
-        if !exact.is_empty() {
-            return (exact, TitleMatch::Exact);
-        }
-        let partial = self
-            .tracks
-            .iter()
-            .filter(|t| text::normalize(&t.title).contains(&key))
-            .collect();
-        (partial, TitleMatch::Partial)
+        aede_contents::find_titles(&self.tracks, title, |track| &track.title)
     }
 
     /// Every genre whose name matches, exactly or failing that partially.
@@ -1334,15 +1309,6 @@ fn graph_named<'a, T>(
 
 fn ui_count(count: usize, noun: &str) -> String {
     format!("{count} {noun}{}", if count == 1 { "" } else { "s" })
-}
-
-/// How [`Catalog::find_tracks`] reached its results.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TitleMatch {
-    /// The titles are the given one, up to normalization.
-    Exact,
-    /// No title matched, so the ones containing the text were returned.
-    Partial,
 }
 
 /// One answer returned by [`Catalog::search`], ready to be shown and followed.

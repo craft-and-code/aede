@@ -84,11 +84,7 @@ pub fn show_track(args: &Args) -> Res {
         .into());
     }
     let total = matches.len();
-    let matches: Vec<&Track> = matches
-        .into_iter()
-        .skip(window.offset)
-        .take(window.limit)
-        .collect();
+    let matches: Vec<&Track> = window.select(matches).collect();
 
     let ids: Vec<Id> = matches.iter().map(|t| t.id).collect();
     // Its own JSON shape answers first, for the same reason as `search`: this

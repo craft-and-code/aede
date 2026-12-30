@@ -7,17 +7,8 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use crate::model::{self, Catalog, EntityKind, Id};
 
-/// Named breakdown entry: `(label, count, size in bytes)`.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Bucket {
-    /// Name of the slice as it is shown, already formatted (`FLAC`, `44.1 kHz`, `1970`).
-    pub label: String,
-    /// How many items fall into this slice.
-    pub count: usize,
-    /// Disk space these items occupy, saturating at `u64::MAX` if their sum exceeds it.
-    /// A breakdown can be read by weight and not only by number.
-    pub bytes: u64,
-}
+pub use aede_stats::Bucket;
+use aede_stats::{Breakdown, Decade, ratio, top};
 
 /// Physical sources and playable placements attributed to a catalogue folder.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -222,9 +213,9 @@ pub fn compute(catalog: &Catalog) -> Stats {
         .len();
 
     // --- Per-file breakdowns ----------------------------------------------
-    let mut codecs: BTreeMap<String, (usize, u64)> = BTreeMap::new();
-    let mut qualities: BTreeMap<&'static str, (usize, u64)> = BTreeMap::new();
-    let mut rates: BTreeMap<u32, (usize, u64)> = BTreeMap::new();
+    let mut codecs = Breakdown::default();
+    let mut qualities = Breakdown::default();
+    let mut rates = Breakdown::default();
 
     for file in &catalog.files {
         let codec = file.properties.codec.trim();
@@ -233,43 +224,22 @@ pub fn compute(catalog: &Catalog) -> Stats {
         } else {
             codec.to_uppercase()
         };
-        let entry = codecs.entry(codec).or_default();
-        entry.0 += 1;
-        entry.1 = entry.1.saturating_add(file.size);
-
-        let tier = quality_tier(&file.properties).label();
-        let entry = qualities.entry(tier).or_default();
-        entry.0 += 1;
-        entry.1 = entry.1.saturating_add(file.size);
+        codecs.record(codec, file.size);
+        qualities.record(quality_tier(&file.properties).label(), file.size);
 
         if let Some(rate) = file.properties.sample_rate.filter(|&rate| rate > 0) {
-            let entry = rates.entry(rate).or_default();
-            entry.0 += 1;
-            entry.1 = entry.1.saturating_add(file.size);
+            rates.record(rate, file.size);
         }
     }
 
-    stats.by_codec = sorted_buckets(codecs.into_iter());
-    stats.by_quality = sorted_buckets(qualities.into_iter().map(|(k, v)| (k.to_string(), v)));
-    stats.by_sample_rate = rates
-        .into_iter()
-        .map(|(rate, (count, bytes))| Bucket {
-            label: format_rate(rate),
-            count,
-            bytes,
-        })
-        .collect();
+    stats.by_codec = codecs.ranked();
+    stats.by_quality = qualities.ranked();
+    stats.by_sample_rate = rates.ordered(format_rate);
 
     // --- Breakdown by decade ----------------------------------------------
-    let mut decades: BTreeMap<(bool, u32), (usize, BTreeSet<Id>)> = BTreeMap::new();
+    let mut decades: BTreeMap<Decade, (usize, BTreeSet<Id>)> = BTreeMap::new();
     for release in &catalog.releases {
-        let decade = release
-            .year
-            .filter(|&year| year != 0)
-            .map(|year| (year / 10) * 10);
-        let entry = decades
-            .entry((decade.is_none(), decade.unwrap_or_default()))
-            .or_default();
+        let entry = decades.entry(Decade::of(release.year)).or_default();
         entry.0 += 1;
         entry.1.extend(
             release
@@ -281,12 +251,8 @@ pub fn compute(catalog: &Catalog) -> Stats {
     }
     stats.by_decade = decades
         .into_iter()
-        .map(|((undated, decade), (count, files))| Bucket {
-            label: if undated {
-                "No year".into()
-            } else {
-                decade.to_string()
-            },
+        .map(|(decade, (count, files))| Bucket {
+            label: decade.label(),
             count,
             bytes: files
                 .into_iter()
@@ -418,34 +384,6 @@ pub fn top_labels(catalog: &Catalog, limit: usize) -> Vec<(Id, usize)> {
         }
     }
     top(counts, limit)
-}
-
-fn top(counts: BTreeMap<Id, usize>, limit: usize) -> Vec<(Id, usize)> {
-    let mut list: Vec<(Id, usize)> = counts.into_iter().collect();
-    // On a tie, the smallest identifier comes first: stable result.
-    list.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-    list.truncate(limit);
-    list
-}
-
-fn sorted_buckets(items: impl Iterator<Item = (String, (usize, u64))>) -> Vec<Bucket> {
-    let mut list: Vec<Bucket> = items
-        .map(|(label, (count, bytes))| Bucket {
-            label,
-            count,
-            bytes,
-        })
-        .collect();
-    list.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.label.cmp(&b.label)));
-    list
-}
-
-fn ratio(part: usize, total: usize) -> f64 {
-    if total == 0 {
-        0.0
-    } else {
-        part as f64 / total as f64
-    }
 }
 
 fn format_rate(rate: u32) -> String {

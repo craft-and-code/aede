@@ -41,7 +41,7 @@
 //!    A code reaches all places with that code, including rows named after it;
 //! 2. the **initials** of a multi-word name: `uk`, `nz` — computed from the
 //!    name, so no country needs to be known about in advance, and offered only
-//!    where they name one place on this shelf — see `keep_usable_initials`;
+//!    where they name one place on this shelf — see `aede_browse::areas`;
 //! 3. any **substring** of the name: `kingdom`, `united`, which may reach
 //!    several and says so.
 //!
@@ -323,23 +323,10 @@ pub struct Place {
     ///
     /// Computed by [`countries`] over the whole set rather than from the name
     /// on its own, because whether a short form is *usable* is a property of
-    /// the set: `keep_usable_initials` says what disqualifies one.
+    /// the set: `aede_browse::areas` says what disqualifies one.
     pub initials: Option<String>,
     /// The artists from there, in catalog order.
     pub artists: Vec<Id>,
-}
-
-/// The initials of a multi-word name: "United Kingdom" → `uk`.
-///
-/// `None` for a one-word name, where the initial would be a single letter
-/// matching half the world.
-fn derive_initials(key: &str) -> Option<String> {
-    let letters: String = key
-        .split_whitespace()
-        .filter_map(|word| word.chars().next())
-        .filter(|letter| letter.is_alphanumeric())
-        .collect();
-    (letters.chars().count() > 1).then_some(letters)
 }
 
 impl Place {
@@ -348,7 +335,7 @@ impl Place {
     ///
     /// The code first: it is the one an authority assigns. There is no guard
     /// here against the two being the same word — `US` is both the code and the
-    /// initials of "United States" — because `keep_usable_initials` has
+    /// initials of "United States" — because `aede_browse::areas` has
     /// already dropped initials that repeat their own place's code. Deduplicating
     /// at the point of display would have meant deduplicating at every point of
     /// display, and one of them was going to be forgotten: the table, which
@@ -371,46 +358,22 @@ impl Place {
 /// same order — a listing that shuffles itself between runs cannot be diffed,
 /// and this one is meant to be read twice.
 pub fn countries(catalog: &Catalog, held: &Sources) -> Vec<Place> {
-    let mut by_folded_name: BTreeMap<String, Vec<_>> = BTreeMap::new();
-    for (id, record) in musicbrainz_artist_claims(catalog, held) {
-        let (Some(name), code) = said_about(catalog, held, id, record) else {
-            continue;
-        };
-        by_folded_name
-            .entry(name.to_lowercase())
-            .or_default()
-            .push((id, name, code));
-    }
-
-    let mut out = Vec::new();
-    for artists in by_folded_name.into_values() {
-        let mut codes = artists.iter().filter_map(|(_, _, code)| code.as_ref());
-        // A legacy name-only claim can join a coded area if that name has
-        // exactly one observed code. It stays separate for homonymous areas.
-        let sole_code = codes
-            .next()
-            .filter(|first| codes.all(|code| code == *first))
-            .cloned();
-        let mut by_code = BTreeMap::<_, (String, Vec<Id>)>::new();
-        for (artist, name, code) in artists {
-            by_code
-                .entry(code.or_else(|| sole_code.clone()))
-                .or_insert_with(|| (name, Vec::new()))
-                .1
-                .push(artist);
-        }
-        out.extend(by_code.into_iter().filter_map(|(code, (name, artists))| {
-            let key = text::SearchText::new(&name)?.into_key();
-            Some(Place {
-                key,
-                name,
-                code: code.map(|code| code.to_ascii_lowercase()),
-                initials: None,
-                artists,
-            })
-        }));
-    }
-    keep_usable_initials(&mut out);
+    let claims = musicbrainz_artist_claims(catalog, held)
+        .into_iter()
+        .filter_map(|(id, record)| {
+            let (name, code) = said_about(catalog, held, id, record);
+            Some((id, name?, code))
+        });
+    let mut out: Vec<_> = aede_browse::areas(claims)
+        .into_iter()
+        .map(|area| Place {
+            name: area.name,
+            key: area.key,
+            code: area.code,
+            initials: area.initials,
+            artists: area.members,
+        })
+        .collect();
     out.sort_by(|a, b| {
         b.artists
             .len()
@@ -419,54 +382,6 @@ pub fn countries(catalog: &Catalog, held: &Sources) -> Vec<Place> {
             .then(a.code.cmp(&b.code))
     });
     out
-}
-
-/// Gives each place its initials, but only where they name that place alone.
-///
-/// **Derived is not the same as usable.** The initials of a name are derived
-/// from it and invented by nobody, which is what the rule about short forms
-/// asks for — and it is not enough. MusicBrainz answers the most specific area
-/// it holds for an artist, so this list is not all countries: a reader's shelf
-/// produced a row for *County Antrim*, whose initials are `CA`, in a library
-/// that also holds Canadian artists. `--country CA` then meant two things, and
-/// the listing showed the collision as though it were a helpful abbreviation.
-///
-/// So initials are dropped when they would answer for anything else:
-///
-/// - when **two places** derive the same ones — neither may claim them;
-/// - when they match a **full place name**, already an exact selector;
-/// - when they are **some other place's ISO code** — the code was assigned by
-///   an authority and the initials by this function, and a tie between the two
-///   is not a tie;
-/// - when they are **this place's own code**, which is not a collision but a
-///   repetition: `US` is both, and a reader shown it in a `Code` column and an
-///   `Also` column reads two facts where there is one. Dropped here rather than
-///   where it is printed, because it was printed in three places and the third
-///   forgot.
-///
-/// A place that loses them keeps its name and its own code; nothing becomes
-/// unreachable, only unambiguous. And the collision is a property of *this*
-/// library: a shelf with no Canadian artist keeps `CA` for County Antrim,
-/// which is correct there and would be wrong to forbid on the strength of a
-/// world atlas this program does not hold.
-fn keep_usable_initials(places: &mut [Place]) {
-    let codes: BTreeSet<_> = places.iter().filter_map(|p| p.code.clone()).collect();
-    let names: BTreeSet<_> = places.iter().map(|p| p.key.clone()).collect();
-    let mut derived: BTreeMap<String, usize> = BTreeMap::new();
-    for place in places.iter() {
-        if let Some(letters) = derive_initials(&place.key) {
-            *derived.entry(letters).or_insert(0) += 1;
-        }
-    }
-    for place in places.iter_mut() {
-        let Some(letters) = derive_initials(&place.key) else {
-            continue;
-        };
-        let shared = derived.get(&letters).is_some_and(|&n| n > 1);
-        if !shared && !codes.contains(&letters) && !names.contains(&letters) {
-            place.initials = Some(letters);
-        }
-    }
 }
 
 /// How many of these places carry no ISO code.

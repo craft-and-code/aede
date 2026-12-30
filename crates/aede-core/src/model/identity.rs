@@ -53,7 +53,7 @@
 //! merging can only ever shrink the set of keys: anything filed under the
 //! surviving key in `user.json` or `sources.json` keeps pointing at it.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use crate::text;
 
@@ -140,16 +140,10 @@ pub fn aliases(said: impl Iterator<Item = Said>, chosen: &[Chosen]) -> Aliases {
     // A shared spelling is not evidence that distinct identifiers name one
     // person. Keep it out of automatic unions, including indirect bridges
     // between each person's other, unambiguous spellings.
-    let mut identifiers = HashMap::new();
-    let mut ambiguous = HashSet::new();
+    let mut identifiers = aede_identity::Names::default();
     for (mbid, spellings) in &seen {
         for key in spellings.keys() {
-            if identifiers
-                .insert(key.as_str(), mbid.as_str())
-                .is_some_and(|previous| previous != mbid)
-            {
-                ambiguous.insert(key.as_str());
-            }
+            identifiers.canonical(key.as_str(), mbid.as_str());
         }
     }
 
@@ -160,7 +154,7 @@ pub fn aliases(said: impl Iterator<Item = Said>, chosen: &[Chosen]) -> Aliases {
         // really are somebody's alias.
         let mut keys = spellings
             .keys()
-            .filter(|key| !ambiguous.contains(key.as_str()));
+            .filter(|key| identifiers.resolve(key.as_str()).unique().is_some());
         if let Some(first) = keys.next() {
             for other in keys {
                 groups.join(first, other);

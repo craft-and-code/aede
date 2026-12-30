@@ -127,29 +127,10 @@ fn links(seed: Id, a: &Profile, other: Id, b: &Profile, collaborators: &BTreeSet
     rank
 }
 
-fn similarity(a: &Profile, b: &Profile, weights: &BTreeMap<&str, f64>) -> Rank {
+fn similarity(a: &Profile, b: &Profile, weights: &aede_browse::GenreWeights<'_>) -> Rank {
     let mut rank = Rank::default();
-    let norm = |p: &Profile| {
-        p.genres
-            .keys()
-            .map(|g| weights[g.as_str()])
-            .sum::<f64>()
-            .sqrt()
-    };
-    let mut common: Vec<_> = a
-        .genres
-        .keys()
-        .filter(|g| b.genres.contains_key(*g))
-        .collect();
-    common.sort_by(|x, y| weights[y.as_str()].total_cmp(&weights[x.as_str()]));
-    if let Some(first) = common.first() {
-        let dot = common.iter().map(|g| weights[g.as_str()]).sum::<f64>();
-        let specificity = weights[first.as_str()].sqrt().min(2.);
-        rank.reason(
-            "genre",
-            &a.genres[*first],
-            dot / (norm(a) * norm(b)) * 4. * specificity,
-        );
+    if let Some((genre, score)) = weights.compare(&a.genres, &b.genres) {
+        rank.reason("genre", genre, score);
     }
     if let Some(instrument) = a.instruments.intersection(&b.instruments).next() {
         rank.reason("instrument", instrument, 1.);
@@ -157,12 +138,7 @@ fn similarity(a: &Profile, b: &Profile, weights: &BTreeMap<&str, f64>) -> Rank {
     if rank.score == 0. {
         return rank;
     }
-    if a.years.iter().any(|year| {
-        b.years
-            .range(year.saturating_sub(5)..=year.saturating_add(5))
-            .next()
-            .is_some()
-    }) {
+    if aede_browse::nearby_years(&a.years, &b.years) {
         rank.reason("period", "", 0.5);
     }
     if let Some(country) = &a.country
@@ -201,21 +177,10 @@ pub fn discover(
             (!tracks.is_empty()).then_some(id)
         })
         .collect();
-    let mut weights = BTreeMap::new();
-    for p in profiles.values() {
-        for g in p.genres.keys() {
-            *weights.entry(g.as_str()).or_insert(0.) += 1.;
-        }
-    }
-    for (genre, count) in &mut weights {
-        *count = (1. + ((profiles.len() as f64 + 1.) / (*count + 1.)).ln()).powi(2);
-        if matches!(
-            *genre,
-            "metal" | "rock" | "pop" | "electronic" | "classical" | "jazz"
-        ) {
-            *count *= 0.2
-        }
-    }
+    let weights = aede_browse::GenreWeights::new(
+        profiles.values().map(|p| &p.genres),
+        &["metal", "rock", "pop", "electronic", "classical", "jazz"],
+    );
     let mut linked = Vec::new();
     let mut similar = Vec::new();
     for (&id, p) in &profiles {

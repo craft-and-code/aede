@@ -135,14 +135,7 @@ fn put_in_order<T>(
         };
         (metric, name)
     };
-    if descending {
-        rows.sort_by_cached_key(|row| {
-            let (metric, name) = sort_key(row);
-            (std::cmp::Reverse(metric), name)
-        });
-    } else {
-        rows.sort_by_cached_key(sort_key);
-    }
+    aede_browse::sort_rows(rows, descending, sort_key);
 }
 
 pub fn list_artists(args: &Args) -> Res {

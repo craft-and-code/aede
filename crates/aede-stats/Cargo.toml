@@ -1,0 +1,11 @@
+[package]
+name = "aede-stats"
+version = "0.1.0"
+description = "Deterministic catalogue breakdowns, rankings and coverage"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+serde = { workspace = true, optional = true }

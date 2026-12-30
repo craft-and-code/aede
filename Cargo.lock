@@ -72,6 +72,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "aede-browse"
+version = "0.1.0"
+dependencies = [
+ "aede-query",
+]
+
+[[package]]
 name = "aede-catalogue"
 version = "0.1.0"
 
@@ -81,7 +88,9 @@ version = "0.8.0"
 dependencies = [
  "aede-audio",
  "aede-autoeq",
+ "aede-browse",
  "aede-catalogue",
+ "aede-contents",
  "aede-convert",
  "aede-core",
  "aede-devices",
@@ -102,6 +111,13 @@ dependencies = [
  "aede-query",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "aede-contents"
+version = "0.1.0"
+dependencies = [
+ "aede-query",
 ]
 
 [[package]]
@@ -129,13 +145,16 @@ dependencies = [
  "aede-artwork",
  "aede-audio",
  "aede-backup",
+ "aede-browse",
  "aede-catalogue",
  "aede-collections",
+ "aede-contents",
  "aede-copy",
  "aede-db",
  "aede-dsp",
  "aede-file-edit",
  "aede-history",
+ "aede-identity",
  "aede-metadata",
  "aede-moods",
  "aede-physical",
@@ -145,6 +164,7 @@ dependencies = [
  "aede-reconciliation",
  "aede-reset",
  "aede-roots",
+ "aede-stats",
  "flaccompagnon-core",
  "hadris-iso",
  "hadris-udf",
@@ -206,6 +226,10 @@ dependencies = [
 
 [[package]]
 name = "aede-history"
+version = "0.1.0"
+
+[[package]]
+name = "aede-identity"
 version = "0.1.0"
 
 [[package]]
@@ -305,6 +329,13 @@ dependencies = [
  "tokio-rustls",
  "tower",
  "windows",
+]
+
+[[package]]
+name = "aede-stats"
+version = "0.1.0"
+dependencies = [
+ "serde",
 ]
 
 [[package]]

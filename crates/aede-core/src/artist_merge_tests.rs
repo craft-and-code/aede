@@ -114,3 +114,36 @@ fn a_filing_cycle_is_reflected_once_all_participants_share_the_same_artist() {
         HashSet::from(["performer", "other spelling"])
     );
 }
+
+#[test]
+fn shared_alias_blocks_both_sides_until_a_canonical_artist_owns_the_spelling() {
+    let mut catalog = Catalog {
+        artists: vec![
+            artist(0, "east", &["shared name"]),
+            artist(1, "west", &["shared name"]),
+        ],
+        ..Default::default()
+    };
+    let mut data = UserData {
+        same_artist: vec![rule(user::LOCAL_USER, "former name", "shared name")],
+        ..Default::default()
+    };
+    let before = data.same_artist.clone();
+    for (from, to) in [("Shared Name", "East"), ("East", "Shared Name")] {
+        assert!(set(&catalog, &mut data, from, to).is_err());
+        assert_eq!(data.same_artist, before);
+    }
+    assert_eq!(
+        pending_scan(&catalog, &data),
+        HashSet::from(["former name"])
+    );
+
+    catalog
+        .artists
+        .push(artist(2, "shared name", &["former name"]));
+    assert!(pending_scan(&catalog, &data).is_empty());
+    let unchanged = set(&catalog, &mut data, "Former Name", "Shared Name").unwrap();
+    assert!(!unchanged.changed);
+    assert!(unchanged.missing.is_empty());
+    assert_eq!(data.same_artist, before);
+}

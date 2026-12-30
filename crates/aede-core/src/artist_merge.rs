@@ -28,6 +28,17 @@ fn canonical_key<'a>(spelling: &'a str, artist: Option<&'a Artist>) -> &'a str {
     artist.map_or(spelling, |artist| artist.key.as_str())
 }
 
+fn name_index(catalog: &Catalog) -> aede_identity::Names<&str, usize> {
+    let mut names = aede_identity::Names::default();
+    for (index, artist) in catalog.artists.iter().enumerate() {
+        names.canonical(artist.key.as_str(), index);
+        for alias in &artist.aliases {
+            names.alias(alias.as_str(), index);
+        }
+    }
+    names
+}
+
 /// Exact canonical names take precedence over unambiguous aliases. Conflicting MBIDs are refused.
 pub fn set(
     catalog: &Catalog,
@@ -50,21 +61,13 @@ pub fn set(
     // folder holding it is scanned looks like, and refusing it would make the
     // order of two commands matter for no reason. What is worth saying is which
     // of the two the shelf does not know, so a typo is visible at once.
-    let known = |key: &str| {
-        if let Some(artist) = catalog.artists.iter().find(|a| a.key == key) {
-            return Ok(Some(artist));
-        }
-        let mut matched = catalog
-            .artists
-            .iter()
-            .filter(|artist| artist.aliases.iter().any(|alias| alias == key));
-        let found = matched.next();
-        if matched.next().is_some() {
-            return Err(format!(
-                "artist spelling \"{key}\" is ambiguous; name its exact canonical spelling"
-            ));
-        }
-        Ok(found)
+    let names = name_index(catalog);
+    let known = |key: &str| match names.resolve(key) {
+        aede_identity::Match::Unique(index) => Ok(catalog.artists.get(index)),
+        aede_identity::Match::Missing => Ok(None),
+        aede_identity::Match::Ambiguous => Err(format!(
+            "artist spelling \"{key}\" is ambiguous; name its exact canonical spelling"
+        )),
     };
     let (left, right) = (known(&from)?, known(&to)?);
 
@@ -143,21 +146,13 @@ pub fn set(
 /// Local rules the current catalogue has yet to reflect. A destination chain
 /// must reach the current canonical spelling. A cycle has no preferred end.
 pub fn pending_scan<'a>(catalog: &Catalog, data: &'a UserData) -> HashSet<&'a str> {
-    let mut names = HashMap::new();
-    for artist in &catalog.artists {
-        for alias in &artist.aliases {
-            names
-                .entry(alias.as_str())
-                .and_modify(|id| {
-                    if *id != Some(artist.id) {
-                        *id = None;
-                    }
-                })
-                .or_insert(Some(artist.id));
-        }
-    }
-    // As with editing, a canonical key takes precedence over an alias.
-    names.extend(catalog.artists.iter().map(|a| (a.key.as_str(), Some(a.id))));
+    let names = name_index(catalog);
+    let resolve = |key: &str| {
+        names
+            .resolve(key)
+            .unique()
+            .and_then(|i| catalog.artists.get(i))
+    };
     let local: HashMap<_, _> = data
         .same_artist
         .iter()
@@ -165,17 +160,12 @@ pub fn pending_scan<'a>(catalog: &Catalog, data: &'a UserData) -> HashSet<&'a st
         .map(|rule| (rule.spelling.as_str(), rule.filed_as.as_str()))
         .collect();
     let reflected = |spelling: &str, mut destination: &'a str| {
-        let Some(artist) = names
-            .get(spelling)
-            .copied()
-            .flatten()
-            .and_then(|id| catalog.artist(id))
-        else {
+        let Some(artist) = resolve(spelling) else {
             return false;
         };
         let mut visited = HashSet::new();
         loop {
-            if names.get(destination).copied().flatten() != Some(artist.id) {
+            if resolve(destination).map(|a| a.id) != Some(artist.id) {
                 return false;
             }
             if !visited.insert(destination) {

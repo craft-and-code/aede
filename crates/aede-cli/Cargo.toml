@@ -23,6 +23,8 @@ dop-alsa = ["aede-audio/dop-alsa"]
 aede-reset = { version = "0.1", path = "../aede-reset" }
 aede-catalogue = { version = "0.1", path = "../aede-catalogue" }
 aede-roots = { version = "0.1", path = "../aede-roots" }
+aede-browse = { version = "0.1", path = "../aede-browse" }
+aede-contents = { version = "0.1", path = "../aede-contents" }
 aede-convert = { version = "0.1", path = "../aede-convert" }
 aede-autoeq = { path = "../aede-autoeq" }
 aede-audio = { path = "../aede-audio", features = ["queue", "dop-output", "integer-output", "integrity-sha256"] }

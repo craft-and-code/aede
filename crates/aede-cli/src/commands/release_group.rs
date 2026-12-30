@@ -40,14 +40,13 @@ pub fn show_release_group(args: &Args) -> Res {
         )))
     );
 
-    let mut edition_ids = catalog.related_entities(
+    let edition_ids = catalog.related_entities(
         EntityKind::ReleaseGroup,
         group.id,
         HAS_EDITION,
         EntityKind::Release,
     );
-    edition_ids.sort_unstable();
-    edition_ids.dedup();
+    let editions = aede_browse::edition_navigation(edition_ids, None);
 
     println!("{}", ui::section("Local editions"));
     let mut table = Table::new(&[
@@ -62,7 +61,7 @@ pub fn show_release_group(args: &Args) -> Res {
     .limit(7, 28);
     let mut navigation = Navigation::default();
     let mut artists = BTreeSet::new();
-    for edition_id in edition_ids {
+    for edition_id in editions.ids {
         let Some(release) = catalog.release(edition_id) else {
             continue;
         };
