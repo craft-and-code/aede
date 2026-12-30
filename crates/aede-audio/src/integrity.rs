@@ -1,25 +1,5 @@
 //! Scoped evidence: decoder completion, source digests and transport/file comparisons are distinct.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Verdict {
-    Pending,
-    Verified,
-    MissingReference,
-    Unsupported,
-    Failed,
-    Partial,
-}
-impl Verdict {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Pending => "pending",
-            Self::Verified => "verified",
-            Self::MissingReference => "missing_reference",
-            Self::Unsupported => "unsupported",
-            Self::Failed => "failed",
-            Self::Partial => "partial",
-        }
-    }
-}
+pub use aede_integrity::Verdict;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DigestEvidence {
     pub algorithm: &'static str,
@@ -61,7 +41,9 @@ pub fn source_report_json(report: &SourceReport) -> serde_json::Value {
 #[path = "integrity_sha256.rs"]
 mod sha256;
 #[cfg(feature = "integrity-sha256")]
-pub use sha256::{FileAudit, TransportDigest, audit_file};
+pub use aede_integrity::{FileAudit, audit_file};
+#[cfg(feature = "integrity-sha256")]
+pub use sha256::TransportDigest;
 
 /// Device queue observations, distinct from source verification and DSP measurements.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -154,6 +136,4 @@ pub fn transport_f64_json(
 }
 
 #[cfg(all(feature = "profiles-json", feature = "integrity-sha256"))]
-pub fn file_audit_json(a: &FileAudit) -> serde_json::Value {
-    serde_json::json!({"version":1,"scope":"whole_file_bytes","algorithm":"sha256","status":a.verdict.as_str(),"bytes":a.bytes,"actual":a.sha256,"expected":a.expected})
-}
+pub use aede_integrity::file_audit_json;

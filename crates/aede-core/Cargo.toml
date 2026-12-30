@@ -20,6 +20,7 @@ fetch = ["dep:ureq"]
 
 [dependencies]
 aede-identity = { version = "0.1", path = "../aede-identity" }
+aede-fingerprint = { version = "0.1", path = "../aede-fingerprint" }
 aede-db = { version = "0.1", path = "../aede-db" }
 aede-reset = { version = "0.1", path = "../aede-reset" }
 aede-backup = { version = "0.1", path = "../aede-backup" }
@@ -27,10 +28,12 @@ aede-catalogue = { version = "0.1", path = "../aede-catalogue" }
 aede-physical = { version = "0.1", path = "../aede-physical" }
 aede-preferences = { version = "0.1", path = "../aede-preferences" }
 aede-roots = { version = "0.1", path = "../aede-roots" }
+aede-integrity = { version = "0.1", path = "../aede-integrity" }
 aede-artwork = { version = "0.1", path = "../aede-artwork" }
 aede-stats = { version = "0.1", path = "../aede-stats" }
 aede-browse = { version = "0.1", path = "../aede-browse" }
 aede-contents = { version = "0.1", path = "../aede-contents" }
+aede-doctor = { version = "0.1", path = "../aede-doctor" }
 aede-copy = { version = "0.1", path = "../aede-copy" }
 aede-file-edit = { version = "0.1", path = "../aede-file-edit" }
 aede-metadata = { version = "0.1", path = "../aede-metadata" }

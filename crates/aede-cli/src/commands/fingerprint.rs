@@ -16,8 +16,8 @@
 //! By default, the files whose tags cannot identify them — no title, or no
 //! artist. Those are what this feature exists to rescue, and decoding a
 //! library that is already correctly tagged is hours of work to confirm what
-//! the tags say. A folder or a name given as an argument widens it; `--full`
-//! takes everything, including files fingerprinted before.
+//! the tags say. Paths and names narrow the selection. `--full` takes every
+//! selected file, including those fingerprinted before.
 //!
 //! # Where it is kept, and why it is not in `sources.json`
 //!
@@ -29,6 +29,7 @@
 
 use aede_core::model::{AudioFile, Catalog, Id};
 use aede_core::{conclusions, fingerprint};
+use aede_fingerprint::{Decision, Selection};
 use aede_server::FINGERPRINT_PROGRESS_PREFIX;
 use std::fs::Metadata;
 
@@ -68,8 +69,19 @@ pub fn fingerprint(args: &Args) -> Res {
         return Err("--full and --missing are mutually exclusive".into());
     }
     let catalog = super::load(args)?;
-    let scope = super::scope_of(args, &catalog)?;
-    let wanted = super::fetch::names_given(args);
+    // Split once, before validating paths. A missing explicit path must
+    // never turn into a substring search across the library.
+    let (paths, wanted) = super::fetch::folders_and_names(args);
+    if paths.len() + wanted.len() != args.positionals.len() {
+        return Err("A fingerprint selector cannot be blank".into());
+    }
+    for name in &wanted {
+        if name.contains(['/', '\\']) || aede_core::tags::is_audio_path(std::path::Path::new(name))
+        {
+            return Err(format!("\"{}\" does not exist", ui::literal(name)).into());
+        }
+    }
+    let scope = super::scope_from(&paths, &catalog)?;
     if list {
         return listed(&catalog, &scope, &wanted);
     }
@@ -272,18 +284,6 @@ fn listed(catalog: &Catalog, scope: &[String], wanted: &[String]) -> Res {
     Ok(())
 }
 
-/// Sorts every file into one of the four.
-///
-/// `full` widens twice over: it takes files that already have a fingerprint,
-/// and files the tags already name. Those are two different reasons to skip,
-/// and one flag lifting both is what somebody means by "do it all".
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Selection {
-    Unidentified,
-    Missing,
-    Full,
-}
-
 fn survey(catalog: &Catalog, scope: &[String], wanted: &[String], selection: Selection) -> Survey {
     // Index the canonical tag-derived recording identities once, rather than
     // scanning every track again for each file or duplicating tag spellings.
@@ -314,40 +314,25 @@ fn survey(catalog: &Catalog, scope: &[String], wanted: &[String], selection: Sel
         if !matches_filename_or_tags(file, wanted) {
             continue;
         }
-        if file.fingerprint.is_some() && selection != Selection::Full {
-            out.done += 1;
-            continue;
+        // A valid recording ID identifies the file even when its tags do
+        // not name the artist. ARTISTS is the multi-value spelling of ARTIST.
+        let named = file
+            .first_tag("title")
+            .is_some_and(|title| !title.trim().is_empty())
+            && track_artists(file).any(|artist| !artist.trim().is_empty());
+        match selection.decide(
+            file.fingerprint.is_some(),
+            identified.contains(&file.id),
+            named,
+        ) {
+            Decision::Stored => out.done += 1,
+            Decision::Identified => out.already_identified += 1,
+            Decision::Named => out.named += 1,
+            Decision::Measure => out.targets.push(Target {
+                id: file.id,
+                path: file.path.clone(),
+            }),
         }
-        // The sharpest skip of the four, and the one worth naming: a file
-        // tagged by Picard already carries `musicbrainz_recordingid`, which is
-        // **exactly what a lookup would answer with**. Decoding it would spend
-        // minutes and a request to be told something the file already says.
-        //
-        // The same lesson the Discogs note ends on: before reaching for a
-        // service, check whether the identifier you want is already in hand.
-        // `--full` lifts it, because a *wrong* recording identifier is the one
-        // thing nothing else in this program can catch.
-        if selection == Selection::Unidentified && identified.contains(&file.id) {
-            out.already_identified += 1;
-            continue;
-        }
-        // The point of the whole thing: a file whose tags identify it does not
-        // need rescuing, and decoding it costs the same as decoding one that
-        // does. ARTISTS is the explicit multi-value counterpart of ARTIST;
-        // either can name the track without an acoustic lookup.
-        if selection == Selection::Unidentified
-            && file
-                .first_tag("title")
-                .is_some_and(|title| !title.trim().is_empty())
-            && track_artists(file).any(|artist| !artist.trim().is_empty())
-        {
-            out.named += 1;
-            continue;
-        }
-        out.targets.push(Target {
-            id: file.id,
-            path: file.path.clone(),
-        });
     }
     out
 }

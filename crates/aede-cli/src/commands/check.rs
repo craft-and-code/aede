@@ -10,8 +10,8 @@
 //! It is also saved as the work goes, so an interrupted run keeps what it
 //! established and the next one carries on where it stopped.
 
+use aede_integrity::{SAVE_EVERY, resolve_threads, run_batch};
 use std::path::PathBuf;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
@@ -29,12 +29,6 @@ use crate::ui::{self, Align, Table};
 
 /// Above this many files, the run is worth announcing before it starts.
 const LONG_RUN: usize = 500;
-
-/// Files verified between two saves.
-///
-/// Small enough that an interruption costs little, large enough that writing
-/// the catalog stays a rounding error next to reading the audio.
-const SAVE_EVERY: usize = 250;
 
 pub fn check(args: &Args) -> Res {
     if args.has("decode-test") && args.has("threads") {
@@ -92,69 +86,38 @@ pub fn check(args: &Args) -> Res {
     // One batch at a time, each saved before the next starts: a run stopped
     // half-way keeps everything it verified.
     for batch in queue.chunks(SAVE_EVERY) {
-        let pending = Mutex::new(batch.to_vec());
-        let results: Mutex<Vec<(Id, IntegrityRecord)>> = Mutex::new(Vec::new());
-        let batch_failures: Mutex<Vec<(Id, String, String)>> = Mutex::new(Vec::new());
-        let current = &catalog;
-
-        std::thread::scope(|scope| {
-            for _ in 0..threads.min(batch.len()) {
-                scope.spawn(|| {
-                    while let Some((id, path)) = super::take_queued(&pending) {
-                        let report = current
-                            .file(id)
-                            .ok_or(aede_core::tags::TagError::Malformed(
-                                "missing catalogued file",
-                            ))
-                            .and_then(|file| integrity::check_catalogued(current, file));
-                        match report {
-                            Ok(report) => {
-                                let record = IntegrityRecord {
-                                    verdict: report.verdict,
-                                    method: report.method.to_string(),
-                                    checked_at: now,
-                                };
-                                results
-                                    .lock()
-                                    .unwrap_or_else(|e| e.into_inner())
-                                    .push((id, record));
-                            }
-                            // Being unreadable is not a verdict on the audio:
-                            // the file keeps no verdict and is reported apart.
-                            Err(error) => batch_failures
-                                .lock()
-                                .unwrap_or_else(|e| e.into_inner())
-                                .push((id, path.to_string_lossy().to_string(), error.to_string())),
-                        }
-                        // Redrawn every few files: often enough to look alive,
-                        // rarely enough not to interleave between threads.
-                        let count = done.fetch_add(1, Ordering::Relaxed) + 1;
-                        if interactive && (count.is_multiple_of(4) || count == total) {
-                            print!("\r  {count}/{total}   ");
-                            use std::io::Write;
-                            let _ = std::io::stdout().flush();
-                        }
-                    }
-                });
+        let results = run_batch(batch, threads, |(id, _)| {
+            let report = catalog
+                .file(*id)
+                .ok_or(aede_core::tags::TagError::Malformed(
+                    "missing catalogued file",
+                ))
+                .and_then(|file| integrity::check_catalogued(&catalog, file))
+                .map_err(|error| error.to_string());
+            let count = done.fetch_add(1, Ordering::Relaxed) + 1;
+            if interactive && (count.is_multiple_of(4) || count == total) {
+                print!("\r  {count}/{total}   ");
+                use std::io::Write;
+                let _ = std::io::stdout().flush();
             }
+            report
         });
-
-        for (id, record) in results.into_inner().unwrap_or_else(|e| e.into_inner()) {
-            if let Some(file) = catalog.files.get_mut(id as usize) {
-                file.integrity = Some(record);
+        for ((id, path), result) in batch.iter().zip(results) {
+            // A failed explicit recheck clears only the previous integrity verdict.
+            let record = match result {
+                Ok(report) => Some(IntegrityRecord {
+                    verdict: report.verdict,
+                    method: report.method.to_string(),
+                    checked_at: now,
+                }),
+                Err(error) => {
+                    failures.push((path.to_string_lossy().to_string(), error));
+                    None
+                }
+            };
+            if let Some(file) = catalog.files.get_mut(*id as usize) {
+                file.integrity = record;
             }
-        }
-        for (id, path, error) in batch_failures
-            .into_inner()
-            .unwrap_or_else(|e| e.into_inner())
-        {
-            // A failed explicit recheck cannot leave a reusable old verdict:
-            // the report would still count it as intact and the next ordinary
-            // run would skip it. Keep other conclusions and unattempted files.
-            if let Some(file) = catalog.files.get_mut(id as usize) {
-                file.integrity = None;
-            }
-            failures.push((path, error));
         }
         conclusions::save_integrity(&catalog, batch.iter().map(|(id, _)| *id), &conclusions_file)?;
     }
@@ -328,15 +291,6 @@ fn report(
     if !failures.is_empty() {
         super::print_failure_table("Unreadable files", "File", &failures);
     }
-}
-
-fn resolve_threads(requested: usize) -> usize {
-    if requested > 0 {
-        return requested;
-    }
-    std::thread::available_parallelism()
-        .map(|n| n.get())
-        .unwrap_or(4)
 }
 
 #[cfg(test)]

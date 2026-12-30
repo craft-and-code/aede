@@ -2,6 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
+use aede_analysis::report_snapshot;
 use aede_core::acoustic;
 use aede_core::analysis;
 use aede_core::clock::now_seconds;
@@ -104,34 +105,17 @@ fn validate_report_destination(
     Ok(())
 }
 
-fn report_snapshot(path: &Path) -> std::io::Result<Option<std::fs::Metadata>> {
-    match std::fs::symlink_metadata(path) {
-        Ok(metadata) if metadata.is_file() => Ok(Some(metadata)),
-        Ok(_) => Err(std::io::Error::other(
-            "report destination is not an ordinary file",
-        )),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error),
-    }
-}
-
 fn publish_report(
     path: &Path,
     bytes: &[u8],
     expected: Option<&std::fs::Metadata>,
 ) -> std::io::Result<()> {
-    let Some(expected) = expected else {
-        return fc::report::write_new_atomic_bytes(path, bytes, &|| false);
-    };
-    if !report_snapshot(path)?
-        .as_ref()
-        .is_some_and(|observed| scan::same_file_snapshot(expected, observed))
-    {
-        return Err(std::io::Error::other(
-            "report destination changed during analysis; retry",
-        ));
-    }
-    fc::report::write_atomic_bytes(path, bytes)
+    aede_analysis::publish(
+        path,
+        expected,
+        || fc::report::write_new_atomic_bytes(path, bytes, &|| false),
+        || fc::report::write_atomic_bytes(path, bytes),
+    )
 }
 
 fn show_result(file: &fc::FileAnalysis) {
@@ -276,12 +260,13 @@ fn analyze_with_progress(args: &Args, progress: impl Fn(usize, usize, &Path) + S
         // date, and keep the selected row's date beside its payload, not by path.
         cached.sort_by_key(|file| file.result_at_ns);
         cached.reverse();
-        let pending: Vec<_> = paths
-            .iter()
-            .filter(|path| !cached.iter().any(|file| reusable(&file.analysis, path)))
-            .cloned()
-            .collect();
-        for path in paths.iter().filter(|path| !pending.contains(path)) {
+        let aede_analysis::Plan {
+            pending,
+            reused: cached_paths,
+        } = aede_analysis::plan(paths.iter().cloned(), args.has("force"), |path| {
+            cached.iter().any(|file| reusable(&file.analysis, path))
+        });
+        for path in &cached_paths {
             eprintln!("  ▸ Reusing {}", ui::literal(&path.to_string_lossy()));
         }
         let changed = !pending.is_empty();
@@ -304,7 +289,7 @@ fn analyze_with_progress(args: &Args, progress: impl Fn(usize, usize, &Path) + S
         let mut changed_cache = 0usize;
         // A decoded file already has a new result. A cache that becomes valid
         // again during decoding must not append a duplicate or replace its date.
-        for path in paths.iter().filter(|path| !pending.contains(path)) {
+        for path in &cached_paths {
             if let Some(file) = cached.iter().find(|file| reusable(&file.analysis, path)) {
                 result_dates.insert(file.analysis.path.clone(), file.result_at_ns);
                 reused.insert(file.analysis.path.clone(), file);

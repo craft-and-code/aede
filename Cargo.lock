@@ -17,6 +17,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "aede-analysis"
+version = "0.1.0"
+dependencies = [
+ "aede-copy",
+ "tempfile",
+]
+
+[[package]]
 name = "aede-annotations"
 version = "0.1.0"
 
@@ -33,6 +41,7 @@ name = "aede-audio"
 version = "0.8.0"
 dependencies = [
  "aede-dsp",
+ "aede-integrity",
  "aede-presets",
  "alsa",
  "ape-decoder",
@@ -86,6 +95,7 @@ version = "0.1.0"
 name = "aede-cli"
 version = "0.8.0"
 dependencies = [
+ "aede-analysis",
  "aede-audio",
  "aede-autoeq",
  "aede-browse",
@@ -94,8 +104,11 @@ dependencies = [
  "aede-convert",
  "aede-core",
  "aede-devices",
+ "aede-doctor",
  "aede-dsp",
+ "aede-fingerprint",
  "aede-history",
+ "aede-integrity",
  "aede-reset",
  "aede-roots",
  "aede-server",
@@ -151,10 +164,13 @@ dependencies = [
  "aede-contents",
  "aede-copy",
  "aede-db",
+ "aede-doctor",
  "aede-dsp",
  "aede-file-edit",
+ "aede-fingerprint",
  "aede-history",
  "aede-identity",
+ "aede-integrity",
  "aede-metadata",
  "aede-moods",
  "aede-physical",
@@ -207,6 +223,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "aede-doctor"
+version = "0.1.0"
+dependencies = [
+ "serde",
+]
+
+[[package]]
 name = "aede-dsp"
 version = "0.8.0"
 dependencies = [
@@ -225,12 +248,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "aede-fingerprint"
+version = "0.1.0"
+
+[[package]]
 name = "aede-history"
 version = "0.1.0"
 
 [[package]]
 name = "aede-identity"
 version = "0.1.0"
+
+[[package]]
+name = "aede-integrity"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "sha2 0.11.1",
+]
 
 [[package]]
 name = "aede-mcp"

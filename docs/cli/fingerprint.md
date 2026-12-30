@@ -19,10 +19,10 @@ A stored fingerprint containing only whitespace is treated as missing when loadi
 ## Syntax and arguments
 
 ```text
-aede fingerprint [--list | [--missing | --full] [--dry-run]] [folder…]
+aede fingerprint [--list | [--missing | --full] [--dry-run]] [path…] [name…]
 ```
 
-Optional catalogued file or folder path restrictions.
+Existing paths restrict the selection to catalogued files or folders. Within that selection any one of the supplied names can match. Use an explicit path such as `./Jazz` to require a folder. A missing path with a directory separator or an audio file extension is refused.
 
 ## Options for this command
 
@@ -39,6 +39,7 @@ The shared [options reference](options.md) explains `--data`, `--no-color`, `--h
 
 ```sh
 aede fingerprint "$HOME/Music/Jazz" --dry-run
+aede fingerprint --list "$HOME/Music/Jazz" "Miles Davis"
 aede fingerprint "$HOME/Music/Jazz"
 aede fingerprint --list
 aede fetch --identify "$HOME/Music/Jazz"

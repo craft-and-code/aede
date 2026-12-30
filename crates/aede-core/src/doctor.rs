@@ -12,30 +12,8 @@ use crate::model::{self, Catalog, Id};
 use crate::sources::EditionSources;
 use crate::text;
 
-/// How much a problem hurts, from the most serious to the least.
-///
-/// The declaration order is the order of the report: the derived comparison puts `Error` before
-/// `Warning` before `Info`, and [`diagnose`] sorts on it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Severity {
-    /// Prevents the rest from working (no title, no duration).
-    Error,
-    /// Degrades browsing or ranking.
-    Warning,
-    /// Plain completeness remark.
-    Info,
-}
-
-impl Severity {
-    /// Short lowercase name of the level, meant to prefix a report line or to filter on.
-    pub fn label(self) -> &'static str {
-        match self {
-            Severity::Error => "error",
-            Severity::Warning => "warning",
-            Severity::Info => "info",
-        }
-    }
-}
+pub use aede_doctor::Severity;
+use aede_doctor::{initialism, missing_numbers, shortened};
 
 /// Nature of a problem found in the library, independent of the file it was found on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -237,6 +215,20 @@ impl Issue {
     }
 }
 
+impl aede_doctor::Diagnostic for Issue {
+    fn severity(&self) -> Severity {
+        self.kind.severity()
+    }
+    fn category(&self) -> &str {
+        self.kind.label()
+    }
+    fn compare_details(&self, other: &Self) -> std::cmp::Ordering {
+        self.kind
+            .cmp(&other.kind)
+            .then_with(|| self.detail.cmp(&other.detail))
+    }
+}
+
 /// Full analysis. The result is sorted by severity then by kind, for a display
 /// that is stable from one run to the next.
 pub fn diagnose(catalog: &Catalog, sources: &crate::sources::Sources) -> Vec<Issue> {
@@ -304,11 +296,7 @@ pub fn orphaned_relation_annotations(
 
 /// Number of problems per severity.
 pub fn summary(issues: &[Issue]) -> BTreeMap<Severity, usize> {
-    let mut out = BTreeMap::new();
-    for issue in issues {
-        *out.entry(issue.severity()).or_insert(0) += 1;
-    }
-    out
+    aede_doctor::summary(issues)
 }
 
 fn tagged_track_title<'a>(file: &'a model::AudioFile, track: &model::Track) -> Option<&'a str> {
@@ -976,17 +964,12 @@ fn exclusive_release_sizes(catalog: &Catalog) -> BTreeMap<Id, u64> {
 /// Identical retained acoustic fingerprints, shared by diagnosis and the dedicated duplicate report.
 /// Fingerprint equality is perceptual evidence; it does not certify exact source PCM.
 pub fn acoustic_groups(catalog: &Catalog) -> BTreeMap<&str, Vec<&crate::model::AudioFile>> {
-    let mut groups: BTreeMap<&str, Vec<&crate::model::AudioFile>> = BTreeMap::new();
     let usable = catalog.files.iter().filter_map(|file| {
         let print = file.fingerprint.as_ref()?;
         let data = print.data.trim();
         (print.seconds > 0 && !data.is_empty()).then_some((data, file))
     });
-    for (data, file) in usable {
-        groups.entry(data).or_default().push(file);
-    }
-    groups.retain(|_, files| files.len() > 1);
-    groups
+    aede_fingerprint::groups(usable)
 }
 fn check_same_audio(catalog: &Catalog, issues: &mut Vec<Issue>) {
     for files in acoustic_groups(catalog).into_values() {
@@ -1288,22 +1271,11 @@ fn check_releases(catalog: &Catalog, issues: &mut Vec<Issue>) {
                 }
                 continue;
             }
-            // Only twelve positions and an ellipsis are displayed. Totals
-            // come from untrusted tags and must not allocate billions of rows.
-            let missing: Vec<u32> = (1..=max)
-                .filter(|n| tracks.numbered.binary_search(n).is_err())
-                .take(13)
-                .collect();
-            if !missing.is_empty() {
-                let list: Vec<String> = missing.iter().take(12).map(|n| n.to_string()).collect();
+            let gaps = (1..=max).filter(|n| tracks.numbered.binary_search(n).is_err());
+            if let Some(list) = missing_numbers(gaps) {
                 issues.push(Issue {
                     kind: IssueKind::IncompleteAlbum,
-                    detail: format!(
-                        "\"{}\" disc {disc}: missing tracks {}{}",
-                        release.title,
-                        list.join(", "),
-                        if missing.len() > 12 { "…" } else { "" }
-                    ),
+                    detail: format!("\"{}\" disc {disc}: missing tracks {list}", release.title),
                     files: distinct_track_paths(catalog, tracks.members.iter().copied()),
                 });
             }
@@ -1521,43 +1493,6 @@ fn check_same_person(catalog: &Catalog, issues: &mut Vec<Issue>) {
             });
         }
     }
-}
-
-/// `true` when two normalised names differ only by a first name reduced to its
-/// initial: `o osbourne` and `ozzy osbourne`.
-///
-/// At least one earlier word must be abbreviated, and every abbreviation
-/// must run in the same direction for the shorter spelling to be a variant.
-fn initialism(one: &str, other: &str) -> bool {
-    let (a, b): (Vec<&str>, Vec<&str>) = (
-        one.split_whitespace().collect(),
-        other.split_whitespace().collect(),
-    );
-    let (Some((last_a, first_a)), Some((last_b, first_b))) = (a.split_last(), b.split_last())
-    else {
-        return false;
-    };
-    let abbreviates = |short: &[&str], full: &[&str]| {
-        short.iter().zip(full).all(|(&short, &full)| {
-            short == full || (short.chars().count() == 1 && full.starts_with(short))
-        })
-    };
-    last_a == last_b
-        && first_a.len() == first_b.len()
-        && first_a != first_b
-        && (abbreviates(first_a, first_b) || abbreviates(first_b, first_a))
-}
-
-/// `true` when one name's words are the tail of the other's: `osbourne` inside
-/// `ozzy osbourne`.
-///
-/// Whole words, never a substring, because a substring match is what merges
-/// `Young` into everybody. On its own this is far too loose to act on, which is
-/// why its caller also demands a shared release.
-fn shortened(one: &str, other: &str) -> bool {
-    let (a, b): (Vec<&str>, Vec<&str>) = (one.split(' ').collect(), other.split(' ').collect());
-    let (short, long) = if a.len() < b.len() { (a, b) } else { (b, a) };
-    !short.is_empty() && short.len() < long.len() && long.ends_with(&short[..])
 }
 
 /// `true` when two artists are credited on one and the same release.

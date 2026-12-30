@@ -1,4 +1,5 @@
 use super::*;
+use crate::integrity::{Verdict, audit_file};
 #[test]
 fn exact_bytes_coverage_and_epoch_are_verified_without_chunk_size_dependencies() {
     let mut all = TransportDigest::new(3, 1).unwrap();

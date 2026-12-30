@@ -15,7 +15,7 @@ default = []
 realtime-audit = []
 diagnostic-bench = ["decode", "queue", "device-events", "profiles-json"]
 # Explicit integrity audits and transport comparisons reuse the approved TLS hash implementation.
-integrity-sha256 = ["dep:ring"]
+integrity-sha256 = ["dep:ring", "aede-integrity/sha256"]
 # Versioned integer wire codec; receiving needs neither a decoder nor a device.
 integer-transport = ["dsp", "dep:serde_json", "integrity-sha256"]
 dsp = ["dep:aede-dsp"]
@@ -24,7 +24,7 @@ loudness = ["decode", "dsp", "aede-dsp/loudness"]
 # Portable album measurement evidence; the original meter remains device/JSON independent.
 loudness-json = ["loudness", "dep:serde_json"]
 # Optional existing JSON codec; typed DSP and decode-only consumers stay independent.
-profiles-json = ["dsp", "dep:serde_json", "dep:aede-presets"]
+profiles-json = ["aede-integrity/json", "dsp", "dep:serde_json", "dep:aede-presets"]
 decode = ["dep:symphonia", "dep:symphonia-bundle-flac", "dep:symphonia-format-mkv", "dep:symphonia-codec-vorbis", "dep:audiopus", "dep:audiopus_sys", "dep:ape-decoder", "dep:rusty_aac", "dep:dst-decoder", "dep:cc"]
 # File-handle based original PCM16 and exact APE seeking for CUE clients.
 ape-pcm16 = ["decode"]
@@ -47,6 +47,7 @@ windows = { version = "=0.62.2", optional = true, features = ["Win32_Foundation"
 alsa = { version = "=0.11.0", path = "../../vendor/alsa-0.11.0", optional = true }
 
 [dependencies]
+aede-integrity = { version = "0.1", path = "../aede-integrity" }
 ring = { version = "=0.17.14", optional = true }
 aede-presets = { path = "../aede-presets", optional = true }
 serde_json = { version = "1", optional = true }

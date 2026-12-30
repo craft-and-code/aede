@@ -1,0 +1,8 @@
+[package]
+name = "aede-fingerprint"
+version = "0.1.0"
+description = "Local fingerprint selection and duplicate grouping for Aède and Zénodote"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true

@@ -1842,3 +1842,57 @@ fn m0_audit_sources_and_rules_import_refuse_special_files_without_holding_the_wr
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+#[test]
+fn fingerprint_positionals_filter_list_and_preview_by_name_inside_the_path_scope() {
+    let library = Library::new("jazz-fingerprints", false);
+    let path = store::catalog_path(&library.data);
+    let mut catalog = store::load(&path).unwrap().unwrap();
+    catalog.files[0].tags.insert(
+        "artists".into(),
+        vec!["First Person".into(), "Second Person".into()],
+    );
+    store::save(&catalog, &path).unwrap();
+    let before = filesystem::snapshot(&library.data);
+    let folder = library.music.to_str().unwrap();
+    let file = library.audio.to_str().unwrap();
+    for args in [
+        &["fingerprint", "--list", "Miles Davis"][..],
+        &["fingerprint", "--list", "Second Person", folder],
+        &["fingerprint", "--list", file, "No Such Track", "So What"],
+        &[
+            "fingerprint",
+            "--dry-run",
+            "--full",
+            folder,
+            "Second Person",
+        ],
+    ] {
+        let result = library.run(args);
+        assert!(result.status.success(), "{args:?} {result:?}");
+        assert!(
+            String::from_utf8_lossy(&result.stdout).contains(file),
+            "{args:?}"
+        );
+    }
+    let absent = library.run(&["fingerprint", "--list", folder, "No Such Track"]);
+    assert!(absent.status.success());
+    assert!(String::from_utf8_lossy(&absent.stdout).contains("no file here"));
+    assert_eq!(filesystem::snapshot(&library.data), before);
+}
+
+#[test]
+fn fingerprint_never_treats_an_explicit_missing_path_or_blank_argument_as_a_name() {
+    let library = Library::new("jazz-fingerprints", false);
+    let missing = library.music.join("missing");
+    for raw in [
+        "   ",
+        "missing-track.flac",
+        "./missing",
+        missing.to_str().unwrap(),
+    ] {
+        let output = library.run(&["fingerprint", "--list", "Miles Davis", raw]);
+        assert!(!output.status.success(), "{raw}: {output:?}");
+        assert!(output.stdout.is_empty());
+    }
+}

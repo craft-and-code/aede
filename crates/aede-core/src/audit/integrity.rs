@@ -38,62 +38,7 @@ use crate::tags::bytes::read_at_most;
 /// and this limit only guards against a pathological input.
 const MAX_BYTES: usize = 2 * 1024 * 1024 * 1024;
 
-/// What is known about the integrity of a file.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Verdict {
-    /// This verifier has no supported checksum for the container. Repeating
-    /// the same check gives no integrity evidence; other checks may exist.
-    NothingToCheck,
-    /// Every checksum matched.
-    Intact,
-    /// At least one did not: the file has been damaged since it was written.
-    Damaged {
-        /// Where it went wrong, in plain words, so a report can name it.
-        detail: String,
-    },
-}
-
-impl Verdict {
-    /// Short lowercase name, for a report line.
-    pub fn label(&self) -> &'static str {
-        match self {
-            Verdict::NothingToCheck => "nothing to check",
-            Verdict::Intact => "intact",
-            Verdict::Damaged { .. } => "damaged",
-        }
-    }
-
-    /// Key used in the catalog file and in the SQL schema.
-    pub fn key(&self) -> &'static str {
-        match self {
-            Verdict::NothingToCheck => "nothing_to_check",
-            Verdict::Intact => "intact",
-            Verdict::Damaged { .. } => "damaged",
-        }
-    }
-}
-
-/// The outcome of one verification.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Report {
-    /// What was concluded.
-    pub verdict: Verdict,
-    /// How it was reached, kept so a stored verdict can be read later knowing
-    /// what it was worth: a frame checksum is not an MD5 of the decoded audio.
-    pub method: &'static str,
-    /// Number of frames or pages verified.
-    pub units: usize,
-}
-
-impl Report {
-    fn nothing() -> Report {
-        Report {
-            verdict: Verdict::NothingToCheck,
-            method: "none",
-            units: 0,
-        }
-    }
-}
+pub use aede_integrity::{ContainerVerdict as Verdict, Report};
 
 /// Verifies the checksums a file carries.
 ///

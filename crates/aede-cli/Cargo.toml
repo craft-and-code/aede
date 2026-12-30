@@ -20,11 +20,15 @@ fetch = ["aede-core/fetch", "aede-server/fetch", "aede-autoeq/network"]
 dop-alsa = ["aede-audio/dop-alsa"]
 
 [dependencies]
+aede-fingerprint = { version = "0.1", path = "../aede-fingerprint" }
+aede-analysis = { version = "0.1", path = "../aede-analysis" }
 aede-reset = { version = "0.1", path = "../aede-reset" }
 aede-catalogue = { version = "0.1", path = "../aede-catalogue" }
 aede-roots = { version = "0.1", path = "../aede-roots" }
+aede-integrity = { version = "0.1", path = "../aede-integrity" }
 aede-browse = { version = "0.1", path = "../aede-browse" }
 aede-contents = { version = "0.1", path = "../aede-contents" }
+aede-doctor = { version = "0.1", path = "../aede-doctor" }
 aede-convert = { version = "0.1", path = "../aede-convert" }
 aede-autoeq = { path = "../aede-autoeq" }
 aede-audio = { path = "../aede-audio", features = ["queue", "dop-output", "integer-output", "integrity-sha256"] }
