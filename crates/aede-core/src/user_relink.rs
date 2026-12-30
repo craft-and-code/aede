@@ -183,17 +183,14 @@ impl UserData {
     /// Optimistic revision of the two affected owner snapshots, without unrelated owners or listens.
     /// This is an edit guard, not an integrity or authentication digest.
     pub fn reattachment_revision(&self, owner: &str, from: &EntityRef, to: &EntityRef) -> String {
-        use std::hash::{Hash, Hasher};
-        let mut hash = std::collections::hash_map::DefaultHasher::new();
-        owner.hash(&mut hash);
-        from.to_token().hash(&mut hash);
-        to.to_token().hash(&mut hash);
-        for target in [from, to] {
-            super::to_json(&snapshot(self, owner, target))
-                .to_string_compact()
-                .hash(&mut hash);
-        }
-        format!("{:016x}", hash.finish())
+        aede_reconciliation::revision(
+            owner,
+            &from.to_token(),
+            &to.to_token(),
+            [from, to]
+                .into_iter()
+                .map(|target| super::to_json(&snapshot(self, owner, target)).to_string_compact()),
+        )
     }
 
     /// Counts the owner's unresolved records before explicit removal.
@@ -296,22 +293,14 @@ impl UserData {
         to: &EntityRef,
         catalog: &Catalog,
     ) -> Result<RelinkSummary, String> {
-        if from.kind != to.kind {
-            return Err("reattachment requires two references of the same kind".into());
-        }
-        if from.resolve(catalog).is_some() {
-            return Err(
-                "the source still exists; only waiting references can be reattached".into(),
-            );
-        }
-        if to.resolve(catalog).is_none() {
-            return Err("the destination is not in the catalog".into());
-        }
-        let records = snapshot(self, owner, from);
-        if !has_records(&records) {
-            return Err("no personal record for this owner uses the source reference".into());
-        }
         let destination_id = to.resolve(catalog);
+        aede_reconciliation::check_targets(
+            from.kind,
+            to.kind,
+            from.resolve(catalog).is_some(),
+            destination_id.is_some(),
+        )?;
+        let records = snapshot(self, owner, from);
         let conflicting = self
             .annotations
             .iter()
@@ -356,9 +345,7 @@ impl UserData {
             .any(|reference| {
                 reference.kind == to.kind && reference.resolve(catalog) == destination_id
             });
-        if conflicting {
-            return Err("the destination already has personal data; reattachment would merge or overwrite it".into());
-        }
+        aede_reconciliation::check_records(has_records(&records), conflicting)?;
         Ok(summary(&records))
     }
 
@@ -413,31 +400,23 @@ impl UserData {
             .iter()
             .find(|row| row.id == id && row.owner == owner)
             .ok_or("no reattachment with that ID belongs to this owner")?;
-        if event.undone_at.is_some() {
-            return Err("this reattachment has already been undone".into());
-        }
-        if has_records(&snapshot(self, owner, &event.from)) {
-            return Err(
-                "the original reference now has personal data; undo would overwrite it".into(),
-            );
-        }
-        let mut expected = event.before.clone();
-        rewrite(&mut expected, owner, &event.from, &event.to);
-        let current = snapshot(self, owner, &event.to);
-        if current.annotations != expected.annotations
-            || current.plays != expected.plays
-            || current.counts != expected.counts
-            || current.relation_annotations != expected.relation_annotations
-            || current.playlists != expected.playlists
-            || current.scrobbles != expected.scrobbles
-            || current.client_queues != expected.client_queues
-        {
-            return Err(
-                "the reattached records have changed; undo would discard newer personal data"
-                    .into(),
-            );
-        }
-        Ok(summary(&expected))
+        aede_reconciliation::check_undo(
+            event.undone_at,
+            || has_records(&snapshot(self, owner, &event.from)),
+            || {
+                let mut expected = event.before.clone();
+                rewrite(&mut expected, owner, &event.from, &event.to);
+                let current = snapshot(self, owner, &event.to);
+                current.annotations == expected.annotations
+                    && current.plays == expected.plays
+                    && current.counts == expected.counts
+                    && current.relation_annotations == expected.relation_annotations
+                    && current.playlists == expected.playlists
+                    && current.scrobbles == expected.scrobbles
+                    && current.client_queues == expected.client_queues
+            },
+        )?;
+        Ok(summary(&event.before))
     }
 
     /// Takes back one reattachment after the same checks as its preview.

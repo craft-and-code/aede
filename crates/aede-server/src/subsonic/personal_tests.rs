@@ -594,6 +594,45 @@ fn static_playlist_crud_preserves_repetitions_and_refuses_other_owners() {
 }
 
 #[test]
+fn playlist_removal_reports_the_first_invalid_position_in_request_order() {
+    let runtime = crate::test_support::test_runtime();
+    let fixture = Fixture::new();
+    let alice = identity(&fixture, "alice");
+    let song = id(&fixture, EntityKind::Track);
+    let created = run(
+        &runtime,
+        &fixture,
+        &alice,
+        "createPlaylist",
+        &[("name", "Keep"), ("songId", &song)],
+    )
+    .unwrap();
+    let playlist = created["playlist"]["id"].as_str().unwrap();
+    let before = user::to_json(&persisted(&fixture));
+    for (positions, message) in [
+        (
+            &["1", "bad"][..],
+            "invalid or duplicate playlist removal index",
+        ),
+        (
+            &["0", "0", "bad"],
+            "invalid or duplicate playlist removal index",
+        ),
+        (
+            &["bad", "1"],
+            "songIndexToRemove must be a non-negative integer",
+        ),
+    ] {
+        let mut pairs = vec![("playlistId", playlist)];
+        pairs.extend(positions.iter().map(|&value| ("songIndexToRemove", value)));
+        let error = run(&runtime, &fixture, &alice, "updatePlaylist", &pairs).unwrap_err();
+        assert_eq!(error.code, 10);
+        assert_eq!(error.message, message);
+        assert_eq!(user::to_json(&persisted(&fixture)), before);
+    }
+}
+
+#[test]
 fn invalid_personal_arguments_never_write_or_discard_playlist_entries() {
     let runtime = crate::test_support::test_runtime();
     let fixture = Fixture::new();

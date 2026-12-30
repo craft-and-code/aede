@@ -11,6 +11,10 @@ gone.
 
 The CLI applies the four common edits through [`aede-annotations`](../../crates/aede-annotations/README.md), also used by Zénodote. Aède lends only its favourite, rating, note and label fields. The edit reports actual changes so repeated assignments preserve the last update time. Removing the last shared value still leaves an Aède record in place when it has playback or release settings. The owner, reconciliation, saved reference and storage formats stay in the application.
 
+The same crate exposes `NoteEdit` and `TagEdit` individually. Zénodote uses them on selected passages. Both hosts preserve the same whitespace, append and label rules. Zénodote owns page coordinates, EPUB locations, colours and the reference to the original file.
+
+[`aede-reconciliation`](../../crates/aede-reconciliation/README.md) decides which record wins an import collision. Aède applies it to entity and relationship annotations. The same crate checks source and destination eligibility and protects both sides of undo. Aède supplies the catalogue resolution and owner-scoped snapshots, including playback and playlist records. Its portable data format and local reattachment IDs stay unchanged.
+
 ## One shape, not five
 
 Favourites, ratings, notes and free-form user tags look like four features. They

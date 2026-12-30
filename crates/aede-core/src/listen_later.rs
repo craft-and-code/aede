@@ -81,8 +81,7 @@ pub struct TrackCoverage {
     /// Fragment budget reached; retained evidence remains a lower bound.
     pub limited: bool,
 }
-pub(crate) const MAX_ENTRIES: usize = 1024;
-pub(crate) const OWNER_ENTRIES: usize = 256;
+pub(crate) use aede_preferences::{MAX_PENDING as MAX_ENTRIES, OWNER_PENDING as OWNER_ENTRIES};
 pub(crate) const MAX_ENTRY_TRACKS: usize = 4096;
 pub(crate) const MAX_TRACKS: usize = 16384;
 pub(crate) const MAX_COMPLETIONS: usize = 262_144;
@@ -291,16 +290,13 @@ fn set_targets(
         });
     } else {
         let selection = AlbumSelection::new(data, owner);
-        let mut pending: BTreeSet<_> = next
+        let pending: BTreeSet<_> = next
             .iter()
             .filter(|row| row.owner == owner)
             .filter_map(|row| reference(&row.reference).ok())
             .map(|target| selection_key(catalog, target))
             .collect();
-        for target in refs {
-            if !pending.insert(target.clone()) {
-                continue;
-            }
+        for target in aede_preferences::additions(pending, refs) {
             let tracks = members(catalog, &target, &selection)?;
             if tracks.is_empty() {
                 return Err("listen-later selection has no eligible tracks");

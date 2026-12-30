@@ -137,7 +137,10 @@ dependencies = [
  "aede-history",
  "aede-moods",
  "aede-physical",
+ "aede-playlists",
+ "aede-preferences",
  "aede-query",
+ "aede-reconciliation",
  "aede-reset",
  "aede-roots",
  "flaccompagnon-core",
@@ -235,6 +238,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "aede-playlists"
+version = "0.1.0"
+
+[[package]]
+name = "aede-preferences"
+version = "0.1.0"
+
+[[package]]
 name = "aede-presets"
 version = "0.8.0"
 dependencies = [
@@ -244,6 +255,10 @@ dependencies = [
 
 [[package]]
 name = "aede-query"
+version = "0.1.0"
+
+[[package]]
+name = "aede-reconciliation"
 version = "0.1.0"
 
 [[package]]
@@ -264,6 +279,7 @@ dependencies = [
  "aede-dsp",
  "aede-mcp-runtime",
  "aede-moods",
+ "aede-preferences",
  "axum",
  "hyper",
  "hyper-util",

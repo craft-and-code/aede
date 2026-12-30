@@ -2058,7 +2058,14 @@ pub fn merge(into: &mut UserData, incoming: UserData) -> Merge {
             .iter_mut()
             .find(|a| a.owner == annotation.owner && a.target == annotation.target)
         {
-            Some(existing) if existing.updated_at >= annotation.updated_at => report.kept += 1,
+            Some(existing)
+                if aede_reconciliation::decide(
+                    Some(existing.updated_at),
+                    annotation.updated_at,
+                ) == aede_reconciliation::Decision::Keep =>
+            {
+                report.kept += 1
+            }
             Some(existing) => {
                 *existing = annotation;
                 report.updated += 1;
@@ -2074,7 +2081,14 @@ pub fn merge(into: &mut UserData, incoming: UserData) -> Merge {
         match into.relation_annotations.iter_mut().find(|existing| {
             existing.owner == annotation.owner && existing.relation == annotation.relation
         }) {
-            Some(existing) if existing.updated_at >= annotation.updated_at => report.kept += 1,
+            Some(existing)
+                if aede_reconciliation::decide(
+                    Some(existing.updated_at),
+                    annotation.updated_at,
+                ) == aede_reconciliation::Decision::Keep =>
+            {
+                report.kept += 1
+            }
             Some(existing) => {
                 *existing = annotation;
                 report.updated += 1;

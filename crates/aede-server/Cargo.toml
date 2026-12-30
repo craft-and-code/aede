@@ -13,6 +13,7 @@ fetch = ["aede-core/fetch"]
 [dependencies]
 # Only the process-group primitive is needed by the HTTP server.
 aede-mcp-runtime = { version = "0.1", path = "../aede-mcp-runtime", default-features = false }
+aede-preferences = { version = "0.1", path = "../aede-preferences" }
 aede-audio = { path = "../aede-audio", default-features = false, features = ["decode", "integrity-sha256", "integer-transport"] }
 aede-moods = { path = "../aede-moods" }
 aede-core = { path = "../aede-core", default-features = false }

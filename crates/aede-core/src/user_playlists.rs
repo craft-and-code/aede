@@ -6,10 +6,9 @@ use crate::store::StoreError;
 
 /// Maximum static playlists in one personal store.
 pub const PLAYLIST_LIMIT: usize = 512;
-/// Maximum static playlists belonging to one owner.
-pub const PLAYLIST_OWNER_LIMIT: usize = 128;
-/// Maximum ordered entries in one static playlist, including repetitions.
-pub const PLAYLIST_TRACK_LIMIT: usize = 2000;
+pub use aede_playlists::{
+    MAX_ENTRIES as PLAYLIST_TRACK_LIMIT, MAX_PER_OWNER as PLAYLIST_OWNER_LIMIT,
+};
 
 /// One owner's ordered, private selection, independent of catalog identifiers.
 ///
@@ -31,6 +30,22 @@ pub struct Playlist {
     pub created_at: u64,
     /// Unix seconds when its content or description last changed.
     pub updated_at: u64,
+}
+
+impl Playlist {
+    /// Build a replacement using positions in the original playlist, before additions.
+    pub fn without_tracks(&self, positions: &[usize]) -> Result<Vec<EntityRef>, &'static str> {
+        aede_playlists::without(&self.tracks, positions)
+    }
+
+    /// Validate client positions in request order, including conversion failures.
+    pub fn try_without_tracks<E>(
+        &self,
+        positions: impl IntoIterator<Item = Result<usize, E>>,
+        invalid: impl FnOnce(&'static str) -> E,
+    ) -> Result<Vec<EntityRef>, E> {
+        aede_playlists::try_without(&self.tracks, positions, invalid)
+    }
 }
 
 /// A client declares that a track was listened to, without playback evidence.
@@ -66,12 +81,12 @@ fn playlist_valid(playlist: &Playlist) -> bool {
                 .bytes()
                 .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
     }) && text_valid(&playlist.owner, 512, true)
-        && text_valid(&playlist.name, 256, true)
-        && playlist
-            .comment
-            .as_deref()
-            .is_none_or(|text| text_valid(text, 2048, false))
-        && playlist.tracks.len() <= PLAYLIST_TRACK_LIMIT
+        && aede_playlists::validate(
+            &playlist.name,
+            playlist.comment.as_deref(),
+            playlist.tracks.len(),
+        )
+        .is_ok()
         && playlist.tracks.iter().all(track_valid)
         && playlist.created_at <= playlist.updated_at
         && playlist.updated_at <= MAX_DATE
@@ -169,15 +184,17 @@ impl UserData {
             .find(|playlist| playlist.owner == owner && playlist.id == id)
             .ok_or_else(|| "playlist not found".to_string())?;
         let mut replacement = existing.clone();
-        if let Some(name) = name {
-            replacement.name = name.into();
+        aede_playlists::Update {
+            name,
+            comment,
+            entries: tracks,
         }
-        if let Some(comment) = comment {
-            replacement.comment = (!comment.is_empty()).then(|| comment.into());
-        }
-        if let Some(tracks) = tracks {
-            replacement.tracks = tracks;
-        }
+        .apply(
+            &mut replacement.name,
+            &mut replacement.comment,
+            &mut replacement.tracks,
+        )
+        .map_err(|_| "invalid playlist replacement".to_string())?;
         // Portable merges use this timestamp to distinguish older playlist copies.
         replacement.updated_at = replacement.updated_at.max(now);
         if !playlist_valid(&replacement) {

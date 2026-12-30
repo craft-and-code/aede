@@ -1,5 +1,6 @@
 //! Owner-private preferred editions and compatible local CUE pressings.
 use super::{Catalog, EntityKind, EntityRef, UserData};
+use aede_preferences::{Choice, choice};
 use std::collections::BTreeSet;
 
 /// One deterministic browse representative per authoritative local group.
@@ -40,15 +41,10 @@ pub fn representatives_for(
     for mut members in groups.into_values() {
         members.sort_unstable();
         members.dedup();
-        let choices: Vec<_> = members
-            .iter()
-            .filter(|id| preferred.contains(id))
-            .copied()
-            .collect();
-        if let Some(id) = if choices.len() == 1 {
-            choices.first()
-        } else {
-            members.first()
+        let choices = members.iter().filter(|id| preferred.contains(id));
+        if let Some(id) = match choice(choices) {
+            Choice::Preferred(id) => Some(id),
+            Choice::Conflict | Choice::Unset => members.first(),
         } {
             ids.push(*id);
         }
@@ -131,22 +127,20 @@ pub fn selection(
         .iter()
         .filter_map(|row| row.resolve(catalog))
         .collect();
-    let preferred: BTreeSet<_> = data
+    let preferred = data
         .annotations
         .iter()
         .filter(|row| {
             row.owner == owner && row.preferred_edition && row.target.kind == EntityKind::Release
         })
         .filter_map(|row| row.target.resolve(catalog))
-        .filter(|id| ids.contains(id))
-        .collect();
-    if preferred.len() > 1 {
-        return Ok(Selection::Conflict);
-    }
-    Ok(preferred
-        .first()
-        .and_then(|id| EntityRef::of(catalog, EntityKind::Release, *id))
-        .map_or(Selection::Unset, Selection::Preferred))
+        .filter(|id| ids.contains(id));
+    Ok(match choice(preferred) {
+        Choice::Conflict => Selection::Conflict,
+        Choice::Unset => Selection::Unset,
+        Choice::Preferred(id) => EntityRef::of(catalog, EntityKind::Release, id)
+            .map_or(Selection::Unset, Selection::Preferred),
+    })
 }
 
 /// Read one unambiguous current choice. Missing editions remain retained but cannot redirect play.

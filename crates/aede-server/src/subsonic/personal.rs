@@ -513,21 +513,11 @@ fn dispatch(
             }
             let id = parameters.required("playlistId")?;
             let existing = data.playlist(&identity.owner, id).ok_or_else(missing)?;
-            let mut remove = BTreeSet::new();
-            for value in parameters.values("songIndexToRemove") {
-                let position = usize::try_from(unsigned(value, "songIndexToRemove")?)
-                    .map_err(|_| invalid("playlist index out of range"))?;
-                if position >= existing.tracks.len() || !remove.insert(position) {
-                    return Err(invalid("invalid or duplicate playlist removal index"));
-                }
-            }
-            let mut replacement: Vec<_> = existing
-                .tracks
-                .iter()
-                .enumerate()
-                .filter(|(position, _)| !remove.contains(position))
-                .map(|(_, track)| track.clone())
-                .collect();
+            let remove = parameters.values("songIndexToRemove").iter().map(|value| {
+                usize::try_from(unsigned(value, "songIndexToRemove")?)
+                    .map_err(|_| invalid("playlist index out of range"))
+            });
+            let mut replacement = existing.try_without_tracks(remove, invalid)?;
             replacement.extend(tracks(index, parameters.values("songIdToAdd"))?);
             data.update_playlist(
                 &identity.owner,
