@@ -1,0 +1,8 @@
+[package]
+name = "aede-roots"
+version = "0.1.0"
+description = "Watched directory identities, traversal and exclusion rules"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true

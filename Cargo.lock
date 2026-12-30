@@ -61,10 +61,12 @@ version = "0.8.0"
 dependencies = [
  "aede-audio",
  "aede-autoeq",
+ "aede-convert",
  "aede-core",
  "aede-devices",
  "aede-dsp",
  "aede-history",
+ "aede-roots",
  "aede-server",
  "alsa",
  "cpal",
@@ -81,6 +83,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "aede-convert"
+version = "0.1.0"
+dependencies = [
+ "aede-copy",
+ "tempfile",
+]
+
+[[package]]
+name = "aede-copy"
+version = "0.1.0"
+dependencies = [
+ "aede-query",
+ "tempfile",
+]
+
+[[package]]
 name = "aede-core"
 version = "0.8.0"
 dependencies = [
@@ -88,10 +106,12 @@ dependencies = [
  "aede-annotations",
  "aede-audio",
  "aede-collections",
+ "aede-copy",
  "aede-dsp",
  "aede-history",
  "aede-moods",
  "aede-query",
+ "aede-roots",
  "flaccompagnon-core",
  "hadris-iso",
  "hadris-udf",
@@ -182,6 +202,10 @@ dependencies = [
 
 [[package]]
 name = "aede-query"
+version = "0.1.0"
+
+[[package]]
+name = "aede-roots"
 version = "0.1.0"
 
 [[package]]

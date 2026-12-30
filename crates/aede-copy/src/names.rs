@@ -99,7 +99,7 @@ fn rewrite(component: &str) -> String {
 
 /// Whether an existing Windows component keeps its spelling outside the verbatim namespace.
 /// The byte limit for newly planned portable names does not apply to a source alias.
-pub(crate) fn windows_component_keeps_spelling(component: &str) -> bool {
+pub fn windows_component_keeps_spelling(component: &str) -> bool {
     !component.is_empty() && rewrite_spelling(component) == component
 }
 
@@ -148,7 +148,7 @@ fn rewrite_spelling(component: &str) -> String {
 /// misses. Cut on a character boundary, never in the middle of one, or the
 /// result is not a string at all.
 /// Fit a filename on a UTF-8 boundary while retaining its extension.
-pub(crate) fn shorten(component: &str) -> String {
+pub fn shorten(component: &str) -> String {
     let (stem, extension) = split_extension(component);
     let room = MAX_COMPONENT.saturating_sub(extension.len());
     let mut end = room.min(stem.len());
@@ -173,7 +173,7 @@ pub fn make_unique(name: &str, taken: &mut BTreeSet<String>) -> String {
 /// Case, common composed/decomposed accents and punctuation are folded; this
 /// may distinguish more names than strictly required by the current volume.
 /// The set stores matching keys rather than the displayed names.
-pub(super) fn make_unique_portable(name: &str, taken: &mut BTreeSet<String>) -> String {
+pub fn make_unique_portable(name: &str, taken: &mut BTreeSet<String>) -> String {
     unique(name, taken, true)
 }
 
@@ -187,7 +187,7 @@ pub fn portable_key(name: &str) -> String {
     let unmarked: String = name.chars().filter(|character| !matches!(*character as u32,
         0x0300..=0x036f | 0x1ab0..=0x1aff | 0x1dc0..=0x1dff | 0x20d0..=0x20ff | 0xfe20..=0xfe2f
     )).collect();
-    crate::text::normalize(&unmarked.to_uppercase())
+    aede_query::normalize(&unmarked.to_uppercase())
 }
 
 fn unique(name: &str, taken: &mut BTreeSet<String>, portable: bool) -> String {

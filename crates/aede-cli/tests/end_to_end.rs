@@ -475,6 +475,53 @@ fn roots_no_scan_requires_a_folder_change() {
     assert!(!ok && err.contains("--no-scan requires"), "{out}{err}");
 }
 
+#[cfg(unix)]
+#[test]
+fn removing_a_saved_windows_rule_preserves_the_parent_diagnostic() {
+    let sandbox = Sandbox::new("roots_windows_exclusion");
+    let data = aede_core::store::catalog_path(&sandbox.dir);
+    for (parent, child) in [
+        (r"C:\Music", r"C:\Music\Demos"),
+        (r"\\server\share\Music", r"\\server\share\Music\Demos"),
+        (r"\\?\C:\Music", r"\\?\C:\Music\Demos"),
+    ] {
+        let mut catalog = aede_core::model::build(Vec::new(), Vec::new(), 1, &[]);
+        catalog.excluded = vec![parent.into(), child.into()];
+        aede_core::store::save_catalog_only(&catalog, &data).unwrap();
+        let (out, err, ok) = sandbox.run(&["roots", "--exclude", child, "--remove", "--no-scan"]);
+        assert!(
+            ok && out.contains(&format!("remains excluded by {parent}")),
+            "{out}{err}"
+        );
+        let saved = aede_core::store::load_catalog_only(&data).unwrap().unwrap();
+        assert_eq!(saved.excluded, [parent]);
+    }
+}
+
+#[test]
+fn a_future_exclusion_uses_the_volume_spelling_when_the_directory_appears() {
+    let sandbox = Sandbox::new("roots_future_spelling");
+    let root = sandbox.dir.join("Music");
+    std::fs::create_dir(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    let actual = root.join("Demos");
+    let rule = root.join("demos");
+    let (out, err, ok) = sandbox.run(&["scan", root.to_str().unwrap()]);
+    assert!(ok, "{out}{err}");
+    let (out, err, ok) = sandbox.run(&["roots", "--exclude", rule.to_str().unwrap(), "--no-scan"]);
+    assert!(ok, "{out}{err}");
+    std::fs::create_dir(&actual).unwrap();
+    std::fs::copy(library_flac(), actual.join("demo.flac")).unwrap();
+    let (out, err, ok) = sandbox.run(&["scan"]);
+    assert!(ok, "{out}{err}");
+    let data = aede_core::store::catalog_path(&sandbox.dir);
+    let load = || aede_core::store::load_catalog_only(&data).unwrap().unwrap();
+    assert_eq!(load().files.len(), usize::from(!rule.exists()));
+    let (out, err, ok) = sandbox.run(&["roots", "--exclude", actual.to_str().unwrap(), "--remove"]);
+    assert_eq!(ok, rule.exists(), "{out}{err}");
+    assert_eq!(load().files.len(), 1);
+}
+
 #[test]
 fn removing_a_nested_exclusion_reports_the_parent_policy_that_still_applies() {
     let sandbox = Sandbox::new("roots_nested_exclusion");

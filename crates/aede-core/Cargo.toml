@@ -19,6 +19,8 @@ default = ["fetch"]
 fetch = ["dep:ureq"]
 
 [dependencies]
+aede-roots = { version = "0.1", path = "../aede-roots" }
+aede-copy = { version = "0.1", path = "../aede-copy" }
 aede-annotations = { version = "0.1", path = "../aede-annotations" }
 aede-collections = { version = "0.1", path = "../aede-collections" }
 aede-history = { version = "0.1", path = "../aede-history" }

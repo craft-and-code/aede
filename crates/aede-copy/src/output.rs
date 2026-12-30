@@ -11,7 +11,7 @@ pub fn validate_source(source: &Path) -> Result<(), String> {
     regular_source(source).map(|_| ())
 }
 
-pub(super) fn regular_source(source: &Path) -> Result<std::fs::Metadata, String> {
+pub fn regular_source(source: &Path) -> Result<std::fs::Metadata, String> {
     let metadata =
         std::fs::metadata(source).map_err(|error| format!("{}: {error}", source.display()))?;
     if !metadata.is_file() {
@@ -26,7 +26,7 @@ pub(super) fn regular_source(source: &Path) -> Result<std::fs::Metadata, String>
 /// Confirm that the regular source still matches a previously inspected snapshot.
 pub fn validate_source_snapshot(source: &Path, before: &std::fs::Metadata) -> Result<(), String> {
     let after = regular_source(source)?;
-    if !crate::scan::same_file_snapshot(before, &after) {
+    if !same_file_snapshot(before, &after) {
         return Err(format!(
             "{}: source changed during transfer; retry when stable",
             source.display()
@@ -151,7 +151,10 @@ fn inspect_destination(base: &Path, relative: &Path, create_parents: bool) -> Re
 /// removed. Exclusive file and directory creation detects case/Unicode aliases
 /// missed by the portable planner before any real output is changed. Callers
 /// must omit this write-based preflight for a no-write dry run.
-pub fn validate_filesystem_names(base: &Path, plan: &super::Plan) -> Result<(), String> {
+pub fn validate_filesystem_names<'a>(
+    base: &Path,
+    paths: impl IntoIterator<Item = &'a Path>,
+) -> Result<(), String> {
     use std::collections::BTreeSet;
     let serial = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
     let temporary = TemporaryOutput::new_in_existing_parent(
@@ -160,9 +163,9 @@ pub fn validate_filesystem_names(base: &Path, plan: &super::Plan) -> Result<(), 
     let tree = temporary.directory.join("tree");
     std::fs::create_dir(&tree).map_err(|error| error.to_string())?;
     let mut directories = BTreeSet::new();
-    for item in &plan.items {
-        validate_destination(base, &item.relative)?;
-        let parts: Vec<_> = item.relative.components().collect();
+    for item in paths {
+        validate_destination(base, item)?;
+        let parts: Vec<_> = item.components().collect();
         let mut relative = PathBuf::new();
         for component in &parts[..parts.len() - 1] {
             relative.push(component.as_os_str());
@@ -175,18 +178,18 @@ pub fn validate_filesystem_names(base: &Path, plan: &super::Plan) -> Result<(), 
         std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
-            .open(tree.join(&item.relative))
+            .open(tree.join(item))
             .map_err(|error| {
                 format!(
                     "{}: destination aliases another planned output or refuses its name: {error}",
-                    item.relative.display()
+                    item.display()
                 )
             })?;
     }
     Ok(())
 }
 
-pub(crate) fn regular_destination(destination: &Path) -> Result<Option<std::fs::Metadata>, String> {
+pub fn regular_destination(destination: &Path) -> Result<Option<std::fs::Metadata>, String> {
     match std::fs::symlink_metadata(destination) {
         Ok(meta) if !meta.is_file() || meta.file_type().is_symlink() => Err(format!(
             "{}: refusing to replace or follow a non-regular destination",
@@ -198,6 +201,38 @@ pub(crate) fn regular_destination(destination: &Path) -> Result<Option<std::fs::
     }
 }
 
+/// A plain copy must stay independent of the source. Canonicalization
+/// catches alternate spellings but does not collapse separate hard links.
+pub fn independent_destination(
+    source: &Path,
+    snapshot: &std::fs::Metadata,
+    destination: &Path,
+) -> Result<Option<std::fs::Metadata>, String> {
+    let Some(existing) = regular_destination(destination)? else {
+        return Ok(None);
+    };
+    #[cfg(unix)]
+    let alias = {
+        use std::os::unix::fs::MetadataExt;
+        (snapshot.dev(), snapshot.ino()) == (existing.dev(), existing.ino())
+    };
+    #[cfg(not(unix))]
+    let alias = {
+        let _ = snapshot;
+        false
+    };
+    if alias
+        || source.canonicalize().map_err(|e| e.to_string())?
+            == destination.canonicalize().map_err(|e| e.to_string())?
+    {
+        return Err(format!(
+            "{}: source and destination are the same file",
+            destination.display()
+        ));
+    }
+    Ok(Some(existing))
+}
+
 /// One exclusively created temporary directory beside a destination file.
 ///
 /// The output lives inside a private directory, so an old `.aede-partial` file
@@ -205,6 +240,7 @@ pub(crate) fn regular_destination(destination: &Path) -> Result<Option<std::fs::
 /// encoder muxer selection. Dropping the object removes unfinished output.
 pub struct TemporaryOutput {
     directory: PathBuf,
+    identity: std::fs::Metadata,
     path: PathBuf,
     destination: PathBuf,
 }
@@ -225,7 +261,7 @@ impl TemporaryOutput {
     }
 
     /// Stage a sidecar without recreating a folder that has become unavailable.
-    pub(crate) fn new_in_existing_parent(destination: &Path) -> Result<Self, String> {
+    pub fn new_in_existing_parent(destination: &Path) -> Result<Self, String> {
         Self::reserve(destination, false)
     }
 
@@ -268,8 +304,11 @@ impl TemporaryOutput {
                     if let Some(extension) = destination.extension() {
                         path.set_extension(extension);
                     }
+                    let identity = std::fs::symlink_metadata(&directory)
+                        .map_err(|error| format!("{}: {error}", directory.display()))?;
                     return Ok(Self {
                         directory,
+                        identity,
                         path,
                         destination,
                     });
@@ -286,10 +325,42 @@ impl TemporaryOutput {
         &self.path
     }
 
+    // A removable volume can be detached or a parent redirected during a
+    // long copy. Never publish from or recursively clean a different tree.
+    fn check_directory(&self) -> std::io::Result<()> {
+        let current = std::fs::symlink_metadata(&self.directory)?;
+        let changed = || std::io::Error::other("temporary output directory changed");
+        if !current.is_dir()
+            || self.directory.canonicalize()? != self.directory
+            || current.created().ok() != self.identity.created().ok()
+        {
+            return Err(changed());
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            if (current.dev(), current.ino()) != (self.identity.dev(), self.identity.ino()) {
+                return Err(changed());
+            }
+        }
+        Ok(())
+    }
+
+    /// Check the original staging directory and its regular output before
+    /// using the generated bytes for a comparison instead of publication.
+    pub fn check_staged(&self) -> std::io::Result<()> {
+        self.check_directory()?;
+        if !std::fs::symlink_metadata(&self.path)?.is_file() {
+            return Err(std::io::Error::other("expected a regular staged file"));
+        }
+        Ok(())
+    }
+
     /// Publishes a complete file, replacing an ordinary existing target.
     ///
     /// Use [`Self::publish_new`] unless replacement was explicitly requested.
     pub fn publish(self) -> Result<(), String> {
+        self.check_staged().map_err(|error| error.to_string())?;
         regular_destination(&self.destination)?;
         std::fs::rename(&self.path, &self.destination)
             .map_err(|error| format!("{}: {error}", self.destination.display()))
@@ -302,32 +373,41 @@ impl TemporaryOutput {
     /// replacement can instead use [`Self::publish`]. No partial final file
     /// is exposed and no check-then-rename fallback can destroy another file.
     pub fn publish_new(self) -> Result<(), String> {
-        self.link_new()
+        self.check_staged().map_err(|error| error.to_string())?;
+        std::fs::hard_link(&self.path, &self.destination)
             .map_err(|error| new_publication_error(&self.destination, error))
     }
 
-    pub(crate) fn link_new(&self) -> std::io::Result<()> {
+    pub fn link_new(&self) -> std::io::Result<()> {
+        self.check_staged()?;
         std::fs::hard_link(&self.path, &self.destination)
     }
 }
 
 impl Drop for TemporaryOutput {
     fn drop(&mut self) {
+        if self.check_directory().is_err() {
+            return;
+        }
         // Windows can copy a source's read-only bit, which otherwise prevents
         // temporary-link deletion. Restore it through the retained file
         // handle: successful no-replace publication shares that inode, and
         // a pathname can meanwhile be replaced by another writer.
         #[cfg(windows)]
-        let restore = std::fs::File::open(&self.path).ok().and_then(|file| {
-            let permissions = file.metadata().ok()?.permissions();
-            if !permissions.readonly() {
-                return None;
-            }
-            let mut writable = permissions.clone();
-            writable.set_readonly(false);
-            file.set_permissions(writable).ok()?;
-            Some((file, permissions))
-        });
+        let restore = self
+            .check_staged()
+            .ok()
+            .and_then(|()| std::fs::File::open(&self.path).ok())
+            .and_then(|file| {
+                let permissions = file.metadata().ok()?.permissions();
+                if !permissions.readonly() {
+                    return None;
+                }
+                let mut writable = permissions.clone();
+                writable.set_readonly(false);
+                file.set_permissions(writable).ok()?;
+                Some((file, permissions))
+            });
         let _ = std::fs::remove_dir_all(&self.directory);
         #[cfg(windows)]
         if let Some((file, permissions)) = restore {
@@ -368,7 +448,19 @@ pub fn file_matches_bytes(path: &Path, mut expected: &[u8]) -> Result<bool, Stri
 }
 
 fn open_comparison_input(path: &Path) -> Result<std::fs::File, String> {
-    crate::tags::bytes::open_regular(path).map_err(|error| format!("{}: {error}", path.display()))
+    regular_source(path)?;
+    let file = std::fs::File::open(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    if !file
+        .metadata()
+        .map_err(|error| error.to_string())?
+        .is_file()
+    {
+        return Err(format!(
+            "{}: source is not an ordinary file",
+            path.display()
+        ));
+    }
+    Ok(file)
 }
 
 fn confirm_comparison(
@@ -378,9 +470,7 @@ fn confirm_comparison(
 ) -> Result<bool, String> {
     let opened = file.metadata().map_err(|error| error.to_string())?;
     let current = regular_source(path)?;
-    if !crate::scan::same_file_snapshot(before, &opened)
-        || !crate::scan::same_file_snapshot(before, &current)
-    {
+    if !same_file_snapshot(before, &opened) || !same_file_snapshot(before, &current) {
         return Err(format!(
             "{}: file changed during comparison",
             path.display()
@@ -399,7 +489,7 @@ pub fn files_match(left: &Path, right: &Path) -> Result<bool, String> {
     confirm_comparison(left, &file, &before)
 }
 
-pub(super) fn file_matches_reader(
+pub fn file_matches_reader(
     mut left: impl std::io::Read,
     size: u64,
     path: &Path,
@@ -443,6 +533,28 @@ fn read_retry(reader: &mut impl std::io::Read, buffer: &mut [u8]) -> std::io::Re
             result => return result,
         }
     }
+}
+
+/// Compare size, timestamps and, on Unix, inode identity and status-change time.
+pub fn same_file_snapshot(before: &std::fs::Metadata, after: &std::fs::Metadata) -> bool {
+    if before.len() != after.len()
+        || before.modified().ok() != after.modified().ok()
+        || before.created().ok() != after.created().ok()
+    {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if before.dev() != after.dev()
+            || before.ino() != after.ino()
+            || before.ctime() != after.ctime()
+            || before.ctime_nsec() != after.ctime_nsec()
+        {
+            return false;
+        }
+    }
+    true
 }
 
 #[cfg(test)]

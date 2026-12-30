@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn colon_in_copy_destination_components_is_only_admitted_on_unix_like_paths() {
-    let directory = crate::store_lock::test_support::Directory::new("copy_colon_name");
+    let directory = tempfile::tempdir().unwrap();
     let base = directory.path();
     assert!(validate_destination(base, Path::new("Album/disc/take.wav")).is_ok());
     for relative in ["Album/disc:one/take.wav", "Album/take:mix.wav"] {
@@ -21,7 +21,7 @@ fn colon_in_copy_destination_components_is_only_admitted_on_unix_like_paths() {
 
 #[test]
 fn planned_staging_never_recreates_a_removed_copy_base() {
-    let directory = crate::store_lock::test_support::Directory::new("copy_removed_base");
+    let directory = tempfile::tempdir().unwrap();
     let base = directory.path().join("player");
     let relative = Path::new("Artist/Album/track.flac");
     std::fs::create_dir(&base).unwrap();
@@ -61,7 +61,7 @@ fn copy_comparison_cannot_accept_matching_prefixes_after_a_short_read() {
             Ok(1)
         }
     }
-    let directory = crate::store_lock::test_support::Directory::new("copy_short_read");
+    let directory = tempfile::tempdir().unwrap();
     let destination = directory.path().join("destination.flac");
     std::fs::write(&destination, b"abc").unwrap();
     let source = ShortSource {
@@ -90,7 +90,7 @@ fn a_destination_rewritten_after_its_bytes_were_compared_is_not_verified() {
             Ok(0)
         }
     }
-    let directory = crate::store_lock::test_support::Directory::new("copy_changed_comparison");
+    let directory = tempfile::tempdir().unwrap();
     let target = directory.path().join("output.flac");
     std::fs::write(&target, b"abc").unwrap();
     let source = ChangingSource {
@@ -118,7 +118,7 @@ fn copy_comparison_retries_interrupted_reads_before_data_and_eof() {
         }
     }
 
-    let directory = crate::store_lock::test_support::Directory::new("copy_read_interrupted");
+    let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("output.flac");
     std::fs::write(&path, b"abc").unwrap();
     for (data, expected) in [(b"abc".as_slice(), true), (b"abd".as_slice(), false)] {
@@ -133,7 +133,7 @@ fn copy_comparison_retries_interrupted_reads_before_data_and_eof() {
 
 #[test]
 fn planned_byte_comparison_checks_boundaries_lengths_and_errors_without_writing() {
-    let directory = crate::store_lock::test_support::Directory::new("planned_byte_comparison");
+    let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("playlist.m3u8");
     assert!(file_matches_bytes(&path, b"").is_err());
     assert!(file_matches_bytes(directory.path(), b"").is_err());
@@ -308,7 +308,7 @@ fn streaming_comparison_checks_bytes_beyond_the_first_buffer() {
 
 #[test]
 fn file_comparisons_reject_directories_on_either_side_before_comparing_sizes() {
-    let directory = crate::store_lock::test_support::Directory::new("compare-ordinary-files");
+    let directory = tempfile::tempdir().unwrap();
     let left = directory.path().join("source");
     let right = directory.path().join("destination");
     let folder = directory.path().join("folder");
@@ -337,21 +337,8 @@ fn duplicate_planned_paths_are_refused_without_touching_existing_outputs() {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("same.flac"), b"keep me").unwrap();
-    let item = super::super::Item {
-        image_member: None,
-        sacd: None,
-        source: PathBuf::from("source"),
-        relative: PathBuf::from("same.flac"),
-        size: 7,
-        kind: super::super::ItemKind::Audio,
-        convert: None,
-        contents: None,
-    };
-    let plan = super::super::Plan {
-        items: vec![item.clone(), item],
-        ..Default::default()
-    };
-    assert!(validate_filesystem_names(&dir, &plan).is_err());
+    let path = Path::new("same.flac");
+    assert!(validate_filesystem_names(&dir, [path, path]).is_err());
     assert_eq!(std::fs::read(dir.join("same.flac")).unwrap(), b"keep me");
     assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
     std::fs::remove_dir_all(dir).unwrap();
@@ -368,21 +355,8 @@ fn filesystem_preflight_refuses_unicode_aliases_outside_the_portable_vocabulary(
     std::fs::create_dir(dir.join(composed)).unwrap();
     let aliases = dir.join(decomposed).exists();
     std::fs::remove_dir(dir.join(composed)).unwrap();
-    let item = |folder: &str| super::super::Item {
-        image_member: None,
-        sacd: None,
-        source: PathBuf::from("source"),
-        relative: Path::new(folder).join("01.flac"),
-        size: 7,
-        kind: super::super::ItemKind::Audio,
-        convert: None,
-        contents: None,
-    };
-    let plan = super::super::Plan {
-        items: vec![item(composed), item(decomposed)],
-        ..Default::default()
-    };
-    let outcome = validate_filesystem_names(&dir, &plan);
+    let files = [composed, decomposed].map(|folder| Path::new(folder).join("01.flac"));
+    let outcome = validate_filesystem_names(&dir, files.iter().map(PathBuf::as_path));
     if aliases {
         assert!(
             outcome.is_err(),
@@ -427,11 +401,80 @@ fn explicit_replacement_works_on_a_requested_mount_without_changing_other_files(
 
 #[test]
 fn destination_validation_and_probes_never_recreate_a_missing_base() {
-    let dir = crate::store_lock::test_support::Directory::new("copy_disconnected_base");
+    let dir = tempfile::tempdir().unwrap();
     let base = dir.path().join("player");
 
     assert!(validate_destination(&base, Path::new("Album/01.flac")).is_err());
     assert!(validate_new_publication(&base).is_err());
-    assert!(validate_filesystem_names(&base, &super::super::Plan::default()).is_err());
+    assert!(validate_filesystem_names(&base, std::iter::empty()).is_err());
     assert!(!base.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_redirected_staging_directory_is_neither_published_nor_deleted() {
+    for replace in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().join("reader");
+        let target = base.join("book");
+        let other = dir.path().join("other");
+        std::fs::create_dir(&base).unwrap();
+        std::fs::create_dir(&other).unwrap();
+        let temp = TemporaryOutput::new_below(&base, Path::new("book")).unwrap();
+        std::fs::write(temp.path(), b"real").unwrap();
+        let impostor = other.join(temp.directory.file_name().unwrap());
+        std::fs::create_dir(&impostor).unwrap();
+        std::fs::write(impostor.join("output"), b"foreign").unwrap();
+        std::fs::rename(&base, dir.path().join("detached")).unwrap();
+        std::os::unix::fs::symlink(&other, &base).unwrap();
+        let result = if replace {
+            temp.publish()
+        } else {
+            temp.publish_new()
+        };
+        assert!(result.is_err());
+        assert!(!target.exists());
+        assert_eq!(std::fs::read(impostor.join("output")).unwrap(), b"foreign");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn dropping_a_detached_stage_preserves_the_directory_now_using_its_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let temp = TemporaryOutput::new(&dir.path().join("book")).unwrap();
+    let stage = temp.directory.clone();
+    std::fs::rename(&stage, dir.path().join("moved")).unwrap();
+    std::fs::create_dir(&stage).unwrap();
+    let file = stage.join("unrelated");
+    std::fs::write(&file, b"keep").unwrap();
+    drop(temp);
+    assert_eq!(std::fs::read(file).unwrap(), b"keep");
+}
+
+#[cfg(unix)]
+#[test]
+fn publication_refuses_a_symbolic_staged_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let other = dir.path().join("unrelated");
+    std::fs::write(&other, b"other").unwrap();
+    for replace in [false, true] {
+        let target = dir.path().join("book");
+        if replace {
+            std::fs::write(&target, b"previous").unwrap();
+        }
+        let temp = TemporaryOutput::new(&target).unwrap();
+        std::os::unix::fs::symlink(&other, temp.path()).unwrap();
+        let result = if replace {
+            temp.publish()
+        } else {
+            temp.publish_new()
+        };
+        assert!(result.is_err());
+        if replace {
+            assert_eq!(std::fs::read(&target).unwrap(), b"previous");
+        } else {
+            assert!(!target.exists());
+        }
+    }
 }

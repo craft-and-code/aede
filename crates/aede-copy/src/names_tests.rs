@@ -228,7 +228,7 @@ fn two_names_that_became_one_are_told_apart() {
 
 #[test]
 fn probing_names_does_not_recreate_a_missing_destination() {
-    let dir = crate::store_lock::test_support::Directory::new("missing-name-probe");
+    let dir = tempfile::tempdir().unwrap();
     let destination = dir.path().join("player").join("Music");
 
     assert!(restricts_names(&destination));

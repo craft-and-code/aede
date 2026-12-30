@@ -16,6 +16,8 @@ Root removal and exclusion changes still identify a temporarily unavailable fold
 
 During a scan, an excluded entry stays excluded if it has been replaced by a symbolic link. This also applies with `--follow-symlinks` when a parent directory is reached through an alias.
 
+A folder excluded before it exists may appear with different capitalization. On a volume that resolves both names to the same directory, the exclusion applies to the spelling found on disk. A case-sensitive volume keeps separate directories distinct.
+
 Removing a nested exclusion leaves any enclosing exclusion in effect. The command identifies the enclosing rule when it still covers the path.
 
 ## Syntax and arguments

@@ -18,7 +18,7 @@ use crate::tags::{self, RawTags};
 
 #[path = "scan_exclusions.rs"]
 mod retained_exclusions;
-pub use retained_exclusions::resolve_path_identity;
+pub use aede_roots::resolve_path_identity;
 
 /// Image file names recognised as album cover art, in order of preference.
 const COVER_NAMES: &[&str] = &["cover", "folder", "front", "albumart", "album", "artwork"];
@@ -669,27 +669,7 @@ fn file_metadata(path: &Path, follow_symlinks: bool) -> std::io::Result<std::fs:
     Ok(metadata)
 }
 
-/// Compare size, timestamps and, on Unix, inode identity and status-change time.
-pub fn same_file_snapshot(before: &std::fs::Metadata, after: &std::fs::Metadata) -> bool {
-    if before.len() != after.len()
-        || before.modified().ok() != after.modified().ok()
-        || before.created().ok() != after.created().ok()
-    {
-        return false;
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        if before.dev() != after.dev()
-            || before.ino() != after.ino()
-            || before.ctime() != after.ctime()
-            || before.ctime_nsec() != after.ctime_nsec()
-        {
-            return false;
-        }
-    }
-    true
-}
+pub use aede_copy::same_file_snapshot;
 
 /// Rebuilds a cached file without inspecting an inaccessible directory.
 fn cached_file(file: &model::AudioFile) -> ScannedFile {
@@ -878,7 +858,7 @@ struct Walker<'a> {
     offline_targets: BTreeSet<PathBuf>,
     /// Offline paths reached by the walk, including any published alias spellings.
     offline: HashSet<PathBuf>,
-    exclusions: retained_exclusions::Exclusions<'a>,
+    exclusions: retained_exclusions::Exclusions,
 }
 
 const VOLUME_UNAVAILABLE: &str = "watched volume is not mounted";

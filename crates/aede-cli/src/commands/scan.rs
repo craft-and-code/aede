@@ -1,5 +1,6 @@
 //! Scanning folders and managing the watched folder list.
 
+use aede_roots::{Action, traversal_roots as dedupe_roots};
 use std::collections::HashMap;
 use std::error::Error;
 use std::path::{Path, PathBuf};
@@ -280,50 +281,6 @@ fn resolve_roots(
     Ok(dedupe_roots(roots, unavailable))
 }
 
-/// Removes duplicates and roots covered by an ordinary parent traversal.
-/// Explicit roots must survive adding a parent that would skip their path or
-/// cannot currently reach them.
-fn dedupe_roots(mut roots: Vec<PathBuf>, unavailable: &[(PathBuf, PathBuf)]) -> Vec<PathBuf> {
-    let mut walkable = HashMap::new();
-    let mut covers = |parent: &Path, child: &Path| {
-        // An empty mountpoint is not proof that the parent can scan the volume.
-        if unavailable
-            .iter()
-            .any(|(raw, identity)| child.starts_with(raw) || child.starts_with(identity))
-        {
-            return false;
-        }
-        child.strip_prefix(parent).is_ok_and(|suffix| {
-            !suffix.components().any(|part| {
-                matches!(part, std::path::Component::Normal(name) if name.to_string_lossy().starts_with('.'))
-            }) && child
-                .ancestors()
-                .take_while(|ancestor| ancestor.starts_with(parent))
-                .all(|ancestor| {
-                    let is_explicit_root = ancestor == parent;
-                    *walkable
-                        .entry((ancestor.to_path_buf(), is_explicit_root))
-                        .or_insert_with(|| {
-                            (is_explicit_root
-                                || ancestor.symlink_metadata().is_ok_and(|meta| meta.is_dir()))
-                                && ancestor.read_dir().is_ok()
-                        })
-                })
-        })
-    };
-    roots.sort();
-    roots.dedup();
-    let mut kept: Vec<PathBuf> = Vec::new();
-    for root in roots {
-        if kept.iter().any(|parent| covers(parent, &root)) {
-            continue;
-        }
-        kept.retain(|child| !covers(&root, child));
-        kept.push(root);
-    }
-    kept
-}
-
 /// Publish the edited policy with the scan that applies it, or save just the
 /// policy when the user explicitly defers the scan.
 fn take_effect(args: &Args, catalog: &Catalog, message: &str, pending: &str) -> Res {
@@ -382,22 +339,26 @@ pub fn roots(args: &Args) -> Res {
     // watched and what is deliberately not watched are one question, and a
     // user asking "what does Aède look at" should get one screen.
     if let Some(folder) = exclusion {
-        let removable = if remove {
-            catalog.excluded.as_slice()
-        } else {
-            &[]
-        };
-        let wanted = super::path_key(&root_identity::resolve_change(folder, removable)?)?;
+        let edit = aede_roots::plan(
+            if remove {
+                Action::Include
+            } else {
+                Action::Exclude
+            },
+            Path::new(folder),
+            catalog.excluded.iter().map(Path::new),
+        )?;
+        let wanted = super::path_key(&edit.path)?;
         if remove {
-            let before = catalog.excluded.len();
             catalog.excluded.retain(|f| f != &wanted);
-            if catalog.excluded.len() == before {
-                return Err(format!("\"{folder}\" is not excluded").into());
-            }
+            // Catalogue paths can retain another platform’s drive, UNC or
+            // verbatim syntax, which the host's Path cannot interpret.
             if let Some(parent) = catalog
                 .excluded
                 .iter()
                 .find(|parent| text::is_under(&wanted, parent))
+                .map(String::as_str)
+                .or_else(|| edit.enclosing.as_deref().and_then(Path::to_str))
             {
                 return take_effect(
                     args,
@@ -422,9 +383,6 @@ pub fn roots(args: &Args) -> Res {
                 "it will be read again at the next scan",
             );
         }
-        if catalog.excluded.contains(&wanted) {
-            return Err(format!("\"{folder}\" is already excluded").into());
-        }
         catalog.excluded.push(wanted);
         catalog.excluded.sort();
         return take_effect(
@@ -443,12 +401,13 @@ pub fn roots(args: &Args) -> Res {
     // its value, which made one option mean two things — a flag on `love`, a
     // value here — and an option with two meanings is one nobody can predict.
     if let Some(target) = removal {
-        let wanted = super::path_key(&root_identity::resolve_change(target, &catalog.roots)?)?;
-        let before = catalog.roots.len();
+        let edit = aede_roots::plan(
+            Action::RemoveRoot,
+            Path::new(target),
+            catalog.roots.iter().map(Path::new),
+        )?;
+        let wanted = super::path_key(&edit.path)?;
         catalog.roots.retain(|r| r != &wanted);
-        if catalog.roots.len() == before {
-            return Err(format!("\"{target}\" is not a watched folder").into());
-        }
         take_effect(
             args,
             &catalog,
