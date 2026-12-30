@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/aede-moods", "crates/aede-accounts", "crates/aede-annotations", "crates/aede-collections", "crates/aede-history", "crates/aede-query", "crates/aede-core", "crates/aede-devices", "crates/aede-server", "crates/aede-cli", "crates/aede-dsp", "crates/aede-audio", "crates/aede-presets", "crates/aede-autoeq", "crates/aede-mcp"]
+members = ["crates/aede-moods", "crates/aede-accounts", "crates/aede-annotations", "crates/aede-collections", "crates/aede-history", "crates/aede-query", "crates/aede-core", "crates/aede-devices", "crates/aede-server", "crates/aede-cli", "crates/aede-dsp", "crates/aede-audio", "crates/aede-presets", "crates/aede-autoeq", "crates/aede-mcp-runtime", "crates/aede-mcp"]
 exclude = ["vendor/dst-decoder-0.1.2", "vendor/alsa-0.11.0", "vendor/symphonia-bundle-flac-0.5.5", "vendor/symphonia-format-mkv-0.5.5", "vendor/symphonia-codec-vorbis-0.5.5", "desktop"]
 
 [workspace.package]
@@ -11,6 +11,7 @@ repository = "https://github.com/craft-and-code/aede"
 rust-version = "1.89"
 
 [workspace.dependencies]
+rmcp = { version = "=3.11.0", default-features = false, features = ["server", "macros", "schemars", "transport-io"] }
 # Reviewed analysis and spectrogram revision. Keep both crates on the same commit.
 flaccompagnon-core = { git = "https://github.com/craft-and-code/FlacCompagnon", rev = "6aee91d2d667e74e3efd57cf64ebe7dfd80e3244" }
 # Tag reading for the containers Aede has no parser of its own for.

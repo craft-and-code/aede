@@ -144,13 +144,24 @@ version = "0.1.0"
 name = "aede-mcp"
 version = "0.8.0"
 dependencies = [
- "aede-server",
+ "aede-mcp-runtime",
  "reqwest",
  "rmcp",
  "schemars",
  "serde",
  "serde_json",
  "tokio",
+]
+
+[[package]]
+name = "aede-mcp-runtime"
+version = "0.1.0"
+dependencies = [
+ "rmcp",
+ "rustix",
+ "serde_json",
+ "tokio",
+ "windows",
 ]
 
 [[package]]
@@ -181,11 +192,11 @@ dependencies = [
  "aede-core",
  "aede-devices",
  "aede-dsp",
+ "aede-mcp-runtime",
  "aede-moods",
  "axum",
  "hyper",
  "hyper-util",
- "rustix",
  "rustls",
  "rustls-pki-types",
  "serde",

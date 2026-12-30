@@ -6,13 +6,13 @@ use rmcp::{
 };
 use tokio::sync::watch;
 
-pub(crate) struct Stdio {
+pub struct Stdio {
     inner: AsyncRwTransport<RoleServer, tokio::io::Stdin, tokio::io::Stdout>,
     failure: watch::Sender<bool>,
     failed: watch::Receiver<bool>,
 }
 
-pub(crate) fn transport() -> Stdio {
+pub fn transport() -> Stdio {
     let (input, output) = rmcp::transport::stdio();
     let (failure, failed) = watch::channel(false);
     Stdio {
@@ -31,8 +31,15 @@ impl Transport<RoleServer> for Stdio {
     ) -> impl Future<Output = Result<(), Self::Error>> + Send + 'static {
         let send = self.inner.send(item);
         let failure = self.failure.clone();
+        let mut closed = self.failed.clone();
         async move {
-            let result = send.await;
+            let result = tokio::select! {
+                biased;
+                _ = closed.wait_for(|done| *done) => {
+                    return Err(std::io::ErrorKind::BrokenPipe.into());
+                }
+                result = send => result,
+            };
             // The SDK reports send failures to the request, but keeps reading stdin.
             // With no response channel that connection can no longer own CLI work.
             if result.is_err() {
@@ -54,6 +61,9 @@ impl Transport<RoleServer> for Stdio {
     }
 
     async fn close(&mut self) -> Result<(), Self::Error> {
+        // The SDK has finished draining replies. A full, unread pipe can
+        // still hold the async writer lock that inner.close() needs.
+        self.failure.send_replace(true);
         self.inner.close().await
     }
 }

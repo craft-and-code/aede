@@ -1,16 +1,16 @@
-//! Only the configured Aède executable can start a job; client text is always an argument vector.
+//! Only the configured executable can start a job; client text is always an argument vector.
 use crate::capture::{self, Pipe};
-use aede_server::owned_process::ProcessGroup;
+use crate::{Profile, owned_process::ProcessGroup};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
     io::Write,
-    path::{Path, PathBuf},
+    path::PathBuf,
     process::{Child, Command, ExitStatus, Stdio},
     sync::{Arc, Mutex},
 };
 
-pub(crate) struct Job {
+struct Job {
     child: Child,
     group: ProcessGroup,
     stdout: Pipe,
@@ -39,6 +39,10 @@ impl Job {
                 .map_err(|_| "CLI input status unavailable")?
                 .0
         {
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            if !self.retire_exited_group()? {
+                return Ok(());
+            }
             self.exit = self
                 .child
                 .try_wait()
@@ -46,6 +50,34 @@ impl Job {
         }
         Ok(())
     }
+
+    // A descendant can close both output pipes and keep working. Observe the
+    // leader without reaping it so the group ID cannot be reused under us.
+    // On Windows the job object owns descendants independently of the PID.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn retire_exited_group(&mut self) -> Result<bool, String> {
+        use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};
+
+        let pid = Pid::from_child(&self.child);
+        let flags = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
+        let status = rustix::io::retry_on_intr(|| waitid(WaitId::Pid(pid), flags))
+            .map_err(|error| format!("Cannot inspect CLI process status: {error}"))?;
+        if !status.is_some_and(|s| s.exited() || s.killed() || s.dumped()) {
+            return Ok(false);
+        }
+        if let Err(error) = self.group.terminate(&mut self.child) {
+            // Darwin returns EPERM for a group containing only its zombie
+            // leader. This exception applies only after observing exit.
+            let empty = error.raw_os_error() == Some(rustix::io::Errno::SRCH.raw_os_error())
+                || (cfg!(target_os = "macos")
+                    && error.kind() == std::io::ErrorKind::PermissionDenied);
+            if !empty {
+                return Err(format!("Cannot retire owned CLI process group: {error}"));
+            }
+        }
+        Ok(true)
+    }
+
     fn stop(&mut self) -> Result<(), String> {
         self.update()?;
         if self.exit.is_none() {
@@ -84,7 +116,7 @@ impl Job {
             .map_err(|_| "CLI input status unavailable")?;
         Ok(
             json!({"job":id,"running":self.exit.is_none(),"exit_code":self.exit.and_then(|e|e.code()),
-            "success":self.exit.map(|e|e.success()),"stopped":self.stopped,"stdout":stdout,"stderr":stderr,
+            "success":self.exit.map(|e|e.success() && !self.stopped),"stopped":self.stopped,"stdout":stdout,"stderr":stderr,
             "input_complete":input.0,"input_error":input.1}),
         )
     }
@@ -92,11 +124,12 @@ impl Job {
 impl Drop for Job {
     fn drop(&mut self) {
         if let Err(error) = self.stop() {
-            eprintln!("aede-mcp cleanup: {error}");
+            eprintln!("MCP CLI cleanup: {error}");
         }
     }
 }
 pub(crate) struct Jobs {
+    profile: Profile,
     executable: PathBuf,
     data: PathBuf,
     next: u64,
@@ -104,14 +137,37 @@ pub(crate) struct Jobs {
     jobs: BTreeMap<u64, Job>,
 }
 impl Jobs {
-    pub(crate) fn new(executable: PathBuf, data: PathBuf) -> Result<Self, String> {
+    pub(crate) fn new(
+        profile: Profile,
+        executable: PathBuf,
+        data: PathBuf,
+    ) -> Result<Self, String> {
         if !data.is_absolute() || !executable.is_absolute() || !executable.is_file() {
             return Err(
                 "CLI executable and catalogue directory need absolute paths; executable must exist"
                     .into(),
             );
         }
+        match data.metadata() {
+            Ok(meta) if meta.is_dir() => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            _ => {
+                return Err(format!(
+                    "{} must name a catalogue directory",
+                    profile.data_env
+                ));
+            }
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let meta = executable.metadata().map_err(|error| error.to_string())?;
+            if meta.permissions().mode() & 0o111 == 0 {
+                return Err(format!("{} must name an executable file", profile.cli_env));
+            }
+        }
         Ok(Self {
+            profile,
             executable,
             data,
             next: 0,
@@ -134,10 +190,10 @@ impl Jobs {
                 .any(|a| a.contains('\0') || a == "--data" || a.starts_with("--data="))
             || input.as_ref().is_some_and(|s| s.len() > 1024 * 1024)
         {
-            return Err(
-                "Invalid CLI arguments/input; the catalogue directory is fixed by AEDE_MCP_DATA"
-                    .into(),
-            );
+            return Err(format!(
+                "Invalid CLI arguments/input; the catalogue directory is fixed by {}",
+                self.profile.data_env
+            ));
         }
         for job in self.jobs.values_mut() {
             job.update()?;
@@ -145,23 +201,27 @@ impl Jobs {
         if self.jobs.values().filter(|j| j.exit.is_none()).count() >= 4 {
             return Err("Four CLI jobs are already running; finish or stop one first".into());
         }
-        while self.jobs.len() >= 16 {
+        // Reserve capacity logically. A failed spawn must leave all previous
+        // results and the next public identifier untouched.
+        let evict = if self.jobs.len() >= 16 {
             let id = self
                 .jobs
                 .iter()
                 .find(|(_, j)| j.exit.is_some())
                 .map(|(id, _)| *id)
                 .ok_or("CLI job retention limit reached")?;
-            self.jobs.remove(&id);
-        }
-        self.next = self
+            Some(id)
+        } else {
+            None
+        };
+        let next = self
             .next
             .checked_add(1)
             .ok_or("CLI job identifier limit reached")?;
         let mut command = Command::new(&self.executable);
         command
             .args(arguments)
-            .env("AEDE_HOME", &self.data)
+            .env(self.profile.home_env, &self.data)
             .stdin(if input.is_some() {
                 Stdio::piped()
             } else {
@@ -169,8 +229,12 @@ impl Jobs {
             })
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        let (mut child, group) = ProcessGroup::spawn(&mut command)
-            .map_err(|error| format!("Could not start configured Aède executable: {error}"))?;
+        let (mut child, group) = ProcessGroup::spawn(&mut command).map_err(|error| {
+            format!(
+                "Could not start configured {} executable: {error}",
+                self.profile.name
+            )
+        })?;
         let prepare = || -> Result<_, String> {
             let stdout = capture::drain(child.stdout.take().ok_or("Missing CLI output pipe")?)?;
             let stderr = capture::drain(child.stderr.take().ok_or("Missing CLI error pipe")?)?;
@@ -179,7 +243,7 @@ impl Jobs {
                 let mut writer = child.stdin.take().ok_or("Missing CLI input pipe")?;
                 let held = error.clone();
                 std::thread::Builder::new()
-                    .name("aede-mcp-input".into())
+                    .name("mcp-cli-input".into())
                     .spawn(move || {
                         let failed = writer.write_all(input.as_bytes()).is_err();
                         drop(writer);
@@ -206,8 +270,12 @@ impl Jobs {
                 return Err(error);
             }
         };
+        if let Some(id) = evict {
+            self.jobs.remove(&id);
+        }
+        self.next = next;
         self.jobs.insert(
-            self.next,
+            next,
             Job {
                 child,
                 group,
@@ -232,18 +300,6 @@ impl Jobs {
         self.jobs.clear();
     }
 }
-pub(crate) fn configured_paths() -> Result<(PathBuf, PathBuf), Box<dyn std::error::Error>> {
-    let data = PathBuf::from(std::env::var_os("AEDE_MCP_DATA").ok_or("Set AEDE_MCP_DATA")?);
-    let executable = match std::env::var_os("AEDE_MCP_CLI") {
-        Some(path) => PathBuf::from(path),
-        None => std::env::current_exe()?
-            .parent()
-            .unwrap_or(Path::new("."))
-            .join(format!("aede{}", std::env::consts::EXE_SUFFIX)),
-    };
-    Ok((executable, data))
-}
-
 #[cfg(test)]
 #[path = "jobs_tests.rs"]
 mod tests;

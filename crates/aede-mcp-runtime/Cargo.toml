@@ -1,0 +1,23 @@
+[package]
+name = "aede-mcp-runtime"
+version = "0.1.0"
+description = "Owned local CLI jobs and MCP stdio transport for Aède and Zénodote"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[features]
+default = ["stdio"]
+stdio = ["dep:rmcp", "dep:tokio", "dep:serde_json"]
+
+[dependencies]
+rmcp = { workspace = true, optional = true }
+tokio = { workspace = true, optional = true, features = ["macros"] }
+serde_json = { workspace = true, optional = true }
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1.1.6", features = ["process"] }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "=0.62.2", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Diagnostics_ToolHelp", "Win32_System_JobObjects", "Win32_System_Threading"] }

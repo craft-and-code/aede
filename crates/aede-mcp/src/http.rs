@@ -332,7 +332,9 @@ impl Aede {
 impl ServerHandler for Aede {}
 
 pub(crate) async fn run() -> Result<(), Box<dyn Error>> {
-    let service = Aede::configure()?.serve(crate::stdio::transport()).await?;
+    let service = Aede::configure()?
+        .serve(aede_mcp_runtime::transport())
+        .await?;
     service.waiting().await?;
     Ok(())
 }

@@ -109,7 +109,7 @@ mod file_tags;
 mod lyrics;
 mod models;
 mod network_audio;
-pub mod owned_process;
+pub use aede_mcp_runtime::owned_process;
 mod parental;
 mod personal;
 mod playback_api;

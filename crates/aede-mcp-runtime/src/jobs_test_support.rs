@@ -1,5 +1,12 @@
 use super::super::*;
-use std::io::Read;
+use std::{io::Read, path::Path};
+const PROFILE: Profile = Profile {
+    name: "Fixture",
+    binary: "fixture",
+    home_env: "FIXTURE_HOME",
+    data_env: "FIXTURE_MCP_DATA",
+    cli_env: "FIXTURE_MCP_CLI",
+};
 pub(super) struct Folder(pub(super) PathBuf);
 impl Folder {
     pub(super) fn new() -> Self {
@@ -24,7 +31,7 @@ pub(super) fn arguments() -> Vec<String> {
         .into()
 }
 pub(super) fn runner(folder: &Folder) -> Jobs {
-    Jobs::new(std::env::current_exe().unwrap(), folder.0.clone()).unwrap()
+    Jobs::new(PROFILE, std::env::current_exe().unwrap(), folder.0.clone()).unwrap()
 }
 pub(super) fn complete(jobs: &mut Jobs, id: u64) -> Value {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
@@ -47,7 +54,7 @@ pub(super) fn complete(jobs: &mut Jobs, id: u64) -> Value {
 #[test]
 fn child() {
     // Only a deliberately spawned fixture gets this process-local catalogue location.
-    let Some(home) = std::env::var_os("AEDE_HOME") else {
+    let Some(home) = std::env::var_os("FIXTURE_HOME") else {
         return;
     };
     if !Path::new(&home)
@@ -65,11 +72,20 @@ fn child() {
         reason = "This fixture deliberately exits before its child; the owning job must retire the inherited process group."
     )]
     if value["descendant"] == true {
-        Command::new(std::env::current_exe().unwrap())
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        command
             .args(["--exact", "jobs::tests::support::descendant", "--nocapture"])
-            .stdin(Stdio::null())
-            .spawn()
-            .unwrap();
+            .stdin(Stdio::null());
+        if value["silent"] == true {
+            command.stdout(Stdio::null()).stderr(Stdio::null());
+        }
+        command.spawn().unwrap();
+        let marker = Path::new(&home).join("descendant-address");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !marker.exists() {
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
     }
     if value["sleep"] == true {
         std::thread::sleep(std::time::Duration::from_secs(20));
@@ -83,7 +99,7 @@ fn child() {
 
 #[test]
 fn descendant() {
-    let Some(home) = std::env::var_os("AEDE_HOME") else {
+    let Some(home) = std::env::var_os("FIXTURE_HOME") else {
         return;
     };
     if !Path::new(&home)
@@ -93,10 +109,13 @@ fn descendant() {
         return;
     }
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    std::fs::write(
-        Path::new(&home).join("descendant-address"),
-        listener.local_addr().unwrap().to_string(),
-    )
-    .unwrap();
-    std::thread::sleep(std::time::Duration::from_secs(20));
+    let marker = Path::new(&home).join("descendant-address");
+    let pending = marker.with_extension("tmp");
+    std::fs::write(&pending, listener.local_addr().unwrap().to_string()).unwrap();
+    std::fs::rename(pending, &marker).unwrap();
+    // Bound the fixture even if the group cleanup under test failed.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while marker.exists() && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
 }

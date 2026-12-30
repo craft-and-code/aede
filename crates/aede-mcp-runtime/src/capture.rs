@@ -34,7 +34,7 @@ pub(crate) fn drain(mut reader: impl Read + Send + 'static) -> Result<Pipe, Stri
     let pipe = Arc::new(Mutex::new(Output::default()));
     let held = pipe.clone();
     std::thread::Builder::new()
-        .name("aede-mcp-output".into())
+        .name("mcp-cli-output".into())
         .spawn(move || {
             let mut buffer = [0; 8192];
             loop {

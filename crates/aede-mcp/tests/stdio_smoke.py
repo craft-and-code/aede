@@ -310,6 +310,20 @@ if os.name == "posix":
 if os.name == "posix":
     for local in [True, False]:
         verify_broken_output(binary, base_env, local)
+    verify_broken_output(binary, base_env, True, stalled=True)
+
+# A delegated CLI worker may have a forced catalogue and simulated TTY.
+# These inherited settings cannot be used for a standalone MCP launcher.
+with tempfile.TemporaryDirectory() as directory:
+    env = dict(base_env, AEDE_MCP_CLI=str(cli), AEDE_MCP_DATA=directory,
+               AEDE_DELEGATED_CHILD="1", AEDE_DELEGATED_DATA_DIR=str(Path(directory) / "other"))
+    refused = subprocess.run([binary], env=env, input="", capture_output=True, text=True, timeout=5)
+    assert refused.returncode and "AEDE_DELEGATED_CHILD" in refused.stderr, refused
+
+    if os.name == "posix":
+        env = dict(base_env, AEDE_MCP_CLI=str(cli), AEDE_MCP_DATA=directory + "/\udcff")
+        refused = subprocess.run([binary], env=env, input="", capture_output=True, text=True, timeout=5)
+        assert refused.returncode and "AEDE_MCP_DATA" in refused.stderr, refused
 
 # Conflicting profiles must fail before accepting a request or exposing CLI tools.
 conflict = subprocess.run([binary], input="", capture_output=True, text=True,
