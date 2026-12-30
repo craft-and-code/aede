@@ -157,38 +157,19 @@ fn backup(path: &Path) -> Result<(), StoreError> {
     let parent = path
         .parent()
         .ok_or(StoreError::Invalid("missing catalogue directory"))?;
-    let destination = free_backup_path(parent)?;
-    let output = crate::copy::TemporaryOutput::new(&destination).map_err(io::Error::other)?;
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    drop(options.open(output.path())?);
+    let destination = MIGRATION_BACKUPS
+        .next_path(parent)?
+        .ok_or(StoreError::Invalid(
+            "catalogue migration backup limit reached",
+        ))?;
+    let output = aede_db::Image::create(&destination)?;
     read_connection(path)?.backup(
         rusqlite::MAIN_DB,
         output.path(),
         None::<fn(rusqlite::backup::Progress)>,
     )?;
-    output.publish_new().map_err(io::Error::other)?;
+    output.publish()?;
     Ok(())
-}
-
-fn free_backup_path(parent: &Path) -> Result<std::path::PathBuf, StoreError> {
-    for number in 0..MIGRATION_BACKUP_LIMIT {
-        let candidate = parent.join(migration_backup_name(number));
-        // A dangling link occupies the name even when its target is offline.
-        match candidate.symlink_metadata() {
-            Ok(_) => {}
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(candidate),
-            Err(error) => return Err(error.into()),
-        }
-    }
-    Err(StoreError::Invalid(
-        "catalogue migration backup limit reached",
-    ))
 }
 
 pub(super) fn table(kind: &str) -> Result<&'static str, StoreError> {

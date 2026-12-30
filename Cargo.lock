@@ -56,11 +56,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "aede-backup"
+version = "0.1.0"
+dependencies = [
+ "aede-copy",
+ "tempfile",
+]
+
+[[package]]
+name = "aede-catalogue"
+version = "0.1.0"
+
+[[package]]
 name = "aede-cli"
 version = "0.8.0"
 dependencies = [
  "aede-audio",
  "aede-autoeq",
+ "aede-catalogue",
  "aede-convert",
  "aede-core",
  "aede-devices",
@@ -105,8 +118,11 @@ dependencies = [
  "aede-accounts",
  "aede-annotations",
  "aede-audio",
+ "aede-backup",
+ "aede-catalogue",
  "aede-collections",
  "aede-copy",
+ "aede-db",
  "aede-dsp",
  "aede-history",
  "aede-moods",
@@ -125,6 +141,14 @@ dependencies = [
  "symphonia",
  "ureq",
  "zune-jpeg",
+]
+
+[[package]]
+name = "aede-db"
+version = "0.1.0"
+dependencies = [
+ "aede-copy",
+ "tempfile",
 ]
 
 [[package]]

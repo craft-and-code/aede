@@ -4,7 +4,7 @@
 aede migrate-sqlite --data "/chemin/vers/les-données-aede"
 ```
 
-Aède crée `catalog.sqlite3` à partir de la bibliothèque du dossier choisi et conserve `catalog.json` comme copie d’avant migration. La commande accepte aussi un dossier vide pour choisir SQLite avant le premier scan. Les bases SQLite au schéma 1 passent aux tables dédiées et typées du schéma 2 dans une seule transaction, après création d’une copie protégée `catalog-v1-N.sqlite3.bak` incluant les pages WAL validées. Un nom déjà occupé est écarté même s’il s’agit d’un lien dont la cible est indisponible. La migration conserve les identifiants, les clés, l’ordre des données et les fichiers JSON personnels ou de comptes.
+Aède crée `catalog.sqlite3` à partir de la bibliothèque du dossier choisi et conserve `catalog.json` comme copie d’avant migration. La commande accepte aussi un dossier vide pour choisir SQLite avant le premier scan. Les bases SQLite au schéma 1 passent aux tables dédiées et typées du schéma 2 dans une seule transaction, après création d’une copie protégée `catalog-v1-N.sqlite3.bak` incluant les pages WAL validées. Aède écarte les noms déjà occupés, y compris les liens dont la cible est indisponible et les noms pour lesquels il reste un fichier SQLite `-wal`, `-shm` ou `-journal`. La migration conserve les identifiants, les clés, l’ordre des données et les fichiers JSON personnels ou de comptes.
 
 Si `catalog.json` est un lien symbolique vers un catalogue lisible, le lien et sa cible restent en place. Si la cible est absente ou illisible, la migration s’arrête avant de créer le catalogue SQLite ou d’extraire les conclusions intégrées au JSON.
 

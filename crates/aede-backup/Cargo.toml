@@ -1,0 +1,14 @@
+[package]
+name = "aede-backup"
+version = "0.1.0"
+description = "Stable archive reads and protected backup publication for Aède and Zénodote"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+aede-copy = { version = "0.1", path = "../aede-copy" }
+
+[dev-dependencies]
+tempfile = "3"

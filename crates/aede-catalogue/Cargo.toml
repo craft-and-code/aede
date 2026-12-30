@@ -1,0 +1,8 @@
+[package]
+name = "aede-catalogue"
+version = "0.1.0"
+description = "Catalogue tables and deterministic JSON report discovery for Aède and Zénodote"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true

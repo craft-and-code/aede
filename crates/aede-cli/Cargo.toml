@@ -20,6 +20,7 @@ fetch = ["aede-core/fetch", "aede-server/fetch", "aede-autoeq/network"]
 dop-alsa = ["aede-audio/dop-alsa"]
 
 [dependencies]
+aede-catalogue = { version = "0.1", path = "../aede-catalogue" }
 aede-roots = { version = "0.1", path = "../aede-roots" }
 aede-convert = { version = "0.1", path = "../aede-convert" }
 aede-autoeq = { path = "../aede-autoeq" }

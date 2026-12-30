@@ -30,7 +30,7 @@
 //! Parental capture applies committed account resets so the archive contains
 //! effective restrictions rather than superseded raw policy rows.
 
-use std::io::Read;
+use aede_backup::read_document;
 use std::path::{Path, PathBuf};
 
 use crate::accounts::Accounts;
@@ -343,17 +343,7 @@ fn write_with_mode(backup: &Backup, path: &Path, replace: bool) -> Result<(), St
     if !matches!(backup.accounts, Part::Empty) || !matches!(backup.parental, Part::Empty) {
         crate::accounts::check_private_file(path)?;
     }
-    let parent = path
-        .parent()
-        .filter(|path| !path.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
-    if !std::fs::metadata(parent)?.is_dir() {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::NotADirectory,
-            "backup parent is not a folder",
-        )
-        .into());
-    }
+    aede_backup::check_parent(path)?;
     // Pretty rather than compact, and deliberately: this file exists to be
     // opened by a worried person, and half of what it is for is that they can
     // see their notes are in there.
@@ -377,61 +367,17 @@ fn read_with_open(
     path: &Path,
     open: impl FnOnce(&Path) -> std::io::Result<std::fs::File>,
 ) -> Result<Backup, StoreError> {
-    let path_metadata = std::fs::symlink_metadata(path)?;
-    let inspected = std::fs::metadata(path)?;
-    check_regular_source(&inspected)?;
-    let mut file = open(path)?;
-    let opened = file.metadata()?;
-    check_regular_source(&opened)?;
-    check_unchanged_source(&inspected, &opened)?;
-    let text = read_document(&mut file, opened.len())?;
-    check_unchanged_source(&opened, &file.metadata()?)?;
-    check_unchanged_source(&opened, &std::fs::metadata(path)?)?;
+    let mut source = aede_backup::Source::open_with(path, open)?;
+    let text = read_document(&mut source.file, source.opened.len())?;
+    source.verify()?;
     let value = crate::json::parse_unique_keys(&text).map_err(StoreError::BackupParse)?;
     let backup = from_json(&value)?;
     if !matches!(backup.accounts, Part::Empty) || !matches!(backup.parental, Part::Empty) {
-        crate::accounts::validate_private_read(&path_metadata, &opened)?;
-        crate::accounts::validate_private_read(&opened, &file.metadata()?)?;
-        crate::accounts::validate_private_read(&opened, &std::fs::symlink_metadata(path)?)?;
+        crate::accounts::validate_private_read(&source.link, &source.opened)?;
+        crate::accounts::validate_private_read(&source.opened, &source.file.metadata()?)?;
+        crate::accounts::validate_private_read(&source.opened, &std::fs::symlink_metadata(path)?)?;
     }
     Ok(backup)
-}
-
-fn check_regular_source(metadata: &std::fs::Metadata) -> Result<(), StoreError> {
-    if !metadata.is_file() {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            "backup source is not an ordinary file",
-        )
-        .into());
-    }
-    Ok(())
-}
-
-fn check_unchanged_source(
-    inspected: &std::fs::Metadata,
-    current: &std::fs::Metadata,
-) -> Result<(), StoreError> {
-    inspected.modified()?;
-    if !crate::scan::same_file_snapshot(inspected, current) {
-        return Err(std::io::Error::other("backup source changed while reading; retry").into());
-    }
-    Ok(())
-}
-
-fn read_document(input: &mut impl Read, expected: u64) -> Result<String, StoreError> {
-    let limit = expected.checked_add(1).ok_or_else(|| {
-        std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
-            "backup source is too large",
-        )
-    })?;
-    let mut text = String::new();
-    input.take(limit).read_to_string(&mut text)?;
-    if text.len() as u64 != expected {
-        return Err(std::io::Error::other("backup source changed while reading; retry").into());
-    }
-    Ok(text)
 }
 
 // A promotion commits its reset with credentials, so raw parental bytes can still

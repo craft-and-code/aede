@@ -409,22 +409,7 @@ fn resolved_path(path: &Path) -> std::io::Result<PathBuf> {
 /// sheet otherwise. The alternative — a `sep=;` line at the top of the file —
 /// is understood by Excel alone and corrupts the file for every other reader.
 pub(super) fn separator(args: &Args) -> Result<char, Box<dyn std::error::Error>> {
-    match args.value("separator") {
-        None => Ok(','),
-        Some("tab") => Ok('\t'),
-        Some(value) => {
-            let mut chars = value.chars();
-            match (chars.next(), chars.next()) {
-                (Some('"' | '\r' | '\n'), None) => {
-                    Err("--separator cannot be a double quote, carriage return or newline".into())
-                }
-                (Some(c), None) => Ok(c),
-                _ => Err(
-                    format!("--separator takes one character, or \"tab\": got \"{value}\"").into(),
-                ),
-            }
-        }
-    }
+    Ok(aede_catalogue::separator(args.value("separator"))?)
 }
 
 /// Writes the albums on screen as a table, in whichever format was asked for.

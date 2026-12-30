@@ -355,12 +355,12 @@ fn legacy_upgrade_skips_snapshot_names_occupied_by_dangling_links() {
     let path = dir.path().join(FILE);
     let catalog = tests::sample();
     legacy(&path, &catalog);
-    let reserved = dir.path().join(migration_backup_name(0));
+    let reserved = dir.path().join(MIGRATION_BACKUPS.name(0));
     let missing = Path::new("offline-snapshot.sqlite3");
     std::os::unix::fs::symlink(missing, &reserved).unwrap();
 
     assert!(migrate(dir.path()).unwrap());
-    let snapshot = dir.path().join(migration_backup_name(1));
+    let snapshot = dir.path().join(MIGRATION_BACKUPS.name(1));
     let expected = super::super::to_json(&catalog);
     assert_eq!(
         super::super::to_json(&load(&snapshot).unwrap().unwrap()),
