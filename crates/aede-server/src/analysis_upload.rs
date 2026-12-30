@@ -160,9 +160,14 @@ pub(super) async fn availability(
         let held = state.catalog.blocking_read();
         let catalog = held.as_ref().ok_or_else(unavailable)?;
         let id = reference.resolve(catalog).ok_or_else(unavailable)?;
-        let present = analysis::archive::has_report(catalog, id).map_err(|_| storage_error())?;
+        use analysis::archive::ReportStatus;
+        let status = analysis::archive::report_status(catalog, id).map_err(|_| storage_error())?;
         auth::confirm_access(state, &identity)?;
-        Ok(serde_json::json!({"reference":reference.to_token(),"report_present":present}))
+        Ok(serde_json::json!({
+            "reference": reference.to_token(),
+            "report_present": status == ReportStatus::Present,
+            "folder_available": status != ReportStatus::MissingFolder,
+        }))
     })
     .await
 }

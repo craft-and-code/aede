@@ -375,3 +375,17 @@ fn repeating_the_same_upload_does_not_duplicate_a_report_with_old_paths() {
     assert!(archive.save(&document).unwrap().is_some());
     assert!(archive.save(&document).unwrap().is_none());
 }
+
+#[test]
+fn missing_album_status_still_rejects_exclusions_and_unwatched_paths() {
+    let mut f = Fixture::new();
+    let album = f.root.join("Artist/Album0");
+    std::fs::rename(&album, f.root.join("Moved album")).unwrap();
+    f.catalog
+        .excluded
+        .push(album.to_string_lossy().into_owned());
+    assert!(has_report(&f.catalog, 0).is_err());
+    f.catalog.excluded.clear();
+    f.catalog.roots = vec![f.root.join("Artist/Album1").to_string_lossy().into_owned()];
+    assert!(has_report(&f.catalog, 0).is_err());
+}
