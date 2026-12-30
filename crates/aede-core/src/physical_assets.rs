@@ -8,7 +8,7 @@ use std::{
 /// Managed directory for private original photographs inside the data folder.
 pub const DIRECTORY: &str = "physical-photos";
 /// Maximum admitted original bytes, independent of the response thumbnail.
-pub const MAX_PHOTO_BYTES: usize = 6 * 1024 * 1024;
+pub use aede_physical::MAX_PHOTO_BYTES;
 const MAX_BACKUP_BYTES: usize = 256 * 1024 * 1024;
 /// Hex transport avoids introducing another encoding dependency; originals remain binary on disk.
 pub fn encode(bytes: &[u8]) -> String {

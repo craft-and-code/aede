@@ -281,3 +281,36 @@ fn acquired_covers_keep_exact_edition_or_album_fallback_provenance() {
         assert!(replace(&mut data, updated).is_err());
     }
 }
+
+#[test]
+fn the_music_relationship_api_accepts_an_empty_inventory_without_type_hints() {
+    assert!(!related(&[], "owner", &id(1), &id(2)));
+}
+
+#[test]
+fn invalid_music_observations_keep_the_personal_api_error_order() {
+    let mut invalid = item();
+    invalid.tags.push(String::new());
+    invalid.condition.media = "invalid".into();
+    invalid.asking = Some(Money {
+        minor: 45,
+        currency: "xx".into(),
+    });
+    invalid.discogs = Some(0);
+    let mut data = UserData::default();
+    let mut check = |item: &Item, message: &str| {
+        let err = put(&mut data, "owner", &id(1), 0, item.clone(), 1).unwrap_err();
+        assert!(
+            matches!(err, StoreError::Invalid(reason) if reason==message),
+            "{err}"
+        );
+    };
+    check(&invalid, "physical copy fields exceed their limits");
+    invalid.tags.clear();
+    check(&invalid, "invalid physical condition or wear");
+    invalid.condition.media.clear();
+    check(&invalid, "invalid physical acquisition or amount");
+    invalid.asking = None;
+    check(&invalid, "invalid physical edition link");
+    assert!(data.physical_items.is_empty());
+}

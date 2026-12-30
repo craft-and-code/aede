@@ -112,6 +112,14 @@ fn admit_owner(state: &ApiState, request: &Request) -> Result<PersonalOwner, Api
     }
     Ok(owner)
 }
+fn photo_error(error: aede_core::store::StoreError) -> ApiError {
+    match error {
+        aede_core::store::StoreError::Invalid(
+            message @ ("physical item not found" | "physical photo not found"),
+        ) => invalid_query(message),
+        other => physical_error(other),
+    }
+}
 fn physical_error(e: impl std::fmt::Display) -> ApiError {
     let detail = e.to_string();
     error(
@@ -219,22 +227,9 @@ fn view(rows: &[Record], filter: &Filter) -> Result<serde_json::Value, ApiError>
             .cmp(&a.updated_at)
             .then_with(|| a.id.cmp(&b.id))
     });
-    let mut values = BTreeMap::<String, u64>::new();
-    let mut valued = 0;
-    for r in rows.iter().filter(|r| {
-        r.item.parent.is_none() && ["owned", "for_sale"].contains(&r.item.status.as_str())
-    }) {
-        if let Some(value) = &r.item.estimated {
-            let total = values.entry(value.currency.clone()).or_default();
-            *total = total
-                .checked_add(value.minor)
-                .filter(|v| *v <= 9_007_199_254_740_991)
-                .ok_or_else(|| invalid_query("physical collection value overflow"))?;
-            valued += 1;
-        }
-    }
+    let statistics = physical::statistics(rows).map_err(invalid_query)?;
     Ok(
-        serde_json::json!({"total":selected.len(),"offset":filter.offset,"items":selected.into_iter().skip(filter.offset).take(filter.limit.unwrap_or(40)).collect::<Vec<_>>(),"statistics":{"copies":rows.len(),"roots":rows.iter().filter(|r|r.item.parent.is_none()).count(),"loaned":rows.iter().filter(|r|r.loans.iter().any(|l|l.returned.is_none())).count(),"incomplete":rows.iter().filter(|r|r.item.expected.iter().any(|c|c.present<c.quantity)).count(),"valued":valued,"values":values}}),
+        serde_json::json!({"total":selected.len(),"offset":filter.offset,"items":selected.into_iter().skip(filter.offset).take(filter.limit.unwrap_or(40)).collect::<Vec<_>>(),"statistics":statistics}),
     )
 }
 async fn read(
@@ -308,14 +303,15 @@ async fn write(
                         "manual photographs cannot claim provider provenance",
                     ));
                 }
-                let item = physical::find(&data, &owner.id, &id)
-                    .ok_or_else(|| invalid_query("physical item not found"))?
-                    .item
-                    .clone();
-                let mut row = physical::put(&mut data, &owner.id, &id, expected, item, now)
-                    .map_err(physical_error)?;
-                row.photos.push(photo.clone());
-                physical::replace(&mut data, row.clone()).map_err(physical_error)?;
+                let row = physical::edit_photo(
+                    &mut data,
+                    &owner.id,
+                    &id,
+                    expected,
+                    physical::PhotoEdit::Add(photo.clone()),
+                    now,
+                )
+                .map_err(photo_error)?;
                 let bytes = physical::assets::decode(&hex).map_err(physical_error)?;
                 owner.recheck(&state)?;
                 physical::assets::save(&state.data_dir, &owner.id, &id, &photo, &bytes)
@@ -327,20 +323,15 @@ async fn write(
                 expected,
                 photo,
             } => {
-                let item = physical::find(&data, &owner.id, &id)
-                    .ok_or_else(|| invalid_query("physical item not found"))?
-                    .item
-                    .clone();
-                let mut row = physical::put(&mut data, &owner.id, &id, expected, item, now)
-                    .map_err(physical_error)?;
-                let at = row
-                    .photos
-                    .iter()
-                    .position(|p| p.id == photo)
-                    .ok_or_else(|| invalid_query("physical photo not found"))?;
-                let selected = row.photos.remove(at);
-                row.photos.insert(0, selected);
-                physical::replace(&mut data, row.clone()).map_err(physical_error)?;
+                let row = physical::edit_photo(
+                    &mut data,
+                    &owner.id,
+                    &id,
+                    expected,
+                    physical::PhotoEdit::Primary(&photo),
+                    now,
+                )
+                .map_err(photo_error)?;
                 Some(row)
             }
             Edit::RemovePhoto {
@@ -348,17 +339,15 @@ async fn write(
                 expected,
                 photo,
             } => {
-                let item = physical::find(&data, &owner.id, &id)
-                    .ok_or_else(|| invalid_query("physical item not found"))?
-                    .item
-                    .clone();
-                let mut row = physical::put(&mut data, &owner.id, &id, expected, item, now)
-                    .map_err(physical_error)?;
-                if !row.photos.iter().any(|p| p.id == photo) {
-                    return Err(invalid_query("physical photo not found"));
-                }
-                row.photos.retain(|p| p.id != photo);
-                physical::replace(&mut data, row.clone()).map_err(physical_error)?;
+                let row = physical::edit_photo(
+                    &mut data,
+                    &owner.id,
+                    &id,
+                    expected,
+                    physical::PhotoEdit::Remove(&photo),
+                    now,
+                )
+                .map_err(photo_error)?;
                 Some(row)
             }
         };

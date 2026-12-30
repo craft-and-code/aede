@@ -136,6 +136,7 @@ dependencies = [
  "aede-dsp",
  "aede-history",
  "aede-moods",
+ "aede-physical",
  "aede-query",
  "aede-reset",
  "aede-roots",
@@ -223,6 +224,13 @@ name = "aede-moods"
 version = "0.8.0"
 dependencies = [
  "rustfft",
+ "serde",
+]
+
+[[package]]
+name = "aede-physical"
+version = "0.1.0"
+dependencies = [
  "serde",
 ]
 
