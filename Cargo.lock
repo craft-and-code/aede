@@ -79,6 +79,7 @@ dependencies = [
  "aede-devices",
  "aede-dsp",
  "aede-history",
+ "aede-reset",
  "aede-roots",
  "aede-server",
  "alsa",
@@ -127,6 +128,7 @@ dependencies = [
  "aede-history",
  "aede-moods",
  "aede-query",
+ "aede-reset",
  "aede-roots",
  "flaccompagnon-core",
  "hadris-iso",
@@ -226,6 +228,10 @@ dependencies = [
 
 [[package]]
 name = "aede-query"
+version = "0.1.0"
+
+[[package]]
+name = "aede-reset"
 version = "0.1.0"
 
 [[package]]

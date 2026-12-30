@@ -161,7 +161,7 @@ fn quoted_query_value(value: &str) -> String {
 /// question, and a second confirmation prompt worded slightly differently is
 /// how a user learns to stop reading them.
 pub fn confirmed(args: &Args, what: &str) -> Result<bool, Box<dyn Error>> {
-    use std::io::{IsTerminal, Write};
+    use std::io::IsTerminal;
     if args.has("yes") {
         return Ok(true);
     }
@@ -170,11 +170,10 @@ pub fn confirmed(args: &Args, what: &str) -> Result<bool, Box<dyn Error>> {
     if !std::io::stdin().is_terminal() && !delegated_terminal {
         return Err(format!("no terminal to confirm on: add --yes to {what}").into());
     }
-    print!("  Type \"yes\" to confirm: ");
-    std::io::stdout().flush()?;
-    let mut answer = String::new();
-    std::io::stdin().read_line(&mut answer)?;
-    Ok(answer.trim().eq_ignore_ascii_case("yes"))
+    Ok(aede_reset::confirm(
+        std::io::stdin().lock(),
+        std::io::stdout(),
+    )?)
 }
 
 /// A folder the user named, resolved the way the catalog stores folders.

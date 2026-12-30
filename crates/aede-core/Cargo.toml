@@ -20,6 +20,7 @@ fetch = ["dep:ureq"]
 
 [dependencies]
 aede-db = { version = "0.1", path = "../aede-db" }
+aede-reset = { version = "0.1", path = "../aede-reset" }
 aede-backup = { version = "0.1", path = "../aede-backup" }
 aede-catalogue = { version = "0.1", path = "../aede-catalogue" }
 aede-roots = { version = "0.1", path = "../aede-roots" }

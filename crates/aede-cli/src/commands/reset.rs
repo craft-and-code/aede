@@ -16,6 +16,11 @@ use crate::ui::{self, Align, Table};
 pub fn reset(args: &Args) -> Res {
     let dir = data_dir(args);
     let catalog_file = store::catalog_path(&dir);
+    let reviewed = if store::sqlite::is_catalog(&catalog_file) {
+        aede_reset::Target::sqlite(&catalog_file)?
+    } else {
+        aede_reset::Target::file(&catalog_file)?
+    };
     let Some(mut catalog) = store::load_catalog_only(&catalog_file)? else {
         println!("{}", ui::section("Reset"));
         println!("  {}", ui::dim("there is no catalog to remove"));
@@ -102,24 +107,24 @@ pub fn reset(args: &Args) -> Res {
         return Ok(());
     }
 
-    let rebuild = if catalog.roots.is_empty() {
-        None
-    } else {
-        let data = std::path::absolute(&dir)?;
-        let data = super::navigation::shell_arg(&data.to_string_lossy());
-        let roots: Vec<_> = catalog
-            .roots
-            .iter()
-            .map(|root| super::navigation::shell_arg(root))
-            .collect();
-        Some(format!("--data {data} -- {}", roots.join(" ")))
+    let rebuild = aede_reset::rebuild_arguments(&dir, &catalog.roots)?;
+    // The store lock serialises Aède writers. Another program can still
+    // replace a catalogue or change the selected backend during the prompt.
+    let check_target = || -> Res {
+        if store::catalog_path(&dir) != catalog_file {
+            return Err("The selected catalog changed after review. Run reset again.".into());
+        }
+        reviewed.check(&catalog_file, aede_core::scan::same_file_snapshot)?;
+        Ok(())
     };
+    check_target()?;
 
     // Read-only loading keeps old inline conclusions available in memory.
     // Preserve them independently before deleting their only on-disk copy;
     // an unsuccessful migration must leave that original catalog intact.
     if has_inline && conclusions::load(&conclusions_file)?.is_none() {
         conclusions::save(&inline, &conclusions_file)?;
+        check_target()?;
     }
 
     // The folders are printed after the deletion, not before: at that point

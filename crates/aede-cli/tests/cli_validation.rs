@@ -299,6 +299,22 @@ fn argument_diagnostics_show_terminal_instructions_literally() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+#[test]
+fn reset_refuses_a_misleading_scope_even_with_confirmation() {
+    let library = PersonalLibrary::new();
+    let before = snapshots(&library.dir);
+    assert!(before[0].is_some());
+    for args in [
+        vec!["reset", "Shelf", "--yes"],
+        vec!["reset", "--yes", "--", "--folder"],
+    ] {
+        let output = run(&library.dir, &args);
+        assert_eq!(output.status.code(), Some(2), "{args:?}: {output:?}");
+        assert!(String::from_utf8_lossy(&output.stderr).contains("takes no argument"));
+        assert_eq!(snapshots(&library.dir), before);
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn reset_and_missing_data_diagnostics_escape_the_data_path_and_preserve_the_catalog() {

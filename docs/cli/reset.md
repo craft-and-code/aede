@@ -8,6 +8,10 @@ If the separate conclusions file cannot be read, reset reports it and leaves it 
 
 Watched folders must be named again when rebuilding. The printed scan command includes the absolute data directory and the previous roots. Copy it before closing the terminal.
 
+Reset always applies to the whole catalog. A folder argument is rejected even with `--yes`. To stop watching one folder, use `aede roots --remove <folder>`.
+
+If the catalog, the selected storage format or a SQLite recovery log changes during confirmation, reset stops. Review the current catalog before trying again. Reset also refuses symbolic links and, on Unix, hard links to the catalog or SQLite sidecars.
+
 In POSIX shells, the printed command retains spaces, quotes and dollar signs in the data directory and root names literally.
 
 Make a backup before using reset if you need to recover the exact catalog snapshot. --yes accepts the deletion without a prompt; it does not make it reversible. If no catalog exists, reset reports that nothing needs removing.
