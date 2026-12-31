@@ -69,7 +69,7 @@ pub fn plan(catalog: &Catalog, report: &Report, selected: Id) -> Result<Plan, St
         }
         group.clone()
     };
-    let folders = report_folders(catalog, selection)?;
+    let folders = report_folders(catalog, selection, selected_folder)?;
     let expected = catalog
         .files
         .iter()
@@ -86,6 +86,22 @@ pub fn plan(catalog: &Catalog, report: &Report, selected: Id) -> Result<Plan, St
 
 /// Detect existing reports using exactly the folders used by explicit archival.
 pub fn has_report(catalog: &Catalog, selected: Id) -> Result<bool, String> {
+    Ok(report_status(catalog, selected)? == ReportStatus::Present)
+}
+
+/// Availability of the selected album and its FlacCompagnon report.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ReportStatus {
+    /// The album directory or its volume is missing.
+    MissingFolder,
+    /// The album is accessible but has no complete, current report.
+    Absent,
+    /// Current reports cover the whole album.
+    Present,
+}
+
+/// Inspect the selected album without granting permission to archive a report.
+pub fn report_status(catalog: &Catalog, selected: Id) -> Result<ReportStatus, String> {
     let selection = catalog.release(selected).ok_or("Unknown archive album.")?;
     let expected = selection
         .track_ids
@@ -98,12 +114,37 @@ pub fn has_report(catalog: &Catalog, selected: Id) -> Result<bool, String> {
                 .ok_or("Album file unavailable.")
         })
         .collect::<Result<ExpectedFiles, _>>()?;
-    existing_report(
-        &report_folders(catalog, selection)?,
-        &excluded_paths(catalog),
-        &expected,
-        None,
-    )
+    let path = Path::new(&selection.folder);
+    let excluded = excluded_paths(catalog);
+    let selected_folder = match checked_folder(catalog, path, false) {
+        Ok(folder) => folder,
+        Err(_) if missing_album_folder(catalog, path, &excluded) => {
+            return Ok(ReportStatus::MissingFolder);
+        }
+        Err(error) => return Err(error),
+    };
+    let folders = report_folders(catalog, selection, selected_folder)?;
+    Ok(if existing_report(&folders, &excluded, &expected, None)? {
+        ReportStatus::Present
+    } else {
+        ReportStatus::Absent
+    })
+}
+
+// A missing mount cannot be canonicalized. Resolve the existing ancestors of
+// both paths, without relaxing the checks on exclusions or archive writes.
+fn missing_album_folder(catalog: &Catalog, path: &Path, excluded: &BTreeSet<PathBuf>) -> bool {
+    use crate::scan::resolve_path_identity;
+    if !matches!(path.try_exists(), Ok(false)) || is_excluded(path, excluded) {
+        return false;
+    }
+    let Ok(identity) = resolve_path_identity(path) else {
+        return false;
+    };
+    !is_excluded(&identity, excluded)
+        && catalog.roots.iter().any(|root| {
+            resolve_path_identity(Path::new(root)).is_ok_and(|root| identity.starts_with(root))
+        })
 }
 
 fn excluded_paths(catalog: &Catalog) -> BTreeSet<PathBuf> {
@@ -125,8 +166,8 @@ fn is_excluded(path: &Path, excluded: &BTreeSet<PathBuf>) -> bool {
 fn report_folders(
     catalog: &Catalog,
     selection: &crate::model::Release,
+    selected_folder: PathBuf,
 ) -> Result<BTreeSet<PathBuf>, String> {
-    let selected_folder = checked_folder(catalog, Path::new(&selection.folder), false)?;
     let group = selected_folder
         .parent()
         .and_then(|parent| checked_folder(catalog, parent, true).ok());
