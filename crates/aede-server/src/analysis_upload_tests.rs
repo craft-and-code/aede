@@ -201,8 +201,7 @@ fn track_analysis_resolves_only_the_selected_catalogue_file() {
     server.abort();
 }
 
-#[test]
-fn scoped_upload_archives_once_and_refuses_a_foreign_scope_before_importing() {
+fn album_fixture() -> (Fixture, PathBuf, String, String) {
     let fixture = Fixture::new();
     let music = fixture.0.data_dir.join("music");
     let album = music.join("Artist/Album");
@@ -222,6 +221,57 @@ fn scoped_upload_archives_once_and_refuses_a_foreign_scope_before_importing() {
         store::save_catalog_only(catalog, &store::catalog_path(&fixture.0.data_dir)).unwrap();
         (reference, report)
     };
+    (fixture, album, reference, report)
+}
+
+#[test]
+fn album_import_status_distinguishes_a_missing_folder_and_recovers_after_remount() {
+    let (fixture, album, reference, report) = album_fixture();
+    let runtime = test_runtime();
+    let (address, server) = runtime.block_on(start_server(fixture.0.clone()));
+    let admin = login(address, "operator");
+    let endpoint = "/api/admin/v1/analysis/import";
+    let availability = format!("{endpoint}?ref={}", encoded(&reference));
+    let detached = fixture.0.data_dir.join("offline");
+    let root = fixture.0.data_dir.join("music");
+    std::fs::rename(&root, &detached).unwrap();
+    let (status, current, _) = http(address, "GET", &availability, Some(&admin), "");
+    assert_eq!(status, 200, "{current}");
+    assert_eq!(
+        current,
+        json!({
+            "reference": reference,
+            "report_present": false,
+            "folder_available": false
+        })
+    );
+    let upload = json!({"report":report,"archive_for":reference}).to_string();
+    let (status, refusal, _) = http(address, "POST", endpoint, Some(&admin), &upload);
+    assert_eq!(status, 400, "{refusal}");
+    assert_eq!(refusal["error"]["code"], "analysis_archive_scope");
+    assert!(!root.exists());
+    assert!(
+        fixture
+            .0
+            .catalog
+            .blocking_read()
+            .as_ref()
+            .unwrap()
+            .analyses
+            .is_empty()
+    );
+    std::fs::rename(&detached, &root).unwrap();
+    let (status, restored, _) = http(address, "GET", &availability, Some(&admin), "");
+    assert_eq!(status, 200, "{restored}");
+    assert_eq!(restored["report_present"], false);
+    assert_eq!(restored["folder_available"], true);
+    assert!(album.is_dir());
+    server.abort();
+}
+
+#[test]
+fn scoped_upload_archives_once_and_refuses_a_foreign_scope_before_importing() {
+    let (fixture, album, reference, report) = album_fixture();
     let runtime = test_runtime();
     let (address, server) = runtime.block_on(start_server(fixture.0.clone()));
     let admin = login(address, "operator");
@@ -289,10 +339,10 @@ fn scoped_upload_archives_once_and_refuses_a_foreign_scope_before_importing() {
     let (status, value, _) = http(address, "POST", endpoint, Some(&admin), &upload);
     assert_eq!(status, 200, "{value}");
     assert_eq!(value["archived"], true);
-    assert_eq!(
-        http(address, "GET", &availability, Some(&admin), "").1["report_present"],
-        true
-    );
+    let (status, current, _) = http(address, "GET", &availability, Some(&admin), "");
+    assert_eq!(status, 200, "{current}");
+    assert_eq!(current["folder_available"], true);
+    assert_eq!(current["report_present"], true);
     let saved = album.join("FlacCompagnon-import.json");
     assert_eq!(std::fs::read_to_string(&saved).unwrap(), report);
     let (status, value, _) = http(address, "POST", endpoint, Some(&admin), &upload);
