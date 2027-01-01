@@ -180,6 +180,7 @@ dependencies = [
  "aede-physical",
  "aede-playlists",
  "aede-preferences",
+ "aede-process",
  "aede-query",
  "aede-reconciliation",
  "aede-reset",
@@ -345,6 +346,10 @@ dependencies = [
  "serde",
  "serde_json",
 ]
+
+[[package]]
+name = "aede-process"
+version = "0.1.0"
 
 [[package]]
 name = "aede-query"

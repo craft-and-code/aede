@@ -19,6 +19,7 @@ default = ["fetch"]
 fetch = ["dep:ureq", "dep:aede-fetch"]
 
 [dependencies]
+aede-process = { version = "0.1", path = "../aede-process" }
 aede-discovery = { version = "0.1", path = "../aede-discovery" }
 aede-rules = { version = "0.1", path = "../aede-rules" }
 aede-fetch = { version = "0.1", path = "../aede-fetch", optional = true, features = ["http"] }
