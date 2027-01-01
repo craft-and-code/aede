@@ -256,65 +256,61 @@
 <a href=#256 id=256 data-nosnippet>256</a>            <span class="comment">// Both reasons, in the order a reader meets them: what it is, then
 <a href=#257 id=257 data-nosnippet>257</a>            // what they decided about it. A record can be both, and naming only
 <a href=#258 id=258 data-nosnippet>258</a>            // one would answer half the question.
-<a href=#259 id=259 data-nosnippet>259</a>            </span><span class="kw">let </span><span class="kw-2">mut </span>why: Vec&lt;String&gt; = Vec::new();
-<a href=#260 id=260 data-nosnippet>260</a>            <span class="kw">if </span>!known.is_studio_album() {
-<a href=#261 id=261 data-nosnippet>261</a>                why.push(known.stated_type());
-<a href=#262 id=262 data-nosnippet>262</a>            }
-<a href=#263 id=263 data-nosnippet>263</a>            <span class="kw">if </span>put_aside {
-<a href=#264 id=264 data-nosnippet>264</a>                why.push(<span class="string">"set aside"</span>.to_string());
+<a href=#259 id=259 data-nosnippet>259</a>            </span><span class="kw">let </span>held_back = aede_discovery::held_back(
+<a href=#260 id=260 data-nosnippet>260</a>                (!known.is_studio_album()).then(|| known.stated_type()),
+<a href=#261 id=261 data-nosnippet>261</a>                put_aside,
+<a href=#262 id=262 data-nosnippet>262</a>            );
+<a href=#263 id=263 data-nosnippet>263</a>            <span class="kw">if </span>held_back.is_some() &amp;&amp; !everything {
+<a href=#264 id=264 data-nosnippet>264</a>                <span class="kw">continue</span>;
 <a href=#265 id=265 data-nosnippet>265</a>            }
-<a href=#266 id=266 data-nosnippet>266</a>            <span class="kw">let </span>held_back = (!why.is_empty()).then(|| why.join(<span class="string">", "</span>));
-<a href=#267 id=267 data-nosnippet>267</a>            <span class="kw">if </span>held_back.is_some() &amp;&amp; !everything {
-<a href=#268 id=268 data-nosnippet>268</a>                <span class="kw">continue</span>;
-<a href=#269 id=269 data-nosnippet>269</a>            }
-<a href=#270 id=270 data-nosnippet>270</a>
-<a href=#271 id=271 data-nosnippet>271</a>            <span class="kw">let </span>have = ids.contains(group.as_ref())
-<a href=#272 id=272 data-nosnippet>272</a>                || title.as_ref().is_some_and(|title| {
-<a href=#273 id=273 data-nosnippet>273</a>                    <span class="kw">let </span>key = title.needle();
-<a href=#274 id=274 data-nosnippet>274</a>                    owned_titles.contains(key) &amp;&amp; groups_by_title.get(key) == <span class="prelude-val">Some</span>(<span class="kw-2">&amp;</span><span class="number">1</span>)
-<a href=#275 id=275 data-nosnippet>275</a>                });
-<a href=#276 id=276 data-nosnippet>276</a>            <span class="kw">if </span>!have {
-<a href=#277 id=277 data-nosnippet>277</a>                out.push(Absent {
-<a href=#278 id=278 data-nosnippet>278</a>                    artist: artist.name.clone(),
-<a href=#279 id=279 data-nosnippet>279</a>                    held_back,
-<a href=#280 id=280 data-nosnippet>280</a>                    set_aside: put_aside,
-<a href=#281 id=281 data-nosnippet>281</a>                    artist_id,
-<a href=#282 id=282 data-nosnippet>282</a>                    known,
-<a href=#283 id=283 data-nosnippet>283</a>                });
-<a href=#284 id=284 data-nosnippet>284</a>            }
-<a href=#285 id=285 data-nosnippet>285</a>        }
-<a href=#286 id=286 data-nosnippet>286</a>    }
-<a href=#287 id=287 data-nosnippet>287</a>    <span class="comment">// Oldest first within an artist, so a discography reads as one.
-<a href=#288 id=288 data-nosnippet>288</a>    </span>out.sort_by(|a, b| {
-<a href=#289 id=289 data-nosnippet>289</a>        a.artist
-<a href=#290 id=290 data-nosnippet>290</a>            .cmp(<span class="kw-2">&amp;</span>b.artist)
-<a href=#291 id=291 data-nosnippet>291</a>            .then_with(|| a.known.first_released.cmp(<span class="kw-2">&amp;</span>b.known.first_released))
-<a href=#292 id=292 data-nosnippet>292</a>    });
-<a href=#293 id=293 data-nosnippet>293</a>    out
-<a href=#294 id=294 data-nosnippet>294</a>}
-<a href=#295 id=295 data-nosnippet>295</a>
-<a href=#296 id=296 data-nosnippet>296</a><span class="doccomment">/// How many records one artist has that this shelf does not.
-<a href=#297 id=297 data-nosnippet>297</a>///
-<a href=#298 id=298 data-nosnippet>298</a>/// For a page to say so at the moment somebody is looking at that artist —
-<a href=#299 id=299 data-nosnippet>299</a>/// which is the moment they wonder. `aede missing` was in the help, in the
-<a href=#300 id=300 data-nosnippet>300</a>/// README and in the manual, and still could not be found, because it was
-<a href=#301 id=301 data-nosnippet>301</a>/// named nowhere near the question it answers. The same fault `aede extract`
-<a href=#302 id=302 data-nosnippet>302</a>/// had, and the same fix.
-<a href=#303 id=303 data-nosnippet>303</a>///
-<a href=#304 id=304 data-nosnippet>304</a>/// Derived like everything else here: nothing is stored, so the number falls
-<a href=#305 id=305 data-nosnippet>305</a>/// the day an album is added.
-<a href=#306 id=306 data-nosnippet>306</a></span><span class="kw">pub fn </span>absent_for(
-<a href=#307 id=307 data-nosnippet>307</a>    catalog: <span class="kw-2">&amp;</span>Catalog,
-<a href=#308 id=308 data-nosnippet>308</a>    held: <span class="kw-2">&amp;</span>sources::Sources,
-<a href=#309 id=309 data-nosnippet>309</a>    aside: <span class="kw-2">&amp;</span>[<span class="kw">crate</span>::user::SetAside],
-<a href=#310 id=310 data-nosnippet>310</a>    artist_id: <span class="kw">crate</span>::model::Id,
-<a href=#311 id=311 data-nosnippet>311</a>) -&gt; usize {
-<a href=#312 id=312 data-nosnippet>312</a>    absent(catalog, held, aside, <span class="bool-val">false</span>)
-<a href=#313 id=313 data-nosnippet>313</a>        .iter()
-<a href=#314 id=314 data-nosnippet>314</a>        .filter(|record| record.artist_id == artist_id)
-<a href=#315 id=315 data-nosnippet>315</a>        .count()
-<a href=#316 id=316 data-nosnippet>316</a>}
-<a href=#317 id=317 data-nosnippet>317</a>
-<a href=#318 id=318 data-nosnippet>318</a><span class="attr">#[cfg(test)]
-<a href=#319 id=319 data-nosnippet>319</a>#[path = <span class="string">"missing_tests.rs"</span>]
-<a href=#320 id=320 data-nosnippet>320</a></span><span class="kw">mod </span>tests;</code></pre></div></section></main></body></html>
+<a href=#266 id=266 data-nosnippet>266</a>
+<a href=#267 id=267 data-nosnippet>267</a>            <span class="kw">let </span>have = ids.contains(group.as_ref())
+<a href=#268 id=268 data-nosnippet>268</a>                || title.as_ref().is_some_and(|title| {
+<a href=#269 id=269 data-nosnippet>269</a>                    <span class="kw">let </span>key = title.needle();
+<a href=#270 id=270 data-nosnippet>270</a>                    owned_titles.contains(key) &amp;&amp; groups_by_title.get(key) == <span class="prelude-val">Some</span>(<span class="kw-2">&amp;</span><span class="number">1</span>)
+<a href=#271 id=271 data-nosnippet>271</a>                });
+<a href=#272 id=272 data-nosnippet>272</a>            <span class="kw">if </span>!have {
+<a href=#273 id=273 data-nosnippet>273</a>                out.push(Absent {
+<a href=#274 id=274 data-nosnippet>274</a>                    artist: artist.name.clone(),
+<a href=#275 id=275 data-nosnippet>275</a>                    held_back,
+<a href=#276 id=276 data-nosnippet>276</a>                    set_aside: put_aside,
+<a href=#277 id=277 data-nosnippet>277</a>                    artist_id,
+<a href=#278 id=278 data-nosnippet>278</a>                    known,
+<a href=#279 id=279 data-nosnippet>279</a>                });
+<a href=#280 id=280 data-nosnippet>280</a>            }
+<a href=#281 id=281 data-nosnippet>281</a>        }
+<a href=#282 id=282 data-nosnippet>282</a>    }
+<a href=#283 id=283 data-nosnippet>283</a>    <span class="comment">// Oldest first within an artist, so a discography reads as one.
+<a href=#284 id=284 data-nosnippet>284</a>    </span>out.sort_by(|a, b| {
+<a href=#285 id=285 data-nosnippet>285</a>        a.artist
+<a href=#286 id=286 data-nosnippet>286</a>            .cmp(<span class="kw-2">&amp;</span>b.artist)
+<a href=#287 id=287 data-nosnippet>287</a>            .then_with(|| a.known.first_released.cmp(<span class="kw-2">&amp;</span>b.known.first_released))
+<a href=#288 id=288 data-nosnippet>288</a>    });
+<a href=#289 id=289 data-nosnippet>289</a>    out
+<a href=#290 id=290 data-nosnippet>290</a>}
+<a href=#291 id=291 data-nosnippet>291</a>
+<a href=#292 id=292 data-nosnippet>292</a><span class="doccomment">/// How many records one artist has that this shelf does not.
+<a href=#293 id=293 data-nosnippet>293</a>///
+<a href=#294 id=294 data-nosnippet>294</a>/// For a page to say so at the moment somebody is looking at that artist —
+<a href=#295 id=295 data-nosnippet>295</a>/// which is the moment they wonder. `aede missing` was in the help, in the
+<a href=#296 id=296 data-nosnippet>296</a>/// README and in the manual, and still could not be found, because it was
+<a href=#297 id=297 data-nosnippet>297</a>/// named nowhere near the question it answers. The same fault `aede extract`
+<a href=#298 id=298 data-nosnippet>298</a>/// had, and the same fix.
+<a href=#299 id=299 data-nosnippet>299</a>///
+<a href=#300 id=300 data-nosnippet>300</a>/// Derived like everything else here: nothing is stored, so the number falls
+<a href=#301 id=301 data-nosnippet>301</a>/// the day an album is added.
+<a href=#302 id=302 data-nosnippet>302</a></span><span class="kw">pub fn </span>absent_for(
+<a href=#303 id=303 data-nosnippet>303</a>    catalog: <span class="kw-2">&amp;</span>Catalog,
+<a href=#304 id=304 data-nosnippet>304</a>    held: <span class="kw-2">&amp;</span>sources::Sources,
+<a href=#305 id=305 data-nosnippet>305</a>    aside: <span class="kw-2">&amp;</span>[<span class="kw">crate</span>::user::SetAside],
+<a href=#306 id=306 data-nosnippet>306</a>    artist_id: <span class="kw">crate</span>::model::Id,
+<a href=#307 id=307 data-nosnippet>307</a>) -&gt; usize {
+<a href=#308 id=308 data-nosnippet>308</a>    absent(catalog, held, aside, <span class="bool-val">false</span>)
+<a href=#309 id=309 data-nosnippet>309</a>        .iter()
+<a href=#310 id=310 data-nosnippet>310</a>        .filter(|record| record.artist_id == artist_id)
+<a href=#311 id=311 data-nosnippet>311</a>        .count()
+<a href=#312 id=312 data-nosnippet>312</a>}
+<a href=#313 id=313 data-nosnippet>313</a>
+<a href=#314 id=314 data-nosnippet>314</a><span class="attr">#[cfg(test)]
+<a href=#315 id=315 data-nosnippet>315</a>#[path = <span class="string">"missing_tests.rs"</span>]
+<a href=#316 id=316 data-nosnippet>316</a></span><span class="kw">mod </span>tests;</code></pre></div></section></main></body></html>

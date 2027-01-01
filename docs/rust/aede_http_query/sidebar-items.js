@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["DEFAULT_LIMIT","MAX_LIMIT","MAX_REFERENCE_BYTES","MAX_SEARCH_TEXT_BYTES"],"fn":["bounded_text","decimal","descending"],"struct":["Window"]};

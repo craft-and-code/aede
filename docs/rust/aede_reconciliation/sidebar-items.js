@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"enum":["Decision"],"fn":["check_records","check_targets","check_undo","decide","retain_uncontested","revision","unique_candidate"]};

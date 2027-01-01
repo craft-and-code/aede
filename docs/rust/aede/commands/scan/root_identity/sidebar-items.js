@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"fn":["excluded_file","identity_error","known_identity","resolve","resolve_change","resolve_path","utf8_path","validate_result","validate_selection"]};
+window.SIDEBAR_ITEMS = {"fn":["excluded_file","identity_error","known_identity","resolve","resolve_path","validate_result","validate_selection"]};

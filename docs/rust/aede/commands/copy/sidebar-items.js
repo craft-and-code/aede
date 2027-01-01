@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"constant":["REDRAW_EVERY"],"fn":["announce","check_existing_derivative","convert","copy","destination","encoded_output_is_present","free_space","native_wave","parse_available_space","pending_bytes","publish","quality","room_for","room_for_available","run","selection","workers","write_one"]};
+window.SIDEBAR_ITEMS = {"constant":["REDRAW_EVERY"],"fn":["announce","convert","copy","destination","native_wave","pending_bytes","publish","quality","room_for","room_for_available","run","selection","workers","write_one"]};

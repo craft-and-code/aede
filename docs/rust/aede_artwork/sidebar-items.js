@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["DIMENSION_LIMIT_ERROR","EXTRAS","MAX_BYTES"],"fn":["dimensions","encode_png","extras_in","image_kind","image_name","inspect","positions","render","validate","validated_format"],"struct":["RenderedImage"]};

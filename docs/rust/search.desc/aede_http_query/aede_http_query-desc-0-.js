@@ -1,0 +1,1 @@
+searchState.loadedDescShard("aede_http_query", 0, "HTTP parameter rules shared by local catalogue servers.\nReturns the argument unchanged.\nCalls <code>U::from(self)</code>.")

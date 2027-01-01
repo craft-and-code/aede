@@ -380,232 +380,196 @@
 <a href=#380 id=380 data-nosnippet>380</a>    values.collect::&lt;Vec&lt;<span class="kw">_</span>&gt;&gt;().join(<span class="string">" / "</span>)
 <a href=#381 id=381 data-nosnippet>381</a>}
 <a href=#382 id=382 data-nosnippet>382</a>
-<a href=#383 id=383 data-nosnippet>383</a><span class="doccomment">/// Append one RFC 4180 row using the selected separator.
-<a href=#384 id=384 data-nosnippet>384</a></span><span class="kw">pub fn </span>push_row(out: <span class="kw-2">&amp;mut </span>String, cells: <span class="kw-2">&amp;</span>[String], separator: char) {
-<a href=#385 id=385 data-nosnippet>385</a>    <span class="kw">let </span>line: Vec&lt;String&gt; = cells.iter().map(|c| escape(c, separator)).collect();
-<a href=#386 id=386 data-nosnippet>386</a>    out.push_str(<span class="kw-2">&amp;</span>line.join(<span class="kw-2">&amp;</span>separator.to_string()));
-<a href=#387 id=387 data-nosnippet>387</a>    <span class="comment">// CRLF, as RFC 4180 asks: it is what Excel expects, and every other reader
-<a href=#388 id=388 data-nosnippet>388</a>    // copes with it.
-<a href=#389 id=389 data-nosnippet>389</a>    </span>out.push_str(<span class="string">"\r\n"</span>);
-<a href=#390 id=390 data-nosnippet>390</a>}
-<a href=#391 id=391 data-nosnippet>391</a>
-<a href=#392 id=392 data-nosnippet>392</a><span class="doccomment">/// Quotes a field when it has to be, doubling the quotes inside it.
-<a href=#393 id=393 data-nosnippet>393</a>///
-<a href=#394 id=394 data-nosnippet>394</a>/// Album titles carry commas and quotation marks, and a few carry line breaks
-<a href=#395 id=395 data-nosnippet>395</a>/// left by a tagger. Getting this wrong shifts every following column.
-<a href=#396 id=396 data-nosnippet>396</a></span><span class="kw">pub fn </span>escape(value: <span class="kw-2">&amp;</span>str, separator: char) -&gt; String {
-<a href=#397 id=397 data-nosnippet>397</a>    <span class="kw">let </span>needs_quotes = value.contains(separator)
-<a href=#398 id=398 data-nosnippet>398</a>        || value.contains(<span class="string">'"'</span>)
-<a href=#399 id=399 data-nosnippet>399</a>        || value.contains(<span class="string">'\n'</span>)
-<a href=#400 id=400 data-nosnippet>400</a>        || value.contains(<span class="string">'\r'</span>);
-<a href=#401 id=401 data-nosnippet>401</a>    <span class="kw">if </span>!needs_quotes {
-<a href=#402 id=402 data-nosnippet>402</a>        <span class="kw">return </span>value.to_string();
-<a href=#403 id=403 data-nosnippet>403</a>    }
-<a href=#404 id=404 data-nosnippet>404</a>    <span class="macro">format!</span>(<span class="string">"\"{}\""</span>, value.replace(<span class="string">'"'</span>, <span class="string">"\"\""</span>))
-<a href=#405 id=405 data-nosnippet>405</a>}
-<a href=#406 id=406 data-nosnippet>406</a>
-<a href=#407 id=407 data-nosnippet>407</a><span class="doccomment">/// Render the full attributed edge, including an optional owner-scoped annotation.
-<a href=#408 id=408 data-nosnippet>408</a></span><span class="kw">pub fn </span>edge_json(edge: <span class="kw-2">&amp;</span>GraphEdge, annotation: <span class="prelude-ty">Option</span>&lt;<span class="kw-2">&amp;</span>RelationAnnotation&gt;) -&gt; Json {
-<a href=#409 id=409 data-nosnippet>409</a>    <span class="kw">let </span><span class="kw-2">mut </span>row = Json::obj();
-<a href=#410 id=410 data-nosnippet>410</a>    row.set(<span class="string">"id"</span>, edge.reference.id().into());
-<a href=#411 id=411 data-nosnippet>411</a>    row.set(<span class="string">"source"</span>, edge.reference.source.to_token().into());
-<a href=#412 id=412 data-nosnippet>412</a>    row.set(<span class="string">"source_name"</span>, edge.source_name.clone().into());
-<a href=#413 id=413 data-nosnippet>413</a>    row.set(<span class="string">"relation"</span>, edge.reference.kind.clone().into());
-<a href=#414 id=414 data-nosnippet>414</a>    row.set(<span class="string">"target"</span>, edge.reference.target.to_token().into());
-<a href=#415 id=415 data-nosnippet>415</a>    row.set(<span class="string">"target_name"</span>, edge.target_name.clone().into());
-<a href=#416 id=416 data-nosnippet>416</a>    row.set(<span class="string">"provenance"</span>, edge.reference.provenance.clone().into());
-<a href=#417 id=417 data-nosnippet>417</a>    row.set(
-<a href=#418 id=418 data-nosnippet>418</a>        <span class="string">"source_id"</span>,
-<a href=#419 id=419 data-nosnippet>419</a>        edge.reference
-<a href=#420 id=420 data-nosnippet>420</a>            .provider_source_id()
-<a href=#421 id=421 data-nosnippet>421</a>            .map(Json::from)
-<a href=#422 id=422 data-nosnippet>422</a>            .unwrap_or(Json::Null),
-<a href=#423 id=423 data-nosnippet>423</a>    );
-<a href=#424 id=424 data-nosnippet>424</a>    row.set(<span class="string">"weight"</span>, edge.weight.into());
-<a href=#425 id=425 data-nosnippet>425</a>    row.set(<span class="string">"trusted"</span>, Json::Bool(edge.trusted));
-<a href=#426 id=426 data-nosnippet>426</a>    row.set(<span class="string">"excluded"</span>, Json::Bool(edge.excluded));
-<a href=#427 id=427 data-nosnippet>427</a>    row.set(
-<a href=#428 id=428 data-nosnippet>428</a>        <span class="string">"confidence"</span>,
-<a href=#429 id=429 data-nosnippet>429</a>        edge.confidence
-<a href=#430 id=430 data-nosnippet>430</a>            .map(|confidence| <span class="kw">match </span>confidence {
-<a href=#431 id=431 data-nosnippet>431</a>                <span class="kw">crate</span>::sources::Confidence::Identified =&gt; <span class="string">"identified"</span>.into(),
-<a href=#432 id=432 data-nosnippet>432</a>                <span class="kw">crate</span>::sources::Confidence::Matched(score) =&gt; <span class="macro">format!</span>(<span class="string">"matched:{score}"</span>),
-<a href=#433 id=433 data-nosnippet>433</a>            })
-<a href=#434 id=434 data-nosnippet>434</a>            .map(Json::Str)
-<a href=#435 id=435 data-nosnippet>435</a>            .unwrap_or(Json::Null),
-<a href=#436 id=436 data-nosnippet>436</a>    );
-<a href=#437 id=437 data-nosnippet>437</a>    row.set(
-<a href=#438 id=438 data-nosnippet>438</a>        <span class="string">"review"</span>,
-<a href=#439 id=439 data-nosnippet>439</a>        edge.review
-<a href=#440 id=440 data-nosnippet>440</a>            .map(|review| <span class="kw">match </span>review {
-<a href=#441 id=441 data-nosnippet>441</a>                <span class="kw">crate</span>::sources::ReviewDecision::Accepted =&gt; <span class="string">"accepted"</span>,
-<a href=#442 id=442 data-nosnippet>442</a>                <span class="kw">crate</span>::sources::ReviewDecision::Rejected =&gt; <span class="string">"rejected"</span>,
-<a href=#443 id=443 data-nosnippet>443</a>            })
-<a href=#444 id=444 data-nosnippet>444</a>            .map(|value| value.into())
+<a href=#383 id=383 data-nosnippet>383</a><span class="kw">pub use </span>aede_catalogue::{csv, escape, push_row};
+<a href=#384 id=384 data-nosnippet>384</a>
+<a href=#385 id=385 data-nosnippet>385</a><span class="doccomment">/// Render the full attributed edge, including an optional owner-scoped annotation.
+<a href=#386 id=386 data-nosnippet>386</a></span><span class="kw">pub fn </span>edge_json(edge: <span class="kw-2">&amp;</span>GraphEdge, annotation: <span class="prelude-ty">Option</span>&lt;<span class="kw-2">&amp;</span>RelationAnnotation&gt;) -&gt; Json {
+<a href=#387 id=387 data-nosnippet>387</a>    <span class="kw">let </span><span class="kw-2">mut </span>row = Json::obj();
+<a href=#388 id=388 data-nosnippet>388</a>    row.set(<span class="string">"id"</span>, edge.reference.id().into());
+<a href=#389 id=389 data-nosnippet>389</a>    row.set(<span class="string">"source"</span>, edge.reference.source.to_token().into());
+<a href=#390 id=390 data-nosnippet>390</a>    row.set(<span class="string">"source_name"</span>, edge.source_name.clone().into());
+<a href=#391 id=391 data-nosnippet>391</a>    row.set(<span class="string">"relation"</span>, edge.reference.kind.clone().into());
+<a href=#392 id=392 data-nosnippet>392</a>    row.set(<span class="string">"target"</span>, edge.reference.target.to_token().into());
+<a href=#393 id=393 data-nosnippet>393</a>    row.set(<span class="string">"target_name"</span>, edge.target_name.clone().into());
+<a href=#394 id=394 data-nosnippet>394</a>    row.set(<span class="string">"provenance"</span>, edge.reference.provenance.clone().into());
+<a href=#395 id=395 data-nosnippet>395</a>    row.set(
+<a href=#396 id=396 data-nosnippet>396</a>        <span class="string">"source_id"</span>,
+<a href=#397 id=397 data-nosnippet>397</a>        edge.reference
+<a href=#398 id=398 data-nosnippet>398</a>            .provider_source_id()
+<a href=#399 id=399 data-nosnippet>399</a>            .map(Json::from)
+<a href=#400 id=400 data-nosnippet>400</a>            .unwrap_or(Json::Null),
+<a href=#401 id=401 data-nosnippet>401</a>    );
+<a href=#402 id=402 data-nosnippet>402</a>    row.set(<span class="string">"weight"</span>, edge.weight.into());
+<a href=#403 id=403 data-nosnippet>403</a>    row.set(<span class="string">"trusted"</span>, Json::Bool(edge.trusted));
+<a href=#404 id=404 data-nosnippet>404</a>    row.set(<span class="string">"excluded"</span>, Json::Bool(edge.excluded));
+<a href=#405 id=405 data-nosnippet>405</a>    row.set(
+<a href=#406 id=406 data-nosnippet>406</a>        <span class="string">"confidence"</span>,
+<a href=#407 id=407 data-nosnippet>407</a>        edge.confidence
+<a href=#408 id=408 data-nosnippet>408</a>            .map(|confidence| <span class="kw">match </span>confidence {
+<a href=#409 id=409 data-nosnippet>409</a>                <span class="kw">crate</span>::sources::Confidence::Identified =&gt; <span class="string">"identified"</span>.into(),
+<a href=#410 id=410 data-nosnippet>410</a>                <span class="kw">crate</span>::sources::Confidence::Matched(score) =&gt; <span class="macro">format!</span>(<span class="string">"matched:{score}"</span>),
+<a href=#411 id=411 data-nosnippet>411</a>            })
+<a href=#412 id=412 data-nosnippet>412</a>            .map(Json::Str)
+<a href=#413 id=413 data-nosnippet>413</a>            .unwrap_or(Json::Null),
+<a href=#414 id=414 data-nosnippet>414</a>    );
+<a href=#415 id=415 data-nosnippet>415</a>    row.set(
+<a href=#416 id=416 data-nosnippet>416</a>        <span class="string">"review"</span>,
+<a href=#417 id=417 data-nosnippet>417</a>        edge.review
+<a href=#418 id=418 data-nosnippet>418</a>            .map(|review| <span class="kw">match </span>review {
+<a href=#419 id=419 data-nosnippet>419</a>                <span class="kw">crate</span>::sources::ReviewDecision::Accepted =&gt; <span class="string">"accepted"</span>,
+<a href=#420 id=420 data-nosnippet>420</a>                <span class="kw">crate</span>::sources::ReviewDecision::Rejected =&gt; <span class="string">"rejected"</span>,
+<a href=#421 id=421 data-nosnippet>421</a>            })
+<a href=#422 id=422 data-nosnippet>422</a>            .map(|value| value.into())
+<a href=#423 id=423 data-nosnippet>423</a>            .unwrap_or(Json::Null),
+<a href=#424 id=424 data-nosnippet>424</a>    );
+<a href=#425 id=425 data-nosnippet>425</a>    row.set(
+<a href=#426 id=426 data-nosnippet>426</a>        <span class="string">"fetched_at"</span>,
+<a href=#427 id=427 data-nosnippet>427</a>        edge.fetched_at.map(Json::from).unwrap_or(Json::Null),
+<a href=#428 id=428 data-nosnippet>428</a>    );
+<a href=#429 id=429 data-nosnippet>429</a>    row.set(
+<a href=#430 id=430 data-nosnippet>430</a>        <span class="string">"relationship_type_id"</span>,
+<a href=#431 id=431 data-nosnippet>431</a>        edge.relationship_type_id
+<a href=#432 id=432 data-nosnippet>432</a>            .clone()
+<a href=#433 id=433 data-nosnippet>433</a>            .map(Json::Str)
+<a href=#434 id=434 data-nosnippet>434</a>            .unwrap_or(Json::Null),
+<a href=#435 id=435 data-nosnippet>435</a>    );
+<a href=#436 id=436 data-nosnippet>436</a>    row.set(
+<a href=#437 id=437 data-nosnippet>437</a>        <span class="string">"direction"</span>,
+<a href=#438 id=438 data-nosnippet>438</a>        edge.direction.clone().map(Json::Str).unwrap_or(Json::Null),
+<a href=#439 id=439 data-nosnippet>439</a>    );
+<a href=#440 id=440 data-nosnippet>440</a>    row.set(
+<a href=#441 id=441 data-nosnippet>441</a>        <span class="string">"credited_as"</span>,
+<a href=#442 id=442 data-nosnippet>442</a>        edge.credited_as
+<a href=#443 id=443 data-nosnippet>443</a>            .clone()
+<a href=#444 id=444 data-nosnippet>444</a>            .map(Json::Str)
 <a href=#445 id=445 data-nosnippet>445</a>            .unwrap_or(Json::Null),
 <a href=#446 id=446 data-nosnippet>446</a>    );
 <a href=#447 id=447 data-nosnippet>447</a>    row.set(
-<a href=#448 id=448 data-nosnippet>448</a>        <span class="string">"fetched_at"</span>,
-<a href=#449 id=449 data-nosnippet>449</a>        edge.fetched_at.map(Json::from).unwrap_or(Json::Null),
+<a href=#448 id=448 data-nosnippet>448</a>        <span class="string">"attributes"</span>,
+<a href=#449 id=449 data-nosnippet>449</a>        Json::Arr(edge.attributes.iter().map(attribute_json).collect()),
 <a href=#450 id=450 data-nosnippet>450</a>    );
 <a href=#451 id=451 data-nosnippet>451</a>    row.set(
-<a href=#452 id=452 data-nosnippet>452</a>        <span class="string">"relationship_type_id"</span>,
-<a href=#453 id=453 data-nosnippet>453</a>        edge.relationship_type_id
-<a href=#454 id=454 data-nosnippet>454</a>            .clone()
-<a href=#455 id=455 data-nosnippet>455</a>            .map(Json::Str)
-<a href=#456 id=456 data-nosnippet>456</a>            .unwrap_or(Json::Null),
-<a href=#457 id=457 data-nosnippet>457</a>    );
-<a href=#458 id=458 data-nosnippet>458</a>    row.set(
-<a href=#459 id=459 data-nosnippet>459</a>        <span class="string">"direction"</span>,
-<a href=#460 id=460 data-nosnippet>460</a>        edge.direction.clone().map(Json::Str).unwrap_or(Json::Null),
-<a href=#461 id=461 data-nosnippet>461</a>    );
-<a href=#462 id=462 data-nosnippet>462</a>    row.set(
-<a href=#463 id=463 data-nosnippet>463</a>        <span class="string">"credited_as"</span>,
-<a href=#464 id=464 data-nosnippet>464</a>        edge.credited_as
-<a href=#465 id=465 data-nosnippet>465</a>            .clone()
-<a href=#466 id=466 data-nosnippet>466</a>            .map(Json::Str)
-<a href=#467 id=467 data-nosnippet>467</a>            .unwrap_or(Json::Null),
-<a href=#468 id=468 data-nosnippet>468</a>    );
-<a href=#469 id=469 data-nosnippet>469</a>    row.set(
-<a href=#470 id=470 data-nosnippet>470</a>        <span class="string">"attributes"</span>,
-<a href=#471 id=471 data-nosnippet>471</a>        Json::Arr(edge.attributes.iter().map(attribute_json).collect()),
-<a href=#472 id=472 data-nosnippet>472</a>    );
-<a href=#473 id=473 data-nosnippet>473</a>    row.set(
-<a href=#474 id=474 data-nosnippet>474</a>        <span class="string">"began"</span>,
-<a href=#475 id=475 data-nosnippet>475</a>        edge.began.clone().map(Json::Str).unwrap_or(Json::Null),
-<a href=#476 id=476 data-nosnippet>476</a>    );
-<a href=#477 id=477 data-nosnippet>477</a>    row.set(
-<a href=#478 id=478 data-nosnippet>478</a>        <span class="string">"ended"</span>,
-<a href=#479 id=479 data-nosnippet>479</a>        edge.ended.clone().map(Json::Str).unwrap_or(Json::Null),
-<a href=#480 id=480 data-nosnippet>480</a>    );
-<a href=#481 id=481 data-nosnippet>481</a>    row.set(<span class="string">"over"</span>, edge.over.map(Json::Bool).unwrap_or(Json::Null));
-<a href=#482 id=482 data-nosnippet>482</a>    row.set(<span class="string">"order"</span>, edge.order.map(Json::from).unwrap_or(Json::Null));
-<a href=#483 id=483 data-nosnippet>483</a>    <span class="kw">if let </span><span class="prelude-val">Some</span>(annotation) = annotation {
-<a href=#484 id=484 data-nosnippet>484</a>        <span class="kw">let </span><span class="kw-2">mut </span>personal = Json::obj();
-<a href=#485 id=485 data-nosnippet>485</a>        personal.set(
-<a href=#486 id=486 data-nosnippet>486</a>            <span class="string">"note"</span>,
-<a href=#487 id=487 data-nosnippet>487</a>            annotation.note.clone().map(Json::Str).unwrap_or(Json::Null),
-<a href=#488 id=488 data-nosnippet>488</a>        );
-<a href=#489 id=489 data-nosnippet>489</a>        personal.set(
-<a href=#490 id=490 data-nosnippet>490</a>            <span class="string">"tags"</span>,
-<a href=#491 id=491 data-nosnippet>491</a>            Json::Arr(annotation.tags.iter().cloned().map(Json::Str).collect()),
-<a href=#492 id=492 data-nosnippet>492</a>        );
-<a href=#493 id=493 data-nosnippet>493</a>        personal.set(<span class="string">"updated_at"</span>, annotation.updated_at.into());
-<a href=#494 id=494 data-nosnippet>494</a>        row.set(<span class="string">"annotation"</span>, personal);
-<a href=#495 id=495 data-nosnippet>495</a>    } <span class="kw">else </span>{
-<a href=#496 id=496 data-nosnippet>496</a>        row.set(<span class="string">"annotation"</span>, Json::Null);
-<a href=#497 id=497 data-nosnippet>497</a>    }
+<a href=#452 id=452 data-nosnippet>452</a>        <span class="string">"began"</span>,
+<a href=#453 id=453 data-nosnippet>453</a>        edge.began.clone().map(Json::Str).unwrap_or(Json::Null),
+<a href=#454 id=454 data-nosnippet>454</a>    );
+<a href=#455 id=455 data-nosnippet>455</a>    row.set(
+<a href=#456 id=456 data-nosnippet>456</a>        <span class="string">"ended"</span>,
+<a href=#457 id=457 data-nosnippet>457</a>        edge.ended.clone().map(Json::Str).unwrap_or(Json::Null),
+<a href=#458 id=458 data-nosnippet>458</a>    );
+<a href=#459 id=459 data-nosnippet>459</a>    row.set(<span class="string">"over"</span>, edge.over.map(Json::Bool).unwrap_or(Json::Null));
+<a href=#460 id=460 data-nosnippet>460</a>    row.set(<span class="string">"order"</span>, edge.order.map(Json::from).unwrap_or(Json::Null));
+<a href=#461 id=461 data-nosnippet>461</a>    <span class="kw">if let </span><span class="prelude-val">Some</span>(annotation) = annotation {
+<a href=#462 id=462 data-nosnippet>462</a>        <span class="kw">let </span><span class="kw-2">mut </span>personal = Json::obj();
+<a href=#463 id=463 data-nosnippet>463</a>        personal.set(
+<a href=#464 id=464 data-nosnippet>464</a>            <span class="string">"note"</span>,
+<a href=#465 id=465 data-nosnippet>465</a>            annotation.note.clone().map(Json::Str).unwrap_or(Json::Null),
+<a href=#466 id=466 data-nosnippet>466</a>        );
+<a href=#467 id=467 data-nosnippet>467</a>        personal.set(
+<a href=#468 id=468 data-nosnippet>468</a>            <span class="string">"tags"</span>,
+<a href=#469 id=469 data-nosnippet>469</a>            Json::Arr(annotation.tags.iter().cloned().map(Json::Str).collect()),
+<a href=#470 id=470 data-nosnippet>470</a>        );
+<a href=#471 id=471 data-nosnippet>471</a>        personal.set(<span class="string">"updated_at"</span>, annotation.updated_at.into());
+<a href=#472 id=472 data-nosnippet>472</a>        row.set(<span class="string">"annotation"</span>, personal);
+<a href=#473 id=473 data-nosnippet>473</a>    } <span class="kw">else </span>{
+<a href=#474 id=474 data-nosnippet>474</a>        row.set(<span class="string">"annotation"</span>, Json::Null);
+<a href=#475 id=475 data-nosnippet>475</a>    }
+<a href=#476 id=476 data-nosnippet>476</a>    row
+<a href=#477 id=477 data-nosnippet>477</a>}
+<a href=#478 id=478 data-nosnippet>478</a>
+<a href=#479 id=479 data-nosnippet>479</a><span class="kw">fn </span>attribute_json(attribute: <span class="kw-2">&amp;</span><span class="kw">crate</span>::model::CreditAttribute) -&gt; Json {
+<a href=#480 id=480 data-nosnippet>480</a>    <span class="kw">let </span><span class="kw-2">mut </span>row = Json::obj();
+<a href=#481 id=481 data-nosnippet>481</a>    row.set(
+<a href=#482 id=482 data-nosnippet>482</a>        <span class="string">"id"</span>,
+<a href=#483 id=483 data-nosnippet>483</a>        attribute.id.clone().map(Json::Str).unwrap_or(Json::Null),
+<a href=#484 id=484 data-nosnippet>484</a>    );
+<a href=#485 id=485 data-nosnippet>485</a>    row.set(<span class="string">"name"</span>, attribute.name.clone().into());
+<a href=#486 id=486 data-nosnippet>486</a>    row.set(
+<a href=#487 id=487 data-nosnippet>487</a>        <span class="string">"value"</span>,
+<a href=#488 id=488 data-nosnippet>488</a>        attribute.value.clone().map(Json::Str).unwrap_or(Json::Null),
+<a href=#489 id=489 data-nosnippet>489</a>    );
+<a href=#490 id=490 data-nosnippet>490</a>    row.set(
+<a href=#491 id=491 data-nosnippet>491</a>        <span class="string">"credited_as"</span>,
+<a href=#492 id=492 data-nosnippet>492</a>        attribute
+<a href=#493 id=493 data-nosnippet>493</a>            .credited_as
+<a href=#494 id=494 data-nosnippet>494</a>            .clone()
+<a href=#495 id=495 data-nosnippet>495</a>            .map(Json::Str)
+<a href=#496 id=496 data-nosnippet>496</a>            .unwrap_or(Json::Null),
+<a href=#497 id=497 data-nosnippet>497</a>    );
 <a href=#498 id=498 data-nosnippet>498</a>    row
 <a href=#499 id=499 data-nosnippet>499</a>}
 <a href=#500 id=500 data-nosnippet>500</a>
-<a href=#501 id=501 data-nosnippet>501</a><span class="kw">fn </span>attribute_json(attribute: <span class="kw-2">&amp;</span><span class="kw">crate</span>::model::CreditAttribute) -&gt; Json {
-<a href=#502 id=502 data-nosnippet>502</a>    <span class="kw">let </span><span class="kw-2">mut </span>row = Json::obj();
-<a href=#503 id=503 data-nosnippet>503</a>    row.set(
-<a href=#504 id=504 data-nosnippet>504</a>        <span class="string">"id"</span>,
-<a href=#505 id=505 data-nosnippet>505</a>        attribute.id.clone().map(Json::Str).unwrap_or(Json::Null),
-<a href=#506 id=506 data-nosnippet>506</a>    );
-<a href=#507 id=507 data-nosnippet>507</a>    row.set(<span class="string">"name"</span>, attribute.name.clone().into());
-<a href=#508 id=508 data-nosnippet>508</a>    row.set(
-<a href=#509 id=509 data-nosnippet>509</a>        <span class="string">"value"</span>,
-<a href=#510 id=510 data-nosnippet>510</a>        attribute.value.clone().map(Json::Str).unwrap_or(Json::Null),
-<a href=#511 id=511 data-nosnippet>511</a>    );
-<a href=#512 id=512 data-nosnippet>512</a>    row.set(
-<a href=#513 id=513 data-nosnippet>513</a>        <span class="string">"credited_as"</span>,
-<a href=#514 id=514 data-nosnippet>514</a>        attribute
-<a href=#515 id=515 data-nosnippet>515</a>            .credited_as
-<a href=#516 id=516 data-nosnippet>516</a>            .clone()
-<a href=#517 id=517 data-nosnippet>517</a>            .map(Json::Str)
-<a href=#518 id=518 data-nosnippet>518</a>            .unwrap_or(Json::Null),
-<a href=#519 id=519 data-nosnippet>519</a>    );
-<a href=#520 id=520 data-nosnippet>520</a>    row
-<a href=#521 id=521 data-nosnippet>521</a>}
-<a href=#522 id=522 data-nosnippet>522</a>
-<a href=#523 id=523 data-nosnippet>523</a><span class="doccomment">/// A portable attributed graph. The caller supplies only the private user scope it is authorized to export.
-<a href=#524 id=524 data-nosnippet>524</a></span><span class="kw">pub fn </span>graph_document(
-<a href=#525 id=525 data-nosnippet>525</a>    catalog: <span class="kw-2">&amp;</span>Catalog,
-<a href=#526 id=526 data-nosnippet>526</a>    sources: <span class="kw-2">&amp;</span><span class="kw">crate</span>::sources::Sources,
-<a href=#527 id=527 data-nosnippet>527</a>    personal: <span class="kw-2">&amp;</span>user::UserData,
-<a href=#528 id=528 data-nosnippet>528</a>    conclusions: <span class="kw-2">&amp;</span><span class="kw">crate</span>::conclusions::Conclusions,
-<a href=#529 id=529 data-nosnippet>529</a>    owner: <span class="kw-2">&amp;</span>str,
-<a href=#530 id=530 data-nosnippet>530</a>) -&gt; Json {
-<a href=#531 id=531 data-nosnippet>531</a>    <span class="kw">let </span><span class="kw-2">mut </span>root = Json::obj();
-<a href=#532 id=532 data-nosnippet>532</a>    root.set(<span class="string">"format"</span>, <span class="string">"aede-graph"</span>.into());
-<a href=#533 id=533 data-nosnippet>533</a>    root.set(<span class="string">"format_version"</span>, <span class="number">1u32</span>.into());
-<a href=#534 id=534 data-nosnippet>534</a>    root.set(<span class="string">"exported_at"</span>, <span class="kw">crate</span>::clock::now_seconds().into());
-<a href=#535 id=535 data-nosnippet>535</a>    root.set(<span class="string">"catalog"</span>, <span class="kw">crate</span>::store::to_json(catalog));
-<a href=#536 id=536 data-nosnippet>536</a>    root.set(<span class="string">"conclusions"</span>, <span class="kw">crate</span>::conclusions::to_json(conclusions));
-<a href=#537 id=537 data-nosnippet>537</a>    root.set(<span class="string">"sources"</span>, <span class="kw">crate</span>::sources::to_json(sources));
-<a href=#538 id=538 data-nosnippet>538</a>    root.set(<span class="string">"user"</span>, user::to_json(personal));
-<a href=#539 id=539 data-nosnippet>539</a>    root.set(
-<a href=#540 id=540 data-nosnippet>540</a>        <span class="string">"relations"</span>,
-<a href=#541 id=541 data-nosnippet>541</a>        Json::Arr(
-<a href=#542 id=542 data-nosnippet>542</a>            <span class="kw">crate</span>::graph::edges(catalog, sources)
-<a href=#543 id=543 data-nosnippet>543</a>                .iter()
-<a href=#544 id=544 data-nosnippet>544</a>                .map(|edge| {
-<a href=#545 id=545 data-nosnippet>545</a>                    edge_json(
-<a href=#546 id=546 data-nosnippet>546</a>                        edge,
-<a href=#547 id=547 data-nosnippet>547</a>                        personal.find_relation_in(catalog, owner, <span class="kw-2">&amp;</span>edge.reference),
-<a href=#548 id=548 data-nosnippet>548</a>                    )
-<a href=#549 id=549 data-nosnippet>549</a>                })
-<a href=#550 id=550 data-nosnippet>550</a>                .collect(),
-<a href=#551 id=551 data-nosnippet>551</a>        ),
-<a href=#552 id=552 data-nosnippet>552</a>    );
-<a href=#553 id=553 data-nosnippet>553</a>    root
-<a href=#554 id=554 data-nosnippet>554</a>}
-<a href=#555 id=555 data-nosnippet>555</a>
-<a href=#556 id=556 data-nosnippet>556</a><span class="doccomment">/// Read each independent graph layer once. `owner` limits personal data for
-<a href=#557 id=557 data-nosnippet>557</a>/// account-scoped exports. Local CLI exports use `None` for the whole layer.
-<a href=#558 id=558 data-nosnippet>558</a></span><span class="kw">pub fn </span>graph_document_from_store(
-<a href=#559 id=559 data-nosnippet>559</a>    data: <span class="kw-2">&amp;</span>Path,
-<a href=#560 id=560 data-nosnippet>560</a>    catalog: <span class="kw-2">&amp;</span>Catalog,
-<a href=#561 id=561 data-nosnippet>561</a>    owner: <span class="prelude-ty">Option</span>&lt;<span class="kw-2">&amp;</span>str&gt;,
-<a href=#562 id=562 data-nosnippet>562</a>) -&gt; <span class="prelude-ty">Result</span>&lt;Json, <span class="kw">crate</span>::store::StoreError&gt; {
-<a href=#563 id=563 data-nosnippet>563</a>    <span class="kw">use crate</span>::{conclusions, sources, store::load_snapshot_part};
-<a href=#564 id=564 data-nosnippet>564</a>
-<a href=#565 id=565 data-nosnippet>565</a>    <span class="kw">let </span>sources =
-<a href=#566 id=566 data-nosnippet>566</a>        load_snapshot_part(<span class="kw-2">&amp;</span>sources::sources_path(data), sources::load)<span class="question-mark">?</span>.unwrap_or_default();
-<a href=#567 id=567 data-nosnippet>567</a>    <span class="kw">let </span>personal = load_snapshot_part(<span class="kw-2">&amp;</span>user::user_path(data), user::load)<span class="question-mark">?</span>.unwrap_or_default();
-<a href=#568 id=568 data-nosnippet>568</a>    <span class="kw">let </span>personal = <span class="kw">match </span>owner {
-<a href=#569 id=569 data-nosnippet>569</a>        <span class="prelude-val">Some</span>(owner) =&gt; personal_for_owner(<span class="kw-2">&amp;</span>personal, owner),
-<a href=#570 id=570 data-nosnippet>570</a>        <span class="prelude-val">None </span>=&gt; personal,
-<a href=#571 id=571 data-nosnippet>571</a>    };
-<a href=#572 id=572 data-nosnippet>572</a>    <span class="kw">let </span>conclusions = load_snapshot_part(<span class="kw-2">&amp;</span>conclusions::conclusions_path(data), conclusions::load)<span class="question-mark">?
-<a href=#573 id=573 data-nosnippet>573</a>        </span>.unwrap_or_else(|| conclusions::Conclusions::from_catalog(catalog));
-<a href=#574 id=574 data-nosnippet>574</a>    <span class="prelude-val">Ok</span>(graph_document(
-<a href=#575 id=575 data-nosnippet>575</a>        catalog,
-<a href=#576 id=576 data-nosnippet>576</a>        <span class="kw-2">&amp;</span>sources,
-<a href=#577 id=577 data-nosnippet>577</a>        <span class="kw-2">&amp;</span>personal,
-<a href=#578 id=578 data-nosnippet>578</a>        <span class="kw-2">&amp;</span>conclusions,
-<a href=#579 id=579 data-nosnippet>579</a>        owner.unwrap_or(user::LOCAL_USER),
-<a href=#580 id=580 data-nosnippet>580</a>    ))
-<a href=#581 id=581 data-nosnippet>581</a>}
-<a href=#582 id=582 data-nosnippet>582</a>
-<a href=#583 id=583 data-nosnippet>583</a><span class="doccomment">/// Restrict a graph's personal tables to its authenticated owner, retaining installation-wide filing rules and file identities.
-<a href=#584 id=584 data-nosnippet>584</a></span><span class="kw">pub fn </span>personal_for_owner(data: <span class="kw-2">&amp;</span>user::UserData, owner: <span class="kw-2">&amp;</span>str) -&gt; user::UserData {
-<a href=#585 id=585 data-nosnippet>585</a>    <span class="kw">let </span><span class="kw-2">mut </span>scoped = <span class="kw">crate</span>::account_backup::for_owner(data, owner);
-<a href=#586 id=586 data-nosnippet>586</a>    scoped.same_artist = data
-<a href=#587 id=587 data-nosnippet>587</a>        .same_artist
-<a href=#588 id=588 data-nosnippet>588</a>        .iter()
-<a href=#589 id=589 data-nosnippet>589</a>        .filter(|r| r.owner == user::LOCAL_USER)
-<a href=#590 id=590 data-nosnippet>590</a>        .cloned()
-<a href=#591 id=591 data-nosnippet>591</a>        .collect();
-<a href=#592 id=592 data-nosnippet>592</a>    scoped.track_identities = data.track_identities.clone();
-<a href=#593 id=593 data-nosnippet>593</a>    scoped
-<a href=#594 id=594 data-nosnippet>594</a>}
-<a href=#595 id=595 data-nosnippet>595</a><span class="doccomment">/// Render a complete raw table; values are literal data, not executable spreadsheet formulas.
-<a href=#596 id=596 data-nosnippet>596</a></span><span class="kw">pub fn </span>csv(header: <span class="kw-2">&amp;</span>[<span class="kw-2">&amp;</span>str], rows: <span class="kw-2">&amp;</span>[Vec&lt;String&gt;], separator: char) -&gt; String {
-<a href=#597 id=597 data-nosnippet>597</a>    <span class="kw">let </span><span class="kw-2">mut </span>out = String::new();
-<a href=#598 id=598 data-nosnippet>598</a>    push_row(
-<a href=#599 id=599 data-nosnippet>599</a>        <span class="kw-2">&amp;mut </span>out,
-<a href=#600 id=600 data-nosnippet>600</a>        <span class="kw-2">&amp;</span>header.iter().map(|s| (<span class="kw-2">*</span>s).into()).collect::&lt;Vec&lt;<span class="kw">_</span>&gt;&gt;(),
-<a href=#601 id=601 data-nosnippet>601</a>        separator,
-<a href=#602 id=602 data-nosnippet>602</a>    );
-<a href=#603 id=603 data-nosnippet>603</a>    <span class="kw">for </span>row <span class="kw">in </span>rows {
-<a href=#604 id=604 data-nosnippet>604</a>        push_row(<span class="kw-2">&amp;mut </span>out, row, separator);
-<a href=#605 id=605 data-nosnippet>605</a>    }
-<a href=#606 id=606 data-nosnippet>606</a>    out
-<a href=#607 id=607 data-nosnippet>607</a>}
-<a href=#608 id=608 data-nosnippet>608</a>
-<a href=#609 id=609 data-nosnippet>609</a><span class="attr">#[cfg(test)]
-<a href=#610 id=610 data-nosnippet>610</a>#[path = <span class="string">"catalog_export_tests.rs"</span>]
-<a href=#611 id=611 data-nosnippet>611</a></span><span class="kw">mod </span>tests;</code></pre></div></section></main></body></html>
+<a href=#501 id=501 data-nosnippet>501</a><span class="doccomment">/// A portable attributed graph. The caller supplies only the private user scope it is authorized to export.
+<a href=#502 id=502 data-nosnippet>502</a></span><span class="kw">pub fn </span>graph_document(
+<a href=#503 id=503 data-nosnippet>503</a>    catalog: <span class="kw-2">&amp;</span>Catalog,
+<a href=#504 id=504 data-nosnippet>504</a>    sources: <span class="kw-2">&amp;</span><span class="kw">crate</span>::sources::Sources,
+<a href=#505 id=505 data-nosnippet>505</a>    personal: <span class="kw-2">&amp;</span>user::UserData,
+<a href=#506 id=506 data-nosnippet>506</a>    conclusions: <span class="kw-2">&amp;</span><span class="kw">crate</span>::conclusions::Conclusions,
+<a href=#507 id=507 data-nosnippet>507</a>    owner: <span class="kw-2">&amp;</span>str,
+<a href=#508 id=508 data-nosnippet>508</a>) -&gt; Json {
+<a href=#509 id=509 data-nosnippet>509</a>    <span class="kw">let </span><span class="kw-2">mut </span>root = Json::obj();
+<a href=#510 id=510 data-nosnippet>510</a>    root.set(<span class="string">"format"</span>, <span class="string">"aede-graph"</span>.into());
+<a href=#511 id=511 data-nosnippet>511</a>    root.set(<span class="string">"format_version"</span>, <span class="number">1u32</span>.into());
+<a href=#512 id=512 data-nosnippet>512</a>    root.set(<span class="string">"exported_at"</span>, <span class="kw">crate</span>::clock::now_seconds().into());
+<a href=#513 id=513 data-nosnippet>513</a>    root.set(<span class="string">"catalog"</span>, <span class="kw">crate</span>::store::to_json(catalog));
+<a href=#514 id=514 data-nosnippet>514</a>    root.set(<span class="string">"conclusions"</span>, <span class="kw">crate</span>::conclusions::to_json(conclusions));
+<a href=#515 id=515 data-nosnippet>515</a>    root.set(<span class="string">"sources"</span>, <span class="kw">crate</span>::sources::to_json(sources));
+<a href=#516 id=516 data-nosnippet>516</a>    root.set(<span class="string">"user"</span>, user::to_json(personal));
+<a href=#517 id=517 data-nosnippet>517</a>    root.set(
+<a href=#518 id=518 data-nosnippet>518</a>        <span class="string">"relations"</span>,
+<a href=#519 id=519 data-nosnippet>519</a>        Json::Arr(
+<a href=#520 id=520 data-nosnippet>520</a>            <span class="kw">crate</span>::graph::edges(catalog, sources)
+<a href=#521 id=521 data-nosnippet>521</a>                .iter()
+<a href=#522 id=522 data-nosnippet>522</a>                .map(|edge| {
+<a href=#523 id=523 data-nosnippet>523</a>                    edge_json(
+<a href=#524 id=524 data-nosnippet>524</a>                        edge,
+<a href=#525 id=525 data-nosnippet>525</a>                        personal.find_relation_in(catalog, owner, <span class="kw-2">&amp;</span>edge.reference),
+<a href=#526 id=526 data-nosnippet>526</a>                    )
+<a href=#527 id=527 data-nosnippet>527</a>                })
+<a href=#528 id=528 data-nosnippet>528</a>                .collect(),
+<a href=#529 id=529 data-nosnippet>529</a>        ),
+<a href=#530 id=530 data-nosnippet>530</a>    );
+<a href=#531 id=531 data-nosnippet>531</a>    root
+<a href=#532 id=532 data-nosnippet>532</a>}
+<a href=#533 id=533 data-nosnippet>533</a>
+<a href=#534 id=534 data-nosnippet>534</a><span class="doccomment">/// Read each independent graph layer once. `owner` limits personal data for
+<a href=#535 id=535 data-nosnippet>535</a>/// account-scoped exports. Local CLI exports use `None` for the whole layer.
+<a href=#536 id=536 data-nosnippet>536</a></span><span class="kw">pub fn </span>graph_document_from_store(
+<a href=#537 id=537 data-nosnippet>537</a>    data: <span class="kw-2">&amp;</span>Path,
+<a href=#538 id=538 data-nosnippet>538</a>    catalog: <span class="kw-2">&amp;</span>Catalog,
+<a href=#539 id=539 data-nosnippet>539</a>    owner: <span class="prelude-ty">Option</span>&lt;<span class="kw-2">&amp;</span>str&gt;,
+<a href=#540 id=540 data-nosnippet>540</a>) -&gt; <span class="prelude-ty">Result</span>&lt;Json, <span class="kw">crate</span>::store::StoreError&gt; {
+<a href=#541 id=541 data-nosnippet>541</a>    <span class="kw">use crate</span>::{conclusions, sources, store::load_snapshot_part};
+<a href=#542 id=542 data-nosnippet>542</a>
+<a href=#543 id=543 data-nosnippet>543</a>    <span class="kw">let </span>sources =
+<a href=#544 id=544 data-nosnippet>544</a>        load_snapshot_part(<span class="kw-2">&amp;</span>sources::sources_path(data), sources::load)<span class="question-mark">?</span>.unwrap_or_default();
+<a href=#545 id=545 data-nosnippet>545</a>    <span class="kw">let </span>personal = load_snapshot_part(<span class="kw-2">&amp;</span>user::user_path(data), user::load)<span class="question-mark">?</span>.unwrap_or_default();
+<a href=#546 id=546 data-nosnippet>546</a>    <span class="kw">let </span>personal = <span class="kw">match </span>owner {
+<a href=#547 id=547 data-nosnippet>547</a>        <span class="prelude-val">Some</span>(owner) =&gt; personal_for_owner(<span class="kw-2">&amp;</span>personal, owner),
+<a href=#548 id=548 data-nosnippet>548</a>        <span class="prelude-val">None </span>=&gt; personal,
+<a href=#549 id=549 data-nosnippet>549</a>    };
+<a href=#550 id=550 data-nosnippet>550</a>    <span class="kw">let </span>conclusions = load_snapshot_part(<span class="kw-2">&amp;</span>conclusions::conclusions_path(data), conclusions::load)<span class="question-mark">?
+<a href=#551 id=551 data-nosnippet>551</a>        </span>.unwrap_or_else(|| conclusions::Conclusions::from_catalog(catalog));
+<a href=#552 id=552 data-nosnippet>552</a>    <span class="prelude-val">Ok</span>(graph_document(
+<a href=#553 id=553 data-nosnippet>553</a>        catalog,
+<a href=#554 id=554 data-nosnippet>554</a>        <span class="kw-2">&amp;</span>sources,
+<a href=#555 id=555 data-nosnippet>555</a>        <span class="kw-2">&amp;</span>personal,
+<a href=#556 id=556 data-nosnippet>556</a>        <span class="kw-2">&amp;</span>conclusions,
+<a href=#557 id=557 data-nosnippet>557</a>        owner.unwrap_or(user::LOCAL_USER),
+<a href=#558 id=558 data-nosnippet>558</a>    ))
+<a href=#559 id=559 data-nosnippet>559</a>}
+<a href=#560 id=560 data-nosnippet>560</a>
+<a href=#561 id=561 data-nosnippet>561</a><span class="doccomment">/// Restrict a graph's personal tables to its authenticated owner, retaining installation-wide filing rules and file identities.
+<a href=#562 id=562 data-nosnippet>562</a></span><span class="kw">pub fn </span>personal_for_owner(data: <span class="kw-2">&amp;</span>user::UserData, owner: <span class="kw-2">&amp;</span>str) -&gt; user::UserData {
+<a href=#563 id=563 data-nosnippet>563</a>    <span class="kw">let </span><span class="kw-2">mut </span>scoped = <span class="kw">crate</span>::account_backup::for_owner(data, owner);
+<a href=#564 id=564 data-nosnippet>564</a>    scoped.same_artist = data
+<a href=#565 id=565 data-nosnippet>565</a>        .same_artist
+<a href=#566 id=566 data-nosnippet>566</a>        .iter()
+<a href=#567 id=567 data-nosnippet>567</a>        .filter(|r| r.owner == user::LOCAL_USER)
+<a href=#568 id=568 data-nosnippet>568</a>        .cloned()
+<a href=#569 id=569 data-nosnippet>569</a>        .collect();
+<a href=#570 id=570 data-nosnippet>570</a>    scoped.track_identities = data.track_identities.clone();
+<a href=#571 id=571 data-nosnippet>571</a>    scoped
+<a href=#572 id=572 data-nosnippet>572</a>}
+<a href=#573 id=573 data-nosnippet>573</a><span class="attr">#[cfg(test)]
+<a href=#574 id=574 data-nosnippet>574</a>#[path = <span class="string">"catalog_export_tests.rs"</span>]
+<a href=#575 id=575 data-nosnippet>575</a></span><span class="kw">mod </span>tests;</code></pre></div></section></main></body></html>

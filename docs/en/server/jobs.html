@@ -17,6 +17,7 @@
 </code></pre>
 <p>Returns HTTP 200 with <code>{status:&quot;completed&quot;,scanned_at,files}</code>. The timestamp is Unix seconds, and files is the discovered catalog file count. This mode cannot add folders through a body and is not an asynchronously pollable HTTP job. Another writer gives <code>409 store_busy</code>; scan/storage failure gives <code>500 scan_failed</code> or <code>store_error</code>. Send <code>{}</code> to request the asynchronous mode instead.</p>
 <h2 id="post-apiadminv1scan--json-object">POST /api/admin/v1/scan — JSON object<a class="heading-link" href="#post-apiadminv1scan--json-object" aria-label="POST /api/admin/v1/scan — JSON object">#</a></h2>
+<p>The <a href="https://github.com/craft-and-code/aede/blob/main/crates/aede-http-library/README.md">shared validation library</a> checks folder count, size, absolute paths and replacement intent. Server policy and music-specific scan options remain in Aède.</p>
 <p>An object, even empty, queues a typed asynchronous scan:</p>
 <pre><code class="language-sh">curl -X POST &#x27;http://127.0.0.1:8787/api/admin/v1/scan&#x27; \
   -H &quot;Authorization: Bearer $AEDE_ADMIN_TOKEN&quot; \

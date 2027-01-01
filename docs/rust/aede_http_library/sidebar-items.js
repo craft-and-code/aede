@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["MAX_FOLDERS","MAX_PATH_BYTES"],"fn":["folders","scan","valid_folder"]};

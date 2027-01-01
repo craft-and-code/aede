@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"enum":["Decade"],"fn":["ratio","top"],"struct":["Breakdown","Bucket"]};

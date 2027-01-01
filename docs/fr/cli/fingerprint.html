@@ -17,14 +17,15 @@
 <p>Une empreinte mémorisée composée uniquement de caractères d’espacement est considérée comme manquante à la lecture du catalogue ou des conclusions. La lecture laisse les anciens fichiers intacts. Lancez <code>aede fingerprint --missing</code> pour calculer les empreintes manquantes en conservant celles déjà enregistrées.</p>
 <p><code>--list</code> affiche les empreintes mémorisées sans verrou d’écriture, y compris pendant une collecte. Cette option est incompatible avec <code>--full</code>, <code>--missing</code> et <code>--dry-run</code>. Les filtres par nom s’appliquent au titre, au chemin et à chaque valeur de <code>ARTIST</code> ou <code>ARTISTS</code>, dans la liste comme pendant le calcul.</p>
 <h2 id="syntaxe-et-arguments">Syntaxe et arguments<a class="heading-link" href="#syntaxe-et-arguments" aria-label="Syntaxe et arguments">#</a></h2>
-<pre><code class="language-text">aede fingerprint [--list | [--missing | --full] [--dry-run]] [folder…]
+<pre><code class="language-text">aede fingerprint [--list | [--missing | --full] [--dry-run]] [path…] [name…]
 </code></pre>
-<p>Restrictions facultatives par chemin de fichier ou dossier catalogué.</p>
+<p>Les chemins existants limitent la sélection aux fichiers ou dossiers catalogués. Parmi ces fichiers, il suffit qu’un des noms fournis corresponde. Pour exiger un dossier, précisez son chemin, par exemple <code>./Jazz</code>. Aède refuse un chemin absent qui contient un séparateur de répertoires ou se termine par une extension audio.</p>
 <h2 id="options-de-cette-commande">Options de cette commande<a class="heading-link" href="#options-de-cette-commande" aria-label="Options de cette commande">#</a></h2>
 <div class="guide-table" tabindex="0" role="region" aria-label="Table"><table><thead><tr><th>Option</th><th>Effet</th></tr></thead><tbody><tr><td><code>--list</code></td><td>Lister les enregistrements ou décisions mémorisés au lieu du résumé/de l’opération habituelle.</td></tr><tr><td><code>--full</code></td><td>Calculer tous les fichiers sélectionnés, y compris identifiés et déjà calculés.</td></tr><tr><td><code>--missing</code></td><td>Calculer les empreintes manquantes des fichiers sélectionnés, y compris ceux déjà nommés ou identifiés.</td></tr><tr><td><code>--dry-run</code></td><td>Afficher le travail prévu sans télécharger ni créer de résultats. Les outils et entrées peuvent être vérifiés.</td></tr></tbody></table></div>
 <p>La <a href="options.html">référence des options</a> explique <code>--data</code>, <code>--no-color</code>, <code>--help</code>/<code>-h</code>, <code>--version</code>/<code>-v</code>/<code>-V</code>, valeurs et règles d’export/pagination. Elles ne rendent pas CSV/JSON ou pagination disponibles partout.</p>
 <h2 id="exemples">Exemples<a class="heading-link" href="#exemples" aria-label="Exemples">#</a></h2>
 <pre><code class="language-sh">aede fingerprint &quot;$HOME/Music/Jazz&quot; --dry-run
+aede fingerprint --list &quot;$HOME/Music/Jazz&quot; &quot;Miles Davis&quot;
 aede fingerprint &quot;$HOME/Music/Jazz&quot;
 aede fingerprint --list
 aede fetch --identify &quot;$HOME/Music/Jazz&quot;

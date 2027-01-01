@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["areas","edition_navigation","nearby_years","sort_rows"],"struct":["Area","EditionNavigation","GenreWeights"]};

@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"enum":["Error"],"fn":["body","fixed_agent","from_ureq","read_limited","wait_turn"],"struct":["Client"]};

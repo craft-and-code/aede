@@ -1,0 +1,1 @@
+searchState.loadedDescShard("aede_identity", 0, "Resolve spellings without joining people through a shared …\nA canonical spelling takes precedence over all aliases, …\nReturns the argument unchanged.\nReturns the argument unchanged.\nCalls <code>U::from(self)</code>.\nCalls <code>U::from(self)</code>.")

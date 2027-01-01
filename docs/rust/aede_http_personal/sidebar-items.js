@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["MAX_BODY"],"enum":["Field"],"fn":["validate_annotation","validate_tags"]};

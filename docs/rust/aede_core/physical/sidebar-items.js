@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"fn":["barcode","find","give_back","lend","put","related","remove","replace","valid_id","validate"],"mod":["assets"],"struct":["Acquisition","Condition","Expected","Item","Loan","Money","Photo","Record","Wear"]};
+window.SIDEBAR_ITEMS = {"enum":["PhotoEdit"],"fn":["barcode","edit_photo","find","give_back","lend","put","related","remove","replace","statistics","valid_id","validate"],"mod":["assets"],"struct":["Acquisition","Condition","Expected","Item","Loan","Money","Photo","Wear"],"type":["Record"]};

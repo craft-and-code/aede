@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["file_matches_bytes","file_matches_reader","files_match","independent_destination","regular_destination","regular_source","same_file_snapshot","validate_destination","validate_filesystem_names","validate_new_publication","validate_source","validate_source_snapshot"],"struct":["DirectoryIdentity","TemporaryOutput"]};

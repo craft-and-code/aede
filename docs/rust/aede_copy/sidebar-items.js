@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"enum":["Wrote"],"fn":["copy_guarded_below","copy_one","copy_one_checked","copy_one_checked_below","free_space"],"mod":["names","output"],"struct":["Options","Placement"]};

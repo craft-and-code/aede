@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"constant":["DEFAULT_LIMIT"],"fn":["annotation","annotation_summary","attribute_text","change_annotation","edge_json","edits_relation","parse_tags","print_edge","provenance","relation","relations","select_annotation"]};
+window.SIDEBAR_ITEMS = {"constant":["DEFAULT_LIMIT"],"fn":["annotation","annotation_summary","attribute_text","change_annotation","edge_json","edits_relation","print_edge","provenance","relation","relations","select_annotation"]};

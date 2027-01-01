@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"fn":["adapt","make_unique","portable_key","restricts_names"]};
+window.SIDEBAR_ITEMS = {"fn":["adapt","make_unique","make_unique_portable","portable_key","restricts_names","shorten","windows_component_keeps_spelling"]};

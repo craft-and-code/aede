@@ -1,0 +1,1 @@
+searchState.loadedDescShard("aede_process", 0, "Non-interactive helpers with bounded diagnostics for …\nCapture a direct helper with separate hard byte limits and …\nDrains a helper’s error pipe while retaining only its …\nDescribe the last two nonempty diagnostic lines after a …\nDrain the error pipe even for verbose failures. Callers …")

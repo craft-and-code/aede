@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"enum":["Watched"],"fn":["dedupe_roots","rescan_with_progress","resolve_roots","roots","run_scan","scan","scan_from","take_effect","unavailable_roots"],"mod":["report_output","root_identity"]};
+window.SIDEBAR_ITEMS = {"enum":["Watched"],"fn":["rescan_with_progress","resolve_roots","roots","run_scan","scan","scan_from","take_effect","unavailable_roots"],"mod":["report_output","root_identity"]};

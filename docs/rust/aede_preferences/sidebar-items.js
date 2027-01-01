@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["MAX_PENDING","MAX_PREFERENCES","OWNER_PENDING","OWNER_PREFERENCES","PATCH_LIMIT","VALUE_BYTES"],"enum":["Choice"],"fn":["additions","choice","valid_key","valid_owner","valid_preference","validate"],"struct":["ClientPreference","Patch"]};

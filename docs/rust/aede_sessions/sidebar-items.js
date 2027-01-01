@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["ABSOLUTE_LIFETIME","IDLE_LIFETIME","MAX_ACCOUNT_SESSIONS","MAX_SESSIONS","RATE_WINDOW"],"enum":["StartError"],"fn":["bearer","token_matches"],"struct":["Attempts","Limited","Principal","Sessions"]};

@@ -1,0 +1,1 @@
+searchState.loadedDescShard("aede_analysis", 0, "Partition analysis work once and guard optional reports …\nPreserve input order within each group. Only the reuse …\nReturns the argument unchanged.\nCalls <code>U::from(self)</code>.\nA new publication must use an atomic no-clobber writer. …\nCapture the ordinary file before starting measurements. …")

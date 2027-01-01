@@ -1,0 +1,1 @@
+searchState.loadedDescShard("aede_discovery", 0, "Offline discovery across attributed catalogues.\nReturns the argument unchanged.\nKeep editorial exclusions and personal choices …\nCalls <code>U::from(self)</code>.\nAède’s stable, ordered relation token. Components must …\nOnly missing live IDs allow a fallback to a retained …")

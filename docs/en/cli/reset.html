@@ -12,6 +12,8 @@
 <p>For an older catalog still containing inline conclusions, reset saves those verdicts, fingerprints and imported analyses to conclusions.json after confirmation and before deleting the catalog. If that preservation fails, the catalog remains intact and reset reports an error.</p>
 <p>If the separate conclusions file cannot be read, reset reports it and leaves it untouched. A catalogue with conclusions still embedded must be preserved until they can be handled safely.</p>
 <p>Watched folders must be named again when rebuilding. The printed scan command includes the absolute data directory and the previous roots. Copy it before closing the terminal.</p>
+<p>Reset always applies to the whole catalog. A folder argument is rejected even with <code>--yes</code>. To stop watching one folder, use <code>aede roots --remove &lt;folder&gt;</code>.</p>
+<p>If the catalog, the selected storage format or a SQLite recovery log changes during confirmation, reset stops. Review the current catalog before trying again. Reset also refuses symbolic links and, on Unix, hard links to the catalog or SQLite sidecars.</p>
 <p>In POSIX shells, the printed command retains spaces, quotes and dollar signs in the data directory and root names literally.</p>
 <p>Make a backup before using reset if you need to recover the exact catalog snapshot. --yes accepts the deletion without a prompt; it does not make it reversible. If no catalog exists, reset reports that nothing needs removing.</p>
 <h2 id="syntax-and-arguments">Syntax and arguments<a class="heading-link" href="#syntax-and-arguments" aria-label="Syntax and arguments">#</a></h2>

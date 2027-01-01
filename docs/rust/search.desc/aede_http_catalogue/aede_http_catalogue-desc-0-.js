@@ -1,0 +1,1 @@
+searchState.loadedDescShard("aede_http_catalogue", 0, "Shared HTTP conventions for operator edits of a catalogue.\nUndo removes the decision while retaining its evidence.\nReturns the argument unchanged.\nA terminal prefix is insufficient for a remote decision.\nCalls <code>U::from(self)</code>.\nPreserve the original Aède string stamp. Use for …")

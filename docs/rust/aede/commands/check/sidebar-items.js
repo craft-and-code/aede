@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"constant":["LONG_RUN","SAVE_EVERY"],"fn":["announce","check","interruption_hint","report","resolve_threads","to_verify"],"mod":["decode"]};
+window.SIDEBAR_ITEMS = {"constant":["LONG_RUN"],"fn":["announce","check","interruption_hint","report","to_verify"],"mod":["decode"]};

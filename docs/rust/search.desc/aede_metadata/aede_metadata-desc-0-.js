@@ -1,0 +1,1 @@
+searchState.loadedDescShard("aede_metadata", 0, "Text edit limits and read-back verification, independent …\nText values retain their multiplicity. An empty list …\nVerify only the requested fields. A missing field confirms …\nA patch selects between one and 128 fields.\nA field can hold up to 32 values of 16 KiB each, without …")

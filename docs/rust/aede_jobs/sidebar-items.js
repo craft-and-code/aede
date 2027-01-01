@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["MAX_ACTIVE","MAX_OUTPUT","MAX_RETAINED"],"enum":["Status"],"fn":["make_room","parse_id"],"struct":["Failure","JobOutput","NativeProgress","Task"]};

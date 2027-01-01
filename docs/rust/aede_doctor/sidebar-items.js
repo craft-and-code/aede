@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["DEFAULT_LIMIT"],"enum":["Severity"],"fn":["initialism","missing_numbers","shortened","summary"],"struct":["Report"],"trait":["Diagnostic"]};

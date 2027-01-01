@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["plan","publish","report_snapshot"],"struct":["Plan"]};

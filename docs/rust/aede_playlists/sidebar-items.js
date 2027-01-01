@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["MAX_ENTRIES","MAX_PER_OWNER"],"fn":["insert","move_entry","try_without","validate","without"],"struct":["Update"]};

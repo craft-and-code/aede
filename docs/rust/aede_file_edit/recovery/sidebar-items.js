@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"enum":["Observed"],"fn":["observe"],"struct":["PreparedRecord"]};

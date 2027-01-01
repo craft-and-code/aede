@@ -17,14 +17,15 @@
 <p>A stored fingerprint containing only whitespace is treated as missing when loading the catalogue or conclusions. Reading an older file leaves it unchanged. Run <code>aede fingerprint --missing</code> to calculate the missing fingerprints while keeping existing ones.</p>
 <p><code>--list</code> shows stored fingerprints without taking a writer lock. It remains available while a collection is running and cannot be combined with <code>--full</code>, <code>--missing</code> or <code>--dry-run</code>. Name filters for listing and calculation match the title, path and each value in <code>ARTIST</code> or <code>ARTISTS</code>.</p>
 <h2 id="syntax-and-arguments">Syntax and arguments<a class="heading-link" href="#syntax-and-arguments" aria-label="Syntax and arguments">#</a></h2>
-<pre><code class="language-text">aede fingerprint [--list | [--missing | --full] [--dry-run]] [folder…]
+<pre><code class="language-text">aede fingerprint [--list | [--missing | --full] [--dry-run]] [path…] [name…]
 </code></pre>
-<p>Optional catalogued file or folder path restrictions.</p>
+<p>Existing paths restrict the selection to catalogued files or folders. Within that selection any one of the supplied names can match. Use an explicit path such as <code>./Jazz</code> to require a folder. A missing path with a directory separator or an audio file extension is refused.</p>
 <h2 id="options-for-this-command">Options for this command<a class="heading-link" href="#options-for-this-command" aria-label="Options for this command">#</a></h2>
 <div class="guide-table" tabindex="0" role="region" aria-label="Table"><table><thead><tr><th>Option</th><th>Meaning</th></tr></thead><tbody><tr><td><code>--list</code></td><td>List the individual stored records or decisions instead of the normal summary/operation.</td></tr><tr><td><code>--full</code></td><td>Fingerprint all selected files, including named/identified files and stored fingerprints.</td></tr><tr><td><code>--missing</code></td><td>Fingerprint all selected files that lack a stored fingerprint, including named and identified files.</td></tr><tr><td><code>--dry-run</code></td><td>Preview the work without making downloads or creating outputs. It can still validate tools and inputs.</td></tr></tbody></table></div>
 <p>The shared <a href="options.html">options reference</a> explains <code>--data</code>, <code>--no-color</code>, <code>--help</code>/<code>-h</code>, <code>--version</code>/<code>-v</code>/<code>-V</code>, option values and output/pagination rules. These shared presentation/data options do not make every command support CSV/JSON or pagination.</p>
 <h2 id="examples">Examples<a class="heading-link" href="#examples" aria-label="Examples">#</a></h2>
 <pre><code class="language-sh">aede fingerprint &quot;$HOME/Music/Jazz&quot; --dry-run
+aede fingerprint --list &quot;$HOME/Music/Jazz&quot; &quot;Miles Davis&quot;
 aede fingerprint &quot;$HOME/Music/Jazz&quot;
 aede fingerprint --list
 aede fetch --identify &quot;$HOME/Music/Jazz&quot;

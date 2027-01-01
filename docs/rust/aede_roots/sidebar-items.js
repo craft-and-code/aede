@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"enum":["Action"],"fn":["alternate_spelling","catalogue_path","covers","exclusion_paths","plan","resolve_path_identity","resolve_utf8","traversal_roots"],"struct":["Edit"]};
