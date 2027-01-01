@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use aede_core::clock;
 use aede_core::user::{self, Annotation, EntityRef, LOCAL_USER, Play, UserData};
+use aede_http_personal::{Field, MAX_BODY};
 use axum::extract::{Query, Request, State};
 use axum::http::StatusCode;
 use axum::routing::get;
@@ -67,9 +68,6 @@ mod folders;
 #[path = "personal_track_discovery.rs"]
 mod track_discovery;
 
-const MAX_BODY: usize = 16 * 1024;
-const MAX_TAGS: usize = 100;
-const MAX_TAG_BYTES: usize = 256;
 const MAX_HISTORY_MS: u64 = 24 * 60 * 60 * 1000;
 
 pub(super) fn routes() -> Router<ApiState> {
@@ -310,20 +308,6 @@ struct HistoryQuery {
     video: bool,
 }
 
-/// Distinguishes an omitted field from an explicit JSON null.
-#[derive(Default)]
-enum Field<T> {
-    #[default]
-    Missing,
-    Value(Option<T>),
-}
-
-impl<'de, T: Deserialize<'de>> Deserialize<'de> for Field<T> {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        Option::<T>::deserialize(deserializer).map(Self::Value)
-    }
-}
-
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct VideoExclusion {
@@ -405,33 +389,8 @@ impl AnnotationPatch {
         if matches!(self.album_hidden, Field::Value(None)) {
             return Err(invalid_query("album_hidden must be true or false"));
         }
-        if matches!(self.loved, Field::Value(None)) {
-            return Err(error(
-                StatusCode::BAD_REQUEST,
-                "invalid_parameters",
-                "loved must be true or false",
-            ));
-        }
-        if matches!(self.rating, Field::Value(Some(0 | 6..))) {
-            return Err(error(
-                StatusCode::BAD_REQUEST,
-                "invalid_parameters",
-                "rating must be from 1 to 5, or null to remove it",
-            ));
-        }
-        if let Field::Value(Some(note)) = &self.note
-            && note.trim().is_empty()
-        {
-            return Err(error(
-                StatusCode::BAD_REQUEST,
-                "invalid_parameters",
-                "note must contain text, or be null to remove it",
-            ));
-        }
-        if let Field::Value(Some(tags)) = &self.tags {
-            validate_tags(tags)?;
-        }
-        Ok(())
+        aede_http_personal::validate_annotation(&self.loved, &self.rating, &self.note, &self.tags)
+            .map_err(invalid_personal_field)
     }
 }
 
@@ -2187,27 +2146,12 @@ async fn indexed_annotations<T: Send + 'static>(
     .map_err(|_| unavailable())?
 }
 
+fn invalid_personal_field(message: &'static str) -> ApiError {
+    error(StatusCode::BAD_REQUEST, "invalid_parameters", message)
+}
+
 fn validate_tags(tags: &[String]) -> Result<(), ApiError> {
-    if tags.len() > MAX_TAGS
-        || tags
-            .iter()
-            .any(|tag| tag.trim().is_empty() || tag.len() > MAX_TAG_BYTES || tag.contains('\0'))
-    {
-        return Err(error(
-            StatusCode::BAD_REQUEST,
-            "invalid_parameters",
-            "tags must contain at most 100 nonempty values of at most 256 bytes without NUL",
-        ));
-    }
-    let unique: BTreeSet<_> = tags.iter().map(|tag| tag.as_str()).collect();
-    if unique.len() != tags.len() {
-        return Err(error(
-            StatusCode::BAD_REQUEST,
-            "invalid_parameters",
-            "tags must not contain duplicates",
-        ));
-    }
-    Ok(())
+    aede_http_personal::validate_tags(tags).map_err(invalid_personal_field)
 }
 
 fn validate_collection_name(name: &str) -> Result<(), ApiError> {

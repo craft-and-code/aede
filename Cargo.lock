@@ -217,6 +217,7 @@ name = "aede-devices"
 version = "0.8.0"
 dependencies = [
  "aede-core",
+ "aede-http-range",
  "hyper",
  "num-bigint",
  "plist",
@@ -277,6 +278,34 @@ version = "0.1.0"
 [[package]]
 name = "aede-history"
 version = "0.1.0"
+
+[[package]]
+name = "aede-http-catalogue"
+version = "0.1.0"
+dependencies = [
+ "aede-sources",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "aede-http-personal"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "aede-http-query"
+version = "0.1.0"
+
+[[package]]
+name = "aede-http-range"
+version = "0.1.0"
+dependencies = [
+ "http",
+]
 
 [[package]]
 name = "aede-identity"
@@ -384,6 +413,9 @@ dependencies = [
  "aede-core",
  "aede-devices",
  "aede-dsp",
+ "aede-http-catalogue",
+ "aede-http-personal",
+ "aede-http-query",
  "aede-mcp-runtime",
  "aede-moods",
  "aede-preferences",

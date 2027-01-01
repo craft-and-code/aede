@@ -11,6 +11,9 @@ rust-version.workspace = true
 fetch = ["aede-core/fetch"]
 
 [dependencies]
+aede-http-catalogue = { version = "0.1", path = "../aede-http-catalogue" }
+aede-http-personal = { version = "0.1", path = "../aede-http-personal" }
+aede-http-query = { version = "0.1", path = "../aede-http-query" }
 aede-sessions = { version = "0.1", path = "../aede-sessions" }
 # Only the process-group primitive is needed by the HTTP server.
 aede-mcp-runtime = { version = "0.1", path = "../aede-mcp-runtime", default-features = false }

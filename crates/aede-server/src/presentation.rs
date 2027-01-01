@@ -80,10 +80,9 @@ struct Paging {
 fn bounds(query: Result<Query<Paging>, QueryRejection>) -> Result<(usize, usize), ApiError> {
     let Query(query) = query.map_err(|failure| invalid_query(failure.body_text()))?;
     let limit = query.limit.unwrap_or(DEFAULT_LIMIT);
-    if limit == 0 || limit > MAX_LIMIT {
-        return Err(invalid_query("limit must be between 1 and 200"));
-    }
-    Ok((query.offset.unwrap_or(0), limit))
+    let window =
+        aede_http_query::Window::new(query.offset.unwrap_or(0), limit).map_err(invalid_query)?;
+    Ok((window.offset, window.limit))
 }
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]

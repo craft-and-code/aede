@@ -1,0 +1,11 @@
+[package]
+name = "aede-http-range"
+description = "Single HTTP byte ranges for Aède and Zénodote"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+http = "1"

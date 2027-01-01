@@ -123,6 +123,8 @@ fn source_review_is_admin_only_durable_reversible_and_rejects_stale_decisions() 
         assert!(row["url"].as_str().unwrap().starts_with("https://musicbrainz.org/artist/"));
         let id = row["id"].as_str().unwrap().to_ascii_uppercase();
         let revision = row["revision"].as_str().unwrap().to_ascii_uppercase();
+        let malformed = serde_json::json!({"id":id,"revision":revision,"decision":{"accept":null}}).to_string();
+        assert_eq!(http(address,"PATCH","/api/admin/v1/source-review",Some(&admin),&malformed).0,400);
         let input = serde_json::json!({"id":id,"revision":revision,"decision":"accept"}).to_string();
         let (status,accepted,_) = http(address,"PATCH","/api/admin/v1/source-review",Some(&admin),&input);
         assert_eq!(status,200,"{accepted}"); assert_eq!(accepted["decision"],"accepted");

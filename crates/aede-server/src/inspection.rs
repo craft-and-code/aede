@@ -34,20 +34,17 @@ struct Parameters {
     sort: Option<String>,
 }
 
-#[derive(Clone, Copy)]
-struct Window {
-    offset: usize,
-    limit: usize,
+use aede_http_query::Window;
+
+trait InspectionPage {
+    fn page<T>(self, rows: Vec<T>, scanned_at: u64) -> Page<T>;
 }
 
-impl Window {
+impl InspectionPage for Window {
     fn page<T>(self, rows: Vec<T>, scanned_at: u64) -> Page<T> {
         let total = rows.len();
         Page::new(
-            rows.into_iter()
-                .skip(self.offset)
-                .take(self.limit)
-                .collect(),
+            self.select(rows),
             total,
             self.offset,
             self.limit,
