@@ -181,6 +181,7 @@ pub(super) async fn status(State(state): State<ApiState>) -> Json<Status> {
         "library_m3u_files",
         "m3u_artwork_v1",
         "library_folders_v1",
+        "library_track_location_v1",
         "artist_folder_images_v1",
         "library_folder_content_v1",
         "album_booklets",

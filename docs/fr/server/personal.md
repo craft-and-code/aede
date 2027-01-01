@@ -297,7 +297,7 @@ La capacité additive `album_disc_playback` permet le paramètre entier non sign
 
 Un répertoire de données configuré par un chemin relatif, comme `--data=./data`, conserve le même comportement de navigation et d’export des fichiers annexes que son chemin absolu. Les exclusions des données et playlists privées restent appliquées.
 
-La capacité `library_folders_v1` annonce `GET /api/me/v1/folders` : racines surveillées, puis métadonnées des enfants avec `id` et pagination `cursor` liée à une révision. `id` avec `resolve=true` permet de demander explicitement le chemin courant pour la copie ou une action système locale validée séparément. Les identifiants sont opaques ; ils ne constituent pas une autorisation.
+La capacité `library_folders_v1` annonce `GET /api/me/v1/folders` : racines surveillées, puis métadonnées des enfants avec `id` et pagination `cursor` liée à une révision. `id` avec `resolve=true` permet de demander explicitement le chemin courant pour la copie ou une action système locale validée séparément. Avec `library_track_location_v1`, `ref=PISTE` seul renvoie `{id,directory}` pour le fichier de cette piste, sans son chemin ; un fichier déplacé ou non monté renvoie `404 library_file_missing`. Les identifiants sont opaques ; ils ne constituent pas une autorisation.
 
 Le navigateur affiche le type `audio` pour toutes les extensions prises en compte par le scan, y compris `.oga`, `.m4b` et `.aifc`. Il se fonde sur le nom pour l’affichage. La lecture par cette interface reste réservée aux pistes déjà indexées.
 
