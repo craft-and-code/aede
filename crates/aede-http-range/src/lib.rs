@@ -52,8 +52,8 @@ fn select(
     if conditions.next().is_some() {
         return Err("Only one If-Range header is supported");
     }
-    let stale = condition
-        .is_some_and(|value| !strong.is_some_and(|tag| value.as_bytes() == tag.as_bytes()));
+    let stale =
+        condition.is_some_and(|value| strong.is_none_or(|tag| value.as_bytes() != tag.as_bytes()));
     if stale || range.is_none() {
         return Ok(Some(ByteRange {
             start: 0,

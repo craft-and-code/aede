@@ -71,7 +71,7 @@ pub fn run_with_input<T>(
         input,
     )?;
     stage.check_staged().map_err(|e| e.to_string())?;
-    if !output::regular_destination(stage.path())?.is_some_and(|meta| meta.len() > 0) {
+    if output::regular_destination(stage.path())?.is_none_or(|meta| meta.len() == 0) {
         return Err("conversion produced no data".into());
     }
     validate_destination(base, relative)?;
