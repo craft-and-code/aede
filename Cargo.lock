@@ -264,6 +264,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "aede-file-approval"
+version = "0.1.0"
+dependencies = [
+ "aede-accounts",
+]
+
+[[package]]
 name = "aede-file-edit"
 version = "0.1.0"
 dependencies = [
@@ -425,6 +432,7 @@ dependencies = [
  "aede-core",
  "aede-devices",
  "aede-dsp",
+ "aede-file-approval",
  "aede-http-catalogue",
  "aede-http-library",
  "aede-http-personal",
@@ -434,6 +442,7 @@ dependencies = [
  "aede-moods",
  "aede-preferences",
  "aede-sessions",
+ "aede-transfers",
  "axum",
  "hyper",
  "hyper-util",
@@ -474,6 +483,10 @@ version = "0.1.0"
 dependencies = [
  "aede-accounts",
 ]
+
+[[package]]
+name = "aede-transfers"
+version = "0.1.0"
 
 [[package]]
 name = "allocator-api2"

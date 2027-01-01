@@ -621,3 +621,33 @@ fn ordinary_accounts_export_only_themselves_and_restore_without_touching_other_a
         server.abort();
     });
 }
+
+#[test]
+fn transfer_preview_cannot_mix_two_personal_documents() {
+    test_runtime().block_on(async {
+        let fixture = Fixture::new();
+        let document = account_import_document_with_older_note(&fixture);
+        let path = user::user_path(&fixture.0.data_dir);
+        let before = std::fs::read(&path).unwrap();
+        let (address, server) = start_server(fixture.0.clone()).await;
+        let alice = login(address, "alice");
+        let first = serde_json::json!({"kind":"account","document":document});
+        let mut next = serde_json::json!({"kind":"account","document":format!("{document}\n")});
+        let post = |input: &serde_json::Value| {
+            http(address, "POST", ROUTE, Some(&alice), &input.to_string())
+        };
+        let (status, a, _) = post(&first);
+        assert_eq!(status, 200, "{a}");
+        let (status, b, _) = post(&next);
+        assert_eq!(status, 200, "{b}");
+        assert_ne!(a["document_revision"], b["document_revision"]);
+        next["apply"] = true.into();
+        next["revision"] = a["revision"].clone();
+        next["document_revision"] = b["document_revision"].clone();
+        assert_eq!(post(&next).0, 409);
+        assert_eq!(std::fs::read(path).unwrap(), before);
+        next["revision"] = b["revision"].clone();
+        assert_eq!(post(&next).0, 200);
+        server.abort();
+    });
+}

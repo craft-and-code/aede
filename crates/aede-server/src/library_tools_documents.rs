@@ -1,7 +1,7 @@
 //! Bounded administrator document transfer, with preview-bound explicit application.
 use super::*;
 use aede_core::{backup, conclusions, portable_rules};
-const MAX_DOCUMENT: usize = 64 * 1024 * 1024;
+use aede_transfers::MAX_DOCUMENT;
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum Kind {
@@ -49,8 +49,8 @@ pub(super) fn routes() -> Router<ApiState> {
 }
 async fn upload(request: Request) -> Result<Upload, ApiError> {
     let bytes = tokio::time::timeout(
-        Duration::from_secs(30),
-        axum::body::to_bytes(request.into_body(), 2 * MAX_DOCUMENT + 1024),
+        aede_transfers::UPLOAD_TIMEOUT,
+        axum::body::to_bytes(request.into_body(), aede_transfers::MAX_ENVELOPE),
     )
     .await
     .map_err(|_| refused("document upload timed out"))?
@@ -201,6 +201,7 @@ fn preview(held: &backup::Backup) -> Value {
     value!({"catalog":part(&held.catalog),"conclusions":part(&held.conclusions),"personal":part(&held.user),"sources":part(&held.sources),"accounts":part(&held.accounts),"parental":part(&held.parental),"integrity":part(&held.integrity),"physical_photos":part(&held.physical_photos),"made_at":held.made_at})
 }
 fn preview_revision(
+    document_revision: &str,
     current: Option<&backup::Backup>,
     input: &Upload,
     state: &ApiState,
@@ -242,7 +243,8 @@ fn preview_revision(
         _ => return Err(refused("this format cannot be imported")),
     };
     Ok(stamp(&format!(
-        "{:?}|{}|{}",
+        "{document_revision}|{:?}|{:?}|{}|{}",
+        access.owner,
         input.kind,
         input.preserve_local_admin,
         affected.to_string_compact()
@@ -422,9 +424,9 @@ async fn import(State(state): State<ApiState>, request: Request) -> Result<Json<
         let _guard = lock(state)?;
         confirm(state, &access)?;
         let current = matches!(input.kind, Kind::Backup).then(|| backup::capture(&state.data_dir));
-        let revision = preview_revision(current.as_ref(), &input, state, &access)?;
         let document_revision = stamp(&input.document);
-        if input.apply && (input.revision.as_deref() != Some(&revision) || input.document_revision.as_deref() != Some(&document_revision)) { return Err(changed()); }
+        let revision = preview_revision(&document_revision, current.as_ref(), &input, state, &access)?;
+        if input.apply && !aede_transfers::matches_preview(input.revision.as_deref(), input.document_revision.as_deref(), &revision, &document_revision) { return Err(changed()); }
         if input.preserve_local_admin && !matches!(input.kind, Kind::Backup) {
             return Err(refused("administrator preservation applies to backup restoration only"));
         }

@@ -1,0 +1,11 @@
+[package]
+name = "aede-file-approval"
+version = "0.1.0"
+description = "Revocable primary administrator approval for file publication"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+aede-accounts = { version = "0.8", path = "../aede-accounts" }

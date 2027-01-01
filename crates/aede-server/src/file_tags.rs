@@ -205,15 +205,9 @@ async fn write(State(state): State<ApiState>, request: Request) -> Result<Json<V
         .owner
         .clone();
     let accounts = auth::load_accounts(&state)?.ok_or_else(auth::unauthorized)?;
-    let primary = accounts
-        .all()
-        .iter()
-        .find(|a| {
-            a.id == accounts::LOCAL_OWNER && a.enabled && a.role == accounts::Role::Administrator
-        })
+    let primary = &aede_file_approval::primary(&accounts)
         .ok_or_else(auth::unauthorized)?
-        .username
-        .clone();
+        .username;
     if owner != accounts::LOCAL_OWNER {
         auth::take_attempt(&state, &format!("file-tags:{primary}"))?;
     }
@@ -225,28 +219,26 @@ async fn write(State(state): State<ApiState>, request: Request) -> Result<Json<V
         .map_err(|_| auth::busy())?;
     tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        if owner != accounts::LOCAL_OWNER
-            && accounts
-                .authenticate(&primary, input.approval_password.as_deref().unwrap_or(""))
-                .is_none()
-        {
-            return Err(error(
+        let approval = aede_file_approval::Approval::verify(
+            &accounts,
+            &owner,
+            input.approval_password.as_deref(),
+        )
+        .ok_or_else(|| {
+            error(
                 StatusCode::FORBIDDEN,
                 "file_tags_approval_required",
                 "primary administrator approval is required",
-            ));
-        }
+            )
+        })?;
+        drop(input.approval_password);
         drop(_permit);
         let _lock =
             StoreLock::try_acquire(&state.data_dir).map_err(|_| denied("library is busy"))?;
         let confirm = || {
             auth::confirm_access(&state, &identity)?;
             let current = auth::load_accounts(&state)?.ok_or_else(auth::unauthorized)?;
-            let original = accounts.find(&primary).ok_or_else(auth::unauthorized)?;
-            let principal = current
-                .session_account(&original.id, accounts.epoch(), original.revision())
-                .ok_or_else(auth::unauthorized)?;
-            if principal.role != accounts::Role::Administrator {
+            if !approval.current(&current, &owner) {
                 return Err(auth::unauthorized());
             }
             Ok(())
