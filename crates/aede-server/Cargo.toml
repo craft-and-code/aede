@@ -11,6 +11,8 @@ rust-version.workspace = true
 fetch = ["aede-core/fetch"]
 
 [dependencies]
+aede-http-library = { version = "0.1", path = "../aede-http-library" }
+aede-jobs = { version = "0.1", path = "../aede-jobs" }
 aede-http-catalogue = { version = "0.1", path = "../aede-http-catalogue" }
 aede-http-personal = { version = "0.1", path = "../aede-http-personal" }
 aede-http-query = { version = "0.1", path = "../aede-http-query" }

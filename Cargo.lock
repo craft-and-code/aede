@@ -289,6 +289,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "aede-http-library"
+version = "0.1.0"
+
+[[package]]
 name = "aede-http-personal"
 version = "0.1.0"
 dependencies = [
@@ -317,6 +321,14 @@ version = "0.1.0"
 dependencies = [
  "serde_json",
  "sha2 0.11.1",
+]
+
+[[package]]
+name = "aede-jobs"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -414,8 +426,10 @@ dependencies = [
  "aede-devices",
  "aede-dsp",
  "aede-http-catalogue",
+ "aede-http-library",
  "aede-http-personal",
  "aede-http-query",
+ "aede-jobs",
  "aede-mcp-runtime",
  "aede-moods",
  "aede-preferences",

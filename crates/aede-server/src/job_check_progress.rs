@@ -39,7 +39,7 @@ pub(super) fn bind(state: &ApiState, id: u64, mut check: CheckRequest) -> CheckR
         && task.task_kind == "album_decode_test"
         && !task.status.is_terminal()
     {
-        task.check_paths = Some(expected.clone());
+        task.context = Some(expected.clone());
     }
     let jobs = Arc::downgrade(&state.jobs);
     check.publish = Some(Arc::new(move |output| {

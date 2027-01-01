@@ -1,0 +1,8 @@
+[package]
+name = "aede-http-library"
+version = "0.1.0"
+description = "Validation of operator-supplied library folders for HTTP jobs"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
