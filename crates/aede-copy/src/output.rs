@@ -233,6 +233,54 @@ pub fn independent_destination(
     Ok(Some(existing))
 }
 
+/// Identity of a canonical directory, stable when its contents change.
+/// Keep the value alive until the last publication or cleanup check.
+pub struct DirectoryIdentity {
+    #[cfg(not(windows))]
+    identity: std::fs::Metadata,
+    #[cfg(windows)]
+    identity: same_file::Handle,
+}
+
+impl DirectoryIdentity {
+    pub fn capture(directory: &Path) -> std::io::Result<Self> {
+        let metadata = std::fs::symlink_metadata(directory)?;
+        if !metadata.is_dir() {
+            return Err(std::io::Error::other("expected an ordinary directory"));
+        }
+        // Keep both handles open when comparing Windows file IDs. Some
+        // compatibility layers report a new creation time after adding a child.
+        #[cfg(windows)]
+        let identity = same_file::Handle::from_path(directory)?;
+        #[cfg(not(windows))]
+        let identity = metadata;
+        Ok(Self { identity })
+    }
+
+    pub fn matches(&self, directory: &Path) -> std::io::Result<bool> {
+        let current = std::fs::symlink_metadata(directory)?;
+        if !current.is_dir() || directory.canonicalize()? != directory {
+            return Ok(false);
+        }
+        #[cfg(windows)]
+        if same_file::Handle::from_path(directory)? != self.identity {
+            return Ok(false);
+        }
+        #[cfg(not(windows))]
+        if current.created().ok() != self.identity.created().ok() {
+            return Ok(false);
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            if (current.dev(), current.ino()) != (self.identity.dev(), self.identity.ino()) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+}
+
 /// One exclusively created temporary directory beside a destination file.
 ///
 /// The output lives inside a private directory, so an old `.aede-partial` file
@@ -240,7 +288,7 @@ pub fn independent_destination(
 /// encoder muxer selection. Dropping the object removes unfinished output.
 pub struct TemporaryOutput {
     directory: PathBuf,
-    identity: std::fs::Metadata,
+    identity: DirectoryIdentity,
     path: PathBuf,
     destination: PathBuf,
 }
@@ -298,13 +346,13 @@ impl TemporaryOutput {
                 use std::os::unix::fs::DirBuilderExt;
                 builder.mode(0o700);
             }
-            match builder.create(&directory) {
+            match builder.recursive(false).create(&directory) {
                 Ok(()) => {
                     let mut path = directory.join("output");
                     if let Some(extension) = destination.extension() {
                         path.set_extension(extension);
                     }
-                    let identity = std::fs::symlink_metadata(&directory)
+                    let identity = DirectoryIdentity::capture(&directory)
                         .map_err(|error| format!("{}: {error}", directory.display()))?;
                     return Ok(Self {
                         directory,
@@ -328,20 +376,8 @@ impl TemporaryOutput {
     // A removable volume can be detached or a parent redirected during a
     // long copy. Never publish from or recursively clean a different tree.
     fn check_directory(&self) -> std::io::Result<()> {
-        let current = std::fs::symlink_metadata(&self.directory)?;
-        let changed = || std::io::Error::other("temporary output directory changed");
-        if !current.is_dir()
-            || self.directory.canonicalize()? != self.directory
-            || current.created().ok() != self.identity.created().ok()
-        {
-            return Err(changed());
-        }
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::MetadataExt;
-            if (current.dev(), current.ino()) != (self.identity.dev(), self.identity.ino()) {
-                return Err(changed());
-            }
+        if !self.identity.matches(&self.directory)? {
+            return Err(std::io::Error::other("temporary output directory changed"));
         }
         Ok(())
     }

@@ -52,11 +52,10 @@ pub fn plan<'a>(
         None
     } else {
         literal(requested).or_else(|| {
-            if requested.is_absolute() || requested.components().any(|c| c == Component::ParentDir)
-            {
+            if requested.components().any(|c| c == Component::ParentDir) {
                 return None;
             }
-            literal(&std::path::absolute(requested).ok()?)
+            literal(&catalogue_path(requested).ok()?)
         })
     };
     let resolved = if let Some(name) = named {
@@ -112,7 +111,7 @@ pub fn alternate_spelling(folder: &Path) -> Option<PathBuf> {
     // existing prefix and keep the remaining components exactly as saved.
     let mut existing = folder;
     let mut current = loop {
-        match existing.canonicalize() {
+        match canonical_spelling(existing) {
             Ok(path) => break path,
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
                 existing = existing.parent()?
@@ -198,6 +197,80 @@ pub fn traversal_roots(
     kept
 }
 
+/// Absolute spelling for comparison with stored canonical paths, without
+/// resolving links or requiring the drive to be online.
+pub fn catalogue_path(path: &Path) -> io::Result<PathBuf> {
+    let path = std::path::absolute(path)?;
+    #[cfg(windows)]
+    {
+        use std::path::Prefix;
+        let mut parts = path.components();
+        if let Some(Component::Prefix(prefix)) = parts.next() {
+            let mut name = OsString::from(r"\\?\");
+            match prefix.kind() {
+                Prefix::Disk(_) => name.push(prefix.as_os_str()),
+                Prefix::UNC(server, share) => {
+                    name.push(r"UNC\");
+                    name.push(server);
+                    name.push(r"\");
+                    name.push(share);
+                }
+                _ => return Ok(path),
+            }
+            name.push(parts.as_path());
+            return Ok(name.into());
+        }
+    }
+    Ok(path)
+}
+
+fn canonical_spelling(path: &Path) -> io::Result<PathBuf> {
+    let resolved = path.canonicalize()?;
+    #[cfg(windows)]
+    let resolved = directory_spelling(&resolved);
+    Ok(resolved)
+}
+
+// Some Windows volumes return the caller's casing even through a file
+// handle. Read the stored directory names without conflating case-sensitive
+// siblings or following a junction in their place.
+#[cfg(windows)]
+fn directory_spelling(path: &Path) -> PathBuf {
+    let mut result = PathBuf::new();
+    for component in path.components() {
+        let Component::Normal(name) = component else {
+            result.push(component);
+            continue;
+        };
+        let mut actual = None;
+        if let Some(spelling) = name.to_str()
+            && let Ok(entries) = fs::read_dir(&result)
+        {
+            let folded = spelling.to_lowercase();
+            for entry in entries.flatten() {
+                let found = entry.file_name();
+                if found == name {
+                    break;
+                }
+                if found.to_str().is_some_and(|s| {
+                    if s.is_ascii() && spelling.is_ascii() {
+                        s.eq_ignore_ascii_case(spelling)
+                    } else {
+                        s.to_lowercase() == folded
+                    }
+                }) && entry.file_type().is_ok_and(|kind| kind.is_dir())
+                    && same_file::is_same_file(result.join(name), entry.path()).unwrap_or(false)
+                {
+                    actual = Some(found);
+                    break;
+                }
+            }
+        }
+        result.push(actual.as_deref().unwrap_or(name));
+    }
+    result
+}
+
 /// Resolve existing aliases before preserving a missing suffix.
 /// A parent component may only traverse a verified directory.
 /// The returned path keeps its native spelling.
@@ -205,7 +278,7 @@ pub fn resolve_path_identity(path: &Path) -> io::Result<PathBuf> {
     // Some platform canonicalizers erase file/.. or missing/.. if the final target exists.
     // Inspect those ancestors before allowing a parent component to change identity.
     if !path.components().any(|part| part == Component::ParentDir)
-        && let Ok(resolved) = path.canonicalize()
+        && let Ok(resolved) = canonical_spelling(path)
     {
         return Ok(resolved);
     }
@@ -260,7 +333,7 @@ pub fn resolve_path_identity(path: &Path) -> io::Result<PathBuf> {
                         resolved.pop();
                         // Preserve the platform's canonical spelling of every
                         // existing ancestor before appending missing names.
-                        resolved = resolved.canonicalize()?;
+                        resolved = canonical_spelling(&resolved)?;
                         resolved.push(&part);
                         missing = true;
                     }
@@ -273,7 +346,7 @@ pub fn resolve_path_identity(path: &Path) -> io::Result<PathBuf> {
     if missing {
         Ok(resolved)
     } else {
-        resolved.canonicalize()
+        canonical_spelling(&resolved)
     }
 }
 

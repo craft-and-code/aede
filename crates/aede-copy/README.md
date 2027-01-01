@@ -1,6 +1,6 @@
 # aede-copy
 
-Shared filesystem support for Aède and Zénodote. The applications choose sources, check permissions and watched roots, and interpret the results. This crate has no catalogue, account, media parser or encoder. Its only runtime dependency is `aede-query`, for the same text folding as Aède's portable name planner.
+Shared filesystem support for Aède and Zénodote. The applications choose sources, check permissions and watched roots, and interpret the results. This crate has no catalogue, account, media parser or encoder. It uses `aede-query` for portable name folding. On Windows it also uses `same-file` to compare the live staging directory handle with the directory at the original path before publication and cleanup. Adding a child can change the creation time reported by compatibility layers.
 
 ## Planning
 

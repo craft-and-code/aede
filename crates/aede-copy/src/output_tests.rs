@@ -438,7 +438,20 @@ fn a_redirected_staging_directory_is_neither_published_nor_deleted() {
     }
 }
 
-#[cfg(unix)]
+#[test]
+fn creating_the_output_keeps_the_stage_valid_for_publication_and_cleanup() {
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("edition.epub");
+    let temp = TemporaryOutput::new(&target).unwrap();
+    let stage = temp.directory.clone();
+    std::fs::write(temp.path(), b"complete").unwrap();
+    temp.check_staged().unwrap();
+    temp.publish_new().unwrap();
+    assert_eq!(std::fs::read(target).unwrap(), b"complete");
+    assert!(!stage.exists());
+}
+
+#[cfg(any(unix, windows))]
 #[test]
 fn dropping_a_detached_stage_preserves_the_directory_now_using_its_name() {
     let dir = tempfile::tempdir().unwrap();

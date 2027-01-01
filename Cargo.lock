@@ -148,6 +148,7 @@ name = "aede-copy"
 version = "0.1.0"
 dependencies = [
  "aede-query",
+ "same-file",
  "tempfile",
 ]
 
@@ -366,6 +367,9 @@ version = "0.1.0"
 [[package]]
 name = "aede-roots"
 version = "0.1.0"
+dependencies = [
+ "same-file",
+]
 
 [[package]]
 name = "aede-rules"

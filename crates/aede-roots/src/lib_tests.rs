@@ -25,6 +25,42 @@ impl Drop for Folder {
     }
 }
 
+#[cfg(windows)]
+#[test]
+fn catalogue_paths_do_not_need_a_connected_drive_or_share() {
+    for (plain, stored) in [
+        (r"Q:\Books\volume.pdf", r"\\?\Q:\Books\volume.pdf"),
+        (r"\\server\share\Books", r"\\?\UNC\server\share\Books"),
+    ] {
+        let expected = Path::new(stored);
+        assert_eq!(catalogue_path(Path::new(plain)).unwrap(), expected);
+        assert_eq!(catalogue_path(expected).unwrap(), expected);
+    }
+}
+
+#[test]
+fn stored_directory_case_requires_a_matching_identity_and_preserves_a_missing_tail() {
+    let base = Folder::new();
+    let saved = base.0.join("Shelf");
+    let current = base.0.join("SHELF");
+    fs::create_dir(&saved).unwrap();
+    // A direct case-only rename can succeed without changing the entry.
+    let other = base.0.join("holding");
+    fs::rename(&saved, &other).unwrap();
+    fs::rename(other, &current).unwrap();
+    let missing = saved.join("Future");
+    if saved.is_dir() {
+        assert_eq!(alternate_spelling(&missing), Some(current.join("Future")));
+        assert_eq!(resolve_utf8(&missing).unwrap(), current.join("Future"));
+        assert_eq!(resolve_utf8(&saved).unwrap(), current);
+    } else {
+        fs::create_dir(&saved).unwrap();
+        assert_eq!(alternate_spelling(&missing), None);
+        assert_eq!(resolve_utf8(&saved).unwrap(), saved);
+        assert_eq!(resolve_utf8(&current).unwrap(), current);
+    }
+}
+
 #[test]
 fn traversal_keeps_hidden_and_temporarily_unreachable_children() {
     let base = Folder::new();

@@ -245,13 +245,16 @@ fn copy_checked(
     let temporary = stage()?;
     let written = std::fs::copy(source, temporary.path())
         .map_err(|error| format!("{} → {}: {error}", source.display(), destination.display()))?;
-    if written != expected_size {
+    // Windows reports bytes through progress callbacks. A compatibility
+    // layer can finish the copy without reporting a single callback.
+    let unreported = cfg!(windows) && written == 0 && expected_size != 0;
+    if written != expected_size && !unreported {
         return Err(format!(
             "{}: {written} bytes written where {expected_size} were expected",
             destination.display()
         ));
     }
-    if verify {
+    if verify || unreported {
         #[cfg(windows)]
         if !std::fs::metadata(temporary.path())
             .map_err(|error| error.to_string())?
