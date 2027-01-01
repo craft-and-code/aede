@@ -1,0 +1,11 @@
+[package]
+name = "aede-discovery"
+version = "0.1.0"
+description = "Stable directed relations, personal labels and missing-item visibility"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+aede-query = { version = "0.1", path = "../aede-query" }

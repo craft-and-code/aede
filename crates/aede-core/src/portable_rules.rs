@@ -11,7 +11,7 @@ pub fn to_json(personal: &UserData, evidence: &Sources) -> Json {
         records: evidence
             .records
             .iter()
-            .filter(|r| r.source == "manual")
+            .filter(|r| aede_rules::portable_source(&r.source))
             .cloned()
             .collect(),
         reviews: evidence.reviews.clone(),
@@ -57,7 +57,11 @@ pub fn parse(root: &Json) -> Result<(UserData, Sources), String> {
     {
         return Err("a rules bundle may contain relation notes, collections, set-aside releases, and artist filing rules; use notes or backup for other personal data".into());
     }
-    if sources.records.iter().any(|r| r.source != "manual") {
+    if sources
+        .records
+        .iter()
+        .any(|r| !aede_rules::portable_source(&r.source))
+    {
         return Err("a rules bundle may contain only manual source records; use sources --import for external evidence".into());
     }
     Ok((personal, sources))

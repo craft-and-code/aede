@@ -1,0 +1,8 @@
+[package]
+name = "aede-rules"
+version = "0.1.0"
+description = "Portable filing rules, identity checks and destination chains"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true

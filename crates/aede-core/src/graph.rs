@@ -50,20 +50,13 @@ impl RelationRef {
     /// FNV-1a is only a stable display hash, never security or identity. The
     /// CLI still refuses an ambiguous prefix.
     pub fn id(&self) -> String {
-        let mut hash = 0xcbf29ce484222325u64;
-        for part in [
-            self.source.to_token(),
-            self.kind.clone(),
-            self.target.to_token(),
-            self.provenance.clone(),
-            self.source_id.clone().unwrap_or_default(),
-        ] {
-            for byte in part.bytes().chain(std::iter::once(0)) {
-                hash ^= u64::from(byte);
-                hash = hash.wrapping_mul(0x100000001b3);
-            }
-        }
-        format!("{hash:016x}")
+        aede_discovery::relation_id(
+            &self.source.to_token(),
+            &self.kind,
+            &self.target.to_token(),
+            &self.provenance,
+            self.source_id.as_deref(),
+        )
     }
 }
 
@@ -638,23 +631,20 @@ fn artist_endpoint(catalog: &Catalog, mbid: &str, name: &str) -> (EntityRef, Str
 /// Finds a relationship by its full ID or an unambiguous prefix.
 pub fn select(edges: &[GraphEdge], selector: &str) -> Result<GraphEdge, String> {
     let selector = selector.trim().to_ascii_lowercase();
-    if selector.is_empty() {
-        return Err("a relation ID is required; run aede relations to list them".into());
-    }
-    let mut found = edges
-        .iter()
-        .filter(|edge| edge.reference.id().starts_with(&selector));
-    let Some(edge) = found.next() else {
-        return Err(format!(
-            "no relation starts with \"{selector}\"; run aede relations for the current list"
-        ));
-    };
-    if found.next().is_some() {
-        return Err(format!(
-            "relation ID \"{selector}\" is ambiguous; copy more characters from aede relations"
-        ));
-    }
-    Ok(edge.clone())
+    use aede_discovery::SelectionError;
+    aede_discovery::select(edges, &selector, |edge| edge.reference.id())
+        .cloned()
+        .map_err(|error| match error {
+            SelectionError::Empty => {
+                "a relation ID is required; run aede relations to list them".into()
+            }
+            SelectionError::Missing => format!(
+                "no relation starts with \"{selector}\"; run aede relations for the current list"
+            ),
+            SelectionError::Ambiguous => format!(
+                "relation ID \"{selector}\" is ambiguous; copy more characters from aede relations"
+            ),
+        })
 }
 
 #[cfg(test)]

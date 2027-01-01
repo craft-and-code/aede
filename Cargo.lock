@@ -104,6 +104,7 @@ dependencies = [
  "aede-convert",
  "aede-core",
  "aede-devices",
+ "aede-discovery",
  "aede-doctor",
  "aede-dsp",
  "aede-fetch",
@@ -165,6 +166,7 @@ dependencies = [
  "aede-contents",
  "aede-copy",
  "aede-db",
+ "aede-discovery",
  "aede-doctor",
  "aede-dsp",
  "aede-fetch",
@@ -182,6 +184,7 @@ dependencies = [
  "aede-reconciliation",
  "aede-reset",
  "aede-roots",
+ "aede-rules",
  "aede-sources",
  "aede-stats",
  "flaccompagnon-core",
@@ -223,6 +226,13 @@ dependencies = [
  "subtle",
  "tokio",
  "tokio-rustls",
+]
+
+[[package]]
+name = "aede-discovery"
+version = "0.1.0"
+dependencies = [
+ "aede-query",
 ]
 
 [[package]]
@@ -350,6 +360,10 @@ version = "0.1.0"
 
 [[package]]
 name = "aede-roots"
+version = "0.1.0"
+
+[[package]]
+name = "aede-rules"
 version = "0.1.0"
 
 [[package]]

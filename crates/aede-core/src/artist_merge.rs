@@ -73,7 +73,7 @@ pub fn set(
 
     // Include rules waiting for a scan. An unknown spelling can otherwise
     // bridge two identified artists across consecutive edits.
-    let mut links = HashMap::<_, Vec<_>>::new();
+    let mut links = aede_rules::Links::default();
     for rule in data
         .same_artist
         .iter()
@@ -81,16 +81,10 @@ pub fn set(
     {
         let a = canonical_key(&rule.spelling, known(&rule.spelling).ok().flatten());
         let b = canonical_key(&rule.filed_as, known(&rule.filed_as).ok().flatten());
-        links.entry(a).or_default().push(b);
-        links.entry(b).or_default().push(a);
+        links.connect(a, b);
     }
-    let mut pending = vec![canonical_key(&to, right), canonical_key(&from, left)];
-    let mut visited = HashSet::new();
     let mut identified = None;
-    while let Some(key) = pending.pop() {
-        if !visited.insert(key) {
-            continue;
-        }
+    for key in links.component(canonical_key(&from, left), canonical_key(&to, right)) {
         if let Some(artist) = known(key)?
             && let Some(id) = artist.mbid.as_deref()
         {
@@ -107,9 +101,6 @@ pub fn set(
                 ));
             }
             identified = Some((artist.name.as_str(), id));
-        }
-        if let Some(neighbors) = links.get(key) {
-            pending.extend(neighbors.iter().copied());
         }
     }
 
@@ -159,23 +150,16 @@ pub fn pending_scan<'a>(catalog: &Catalog, data: &'a UserData) -> HashSet<&'a st
         .filter(|rule| rule.owner == user::LOCAL_USER)
         .map(|rule| (rule.spelling.as_str(), rule.filed_as.as_str()))
         .collect();
-    let reflected = |spelling: &str, mut destination: &'a str| {
+    let reflected = |spelling: &str, destination: &'a str| {
         let Some(artist) = resolve(spelling) else {
             return false;
         };
-        let mut visited = HashSet::new();
-        loop {
-            if resolve(destination).map(|a| a.id) != Some(artist.id) {
-                return false;
-            }
-            if !visited.insert(destination) {
-                return true;
-            }
-            let Some(&next) = local.get(destination) else {
-                return destination == artist.key.as_str();
-            };
-            destination = next;
-        }
+        let mut valid = true;
+        let end = aede_rules::destination(destination, |key| {
+            valid = resolve(key).map(|a| a.id) == Some(artist.id);
+            if valid { local.get(key).copied() } else { None }
+        });
+        valid && end.is_none_or(|key| key == artist.key)
     };
     local
         .iter()
