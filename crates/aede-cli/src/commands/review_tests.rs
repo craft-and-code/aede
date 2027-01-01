@@ -273,3 +273,49 @@ fn acoustid_review_cards_link_to_the_recording_retained_from_the_lookup() {
         assert!(!rendered.contains(ACOUSTID_TRACK), "{rendered}");
     }
 }
+
+#[test]
+fn interactive_review_rejects_an_oversized_reply_and_keeps_only_the_previous_save() {
+    let catalogue = Catalog::default();
+    let mut held = Sources::default();
+    for name in ["A", "B"] {
+        held.set(SourceRecord {
+            key: name.into(),
+            source: sources::MUSICBRAINZ.into(),
+            source_id: None,
+            fetched_at: 4,
+            confidence: sources::Confidence::Matched(85),
+            facts: Facts::Artist(Default::default()),
+        });
+    }
+    let directory = std::env::temp_dir().join(format!("aede-review-long-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).unwrap();
+    let path = sources::sources_path(&directory);
+    let cards = held.review_items(&catalogue);
+    let input = format!("reject\na{}\naccept\n", " ".repeat(5000));
+    let result = interactive_review(
+        &catalogue,
+        &mut held,
+        &path,
+        cards,
+        input.as_bytes(),
+        Vec::new(),
+    );
+    let saved = sources::load_all(&path).unwrap().unwrap();
+    std::fs::remove_dir_all(directory).unwrap();
+    assert!(result.unwrap_err().to_string().contains("too long"));
+    assert_eq!(saved.reviews.len(), 1);
+    assert_eq!(saved.reviews[0].entity.key, "A");
+    assert_eq!(saved.reviews[0].decision, ReviewDecision::Rejected);
+}
+
+#[test]
+fn interactive_card_fields_keep_direction_and_line_controls_visible() {
+    let mut output = Vec::new();
+    card_field(&mut output, "Artist", "Été\u{202e}ABC\u{202c}\u{2028}שלום").unwrap();
+    let text = String::from_utf8(output).unwrap();
+    assert!(
+        text.contains(r"Été\u{202e}ABC\u{202c}\u{2028}שלום"),
+        "{text}"
+    );
+}

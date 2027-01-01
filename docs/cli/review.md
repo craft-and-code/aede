@@ -18,6 +18,8 @@ AcoustID proposals link to the MusicBrainz recording ID retained from the lookup
 
 Review reads the structural catalogue and retained sources independently of the audio conclusions store. Reading the list takes no writer lock. Interactive review and direct decisions keep the lock while saving choices.
 
+During `--interactive`, use `a` to accept, `r` to reject, Enter or `s` to skip, `p` to go back, `u` to undo the displayed decision, `?` for help and `q` to quit. The summary counts saved actions, including repeated edits. End of input keeps earlier saves. Each reply is limited to 4,096 bytes including the line ending. An oversized or invalid UTF-8 reply stops the session without applying that line or processing later ones. Card fields escape line and direction controls for display. Undoing the only reason for a card to appear removes that card without skipping its successor.
+
 ## Syntax and arguments
 
 ```text

@@ -19,6 +19,7 @@ default = ["fetch"]
 fetch = ["dep:ureq"]
 
 [dependencies]
+aede-sources = { version = "0.1", path = "../aede-sources" }
 aede-identity = { version = "0.1", path = "../aede-identity" }
 aede-fingerprint = { version = "0.1", path = "../aede-fingerprint" }
 aede-db = { version = "0.1", path = "../aede-db" }

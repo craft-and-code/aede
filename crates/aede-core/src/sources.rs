@@ -41,51 +41,7 @@ pub const ARTIST_DISPLAY: &str = "aede-artist-display";
 // How firmly a record is attached
 // --------------------------------------------------------------------------
 
-/// How the record was attached to the entity it describes.
-///
-/// Kept because the roadmap's rule for M1 is that a file matched to a release
-/// approximately is never treated as certain. A value reached by asking for a
-/// known identifier and a value reached by guessing from a name are different
-/// claims, and a layer that stored them identically could not offer the
-/// review that makes an approximate match acceptable in the first place.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Confidence {
-    /// The source was asked about this exact thing, by identifier.
-    Identified,
-    /// Reached by matching names and metadata, scored from 0 to 100.
-    Matched(u8),
-}
-
-impl Confidence {
-    /// A matched confidence, with the score bounded to 0–100.
-    ///
-    /// Bounded here rather than trusted from the caller: a score above 100
-    /// would print as one and sort above a certainty, which is exactly the
-    /// confusion this type exists to prevent.
-    pub fn matched(score: u8) -> Confidence {
-        Confidence::Matched(score.min(100))
-    }
-
-    /// `true` when the record was reached by identifier rather than by guess.
-    pub fn is_certain(self) -> bool {
-        matches!(self, Confidence::Identified)
-    }
-}
-
-/// A user's explicit decision about one external identity claim.
-///
-/// This is deliberately separate from [`Confidence`]. Confidence says how a
-/// service found the candidate; a review says whether the library owner chose
-/// to trust that candidate. Accepting a 92% name match must not rewrite history
-/// and pretend it was an identifier lookup, while rejecting an exact lookup
-/// that conflicts with a local tag must remain possible too.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ReviewDecision {
-    /// The source claim may participate in graph traversal.
-    Accepted,
-    /// The source claim remains visible evidence but must not become a link.
-    Rejected,
-}
+pub use aede_sources::{Confidence, ReviewDecision, walkthrough};
 
 /// One durable review decision, bound to the exact claim that was reviewed.
 ///
@@ -2617,51 +2573,23 @@ pub(crate) fn trusted_with_identity(
     {
         return false;
     }
-    if let Some(decision) = review {
-        return decision == ReviewDecision::Accepted;
-    }
-    record.confidence.is_certain()
-        && identity_conflict_with_id(record, local_musicbrainz_id).is_none()
+    record.confidence.trusted(review, || {
+        identity_conflict_with_id(record, local_musicbrainz_id).is_some()
+    })
 }
 
 fn review_id(record: &SourceRecord) -> String {
-    // FNV-1a is used only as a stable compact selector, never as identity or
-    // security. The command still rejects an ambiguous prefix.
-    let mut hash = 0xcbf29ce484222325u64;
     let identity = source_id_key(&record.source, record.review_source_id());
-    for part in [
+    aede_sources::review_id([
         record.facts.kind().as_str(),
         record.key.as_str(),
         record.source.as_str(),
         identity.as_deref().unwrap_or(""),
-    ] {
-        for byte in part.as_bytes().iter().copied().chain(std::iter::once(0)) {
-            hash ^= u64::from(byte);
-            hash = hash.wrapping_mul(0x100000001b3);
-        }
-    }
-    format!("{hash:016x}")
+    ])
 }
 
 fn select_review_item(items: Vec<ReviewItem>, selector: &str) -> Result<ReviewItem, String> {
-    let selector = selector.trim().to_ascii_lowercase();
-    if selector.is_empty() {
-        return Err("a review ID is required; run aede review to list them".to_string());
-    }
-    let mut matched = items
-        .into_iter()
-        .filter(|item| item.id.starts_with(&selector));
-    let Some(item) = matched.next() else {
-        return Err(format!(
-            "no review starts with \"{selector}\"; run aede review --all for the current list"
-        ));
-    };
-    if matched.next().is_some() {
-        return Err(format!(
-            "review ID \"{selector}\" is ambiguous; copy more characters from aede review --all"
-        ));
-    }
-    Ok(item)
+    aede_sources::select(items, selector, |item| &item.id, "aede")
 }
 
 // --------------------------------------------------------------------------
