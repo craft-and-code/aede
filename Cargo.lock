@@ -421,6 +421,9 @@ version = "0.1.0"
 [[package]]
 name = "aede-reset"
 version = "0.1.0"
+dependencies = [
+ "same-file",
+]
 
 [[package]]
 name = "aede-roots"

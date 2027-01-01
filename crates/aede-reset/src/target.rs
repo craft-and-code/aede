@@ -6,11 +6,17 @@ use std::path::Path;
 /// A catalogue and, for SQLite, its recovery logs. Callers hold their normal
 /// writer lock and supply the same file comparison used for their other writes.
 pub struct Target {
-    main: Option<Metadata>,
-    logs: Option<[Option<Metadata>; 2]>,
+    main: Option<FileSnapshot>,
+    logs: Option<[Option<FileSnapshot>; 2]>,
 }
 
-fn inspect(path: &Path) -> io::Result<Option<Metadata>> {
+struct FileSnapshot {
+    metadata: Metadata,
+    #[cfg(windows)]
+    identity: same_file::Handle,
+}
+
+fn inspect(path: &Path) -> io::Result<Option<FileSnapshot>> {
     let meta = match path.symlink_metadata() {
         Ok(meta) => meta,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
@@ -30,7 +36,17 @@ fn inspect(path: &Path) -> io::Result<Option<Metadata>> {
             )));
         }
     }
-    Ok(Some(meta))
+    // Windows can preserve both timestamps when a different file takes this
+    // path. Keep the handle alive so the file ID cannot be reused after review.
+    #[cfg(windows)]
+    let identity = same_file::Handle::from_path(path)?;
+    #[cfg(windows)]
+    let meta = identity.as_file().metadata()?;
+    Ok(Some(FileSnapshot {
+        metadata: meta,
+        #[cfg(windows)]
+        identity,
+    }))
 }
 
 impl Target {
@@ -60,7 +76,7 @@ impl Target {
             ));
         }
         // Opening an idle SQLite database can create an empty WAL.
-        let logs = [wal, journal].map(|entry| entry.filter(|meta| meta.len() != 0));
+        let logs = [wal, journal].map(|entry| entry.filter(|file| file.metadata.len() != 0));
         Ok(Self {
             main,
             logs: Some(logs),
@@ -82,12 +98,17 @@ impl Target {
         } else {
             Self::file(path)?
         };
-        fn files(target: &Target) -> impl Iterator<Item = &Option<Metadata>> {
+        fn files(target: &Target) -> impl Iterator<Item = &Option<FileSnapshot>> {
             std::iter::once(&target.main).chain(target.logs.iter().flatten())
         }
         for (before, after) in files(self).zip(files(&current)) {
             let unchanged = match (before, after) {
-                (Some(a), Some(b)) => same(a, b),
+                (Some(a), Some(b)) => {
+                    let unchanged = same(&a.metadata, &b.metadata);
+                    #[cfg(windows)]
+                    let unchanged = unchanged && a.identity == b.identity;
+                    unchanged
+                }
                 (None, None) => true,
                 _ => false,
             };
