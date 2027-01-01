@@ -77,6 +77,26 @@ fn child() {
             .args(["--exact", "jobs::tests::support::descendant", "--nocapture"])
             .stdin(Stdio::null());
         if value["silent"] == true {
+            #[cfg(windows)]
+            {
+                use std::os::windows::io::AsRawHandle;
+                use windows::Win32::Foundation::{
+                    HANDLE, HANDLE_FLAG_INHERIT, HANDLE_FLAGS, SetHandleInformation,
+                };
+
+                // Redirecting the child's stdout and stderr does not clear the
+                // inheritance flags on this fixture's original pipe handles.
+                let stdout = std::io::stdout();
+                let stderr = std::io::stderr();
+                for pipe in [stdout.as_raw_handle(), stderr.as_raw_handle()] {
+                    // SAFETY: These are live standard handles in the dedicated
+                    // fixture process. Change only inheritance, without closing them.
+                    unsafe {
+                        SetHandleInformation(HANDLE(pipe), HANDLE_FLAG_INHERIT.0, HANDLE_FLAGS(0))
+                    }
+                    .unwrap();
+                }
+            }
             command.stdout(Stdio::null()).stderr(Stdio::null());
         }
         command.spawn().unwrap();
