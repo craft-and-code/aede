@@ -583,6 +583,15 @@ async fn denied_directory_is_locked_in_its_parent_and_returns_a_specific_forbidd
 
 #[tokio::test]
 async fn a_track_names_its_file_by_selector_without_disclosing_or_guessing_a_path() {
+    verify_track_file_location(false).await;
+}
+
+#[tokio::test]
+async fn sqlite_track_location_works_without_loading_the_catalogue_graph() {
+    verify_track_file_location(true).await;
+}
+
+async fn verify_track_file_location(sqlite: bool) {
     let fixture = Fixture::new();
     let music = Music(fixture.0.data_dir.with_extension("track-location"));
     std::fs::create_dir_all(music.0.join("Album")).unwrap();
@@ -623,8 +632,21 @@ async fn a_track_names_its_file_by_selector_without_disclosing_or_guessing_a_pat
             .to_token()
     };
     let (inside, outside) = (reference(&audio), reference(&outside));
-    store::save_catalog_only(&catalog, &store::catalog_path(&fixture.0.data_dir)).unwrap();
+    let catalogue_path = store::catalog_path(&fixture.0.data_dir);
+    store::save_catalog_only(&catalog, &catalogue_path).unwrap();
     *fixture.0.catalog.write().await = Some(catalog);
+    if sqlite {
+        let mut publication = runtime::storage_stamp(&catalogue_path);
+        *fixture.0.loaded_stamp.write().await = publication;
+        store::sqlite::migrate(&fixture.0.data_dir).unwrap();
+        runtime::refresh_catalog(&catalogue_path, &fixture.0, &mut publication, &mut None).await;
+        assert!(fixture.0.catalog.read().await.is_none());
+    }
+    std::fs::write(
+        user::user_path(&fixture.0.data_dir),
+        b"invalid personal data",
+    )
+    .unwrap();
     let (address, server) = crate::test_support::start_server(fixture.0.clone()).await;
     tokio::task::spawn_blocking(move || {
         let token = login(address, "alice");
@@ -662,8 +684,17 @@ async fn a_track_names_its_file_by_selector_without_disclosing_or_guessing_a_pat
             (status, &gone["error"]["code"]),
             (404, &json!("library_file_missing"))
         );
+        std::fs::create_dir(&audio).unwrap();
+        let (status, directory) = read(&format!("ref={}", encoded(&inside)));
+        assert_eq!(
+            (status, &directory["error"]["code"]),
+            (404, &json!("library_file_missing"))
+        );
     })
     .await
     .unwrap();
+    if sqlite {
+        assert!(fixture.0.catalog.read().await.is_none());
+    }
     server.abort();
 }

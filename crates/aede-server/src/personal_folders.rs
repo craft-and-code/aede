@@ -98,10 +98,6 @@ fn track_location(
     let reference = EntityRef::parse_token(reference)
         .filter(|reference| reference.kind == EntityKind::Track)
         .ok_or_else(|| invalid_query("select a track reference"))?;
-    let (_user_lock, catalog, _) = locked_personal_read(state)?;
-    if catalog.roots != scope.roots || catalog.scanned_at != scope.scanned_at {
-        return Err(failure(folders::Error::Changed));
-    }
     let missing = || {
         error(
             StatusCode::NOT_FOUND,
@@ -109,20 +105,25 @@ fn track_location(
             "the track's file is no longer at its scanned location; scan the library",
         )
     };
-    let file = reference
-        .resolve(&catalog)
-        .and_then(|id| catalog.track(id))
-        .and_then(|track| catalog.file(track.file_id))
-        .ok_or_else(missing)?;
-    let (id, path) = folders
-        .selector_for_path(Path::new(&file.path))
-        .map_err(failure)?
-        .ok_or_else(missing)?;
-    if !path.try_exists().unwrap_or(false) {
+    let id = runtime::track_source(state, &reference, |catalog| {
+        if catalog.roots != scope.roots || catalog.scanned_at != scope.scanned_at {
+            return Err(failure(folders::Error::Changed));
+        }
+        let file = reference
+            .resolve(catalog)
+            .and_then(|id| catalog.track(id))
+            .and_then(|track| catalog.file(track.file_id))
+            .ok_or_else(missing)?;
+        folders
+            .selector_for_path(Path::new(&file.path))
+            .map_err(failure)?
+            .map(|(id, _)| id)
+            .ok_or_else(missing)
+    })?;
+    if !folders.contains_file(&id).map_err(failure)? {
         return Err(missing());
     }
-    let target = folders.resolve(&id).map_err(failure)?;
-    Ok(json!({"id":id,"directory":target.directory}))
+    Ok(json!({"id":id,"directory":false}))
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

@@ -78,6 +78,22 @@ fn text(path: &Path) -> Result<&str, Error> {
         .filter(|s| s.len() <= 4096 && !s.chars().any(char::is_control))
         .ok_or(Error::Invalid)
 }
+
+fn current_entry<T>(result: std::io::Result<T>) -> Result<Option<T>, Error> {
+    match result {
+        Ok(entry) => Ok(Some(entry)),
+        Err(error)
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+            ) =>
+        {
+            Ok(None)
+        }
+        Err(error) => Err(Error::io(error)),
+    }
+}
+
 impl Scope {
     /// Capture roots without traversing them. Offline roots remain visible.
     pub fn new(roots: &[String], excluded: &[String]) -> Result<Self, Error> {
@@ -187,6 +203,17 @@ impl Scope {
     }
     /// Resolve a selector through current roots, refusing every child symlink and exclusion.
     pub fn resolve(&self, id: &str) -> Result<Resolved, Error> {
+        self.resolve_entry(id)?.ok_or(Error::Unavailable)
+    }
+
+    /// Confirm that a current selector still identifies a regular file.
+    pub fn contains_file(&self, id: &str) -> Result<bool, Error> {
+        Ok(self
+            .resolve_entry(id)?
+            .is_some_and(|target| !target.directory))
+    }
+
+    fn resolve_entry(&self, id: &str) -> Result<Option<Resolved>, Error> {
         let (root_id, relative) = self.relative(id)?;
         let (_, root) = self.root(&root_id)?;
         let mut path = root.clone();
@@ -195,7 +222,9 @@ impl Scope {
                 return Err(Error::Invalid);
             };
             path.push(name);
-            let meta = fs::symlink_metadata(&path).map_err(Error::io)?;
+            let Some(meta) = current_entry(fs::symlink_metadata(&path))? else {
+                return Ok(None);
+            };
             if meta.file_type().is_symlink() || self.denied(&path) {
                 return Err(Error::Unavailable);
             }
@@ -203,19 +232,23 @@ impl Scope {
         if self.denied(&path) {
             return Err(Error::Unavailable);
         }
-        let canonical = path.canonicalize().map_err(Error::io)?;
+        let Some(canonical) = current_entry(path.canonicalize())? else {
+            return Ok(None);
+        };
         if canonical != path || !canonical.starts_with(&root) {
             return Err(Error::Changed);
         }
-        let meta = fs::metadata(&path).map_err(Error::io)?;
+        let Some(meta) = current_entry(fs::metadata(&path))? else {
+            return Ok(None);
+        };
         if !meta.is_dir() && !meta.is_file() {
             return Err(Error::Unavailable);
         }
-        Ok(Resolved {
+        Ok(Some(Resolved {
             path,
             root,
             directory: meta.is_dir(),
-        })
+        }))
     }
     fn location(&self, root_id: &str, relative: &str, name: String) -> Location {
         let id = if relative.is_empty() {
