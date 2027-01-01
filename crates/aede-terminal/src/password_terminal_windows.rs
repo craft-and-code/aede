@@ -2,10 +2,10 @@
 
 use std::io;
 
-use crate::commands::windows_console::KeyEvent;
+use crate::windows_console::KeyEvent;
 
 #[cfg(windows)]
-use crate::commands::windows_console::Console;
+use crate::windows_console::Console;
 
 struct KeyUnit {
     unit: u16,

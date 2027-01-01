@@ -32,16 +32,7 @@ fn playback_mode(original: u32) -> u32 {
     (raw_mode(original) | ENABLE_EXTENDED_FLAGS) & !ENABLE_QUICK_EDIT_MODE
 }
 
-#[derive(Clone, Copy)]
-#[repr(C)]
-pub(super) struct KeyEvent {
-    pub(super) key_down: i32,
-    pub(super) repeat_count: u16,
-    pub(super) virtual_key: u16,
-    pub(super) virtual_scan: u16,
-    pub(super) unicode_char: u16,
-    pub(super) control_key_state: u32,
-}
+pub(super) use crate::KeyEvent;
 
 #[repr(C)]
 pub(super) union EventData {
@@ -144,7 +135,7 @@ impl<B: ModeBackend> Drop for ConsoleMode<B> {
 
 /// Borrows the process's standard-input console handle without closing it.
 #[cfg(windows)]
-pub(super) struct Console {
+pub struct Console {
     mode: ConsoleMode<NativeBackend>,
 }
 
@@ -158,7 +149,7 @@ impl Console {
         })
     }
 
-    pub(super) fn start_playback() -> io::Result<Self> {
+    pub fn start_playback() -> io::Result<Self> {
         Ok(Self {
             mode: ConsoleMode::start_with(
                 NativeBackend {
@@ -169,11 +160,11 @@ impl Console {
         })
     }
 
-    pub(super) fn read_key(&mut self) -> io::Result<KeyEvent> {
+    pub fn read_key(&mut self) -> io::Result<KeyEvent> {
         read_key_with(|| self.mode.backend.read_record())
     }
 
-    pub(super) fn poll_key(
+    pub fn poll_key(
         &mut self,
         accepts: impl FnMut(KeyEvent) -> bool,
     ) -> io::Result<Option<KeyEvent>> {
@@ -188,7 +179,7 @@ impl Console {
         )
     }
 
-    pub(super) fn restore(&mut self) -> io::Result<()> {
+    pub fn restore(&mut self) -> io::Result<()> {
         self.mode.restore()
     }
 }

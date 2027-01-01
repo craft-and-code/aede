@@ -8,8 +8,6 @@ use super::{Args, Res, ui};
 
 #[path = "accounts_keys.rs"]
 mod keys;
-#[path = "accounts_password.rs"]
-mod password_input;
 
 const USAGE: &str = "aede accounts [list | init <name> | create <name> <admin|user|auditor> | password <name> | role <name> <admin|user|auditor> | rename <name> <new-name> | enable <name> | disable <name> | revoke <name> | keys <name> [create <label> | revoke <id>]] [--password-stdin] [--json]";
 
@@ -72,7 +70,7 @@ pub fn accounts(args: &Args) -> Res {
                 return Err("no account has this login name".into());
             }
         }
-        Some(password_input::read(args)?)
+        Some(aede_terminal::read_password(args.has("password-stdin"))?)
     } else {
         None
     };

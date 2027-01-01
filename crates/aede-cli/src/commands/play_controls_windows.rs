@@ -2,10 +2,10 @@
 
 use std::io;
 
-#[cfg(windows)]
-use super::super::super::windows_console::Console;
-use super::super::super::windows_console::KeyEvent;
 use super::{Action, character_action};
+#[cfg(windows)]
+use aede_terminal::Console;
+use aede_terminal::KeyEvent;
 
 const ALT_KEYS: u32 = 0x0003;
 const CTRL_KEYS: u32 = 0x000c;

@@ -2,7 +2,7 @@
 
 use std::io::{self, Read, StdinLock};
 
-use crate::commands::terminal_mode::TerminalMode;
+use crate::TerminalMode;
 
 use super::{Key, character_key};
 

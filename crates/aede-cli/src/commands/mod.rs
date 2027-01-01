@@ -56,11 +56,7 @@ mod sources;
 mod spectrum;
 mod stats;
 mod summaries;
-#[cfg(unix)]
-mod terminal_mode;
 mod track;
-#[cfg(any(windows, test))]
-mod windows_console;
 mod work;
 
 pub use accounts::accounts;

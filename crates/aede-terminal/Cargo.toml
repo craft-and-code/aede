@@ -1,0 +1,11 @@
+[package]
+name = "aede-terminal"
+description = "Masked password input and scoped terminal controls for local clients."
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+aede-accounts = { version = "0.8", path = "../aede-accounts" }

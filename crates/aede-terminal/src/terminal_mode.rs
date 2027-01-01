@@ -3,13 +3,14 @@
 use std::io;
 use std::process::{Command, Stdio};
 
-#[cfg_attr(test, derive(Default))]
-pub(super) struct TerminalMode {
+/// The default guard has no saved mode and never changes the terminal.
+#[derive(Default)]
+pub struct TerminalMode {
     original: Option<String>,
 }
 
 impl TerminalMode {
-    pub(super) fn start(arguments: &[&str]) -> io::Result<Self> {
+    pub fn start(arguments: &[&str]) -> io::Result<Self> {
         let original = Command::new("stty")
             .arg("-g")
             .stdin(Stdio::inherit())
@@ -34,7 +35,7 @@ impl TerminalMode {
         Ok(mode)
     }
 
-    pub(super) fn restore(&mut self) -> io::Result<()> {
+    pub fn restore(&mut self) -> io::Result<()> {
         if let Some(original) = &self.original {
             let restored = Command::new("stty")
                 .arg(original)
@@ -49,7 +50,7 @@ impl TerminalMode {
     }
 
     /// Keep the current mode if a caller cannot safely re-enable echo.
-    pub(super) fn retain_current(&mut self) {
+    pub fn retain_current(&mut self) {
         self.original = None;
     }
 }

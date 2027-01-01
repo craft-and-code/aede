@@ -1,7 +1,7 @@
 use std::io;
 
 use super::{CharacterInput, KeyUnit, key_character, read_scalar};
-use crate::commands::windows_console::{
+use crate::windows_console::{
     EventData, InputRecord, KeyEvent, key_event, raw_mode as password_mode,
 };
 

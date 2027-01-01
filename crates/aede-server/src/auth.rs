@@ -1,6 +1,9 @@
 //! Bounded, process-local sessions and the authenticated-owner boundary.
 
-use std::collections::BTreeMap;
+pub(super) use aede_sessions::Principal;
+use aede_sessions::{ABSOLUTE_LIFETIME, Attempts, Sessions, StartError};
+#[cfg(test)]
+use aede_sessions::{IDLE_LIFETIME, MAX_ACCOUNT_SESSIONS, MAX_SESSIONS, token_matches};
 use std::sync::Mutex as BlockingMutex;
 use std::sync::atomic::AtomicBool;
 
@@ -8,15 +11,9 @@ use aede_core::accounts::{self, Accounts, Role};
 
 use super::*;
 
-const ABSOLUTE_LIFETIME: Duration = Duration::from_secs(12 * 60 * 60);
-const IDLE_LIFETIME: Duration = Duration::from_secs(30 * 60);
-const RATE_WINDOW: Duration = Duration::from_secs(60);
-const MAX_SESSIONS: usize = 256;
-const MAX_ACCOUNT_SESSIONS: usize = 8;
-
 pub(super) struct AuthState {
     configured: AtomicBool,
-    sessions: BlockingMutex<Vec<Session>>,
+    sessions: BlockingMutex<Sessions>,
     attempts: BlockingMutex<Attempts>,
     pub(super) password_slots: Arc<Semaphore>,
     read_slots: Arc<Semaphore>,
@@ -26,22 +23,12 @@ impl Default for AuthState {
     fn default() -> Self {
         Self {
             configured: AtomicBool::new(false),
-            sessions: BlockingMutex::new(Vec::new()),
+            sessions: BlockingMutex::new(Sessions::default()),
             attempts: BlockingMutex::new(Attempts::default()),
             password_slots: Arc::new(Semaphore::new(2)),
             read_slots: Arc::new(Semaphore::new(8)),
         }
     }
-}
-
-#[derive(Clone)]
-pub(super) struct Principal {
-    pub(super) owner: String,
-    pub(super) username: String,
-    pub(super) role: Role,
-    epoch: String,
-    revision: u64,
-    token: String,
 }
 
 #[derive(Clone, Default)]
@@ -52,55 +39,6 @@ pub(super) struct SocketIdentity {
 
 #[derive(Clone)]
 pub(super) struct AdministrativeAccess;
-
-struct Session {
-    principal: Principal,
-    created: Instant,
-    last_seen: Instant,
-}
-
-impl Session {
-    fn live(&self, now: Instant) -> bool {
-        now.saturating_duration_since(self.created) < ABSOLUTE_LIFETIME
-            && now.saturating_duration_since(self.last_seen) < IDLE_LIFETIME
-    }
-
-    fn superseded_by(&self, accounts: &Accounts) -> bool {
-        // An asynchronously loaded snapshot may precede this login. Only a
-        // strictly newer revision in the same epoch proves it is obsolete.
-        self.principal.epoch == accounts.epoch()
-            && accounts.all().iter().any(|account| {
-                account.id == self.principal.owner && account.revision() > self.principal.revision
-            })
-    }
-}
-
-#[derive(Default)]
-struct Attempts {
-    global: Option<(Instant, usize)>,
-    names: BTreeMap<String, (Instant, usize)>,
-}
-
-impl Attempts {
-    fn take(&mut self, name: &str, now: Instant) -> Result<(), ApiError> {
-        self.names
-            .retain(|_, (started, _)| now.saturating_duration_since(*started) < RATE_WINDOW);
-        let global = self.global.get_or_insert((now, 0));
-        if now.saturating_duration_since(global.0) >= RATE_WINDOW {
-            *global = (now, 0);
-        }
-        if global.1 >= 100 || self.names.get(name).is_some_and(|(_, count)| *count >= 5) {
-            return Err(error(
-                StatusCode::TOO_MANY_REQUESTS,
-                "login_limited",
-                "too many login attempts; retry after one minute",
-            ));
-        }
-        global.1 += 1;
-        self.names.entry(name.into()).or_insert((now, 0)).1 += 1;
-        Ok(())
-    }
-}
 
 fn unavailable_accounts() -> ApiError {
     error(
@@ -170,26 +108,7 @@ pub(super) fn bearer(headers: &HeaderMap, token_bytes: usize) -> Option<&str> {
     if values.next().is_some() {
         return None;
     }
-    let (scheme, credentials) = first.split_once(' ')?;
-    if !scheme.eq_ignore_ascii_case("Bearer") {
-        return None;
-    }
-    // Only surplus SP belong to the separator: legacy secrets can themselves
-    // contain spaces, so preserve the exact configured number of token bytes.
-    let padding = credentials.len().checked_sub(token_bytes)?;
-    let token = credentials.get(padding..)?;
-    (!token.is_empty() && credentials.as_bytes()[..padding].iter().all(|b| *b == b' '))
-        .then_some(token)
-}
-
-fn token_matches(left: &str, right: &str) -> bool {
-    if left.len() != 64 || right.len() != 64 {
-        return false;
-    }
-    left.bytes()
-        .zip(right.bytes())
-        .fold(0_u8, |different, (a, b)| different | (a ^ b))
-        == 0
+    aede_sessions::bearer(first, token_bytes)
 }
 
 pub(super) fn principal(
@@ -199,37 +118,19 @@ pub(super) fn principal(
     touch: bool,
     now: Instant,
 ) -> Result<Principal, ApiError> {
-    let mut sessions = state
+    state
         .auth
         .sessions
         .lock()
-        .map_err(|_| unavailable_accounts())?;
-    sessions.retain(|session| session.live(now) && !session.superseded_by(accounts));
-    let index = sessions
-        .iter()
-        .position(|session| token_matches(&session.principal.token, token))
-        .ok_or_else(unauthorized)?;
-    let session = &mut sessions[index];
-    let account = accounts
-        .session_account(
-            &session.principal.owner,
-            &session.principal.epoch,
-            session.principal.revision,
-        )
-        .ok_or_else(unauthorized)?;
-    if touch {
-        session.last_seen = now;
-    }
-    let mut principal = session.principal.clone();
-    principal.username = account.username.clone();
-    principal.role = account.role;
-    Ok(principal)
+        .map_err(|_| unavailable_accounts())?
+        .principal(accounts, token, touch, now)
+        .ok_or_else(unauthorized)
 }
 
 /// Recheck an authenticated owner under the same writer lock as personal data.
 pub(super) fn recheck(state: &ApiState, captured: &Principal) -> Result<(), ApiError> {
     let accounts = load_accounts(state)?.ok_or_else(unauthorized)?;
-    principal(state, &accounts, &captured.token, false, Instant::now()).map(|_| ())
+    principal(state, &accounts, captured.token(), false, Instant::now()).map(|_| ())
 }
 
 /// Confirm the captured read identity immediately before publishing local media.
@@ -269,54 +170,20 @@ pub(super) fn start_session(
     accounts: &Accounts,
     account: &accounts::Account,
 ) -> Result<(Principal, u64), ApiError> {
-    let token = accounts::random_token().map_err(|_| unavailable_accounts())?;
-    let now = Instant::now();
-    let mut sessions = state
+    let principal = state
         .auth
         .sessions
         .lock()
-        .map_err(|_| unavailable_accounts())?;
-    sessions.retain(|session| {
-        session.live(now)
-            && accounts
-                .session_account(
-                    &session.principal.owner,
-                    &session.principal.epoch,
-                    session.principal.revision,
-                )
-                .is_some()
-    });
-    if sessions
-        .iter()
-        .filter(|session| session.principal.owner == account.id)
-        .count()
-        >= MAX_ACCOUNT_SESSIONS
-        && let Some(index) = sessions
-            .iter()
-            .position(|session| session.principal.owner == account.id)
-    {
-        sessions.remove(index);
-    }
-    if sessions.len() >= MAX_SESSIONS {
-        return Err(error(
-            StatusCode::TOO_MANY_REQUESTS,
-            "session_limit",
-            "the server session limit is reached; log out an unused session",
-        ));
-    }
-    let principal = Principal {
-        owner: account.id.clone(),
-        username: account.username.clone(),
-        role: account.role,
-        epoch: accounts.epoch().into(),
-        revision: account.revision(),
-        token,
-    };
-    sessions.push(Session {
-        principal: principal.clone(),
-        created: now,
-        last_seen: now,
-    });
+        .map_err(|_| unavailable_accounts())?
+        .start(accounts, account, Instant::now())
+        .map_err(|err| match err {
+            StartError::Capacity => error(
+                StatusCode::TOO_MANY_REQUESTS,
+                "session_limit",
+                "the server session limit is reached; log out an unused session",
+            ),
+            StartError::Randomness | StartError::StaleAccount => unavailable_accounts(),
+        })?;
     Ok((
         principal,
         aede_core::clock::now_seconds().saturating_add(ABSOLUTE_LIFETIME.as_secs()),
@@ -329,7 +196,7 @@ pub(super) fn end_session(state: &ApiState, captured: &Principal) -> Result<(), 
         .sessions
         .lock()
         .map_err(|_| unavailable_accounts())?
-        .retain(|session| !token_matches(&session.principal.token, &captured.token));
+        .end(captured);
     Ok(())
 }
 
@@ -340,10 +207,17 @@ pub(super) fn take_attempt(state: &ApiState, name: &str) -> Result<(), ApiError>
         .lock()
         .map_err(|_| unavailable_accounts())?
         .take(name, Instant::now())
+        .map_err(|_| {
+            error(
+                StatusCode::TOO_MANY_REQUESTS,
+                "login_limited",
+                "too many login attempts; retry after one minute",
+            )
+        })
 }
 
 pub(super) fn session_token(principal: &Principal) -> &str {
-    &principal.token
+    principal.token()
 }
 
 async fn check_request(state: &ApiState, request: &mut Request) -> Result<(), ApiError> {
@@ -453,7 +327,7 @@ pub(super) async fn socket_live_with(
         Ok(Some(accounts)) => {
             identity.administrative
                 || identity.session.as_ref().is_some_and(|captured| {
-                    principal(state, &accounts, &captured.token, false, Instant::now()).is_ok()
+                    principal(state, &accounts, captured.token(), false, Instant::now()).is_ok()
                 })
         }
         Err(_) => false,

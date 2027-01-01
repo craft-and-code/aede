@@ -114,6 +114,7 @@ dependencies = [
  "aede-reset",
  "aede-roots",
  "aede-server",
+ "aede-terminal",
  "alsa",
  "cpal",
  "flaccompagnon-core",
@@ -386,6 +387,7 @@ dependencies = [
  "aede-mcp-runtime",
  "aede-moods",
  "aede-preferences",
+ "aede-sessions",
  "axum",
  "hyper",
  "hyper-util",
@@ -400,6 +402,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "aede-sessions"
+version = "0.1.0"
+dependencies = [
+ "aede-accounts",
+]
+
+[[package]]
 name = "aede-sources"
 version = "0.1.0"
 dependencies = [
@@ -411,6 +420,13 @@ name = "aede-stats"
 version = "0.1.0"
 dependencies = [
  "serde",
+]
+
+[[package]]
+name = "aede-terminal"
+version = "0.1.0"
+dependencies = [
+ "aede-accounts",
 ]
 
 [[package]]

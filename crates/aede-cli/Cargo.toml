@@ -20,6 +20,7 @@ fetch = ["aede-core/fetch", "aede-server/fetch", "aede-autoeq/network"]
 dop-alsa = ["aede-audio/dop-alsa"]
 
 [dependencies]
+aede-terminal = { version = "0.1", path = "../aede-terminal" }
 aede-discovery = { version = "0.1", path = "../aede-discovery" }
 aede-fetch = { version = "0.1", path = "../aede-fetch" }
 aede-fingerprint = { version = "0.1", path = "../aede-fingerprint" }

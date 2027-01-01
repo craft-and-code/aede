@@ -2,8 +2,27 @@
 
 use std::io::{self, IsTerminal, Read, Write};
 
-use super::super::Args;
-use aede_core::accounts::MAX_PASSWORD_BYTES;
+use aede_accounts::MAX_PASSWORD_BYTES;
+#[cfg(unix)]
+mod terminal_mode;
+#[cfg(unix)]
+pub use terminal_mode::TerminalMode;
+#[cfg(any(windows, test))]
+mod windows_console;
+#[cfg(windows)]
+pub use windows_console::Console;
+
+/// Layout of a Windows console key, also used in portable playback tests.
+#[derive(Clone, Copy)]
+#[repr(C)]
+pub struct KeyEvent {
+    pub key_down: i32,
+    pub repeat_count: u16,
+    pub virtual_key: u16,
+    pub virtual_scan: u16,
+    pub unicode_char: u16,
+    pub control_key_state: u32,
+}
 
 #[cfg(unix)]
 #[path = "password_terminal_unix.rs"]
@@ -35,8 +54,9 @@ fn character_key(character: char) -> Key {
     }
 }
 
-pub(super) fn read(args: &Args) -> Result<String, Box<dyn std::error::Error>> {
-    if args.has("password-stdin") {
+/// Confirm a masked password, or read a single explicitly redirected line.
+pub fn read_password(password_stdin: bool) -> Result<String, Box<dyn std::error::Error>> {
+    if password_stdin {
         if io::stdin().is_terminal() {
             return Err(
                 "--password-stdin requires redirected input; omit it for masked terminal entry"
