@@ -3,6 +3,15 @@ name: Dependency security
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - "site/**"
+      - "docs/site-*.json"
+      - "tools/build-site.py"
+      - "tools/build_site_tests.py"
+      - "tools/check-site.py"
+      - "tools/preview-site.py"
+      - "tools/site_downloads.py"
+      - ".github/workflows/site.yml"
   pull_request:
   workflow_dispatch:
   schedule:

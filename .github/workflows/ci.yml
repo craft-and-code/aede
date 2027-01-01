@@ -1,6 +1,6 @@
 name: CI
 
-# The same gate the project uses locally, run on every push.
+# The same verification gate runs locally and in CI.
 #
 # It calls `tools/check.sh` rather than listing the steps again: formatting,
 # clippy with no warning tolerated, the tests, the documentation links and a
@@ -11,6 +11,15 @@ name: CI
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - "site/**"
+      - "docs/site-*.json"
+      - "tools/build-site.py"
+      - "tools/build_site_tests.py"
+      - "tools/check-site.py"
+      - "tools/preview-site.py"
+      - "tools/site_downloads.py"
+      - ".github/workflows/site.yml"
   pull_request:
   workflow_dispatch:
 
