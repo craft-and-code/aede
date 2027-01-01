@@ -100,18 +100,28 @@ def compatible_clients(env, names, tool, arguments):
 
 
 token, calls = "a" * 64, []
+account = {"id": "local", "username": "reader", "role": "user", "enabled": True}
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
+    session_reply = (200, account)
+    catalogue_status = 200
+
     def do_GET(self):
         route = urlsplit(self.path)
         calls.append((route.path, parse_qs(route.query)))
         if self.headers.get("Authorization") != f"Bearer {token}":
             self.send_error(401)
             return
-        self.send_response(200)
+        if route.path == "/api/auth/v1/session":
+            status, body = self.session_reply
+        else:
+            status = self.catalogue_status
+            body = {"route": route.path, "query": parse_qs(route.query)}
+        self.send_response(status)
         self.end_headers()
-        self.wfile.write(json.dumps({"route": route.path, "query": parse_qs(route.query)}).encode())
+        if status != 204:
+            self.wfile.write(json.dumps(body).encode())
 
     def log_message(self, *_args):
         pass
@@ -146,6 +156,18 @@ with tempfile.TemporaryDirectory() as directory, http.server.HTTPServer(("127.0.
         assert calls[-1] == ("/api/auth/v1/session", {}), calls
         token_file.write_text(token)
         compatible_clients(env, account_tools, "credit_coverage", {})
+        for reply in [(204, None), (206, account), (200, None), (200, {}),
+                      (200, dict(account, enabled=False)), (200, {"token": token})]:
+            Handler.session_reply = reply
+            count = len(calls)
+            result = client.send("tools/call", {"name": "credit_coverage", "arguments": {}})
+            assert result["isError"] and token not in str(result), reply[0]
+            assert calls[count:] == [("/api/auth/v1/session", {})], calls[count:]
+        Handler.session_reply = (200, account)
+        for status in (204, 206):
+            Handler.catalogue_status = status
+            result = client.send("tools/call", {"name": "credit_coverage", "arguments": {}})
+            assert result["isError"], result
     finally:
         client.close()
         backend.shutdown()

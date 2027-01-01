@@ -10,7 +10,7 @@ publish = false
 
 [features]
 default = ["stdio"]
-stdio = ["dep:rmcp", "dep:reqwest", "dep:tokio", "dep:aede-mcp-runtime", "schema"]
+stdio = ["dep:rmcp", "dep:aede-mcp-http", "dep:tokio", "dep:aede-mcp-runtime", "schema"]
 schema = ["dep:schemars"]
 
 [[bin]]
@@ -25,7 +25,7 @@ required-features = ["schema"]
 [dependencies]
 # Retain the existing companion's MCP SDK and loopback-only HTTP transport.
 rmcp = { workspace = true, optional = true }
-reqwest = { version = "=0.13.5", optional = true, default-features = false }
+aede-mcp-http = { version = "0.1", path = "../aede-mcp-http", optional = true }
 schemars = { version = "=1.2.3", optional = true }
 serde.workspace = true
 serde_json.workspace = true
