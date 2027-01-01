@@ -17,14 +17,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "aede-analysis"
+version = "0.1.0"
+dependencies = [
+ "aede-copy",
+ "tempfile",
+]
+
+[[package]]
 name = "aede-annotations"
 version = "0.1.0"
+
+[[package]]
+name = "aede-artwork"
+version = "0.1.0"
+dependencies = [
+ "png",
+ "zune-jpeg",
+]
 
 [[package]]
 name = "aede-audio"
 version = "0.8.0"
 dependencies = [
  "aede-dsp",
+ "aede-integrity",
  "aede-presets",
  "alsa",
  "ape-decoder",
@@ -56,16 +73,48 @@ dependencies = [
 ]
 
 [[package]]
+name = "aede-backup"
+version = "0.1.0"
+dependencies = [
+ "aede-copy",
+ "tempfile",
+]
+
+[[package]]
+name = "aede-browse"
+version = "0.1.0"
+dependencies = [
+ "aede-query",
+]
+
+[[package]]
+name = "aede-catalogue"
+version = "0.1.0"
+
+[[package]]
 name = "aede-cli"
 version = "0.8.0"
 dependencies = [
+ "aede-analysis",
  "aede-audio",
  "aede-autoeq",
+ "aede-browse",
+ "aede-catalogue",
+ "aede-contents",
+ "aede-convert",
  "aede-core",
  "aede-devices",
+ "aede-discovery",
+ "aede-doctor",
  "aede-dsp",
+ "aede-fetch",
+ "aede-fingerprint",
  "aede-history",
+ "aede-integrity",
+ "aede-reset",
+ "aede-roots",
  "aede-server",
+ "aede-terminal",
  "alsa",
  "cpal",
  "flaccompagnon-core",
@@ -81,17 +130,66 @@ dependencies = [
 ]
 
 [[package]]
+name = "aede-contents"
+version = "0.1.0"
+dependencies = [
+ "aede-query",
+]
+
+[[package]]
+name = "aede-convert"
+version = "0.1.0"
+dependencies = [
+ "aede-copy",
+ "tempfile",
+]
+
+[[package]]
+name = "aede-copy"
+version = "0.1.0"
+dependencies = [
+ "aede-query",
+ "same-file",
+ "tempfile",
+]
+
+[[package]]
 name = "aede-core"
 version = "0.8.0"
 dependencies = [
  "aede-accounts",
  "aede-annotations",
+ "aede-artwork",
  "aede-audio",
+ "aede-backup",
+ "aede-browse",
+ "aede-catalogue",
  "aede-collections",
+ "aede-contents",
+ "aede-copy",
+ "aede-db",
+ "aede-discovery",
+ "aede-doctor",
  "aede-dsp",
+ "aede-fetch",
+ "aede-file-edit",
+ "aede-fingerprint",
  "aede-history",
+ "aede-identity",
+ "aede-integrity",
+ "aede-metadata",
  "aede-moods",
+ "aede-physical",
+ "aede-playlists",
+ "aede-preferences",
+ "aede-process",
  "aede-query",
+ "aede-reconciliation",
+ "aede-reset",
+ "aede-roots",
+ "aede-rules",
+ "aede-sources",
+ "aede-stats",
  "flaccompagnon-core",
  "hadris-iso",
  "hadris-udf",
@@ -104,7 +202,14 @@ dependencies = [
  "serde_json",
  "symphonia",
  "ureq",
- "zune-jpeg",
+]
+
+[[package]]
+name = "aede-db"
+version = "0.1.0"
+dependencies = [
+ "aede-copy",
+ "tempfile",
 ]
 
 [[package]]
@@ -112,6 +217,7 @@ name = "aede-devices"
 version = "0.8.0"
 dependencies = [
  "aede-core",
+ "aede-http-range",
  "hyper",
  "num-bigint",
  "plist",
@@ -127,6 +233,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "aede-discovery"
+version = "0.1.0"
+dependencies = [
+ "aede-query",
+]
+
+[[package]]
+name = "aede-doctor"
+version = "0.1.0"
+dependencies = [
+ "serde",
+]
+
+[[package]]
 name = "aede-dsp"
 version = "0.8.0"
 dependencies = [
@@ -137,21 +257,123 @@ dependencies = [
 ]
 
 [[package]]
+name = "aede-fetch"
+version = "0.1.0"
+dependencies = [
+ "ureq",
+]
+
+[[package]]
+name = "aede-file-approval"
+version = "0.1.0"
+dependencies = [
+ "aede-accounts",
+]
+
+[[package]]
+name = "aede-file-edit"
+version = "0.1.0"
+dependencies = [
+ "sha2 0.11.1",
+ "tempfile",
+]
+
+[[package]]
+name = "aede-fingerprint"
+version = "0.1.0"
+
+[[package]]
 name = "aede-history"
 version = "0.1.0"
+
+[[package]]
+name = "aede-http-catalogue"
+version = "0.1.0"
+dependencies = [
+ "aede-sources",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "aede-http-library"
+version = "0.1.0"
+
+[[package]]
+name = "aede-http-personal"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "aede-http-query"
+version = "0.1.0"
+
+[[package]]
+name = "aede-http-range"
+version = "0.1.0"
+dependencies = [
+ "http",
+]
+
+[[package]]
+name = "aede-identity"
+version = "0.1.0"
+
+[[package]]
+name = "aede-integrity"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "sha2 0.11.1",
+]
+
+[[package]]
+name = "aede-jobs"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "aede-mcp"
 version = "0.8.0"
 dependencies = [
- "aede-server",
- "reqwest",
+ "aede-mcp-http",
+ "aede-mcp-runtime",
  "rmcp",
  "schemars",
  "serde",
  "serde_json",
  "tokio",
 ]
+
+[[package]]
+name = "aede-mcp-http"
+version = "0.1.0"
+dependencies = [
+ "reqwest",
+ "rustix",
+ "serde_json",
+]
+
+[[package]]
+name = "aede-mcp-runtime"
+version = "0.1.0"
+dependencies = [
+ "rmcp",
+ "rustix",
+ "serde_json",
+ "tokio",
+ "windows",
+]
+
+[[package]]
+name = "aede-metadata"
+version = "0.1.0"
 
 [[package]]
 name = "aede-moods"
@@ -162,6 +384,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "aede-physical"
+version = "0.1.0"
+dependencies = [
+ "serde",
+]
+
+[[package]]
+name = "aede-playlists"
+version = "0.1.0"
+
+[[package]]
+name = "aede-preferences"
+version = "0.1.0"
+
+[[package]]
 name = "aede-presets"
 version = "0.8.0"
 dependencies = [
@@ -170,7 +407,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "aede-process"
+version = "0.1.0"
+
+[[package]]
 name = "aede-query"
+version = "0.1.0"
+
+[[package]]
+name = "aede-reconciliation"
+version = "0.1.0"
+
+[[package]]
+name = "aede-reset"
+version = "0.1.0"
+dependencies = [
+ "same-file",
+]
+
+[[package]]
+name = "aede-roots"
+version = "0.1.0"
+dependencies = [
+ "same-file",
+]
+
+[[package]]
+name = "aede-rules"
 version = "0.1.0"
 
 [[package]]
@@ -181,11 +444,20 @@ dependencies = [
  "aede-core",
  "aede-devices",
  "aede-dsp",
+ "aede-file-approval",
+ "aede-http-catalogue",
+ "aede-http-library",
+ "aede-http-personal",
+ "aede-http-query",
+ "aede-jobs",
+ "aede-mcp-runtime",
  "aede-moods",
+ "aede-preferences",
+ "aede-sessions",
+ "aede-transfers",
  "axum",
  "hyper",
  "hyper-util",
- "rustix",
  "rustls",
  "rustls-pki-types",
  "serde",
@@ -195,6 +467,38 @@ dependencies = [
  "tower",
  "windows",
 ]
+
+[[package]]
+name = "aede-sessions"
+version = "0.1.0"
+dependencies = [
+ "aede-accounts",
+]
+
+[[package]]
+name = "aede-sources"
+version = "0.1.0"
+dependencies = [
+ "serde",
+]
+
+[[package]]
+name = "aede-stats"
+version = "0.1.0"
+dependencies = [
+ "serde",
+]
+
+[[package]]
+name = "aede-terminal"
+version = "0.1.0"
+dependencies = [
+ "aede-accounts",
+]
+
+[[package]]
+name = "aede-transfers"
+version = "0.1.0"
 
 [[package]]
 name = "allocator-api2"

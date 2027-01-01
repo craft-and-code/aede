@@ -19,10 +19,10 @@ Une empreinte mémorisée composée uniquement de caractères d’espacement est
 ## Syntaxe et arguments
 
 ```text
-aede fingerprint [--list | [--missing | --full] [--dry-run]] [folder…]
+aede fingerprint [--list | [--missing | --full] [--dry-run]] [path…] [name…]
 ```
 
-Restrictions facultatives par chemin de fichier ou dossier catalogué.
+Les chemins existants limitent la sélection aux fichiers ou dossiers catalogués. Parmi ces fichiers, il suffit qu’un des noms fournis corresponde. Pour exiger un dossier, précisez son chemin, par exemple `./Jazz`. Aède refuse un chemin absent qui contient un séparateur de répertoires ou se termine par une extension audio.
 
 ## Options de cette commande
 
@@ -39,6 +39,7 @@ La [référence des options](options.md) explique `--data`, `--no-color`, `--hel
 
 ```sh
 aede fingerprint "$HOME/Music/Jazz" --dry-run
+aede fingerprint --list "$HOME/Music/Jazz" "Miles Davis"
 aede fingerprint "$HOME/Music/Jazz"
 aede fingerprint --list
 aede fetch --identify "$HOME/Music/Jazz"

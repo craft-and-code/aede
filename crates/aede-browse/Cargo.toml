@@ -1,0 +1,11 @@
+[package]
+name = "aede-browse"
+version = "0.1.0"
+description = "Deterministic catalogue ordering and evidence-based place grouping"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+aede-query = { version = "0.1", path = "../aede-query" }

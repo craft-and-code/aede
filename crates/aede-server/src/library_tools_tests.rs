@@ -1275,3 +1275,26 @@ fn document_consent_is_bound_to_the_reviewed_preservation_option() {
         server.abort();
     });
 }
+
+#[test]
+fn transfer_preview_cannot_mix_two_library_documents() {
+    test_runtime().block_on(async {
+        let fixture = Fixture::new();
+        let (address, server) = start_server(fixture.0.clone()).await;
+        let admin = login(address, "operator");
+        let first = value!({"kind":"sources","document":sources::to_json(&Sources::default()).to_string_compact()});
+        let mut next = value!({"kind":"sources","document":sources::to_json(&standalone_document_sources()).to_string_compact()});
+        let (status, a, _) = request(address, "documents", &admin, first);
+        assert_eq!(status, 200, "{a}");
+        let (status, b, _) = request(address, "documents", &admin, next.clone());
+        assert_eq!(status, 200, "{b}");
+        assert_ne!(a["document_revision"], b["document_revision"]);
+        next["apply"] = value!(true);
+        next["revision"] = a["revision"].clone();
+        next["document_revision"] = b["document_revision"].clone();
+        assert_eq!(request(address, "documents", &admin, next.clone()).0, 409);
+        next["revision"] = b["revision"].clone();
+        assert_eq!(request(address, "documents", &admin, next).0, 200);
+        server.abort();
+    });
+}

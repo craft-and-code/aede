@@ -11,6 +11,7 @@ rust-version.workspace = true
 airplay = ["dep:plist", "dep:ring", "dep:sha2", "dep:srp", "dep:num-bigint", "dep:subtle"]
 
 [dependencies]
+aede-http-range = { version = "0.1", path = "../aede-http-range" }
 aede-core = { path = "../aede-core", default-features = false }
 serde = { workspace = true }
 serde_json = { workspace = true }

@@ -211,18 +211,13 @@ fn interactive_review<R: BufRead, W: Write>(
     mut input: R,
     mut output: W,
 ) -> Res {
-    let mut index = 0usize;
-    let mut accepted = 0usize;
-    let mut rejected = 0usize;
-    let mut undone = 0usize;
-    let mut removed = 0usize;
-    let mut stopped = false;
-
-    while index < items.len() {
+    use sources::walkthrough::{Action, Session, Summary};
+    let mut session = Session::default();
+    'cards: while let Some(item) = items.get(session.index()) {
+        let index = session.index();
         if ui::is_interactive() {
             write!(output, "\x1b[2J\x1b[H")?;
         }
-        let item = &items[index];
         let record = record_for(held, item).ok_or_else(|| {
             format!(
                 "review {} no longer has a source record; run aede review again",
@@ -238,80 +233,43 @@ fn interactive_review<R: BufRead, W: Write>(
             )?;
             output.flush()?;
 
-            let mut answer = String::new();
-            if input.read_line(&mut answer)? == 0 {
-                stopped = true;
-                break;
-            }
-            match answer.trim().to_ascii_lowercase().as_str() {
-                "a" | "accept" => {
-                    let decided = held.decide(
-                        catalog,
-                        &items[index].id,
-                        ReviewDecision::Accepted,
-                        aede_core::clock::now_seconds(),
-                    )?;
+            match session.read_action(&mut input, item.decision)? {
+                Action::Save(decision) => {
+                    let updated = match decision {
+                        Some(choice) => {
+                            held.decide(catalog, &item.id, choice, aede_core::clock::now_seconds())?
+                        }
+                        None => held.clear_review(catalog, &item.id)?,
+                    };
                     sources::save(held, path)?;
-                    items[index] = decided;
-                    accepted += 1;
-                    index += 1;
-                    break;
-                }
-                "r" | "reject" => {
-                    let decided = held.decide(
-                        catalog,
-                        &items[index].id,
-                        ReviewDecision::Rejected,
-                        aede_core::clock::now_seconds(),
-                    )?;
-                    sources::save(held, path)?;
-                    items[index] = decided;
-                    rejected += 1;
-                    index += 1;
-                    break;
-                }
-                "u" | "undo" if items[index].decision.is_some() => {
-                    let cleared = held.clear_review(catalog, &items[index].id)?;
-                    sources::save(held, path)?;
-                    if matches!(cleared.reason, ReviewReason::PriorDecision) {
+                    if decision.is_none() && matches!(updated.reason, ReviewReason::PriorDecision) {
                         items.remove(index);
-                        removed += 1;
+                        session.withdrawn();
                     } else {
-                        items[index] = cleared;
-                        undone += 1;
-                        index += 1;
+                        items[index] = updated;
+                        session.saved(decision);
                     }
                     break;
                 }
-                "u" | "undo" => {
+                Action::Undecided => {
                     writeln!(
                         output,
                         "  {} This claim is already pending.",
                         ui::yellow("→")
                     )?;
                 }
-                "s" | "skip" | "n" | "next" | "" => {
-                    index += 1;
-                    break;
-                }
-                "p" | "previous" if index > 0 => {
-                    index -= 1;
-                    break;
-                }
-                "p" | "previous" => {
+                Action::Moved => break,
+                Action::First => {
                     writeln!(output, "  {} This is the first claim.", ui::yellow("→"))?;
                 }
-                "?" | "h" | "help" => {
+                Action::Help => {
                     writeln!(
                         output,
                         "  Accept lets this source claim feed navigation and queries.\n  Reject keeps it as evidence only. Skip changes nothing.\n  Undo removes the explicit decision and reapplies the automatic review rules."
                     )?;
                 }
-                "q" | "quit" => {
-                    stopped = true;
-                    break;
-                }
-                _ => {
+                Action::Quit => break 'cards,
+                Action::Invalid => {
                     writeln!(
                         output,
                         "  {} Choose A, R, S, P, U, ?, or Q.",
@@ -320,11 +278,14 @@ fn interactive_review<R: BufRead, W: Write>(
                 }
             }
         }
-        if stopped {
-            break;
-        }
     }
 
+    let &Summary {
+        accepted,
+        rejected,
+        undone,
+        withdrawn: removed,
+    } = session.summary();
     writeln!(output, "\n{}", ui::section("Review summary"))?;
     writeln!(
         output,
@@ -338,8 +299,8 @@ fn interactive_review<R: BufRead, W: Write>(
             ui::plural(removed, "decision")
         )?;
     }
-    let remaining = items.len().saturating_sub(index);
-    if stopped && remaining > 0 {
+    let remaining = items.len().saturating_sub(session.index());
+    if remaining > 0 {
         let ending = if accepted + rejected + undone + removed == 0 {
             "nothing was changed"
         } else {
@@ -381,7 +342,7 @@ fn render_card(
         output,
         "│  {} · {}",
         ui::cyan(&item.entity.kind.as_str().replace('_', " ").to_uppercase()),
-        ui::bold(&ui::literal(&name))
+        ui::bold(&sources::walkthrough::literal(&name))
     )?;
     writeln!(output, "├─ {}", ui::bold("Why Aède is asking"))?;
     card_field(output, "Reason", &reason(item))?;
@@ -419,7 +380,7 @@ fn render_card(
 }
 
 fn card_field(output: &mut impl Write, label: &str, value: &str) -> std::io::Result<()> {
-    let value = ui::literal(value);
+    let value = sources::walkthrough::literal(value);
     if matches!(label, "File" | "Folder") {
         // Paths are deliberately not wrapped or truncated: the point of this
         // row is to let the user identify the exact local file on disk.

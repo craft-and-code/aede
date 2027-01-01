@@ -25,9 +25,6 @@ pub use check_progress::CheckRequest;
 const MAX_BODY: usize = 16 * 1024;
 // A resumable check can carry paths from a bounded per-file progress report.
 const MAX_CHECK_BODY: usize = 64 * 1024;
-const MAX_ACTIVE: usize = 4;
-const MAX_RETAINED: usize = 64;
-const MAX_OUTPUT: usize = 64 * 1024;
 
 /// Scan options; named folders extend watched roots unless replacement is explicit.
 ///
@@ -286,36 +283,18 @@ impl JobRequest {
                 }
             }
             Self::Scan(scan) => {
-                if scan.folders.len() > 64
-                    || scan.unavailable_folders.len() > 64
-                    || scan
-                        .folders
-                        .iter()
-                        .chain(&scan.unavailable_folders)
-                        .any(|folder| {
-                            folder.len() > 4096
-                                || folder.contains('\0')
-                                || !std::path::Path::new(folder).is_absolute()
-                        })
-                {
-                    return Err(invalid(
-                        "folders must contain at most 64 absolute server paths of at most 4096 bytes without NUL",
-                    ));
-                }
-                if scan.replace && scan.folders.is_empty() {
-                    return Err(invalid("replace requires at least one folder"));
-                }
+                aede_http_library::scan(&scan.folders, &scan.unavailable_folders, scan.replace)
+                    .map_err(invalid)?;
                 if scan.threads.is_some_and(|threads| threads > 64) {
                     return Err(invalid("threads must be between 0 and 64"));
                 }
             }
             Self::Analyze(media) | Self::Spectrum(media) => {
                 if media.targets.len() != 1
-                    || media.targets.iter().any(|target| {
-                        target.len() > 4096
-                            || target.contains('\0')
-                            || !std::path::Path::new(target).is_absolute()
-                    })
+                    || media
+                        .targets
+                        .iter()
+                        .any(|target| !aede_http_library::valid_folder(target))
                     || media.threads.is_some_and(|threads| threads > 64)
                 {
                     return Err(invalid(
@@ -450,75 +429,15 @@ impl JobRequest {
     }
 }
 
-/// Bounded captured output of the existing command implementation.
-#[derive(Clone, Debug, Default, Serialize)]
-pub struct JobOutput {
-    /// CLI exit code: zero succeeds; a cancelled callback normally returns 130.
-    pub exit_code: i32,
-    /// Standard output, retained at most 64 KiB on a UTF-8 boundary.
-    pub stdout: String,
-    /// Standard error, retained at most 64 KiB on a UTF-8 boundary.
-    pub stderr: String,
-    /// Either captured stream was shortened; retained output is incomplete.
-    pub output_truncated: bool,
-}
+pub use aede_jobs::JobOutput;
+#[cfg(test)]
+use aede_jobs::MAX_RETAINED;
+pub(super) use aede_jobs::NativeProgress;
+use aede_jobs::{Failure, MAX_ACTIVE, MAX_OUTPUT, Status};
+type Task = aede_jobs::Task<Option<Arc<[String]>>>;
 
 pub(super) type JobCallback =
     dyn Fn(JobRequest, Arc<AtomicBool>) -> Result<JobOutput, String> + Send + Sync;
-
-#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
-#[serde(rename_all = "snake_case")]
-enum Status {
-    Queued,
-    Running,
-    Completed,
-    Failed,
-    Cancelled,
-}
-
-impl Status {
-    fn is_terminal(self) -> bool {
-        matches!(self, Self::Completed | Self::Failed | Self::Cancelled)
-    }
-}
-
-#[derive(Clone, Serialize)]
-struct Failure {
-    code: &'static str,
-    message: String,
-}
-
-/// Real per-file progress of native background work, without private rule labels.
-#[derive(Clone, Default, Serialize)]
-pub(super) struct NativeProgress {
-    pub(super) phase: &'static str,
-    pub(super) done: usize,
-    pub(super) total: usize,
-    pub(super) analyzed: usize,
-    pub(super) reused: usize,
-    pub(super) failed: usize,
-}
-#[derive(Clone, Serialize)]
-struct Task {
-    task_id: u64,
-    task_kind: &'static str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    reference: Option<String>,
-    status: Status,
-    cancel_requested: bool,
-    #[serde(skip)]
-    publishing: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    progress: Option<NativeProgress>,
-    result: Option<JobOutput>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    partial_result: Option<JobOutput>,
-    #[serde(skip)]
-    check_paths: Option<Arc<[String]>>,
-    error: Option<Failure>,
-    #[serde(skip)]
-    cancellation: Arc<AtomicBool>,
-}
 
 #[derive(Default)]
 struct RegistryData {
@@ -663,13 +582,8 @@ impl JobRegistry {
 
     pub(super) fn force_stop(&self) -> Result<(), ApiError> {
         let mut data = self.data.lock().map_err(|_| registry_error())?;
-        for task in data
-            .tasks
-            .values_mut()
-            .filter(|task| !task.status.is_terminal() && !task.publishing)
-        {
-            task.cancel_requested = true;
-            task.cancellation.store(true, Ordering::Release);
+        for task in data.tasks.values_mut() {
+            task.request_cancel();
         }
         Ok(())
     }
@@ -711,33 +625,11 @@ impl JobRegistry {
             ));
         }
         data.admit(task_kind)?;
-        if data.tasks.len() >= MAX_RETAINED
-            && let Some(oldest) = data
-                .tasks
-                .iter()
-                .find(|(_, task)| task.status.is_terminal())
-                .map(|(&id, _)| id)
-        {
-            data.tasks.remove(&oldest);
-        }
-        let cancellation = Arc::new(AtomicBool::new(false));
-        data.tasks.insert(
-            task_id,
-            Task {
-                task_id,
-                task_kind,
-                reference,
-                status: Status::Queued,
-                cancel_requested: false,
-                publishing: false,
-                progress: None,
-                result: None,
-                partial_result: None,
-                check_paths: None,
-                error: None,
-                cancellation: cancellation.clone(),
-            },
-        );
+        aede_jobs::make_room(&mut data.tasks);
+        let mut task = Task::queued(task_id, task_kind, None);
+        task.reference = reference;
+        let cancellation = task.cancellation();
+        data.tasks.insert(task_id, task);
         Ok(cancellation)
     }
 
@@ -766,29 +658,20 @@ impl JobRegistry {
                 "task is unknown or no longer retained",
             )
         })?;
-        if task.status.is_terminal() || task.publishing {
+        if !task.request_cancel() {
             return Err(error(
                 StatusCode::CONFLICT,
                 "task_not_cancellable",
                 "the worker has already finished",
             ));
         }
-        task.cancel_requested = true;
-        task.cancellation.store(true, Ordering::Release);
         Ok(())
     }
 
     fn running(&self, task_id: u64) -> Result<bool, ApiError> {
         let mut data = self.data.lock().map_err(|_| registry_error())?;
         let task = data.tasks.get_mut(&task_id).ok_or_else(registry_error)?;
-        if task.cancel_requested {
-            return Ok(false);
-        }
-        if task.status != Status::Queued {
-            return Err(registry_error());
-        }
-        task.status = Status::Running;
-        Ok(true)
+        task.start().ok_or_else(registry_error)
     }
 
     fn begin_publication(&self, task_id: u64) -> Result<(), ApiError> {
@@ -807,29 +690,14 @@ impl JobRegistry {
     ) -> Result<(), ApiError> {
         let mut data = self.data.lock().map_err(|_| registry_error())?;
         let task = data.tasks.get_mut(&task_id).ok_or_else(registry_error)?;
-        let check_paths = task.check_paths.take();
+        let check_paths = task.context.take();
         match outcome {
             Ok(mut output) => {
-                for text in [&mut output.stdout, &mut output.stderr] {
-                    if text.len() > MAX_OUTPUT {
-                        let mut at = MAX_OUTPUT;
-                        while !text.is_char_boundary(at) {
-                            at -= 1;
-                        }
-                        text.truncate(at);
-                        output.output_truncated = true;
-                    }
-                }
+                output.bound();
                 let report_invalid = check_paths.as_ref().is_some_and(|paths| {
                     !check_progress::complete_report(&output, paths, task.partial_result.as_ref())
                 });
-                task.status = if output.exit_code == 130 && task.cancel_requested {
-                    Status::Cancelled
-                } else if output.exit_code == 0 && !report_invalid && !publication_failed {
-                    Status::Completed
-                } else {
-                    Status::Failed
-                };
+                task.status = task.outcome(output.exit_code, report_invalid || publication_failed);
                 if check_paths.is_some() && !report_invalid && task.status != Status::Cancelled {
                     task.partial_result = None;
                 }
@@ -1419,14 +1287,7 @@ fn finish_job(
 }
 
 fn task_id(raw: &str) -> Result<u64, ApiError> {
-    if raw.is_empty() || !raw.bytes().all(|byte| byte.is_ascii_digit()) {
-        return Err(error(
-            StatusCode::BAD_REQUEST,
-            "invalid_task_id",
-            "task ID must be a positive whole number",
-        ));
-    }
-    raw.parse::<u64>().ok().filter(|id| *id > 0).ok_or_else(|| {
+    aede_jobs::parse_id(raw).ok_or_else(|| {
         error(
             StatusCode::BAD_REQUEST,
             "invalid_task_id",

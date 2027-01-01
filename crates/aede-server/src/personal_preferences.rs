@@ -31,7 +31,11 @@ fn snapshot(data: &UserData, owner: &str) -> Result<View, ApiError> {
         })?;
     Ok(View { values })
 }
-fn locked(state: &ApiState, owner: &PersonalOwner, patch: Option<Patch>) -> Result<View, ApiError> {
+fn locked(
+    state: &ApiState,
+    owner: &PersonalOwner,
+    patch: Option<aede_preferences::Patch>,
+) -> Result<View, ApiError> {
     let _guard = if patch.is_some() {
         StoreLock::try_acquire(&state.data_dir)
     } else {
@@ -49,48 +53,19 @@ fn locked(state: &ApiState, owner: &PersonalOwner, patch: Option<Patch>) -> Resu
             )
         })?
         .unwrap_or_default();
-    if let Some(patch) = patch {
-        let mut changed = false;
-        for (key, value) in patch.values {
-            let value = value.to_string();
-            if let Some(row) = data
-                .client_preferences
-                .iter_mut()
-                .find(|row| row.owner == owner.id && row.key == key)
-            {
-                if row.value != value {
-                    row.value = value;
-                    changed = true;
-                }
-            } else {
-                data.client_preferences.push(user::ClientPreference {
-                    owner: owner.id.clone(),
-                    key,
-                    value,
-                });
-                changed = true;
-            }
-        }
-        if data.client_preferences.len() > 8192
-            || data
-                .client_preferences
-                .iter()
-                .filter(|row| row.owner == owner.id && row.key.starts_with("phemios."))
-                .count()
-                > 64
-        {
-            return Err(invalid_query("too many preferences"));
-        }
-        if changed {
-            owner.recheck(state)?;
-            user::save(&data, &path).map_err(|_| {
-                error(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "store_error",
-                    "preferences could not be saved",
-                )
-            })?;
-        }
+    if let Some(patch) = patch
+        && patch
+            .apply(&owner.id, &mut data.client_preferences, 0)
+            .map_err(invalid_query)?
+    {
+        owner.recheck(state)?;
+        user::save(&data, &path).map_err(|_| {
+            error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "store_error",
+                "preferences could not be saved",
+            )
+        })?;
     }
     owner.admit(state, snapshot(&data, &owner.id)?)
 }
@@ -115,6 +90,31 @@ async fn read(
     })?
     .map(Json)
 }
+fn validate_patch(patch: Patch) -> Result<aede_preferences::Patch, ApiError> {
+    if patch
+        .values
+        .get("phemios.moods")
+        .and_then(serde_json::Value::as_array)
+        .is_some_and(|rows| {
+            rows.iter().any(|row| {
+                row.get("id")
+                    .and_then(serde_json::Value::as_str)
+                    .is_some_and(aede_moods::is_audio_recipe_id)
+            })
+        })
+    {
+        return Err(invalid_query("invalid application preferences"));
+    }
+    aede_preferences::Patch::new(
+        "phemios.",
+        patch
+            .values
+            .into_iter()
+            .map(|(key, value)| (key, Some(value.to_string()))),
+        |value| aede_core::json::parse(value).is_ok(),
+    )
+    .map_err(|_| invalid_query("invalid application preferences"))
+}
 async fn write(
     State(state): State<ApiState>,
     input: Result<Query<EmptyQuery>, QueryRejection>,
@@ -134,23 +134,7 @@ async fn write(
     let document = std::str::from_utf8(&bytes).map_err(|_| invalid())?;
     aede_core::json::parse_unique_keys(document).map_err(|_| invalid())?;
     let patch: Patch = jobs::decode(&bytes)?;
-    if patch.values.is_empty()
-        || patch.values.len() > 32
-        || patch.values.iter().any(|(key, value)| {
-            !key.starts_with("phemios.")
-                || !user::valid_preference(key, &value.to_string())
-                || key == "phemios.moods"
-                    && value.as_array().is_some_and(|rows| {
-                        rows.iter().any(|row| {
-                            row.get("id")
-                                .and_then(serde_json::Value::as_str)
-                                .is_some_and(aede_moods::is_audio_recipe_id)
-                        })
-                    })
-        })
-    {
-        return Err(invalid_query("invalid application preferences"));
-    }
+    let patch = validate_patch(patch)?;
     spawn_personal(state.inspection_slots.clone(), move || {
         locked(&state, &owner, Some(patch))
     })?

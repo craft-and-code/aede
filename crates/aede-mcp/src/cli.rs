@@ -1,17 +1,14 @@
 //! Local operator tools forward the entire installed CLI instead of duplicating its parser or rules.
-use crate::jobs::{Jobs, configured_paths};
+use aede_mcp_runtime::{Local, Profile, reply};
 use rmcp::{
-    ErrorData, ServerHandler, ServiceExt,
-    handler::server::wrapper::Parameters,
-    model::{CallToolResult, ContentBlock},
+    ErrorData, ServerHandler, handler::server::wrapper::Parameters, model::CallToolResult,
     schemars, tool, tool_handler, tool_router,
 };
 use serde::Deserialize;
-use serde_json::Value;
-use std::sync::{Arc, Mutex};
+
 #[derive(Clone)]
 struct Cli {
-    jobs: Arc<Mutex<Jobs>>,
+    jobs: Local,
     player: Option<crate::player::Player>,
 }
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -34,28 +31,6 @@ struct Status {
 struct Application {
     /// One typed Phémios operation, performed under the App's selected account.
     command: aede_mcp::application::Command,
-}
-fn reply(value: Result<Value, String>) -> Result<CallToolResult, ErrorData> {
-    Ok(match value {
-        Ok(value) => CallToolResult::success(vec![ContentBlock::text(value.to_string())]),
-        Err(message) => CallToolResult::error(vec![ContentBlock::text(message)]),
-    })
-}
-impl Cli {
-    async fn access(
-        &self,
-        work: impl FnOnce(&mut Jobs) -> Result<Value, String> + Send + 'static,
-    ) -> Result<CallToolResult, ErrorData> {
-        let jobs = self.jobs.clone();
-        reply(
-            tokio::task::spawn_blocking(move || {
-                let mut jobs = jobs.lock().map_err(|_| "CLI jobs are unavailable")?;
-                work(&mut jobs)
-            })
-            .await
-            .map_err(|_| ErrorData::internal_error("CLI worker failed", None))?,
-        )
-    }
 }
 #[tool_router]
 impl Cli {
@@ -98,8 +73,7 @@ impl Cli {
         {
             return reply(Err(error));
         }
-        self.access(move |jobs| jobs.start(input.arguments, input.input))
-            .await
+        self.jobs.start(input.arguments, input.input).await
     }
     #[tool(
         description = "Control Phémios's existing player under its selected local/server account: status, play an exact unqualified release/artist/track/collection reference, pause, resume, next, previous or stop. For play supply reference or a unique literal album query. A collection may include radio stations. Requires AEDE_MCP_PHEMIOS and a matching running Phémios account. UI waveform, queue, history and controls follow the normal player. Never falls back to standalone CLI audio. Inspect status before retrying a timed-out request. Use this for playback with the integrated engine.",
@@ -136,7 +110,7 @@ impl Cli {
         &self,
         Parameters(input): Parameters<Status>,
     ) -> Result<CallToolResult, ErrorData> {
-        self.access(move |jobs| jobs.status(input.job, false)).await
+        self.jobs.status(input.job).await
     }
     #[tool(
         description = "Stop an owned CLI job and its process group. Partial changes already made by the CLI are not rolled back. This accepts only the job identifier returned by aede_command.",
@@ -150,50 +124,28 @@ impl Cli {
         &self,
         Parameters(input): Parameters<Status>,
     ) -> Result<CallToolResult, ErrorData> {
-        self.access(move |jobs| jobs.status(input.job, true)).await
+        self.jobs.stop(input.job).await
     }
 }
 #[tool_handler(name = "aede-mcp")]
 impl ServerHandler for Cli {}
 pub(crate) async fn run() -> Result<(), Box<dyn std::error::Error>> {
-    let (executable, data) = configured_paths()?;
-    let player = crate::player::Player::configured(data.clone())?;
-    let jobs = Arc::new(Mutex::new(Jobs::new(executable, data)?));
-    let service = Cli {
-        jobs: jobs.clone(),
-        player,
+    // A delegated CLI worker overrides AEDE_HOME and can emulate a terminal.
+    // A local MCP session must never inherit that worker's authority.
+    if std::env::var_os("AEDE_DELEGATED_CHILD").is_some() {
+        return Err("Remove AEDE_DELEGATED_CHILD before launching local MCP".into());
     }
-    .serve(crate::stdio::transport())
-    .await?;
-    let cancellation = service.cancellation_token();
-    let waiting = service.waiting();
-    tokio::pin!(waiting);
-    tokio::select! {
-        result = &mut waiting => { result?; }
-        result = shutdown_signal() => {
-            result?;
-            cancellation.cancel();
-            waiting.await?;
-        }
+    let jobs = Local::configured(Profile {
+        name: "Aède",
+        binary: "aede",
+        home_env: "AEDE_HOME",
+        data_env: "AEDE_MCP_DATA",
+        cli_env: "AEDE_MCP_CLI",
+    })?;
+    // The Aède CLI reads AEDE_HOME as UTF-8 and otherwise uses its default.
+    if jobs.data().to_str().is_none() {
+        return Err("AEDE_MCP_DATA must be valid UTF-8".into());
     }
-    jobs.lock().map_err(|_| "CLI jobs are unavailable")?.close();
-    Ok(())
-}
-
-// Some stdio launchers signal the server before closing stdin. Cancel the SDK
-// service so its owned CLI jobs drop instead of surviving an abrupt process exit.
-async fn shutdown_signal() -> std::io::Result<()> {
-    #[cfg(unix)]
-    {
-        use tokio::signal::unix::{SignalKind, signal};
-        let mut interrupt = signal(SignalKind::interrupt())?;
-        let mut terminate = signal(SignalKind::terminate())?;
-        tokio::select! {
-            _ = interrupt.recv() => {},
-            _ = terminate.recv() => {},
-        }
-        Ok(())
-    }
-    #[cfg(not(unix))]
-    tokio::signal::ctrl_c().await
+    let player = crate::player::Player::configured(jobs.data().to_owned())?;
+    jobs.clone().serve(Cli { jobs, player }).await
 }

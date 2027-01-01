@@ -241,37 +241,7 @@ pub fn format_duration(ms: u64) -> String {
     }
 }
 
-/// One copyable Bash or Zsh argument, with control characters kept off the terminal.
-pub fn shell_arg(value: &str) -> String {
-    use std::fmt::Write as _;
-
-    if !value.chars().any(char::is_control) {
-        return format!("'{}'", value.replace('\'', "'\\''"));
-    }
-
-    // ANSI-C quoting restores controls only when the shell reads the argument.
-    let mut quoted = String::from("$'");
-    for ch in value.chars() {
-        match ch {
-            '\n' => quoted.push_str("\\n"),
-            '\r' => quoted.push_str("\\r"),
-            '\t' => quoted.push_str("\\t"),
-            '\'' | '\\' => {
-                quoted.push('\\');
-                quoted.push(ch);
-            }
-            ch if ch.is_control() => {
-                let mut utf8 = [0; 4];
-                for byte in ch.encode_utf8(&mut utf8).bytes() {
-                    let _ = write!(quoted, "\\{byte:03o}");
-                }
-            }
-            ch => quoted.push(ch),
-        }
-    }
-    quoted.push('\'');
-    quoted
-}
+pub use aede_reset::shell_arg;
 
 /// Formats a size in bytes in a readable way.
 ///

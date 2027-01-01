@@ -1,6 +1,23 @@
 use super::*;
 
 #[test]
+fn empty_patch_preserves_the_public_error_response() {
+    use crate::accounts_test_support::{Fixture, http, login};
+    use crate::test_support::{start_server, test_runtime};
+    test_runtime().block_on(async {
+        let fixture = Fixture::new();
+        let (address, server) = start_server(fixture.0.clone()).await;
+        let alice = login(address, "alice");
+        let route = "/api/me/v1/preferences";
+        let (status, body, _) = http(address, "PATCH", route, Some(&alice), r#"{"values":{}}"#);
+        assert_eq!(status, 400);
+        assert_eq!(body["error"]["code"], "invalid_query");
+        assert_eq!(body["error"]["message"], "invalid application preferences");
+        server.abort();
+    });
+}
+
+#[test]
 fn preference_patches_cannot_replace_measured_recipes_or_change_any_owner_on_refusal() {
     use crate::accounts_test_support::{Fixture, http, login};
     use crate::test_support::{start_server, test_runtime};
@@ -164,9 +181,12 @@ fn preferences_patch_is_owner_private_and_preserves_other_fields_without_catalog
         principal: None,
     };
     let patch = |key: &str, value: serde_json::Value| {
-        Some(Patch {
-            values: BTreeMap::from([(key.into(), value)]),
-        })
+        Some(
+            validate_patch(Patch {
+                values: BTreeMap::from([(key.into(), value)]),
+            })
+            .unwrap(),
+        )
     };
     locked(
         &state,

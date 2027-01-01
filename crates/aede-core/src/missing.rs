@@ -256,14 +256,10 @@ pub fn absent<'a>(
             // Both reasons, in the order a reader meets them: what it is, then
             // what they decided about it. A record can be both, and naming only
             // one would answer half the question.
-            let mut why: Vec<String> = Vec::new();
-            if !known.is_studio_album() {
-                why.push(known.stated_type());
-            }
-            if put_aside {
-                why.push("set aside".to_string());
-            }
-            let held_back = (!why.is_empty()).then(|| why.join(", "));
+            let held_back = aede_discovery::held_back(
+                (!known.is_studio_album()).then(|| known.stated_type()),
+                put_aside,
+            );
             if held_back.is_some() && !everything {
                 continue;
             }

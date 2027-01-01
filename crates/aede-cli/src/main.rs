@@ -1301,6 +1301,9 @@ fn takes_no_argument(command: &str) -> Option<&'static str> {
              To build one instead: aede sources --template \"<name>\""
         }
         "stats" | "doctor" | "roots" => "It describes the whole catalog.",
+        "reset" => {
+            "Reset clears the whole catalog. To stop watching one folder, use aede roots --remove <folder>."
+        }
         "serve" => "It serves the catalog on this machine; use --port to choose the port.",
         "rules" => "It lists, exports, or imports personal rules.",
         "collections" => {

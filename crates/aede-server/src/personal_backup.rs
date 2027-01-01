@@ -47,7 +47,7 @@ fn refused() -> ApiError {
         "invalid personal account backup",
     )
 }
-fn revision(data: &UserData, prepared: &UserData, owner: &str) -> String {
+fn revision(data: &UserData, prepared: &UserData, owner: &str, document_revision: &str) -> String {
     // Foreign records matter only if they change the IDs assigned to this import.
     let collections: Vec<_> = prepared
         .collections
@@ -68,6 +68,7 @@ fn revision(data: &UserData, prepared: &UserData, owner: &str) -> String {
         .map(|row| row.id)
         .collect();
     stamp((
+        document_revision,
         owner,
         user::to_json(&account_backup::for_owner(data, owner)).to_string_compact(),
         collections,
@@ -116,8 +117,8 @@ async fn import(
         .try_acquire_owned()
         .map_err(|_| personal_busy())?;
     let bytes = tokio::time::timeout(
-        Duration::from_secs(30),
-        axum::body::to_bytes(request.into_body(), 2 * account_backup::MAX_BYTES + 1024),
+        aede_transfers::UPLOAD_TIMEOUT,
+        axum::body::to_bytes(request.into_body(), aede_transfers::MAX_ENVELOPE),
     )
     .await
     .map_err(|_| refused())?
@@ -146,9 +147,9 @@ async fn import(
             "collections":archive.personal().collections.len(), "physical_items":archive.personal().physical_items.len(),
             "photos":archive.photo_count()});
         let (prepared, photos) = account_backup::prepare(&current, archive, &owner.id, &state.data_dir).map_err(|_| refused())?;
-        let revision = revision(&current, &prepared, &owner.id);
+        let revision = revision(&current, &prepared, &owner.id, &document_revision);
         if input.apply {
-            if input.revision.as_deref() != Some(&revision) || input.document_revision.as_deref() != Some(&document_revision) {
+            if !aede_transfers::matches_preview(input.revision.as_deref(), input.document_revision.as_deref(), &revision, &document_revision) {
                 return Err(error(StatusCode::CONFLICT, "account_backup_changed", "personal data changed; review this backup again"));
             }
             let _maintenance = state.jobs.reserve_maintenance()?;

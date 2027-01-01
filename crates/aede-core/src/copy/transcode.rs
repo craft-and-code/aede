@@ -516,58 +516,21 @@ fn encode(
         .args(quality_arguments(target, quality))
         .arg(destination);
 
-    let mut child = command
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("ffmpeg could not be run: {e}"))?;
-    let Some(stderr) = child.stderr.take() else {
-        let _ = child.kill();
-        let _ = child.wait();
-        return Err("ffmpeg did not open its error pipe".into());
-    };
-    // Only stderr is piped, so draining before wait cannot block on stdout.
-    let diagnostic = crate::ffmpeg::diagnostic_tail(stderr);
-    if diagnostic.is_err() {
-        let _ = child.kill();
+    aede_process::run(&mut command, "ffmpeg")?;
+    if super::output::regular_destination(destination)?.is_none_or(|file| file.len() == 0) {
+        return Err("ffmpeg finished without producing a nonempty output".into());
     }
-    let status = child
-        .wait()
-        .map_err(|error| format!("ffmpeg could not be reaped: {error}"))?;
-    let diagnostic = diagnostic.map_err(|error| format!("cannot read ffmpeg errors: {error}"))?;
-    if status.success() {
-        if super::output::regular_destination(destination)?.is_none_or(|file| file.len() == 0) {
-            return Err("ffmpeg finished without producing a nonempty output".into());
-        }
-        let written = crate::tags::read(destination)
-            .map_err(|error| format!("cannot read encoded output: {error}"))?
+    let written = crate::tags::read(destination)
+        .map_err(|error| format!("cannot read encoded output: {error}"))?
+        .properties;
+    target.validate_encoded_format(&written)?;
+    if target.lossless() {
+        let source = crate::tags::read(source)
+            .map_err(|error| format!("cannot read source precision: {error}"))?
             .properties;
-        target.validate_encoded_format(&written)?;
-        if target.lossless() {
-            let source = crate::tags::read(source)
-                .map_err(|error| format!("cannot read source precision: {error}"))?
-                .properties;
-            verify_lossless_properties(&source, &written)?;
-        }
-        return Ok(());
+        verify_lossless_properties(&source, &written)?;
     }
-    // ffmpeg's own words, trimmed to the last few lines: the first ones are
-    // usually the banner, and the reason is at the end.
-    let said = String::from_utf8_lossy(&diagnostic);
-    let reason: Vec<&str> = said.lines().filter(|l| !l.trim().is_empty()).collect();
-    let tail = reason
-        .iter()
-        .rev()
-        .take(2)
-        .rev()
-        .copied()
-        .collect::<Vec<_>>()
-        .join("; ");
-    Err(match tail.is_empty() {
-        true => "ffmpeg failed without saying why".to_string(),
-        false => format!("ffmpeg: {tail}"),
-    })
+    Ok(())
 }
 
 /// A successful encoder must still retain the source's PCM representation.

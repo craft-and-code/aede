@@ -1,0 +1,8 @@
+[package]
+name = "aede-reconciliation"
+version = "0.1.0"
+description = "Conflict and reattachment rules for private catalogue annotations"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true

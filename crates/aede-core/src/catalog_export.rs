@@ -380,29 +380,7 @@ fn join(values: impl Iterator<Item = String>) -> String {
     values.collect::<Vec<_>>().join(" / ")
 }
 
-/// Append one RFC 4180 row using the selected separator.
-pub fn push_row(out: &mut String, cells: &[String], separator: char) {
-    let line: Vec<String> = cells.iter().map(|c| escape(c, separator)).collect();
-    out.push_str(&line.join(&separator.to_string()));
-    // CRLF, as RFC 4180 asks: it is what Excel expects, and every other reader
-    // copes with it.
-    out.push_str("\r\n");
-}
-
-/// Quotes a field when it has to be, doubling the quotes inside it.
-///
-/// Album titles carry commas and quotation marks, and a few carry line breaks
-/// left by a tagger. Getting this wrong shifts every following column.
-pub fn escape(value: &str, separator: char) -> String {
-    let needs_quotes = value.contains(separator)
-        || value.contains('"')
-        || value.contains('\n')
-        || value.contains('\r');
-    if !needs_quotes {
-        return value.to_string();
-    }
-    format!("\"{}\"", value.replace('"', "\"\""))
-}
+pub use aede_catalogue::{csv, escape, push_row};
 
 /// Render the full attributed edge, including an optional owner-scoped annotation.
 pub fn edge_json(edge: &GraphEdge, annotation: Option<&RelationAnnotation>) -> Json {
@@ -592,20 +570,6 @@ pub fn personal_for_owner(data: &user::UserData, owner: &str) -> user::UserData 
     scoped.track_identities = data.track_identities.clone();
     scoped
 }
-/// Render a complete raw table; values are literal data, not executable spreadsheet formulas.
-pub fn csv(header: &[&str], rows: &[Vec<String>], separator: char) -> String {
-    let mut out = String::new();
-    push_row(
-        &mut out,
-        &header.iter().map(|s| (*s).into()).collect::<Vec<_>>(),
-        separator,
-    );
-    for row in rows {
-        push_row(&mut out, row, separator);
-    }
-    out
-}
-
 #[cfg(test)]
 #[path = "catalog_export_tests.rs"]
 mod tests;

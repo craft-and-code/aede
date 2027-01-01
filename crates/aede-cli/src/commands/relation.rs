@@ -1,7 +1,5 @@
 //! Browsing and annotating the relationships of the unified music graph.
 
-use std::collections::BTreeSet;
-
 use aede_core::graph::{self, GraphEdge};
 use aede_core::json::Json;
 use aede_core::store;
@@ -32,10 +30,13 @@ pub fn relations(args: &Args) -> Res {
         .filter(|edge| source.is_none_or(|source| edge.reference.provenance == source))
         .filter(|edge| {
             wanted.as_ref().is_none_or(|wanted| {
-                wanted.occurs_in(&edge.source_name)
-                    || wanted.occurs_in(&edge.target_name)
-                    || wanted.occurs_in(&edge.reference.kind)
-                    || edge.reference.id().starts_with(wanted.needle())
+                aede_discovery::matches_edge(
+                    wanted,
+                    &edge.source_name,
+                    &edge.reference.kind,
+                    &edge.target_name,
+                    || edge.reference.id(),
+                )
             })
         })
         .filter(|edge| {
@@ -200,7 +201,7 @@ fn change_annotation(
         entry.note = Some(text.to_string());
     }
     if let Some(tags) = args.value("tag") {
-        let tags = parse_tags(tags)?;
+        let tags = aede_discovery::labels(tags)?;
         if args.has("remove") {
             for tag in tags {
                 let matches = super::annotate::label_matcher(&tag);
@@ -213,20 +214,6 @@ fn change_annotation(
     entry.mark_updated(now);
     data.forget_empty_for_catalog(catalog)?;
     Ok(())
-}
-
-fn parse_tags(value: &str) -> Result<BTreeSet<String>, String> {
-    let tags = value
-        .split(',')
-        .map(str::trim)
-        .filter(|tag| !tag.is_empty())
-        .map(str::to_string)
-        .collect::<BTreeSet<_>>();
-    if tags.is_empty() {
-        Err("--tag expects one or more comma-separated labels".into())
-    } else {
-        Ok(tags)
-    }
 }
 
 fn annotation<'a>(

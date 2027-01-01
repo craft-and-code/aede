@@ -17,6 +17,8 @@ Returns HTTP 200 with `{status:"completed",scanned_at,files}`. The timestamp is 
 
 ## POST /api/admin/v1/scan — JSON object
 
+The [shared validation library](../../crates/aede-http-library/README.md) checks folder count, size, absolute paths and replacement intent. Server policy and music-specific scan options remain in Aède.
+
 An object, even empty, queues a typed asynchronous scan:
 
 ```sh

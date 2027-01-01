@@ -1,0 +1,16 @@
+[package]
+name = "aede-integrity"
+version = "0.1.0"
+description = "Bounded verification batches and whole-file SHA-256 comparisons"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[features]
+sha256 = ["dep:sha2"]
+json = ["dep:serde_json"]
+
+[dependencies]
+sha2 = { version = "0.11", optional = true }
+serde_json = { workspace = true, optional = true }

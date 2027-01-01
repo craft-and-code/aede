@@ -312,6 +312,82 @@ fn a_first_full_scan_migrates_legacy_conclusions_without_losing_them() {
 }
 
 #[test]
+fn reset_refuses_a_replacement_catalog_after_the_prompt() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::process::Stdio;
+
+    for sqlite in [false, true] {
+        let library = LegacyLibrary::new();
+        if sqlite {
+            library.run(&["migrate-sqlite"]);
+        }
+        let path = store::catalog_path(&library.data);
+        let mut child = Command::new(env!("CARGO_BIN_EXE_aede"))
+            .arg("reset")
+            .env("AEDE_DELEGATED_CHILD", "1")
+            .env("AEDE_DELEGATED_STDIN_TTY", "1")
+            .env("AEDE_DELEGATED_DATA_DIR", &library.data)
+            .env("NO_COLOR", "1")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut reader = BufReader::new(child.stdout.take().unwrap());
+        let mut output = Vec::new();
+        while !output.ends_with(b"to confirm:") {
+            assert_ne!(reader.read_until(b':', &mut output).unwrap(), 0);
+        }
+        let previous = library.root.join("previous");
+        std::fs::rename(&path, &previous).unwrap();
+        std::fs::copy(&previous, &path).unwrap();
+        child.stdin.take().unwrap().write_all(b"yes\n").unwrap();
+        let result = child.wait_with_output().unwrap();
+        assert!(!result.status.success(), "sqlite={sqlite}");
+        assert!(String::from_utf8_lossy(&result.stderr).contains("changed"));
+        assert_eq!(
+            std::fs::read(path).unwrap(),
+            std::fs::read(previous).unwrap()
+        );
+        if !sqlite {
+            assert!(!conclusions::conclusions_path(&library.data).exists());
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn reset_refuses_linked_sqlite_files_before_reading_them() {
+    for suffix in ["", "-wal", "-shm", "-journal"] {
+        let library = LegacyLibrary::new();
+        library.run(&["migrate-sqlite"]);
+        let path = store::catalog_path(&library.data);
+        let before = std::fs::read(&path).unwrap();
+        let other = library.root.join("unrelated");
+        if suffix.is_empty() {
+            std::fs::hard_link(&path, &other).unwrap();
+        } else {
+            std::fs::write(&other, []).unwrap();
+            std::fs::hard_link(
+                &other,
+                library.data.join(format!("catalog.sqlite3{suffix}")),
+            )
+            .unwrap();
+        }
+        let result = Command::new(env!("CARGO_BIN_EXE_aede"))
+            .args(["reset", "--yes", "--data"])
+            .arg(&library.data)
+            .output()
+            .unwrap();
+        assert!(!result.status.success(), "suffix={suffix:?}");
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        if !suffix.is_empty() {
+            assert_eq!(std::fs::metadata(other).unwrap().len(), 0);
+        }
+    }
+}
+
+#[test]
 fn reset_preserves_legacy_conclusions_before_removing_the_catalog() {
     let library = LegacyLibrary::new();
     let catalog = store::catalog_path(&library.data);

@@ -99,7 +99,7 @@ _Performing_ means credited in a role that makes the artist audible on the recor
 
 **Construction is deterministic.** Files are sorted before processing, so two scans of the same library produce exactly the same identifiers. Without that, no readable diff and no reproducible test.
 
-**Artist aliases require unambiguous evidence.** A file contributes a MusicBrainz artist identity only when one artist name can be paired with one identifier. A normalized spelling found under distinct identifiers cannot join their other spellings automatically. Local artist rows are still keyed by normalized name: exact homonyms remain an ambiguous row, while an explicit owner merge can join names the tags cannot resolve.
+**Artist aliases require unambiguous evidence.** [The shared name index](../../crates/aede-identity/README.md) prefers canonical spellings to aliases. Repeated evidence for the same person is harmless. Conflicting claims at the winning priority leave the name unresolved. A file contributes a MusicBrainz artist identity only when one artist name can be paired with one identifier. A normalized spelling found under distinct identifiers cannot join their other spellings automatically. Local artist rows are still keyed by normalized name: exact homonyms remain an ambiguous row, while an explicit owner merge can join names the tags cannot resolve.
 
 **`Various Artists` is not an artist**, it is the absence of an album artist. Recording it would pollute every count.
 

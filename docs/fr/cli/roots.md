@@ -16,6 +16,8 @@ Le retrait d’une racine et les changements d’exclusion identifient encore un
 
 Pendant un scan, une entrée exclue reste ignorée si elle a été remplacée par un lien symbolique, y compris lorsque `--follow-symlinks` atteint son dossier parent par un alias.
 
+Un dossier exclu avant sa création peut apparaître avec des majuscules différentes. Si le volume reconnaît les deux noms comme celui du même dossier, Aède applique l’exclusion au nom présent sur le disque. Sur un volume sensible à la casse, `Brouillons` et `brouillons` restent deux dossiers distincts.
+
 Retirer l’exclusion d’un sous-dossier laisse les exclusions des dossiers parents en vigueur. La commande indique la règle parente qui couvre encore le chemin.
 
 ## Syntaxe et arguments

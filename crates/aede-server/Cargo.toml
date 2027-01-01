@@ -11,6 +11,17 @@ rust-version.workspace = true
 fetch = ["aede-core/fetch"]
 
 [dependencies]
+aede-http-library = { version = "0.1", path = "../aede-http-library" }
+aede-file-approval = { version = "0.1", path = "../aede-file-approval" }
+aede-transfers = { version = "0.1", path = "../aede-transfers" }
+aede-jobs = { version = "0.1", path = "../aede-jobs" }
+aede-http-catalogue = { version = "0.1", path = "../aede-http-catalogue" }
+aede-http-personal = { version = "0.1", path = "../aede-http-personal" }
+aede-http-query = { version = "0.1", path = "../aede-http-query" }
+aede-sessions = { version = "0.1", path = "../aede-sessions" }
+# Only the process-group primitive is needed by the HTTP server.
+aede-mcp-runtime = { version = "0.1", path = "../aede-mcp-runtime", default-features = false }
+aede-preferences = { version = "0.1", path = "../aede-preferences" }
 aede-audio = { path = "../aede-audio", default-features = false, features = ["decode", "integrity-sha256", "integer-transport"] }
 aede-moods = { path = "../aede-moods" }
 aede-core = { path = "../aede-core", default-features = false }
@@ -27,8 +38,5 @@ tokio = { workspace = true }
 tokio-rustls = { workspace = true }
 tower = { workspace = true }
 
-[target.'cfg(unix)'.dependencies]
-rustix = { version = "1.1.6", features = ["process"] }
-
 [target.'cfg(windows)'.dependencies]
-windows = { version = "=0.62.2", features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_ToolHelp", "Win32_System_JobObjects", "Win32_System_Threading"] }
+windows = { version = "=0.62.2", features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem"] }

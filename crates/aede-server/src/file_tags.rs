@@ -190,8 +190,6 @@ async fn write(State(state): State<ApiState>, request: Request) -> Result<Json<V
     let (_, bytes) = jobs::administrative_body(&state, request, 1024 * 1024).await?;
     let input: Write = jobs::decode(&bytes)?;
     if !input.confirmed
-        || input.changes.is_empty()
-        || input.changes.len() > 256
         || input
             .approval_password
             .as_ref()
@@ -199,6 +197,7 @@ async fn write(State(state): State<ApiState>, request: Request) -> Result<Json<V
     {
         return Err(denied("review and confirm 1 to 256 file changes"));
     }
+    let mut staged = tag_edit::batch::Batch::new(input.changes.len()).map_err(denied)?;
     let owner = identity
         .session
         .as_ref()
@@ -206,15 +205,9 @@ async fn write(State(state): State<ApiState>, request: Request) -> Result<Json<V
         .owner
         .clone();
     let accounts = auth::load_accounts(&state)?.ok_or_else(auth::unauthorized)?;
-    let primary = accounts
-        .all()
-        .iter()
-        .find(|a| {
-            a.id == accounts::LOCAL_OWNER && a.enabled && a.role == accounts::Role::Administrator
-        })
+    let primary = &aede_file_approval::primary(&accounts)
         .ok_or_else(auth::unauthorized)?
-        .username
-        .clone();
+        .username;
     if owner != accounts::LOCAL_OWNER {
         auth::take_attempt(&state, &format!("file-tags:{primary}"))?;
     }
@@ -226,59 +219,56 @@ async fn write(State(state): State<ApiState>, request: Request) -> Result<Json<V
         .map_err(|_| auth::busy())?;
     tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        if owner != accounts::LOCAL_OWNER
-            && accounts
-                .authenticate(&primary, input.approval_password.as_deref().unwrap_or(""))
-                .is_none()
-        {
-            return Err(error(
+        let approval = aede_file_approval::Approval::verify(
+            &accounts,
+            &owner,
+            input.approval_password.as_deref(),
+        )
+        .ok_or_else(|| {
+            error(
                 StatusCode::FORBIDDEN,
                 "file_tags_approval_required",
                 "primary administrator approval is required",
-            ));
-        }
+            )
+        })?;
+        drop(input.approval_password);
         drop(_permit);
         let _lock =
             StoreLock::try_acquire(&state.data_dir).map_err(|_| denied("library is busy"))?;
         let confirm = || {
             auth::confirm_access(&state, &identity)?;
             let current = auth::load_accounts(&state)?.ok_or_else(auth::unauthorized)?;
-            let original = accounts.find(&primary).ok_or_else(auth::unauthorized)?;
-            let principal = current
-                .session_account(&original.id, accounts.epoch(), original.revision())
-                .ok_or_else(auth::unauthorized)?;
-            if principal.role != accounts::Role::Administrator {
+            if !approval.current(&current, &owner) {
                 return Err(auth::unauthorized());
             }
             Ok(())
         };
         confirm()?;
         let catalog = catalog(&state)?;
-        let mut staged = Vec::new();
-        let mut seen = std::collections::BTreeSet::new();
         for change in input.changes {
             confirm()?;
             let path = selected(&catalog, &change.reference)?;
-            if !seen.insert(path.clone()) {
-                return Err(denied("duplicate file in batch"));
-            }
-            let prepared =
-                tag_edit::Prepared::new(&path, &change.revision, &change.fields).map_err(denied)?;
-            staged.push((change.reference, prepared));
+            staged
+                .stage(&path, || {
+                    let prepared =
+                        tag_edit::Prepared::new(&path, &change.revision, &change.fields)?;
+                    Ok((change.reference, prepared))
+                })
+                .map_err(denied)?;
         }
         let backup = state.data_dir.join("original-tag-files");
         let mut items = Vec::new();
-        for (reference, prepared) in staged {
-            match prepared.publish(&backup, || {
+        let result = staged.publish(|(reference, prepared)| {
+            let snapshot = prepared.publish(&backup, || {
                 confirm().map_err(|_| "account or approval changed".into())
-            }) {
-                Ok(snapshot) => items.push(json!({"reference":reference,"snapshot":snapshot})),
-                Err(message) => {
-                    return Ok(Json(
-                        json!({"items":items,"error":message,"rescan_required":true}),
-                    ));
-                }
-            }
+            })?;
+            items.push(json!({"reference":reference,"snapshot":snapshot}));
+            Ok(())
+        });
+        if let Err(message) = result {
+            return Ok(Json(
+                json!({"items":items,"error":message,"rescan_required":true}),
+            ));
         }
         Ok(Json(json!({"items":items,"rescan_required":true})))
     })

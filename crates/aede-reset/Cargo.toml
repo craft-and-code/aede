@@ -1,0 +1,11 @@
+[package]
+name = "aede-reset"
+version = "0.1.0"
+description = "Explicit reset confirmation and shell-safe rescan instructions for Aède and Zénodote"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+same-file = "1.0.6"

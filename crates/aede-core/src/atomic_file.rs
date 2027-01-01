@@ -29,20 +29,7 @@ pub(crate) fn write_in_existing_parent(path: &Path, bytes: &[u8], replace: bool)
         TemporaryOutput::new_in_existing_parent,
         std::fs::File::sync_all,
     )?;
-    if replace {
-        output.publish().map_err(io::Error::other)
-    } else {
-        output.link_new().map_err(|error| {
-            let detail = match error.kind() {
-                io::ErrorKind::AlreadyExists => "destination appeared before publication",
-                _ => "cannot publish without replacement; the filesystem must support hard links",
-            };
-            io::Error::new(
-                error.kind(),
-                format!("{}: {detail}: {error}", path.display()),
-            )
-        })
-    }
+    aede_backup::publish(output, path, replace)
 }
 
 /// Prepare complete replacement bytes while leaving the destination untouched.
@@ -63,32 +50,13 @@ fn stage_with_sync(
     reserve: impl FnOnce(&Path) -> Result<TemporaryOutput, String>,
     sync: impl FnOnce(&std::fs::File) -> io::Result<()>,
 ) -> io::Result<TemporaryOutput> {
-    let permissions = if preserve_permissions {
-        match std::fs::symlink_metadata(path) {
-            Ok(metadata) => Some(metadata.permissions()),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-            Err(error) => return Err(error),
-        }
-    } else {
-        None
-    };
-    let output = reserve(path).map_err(io::Error::other)?;
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let mut file = options.open(output.path())?;
-    file.write_all(bytes)?;
-    if let Some(permissions) = permissions {
-        file.set_permissions(permissions)?;
-    }
-    // A buffered write can succeed before a volume reports a writeback failure.
-    sync(&file)?;
-    drop(file);
-    Ok(output)
+    aede_backup::stage_with_sync(
+        path,
+        preserve_permissions,
+        reserve,
+        |file| file.write_all(bytes),
+        sync,
+    )
 }
 
 #[cfg(test)]

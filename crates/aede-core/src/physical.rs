@@ -3,22 +3,34 @@ use crate::{json::Json, store::StoreError, user::UserData};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
-#[path = "physical_loans.rs"]
-mod lending;
-#[path = "physical_validation.rs"]
-mod validation;
-pub use lending::{give_back, lend, related};
 #[path = "physical_assets.rs"]
 pub mod assets;
-pub use validation::{barcode, validate};
-/// One actual amount; currency determines minor-unit interpretation.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Money {
-    /// Exact nonnegative minor units; no binary floating-point money.
-    pub minor: u64,
-    /// Three-letter uppercase currency code.
-    pub currency: String,
+#[path = "physical_validation.rs"]
+mod validation;
+pub use aede_physical::{
+    Acquisition, Expected, Loan, Money, Photo, PhotoEdit, barcode, statistics, valid_id,
+};
+/// Music-specific physical copy in the personal store.
+pub type Record = aede_physical::Record<Item>;
+/// Check containment using the music inventory's concrete record type.
+pub fn related(rows: &[Record], owner: &str, a: &str, b: &str) -> bool {
+    aede_physical::related(rows, owner, a, b)
+}
+/// Validate the full personal inventory before persistence.
+pub fn validate(rows: &[Record]) -> Result<(), StoreError> {
+    aede_physical::validate(rows).map_err(failure)
+}
+/// Apply a revision-checked change to a private photo reference.
+pub fn edit_photo(
+    data: &mut UserData,
+    owner: &str,
+    id: &str,
+    expected: u64,
+    edit: PhotoEdit<'_>,
+    now: u64,
+) -> Result<Record, StoreError> {
+    aede_physical::edit_photo(&mut data.physical_items, owner, id, expected, edit, now)
+        .map_err(failure)
 }
 /// Media and packaging are intentionally graded independently.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -53,32 +65,6 @@ pub struct Wear {
     pub fading: u8,
     /// Plastic-scuff alpha intensity.
     pub scuffs: u8,
-}
-/// Personal acquisition facts, separate from resale observations.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct Acquisition {
-    /// Known ISO acquisition date, otherwise empty.
-    pub date: String,
-    /// Retained source/provenance, independent of catalogue metadata.
-    pub source: String,
-    /// User-entered seller or shop.
-    pub seller: String,
-    /// Known acquisition amount, otherwise unknown.
-    pub paid: Option<Money>,
-    /// Known acquisition shipping amount.
-    pub shipping: Option<Money>,
-}
-/// Expected packing-list component, which need not be physically present.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct Expected {
-    /// User-entered label or expected component description.
-    pub label: String,
-    /// Expected number of matching components.
-    pub quantity: u16,
-    /// Number actually present; cannot exceed the expectation.
-    pub present: u16,
 }
 /// Editable observations about a copy, not claims that a physical pressing matches a rip.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -139,81 +125,12 @@ pub struct Item {
     /// Known ISO sale date, otherwise empty.
     pub sold_at: String,
 }
-/// One acknowledged loan event; box members share the same group.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Loan {
-    #[serde(default)]
-    /// Stable box-loan group assigned by the lending operation.
-    pub group: String,
-    /// User-entered borrower display name.
-    pub borrower: String,
-    /// Optional private contact information.
-    pub contact: String,
-    /// ISO calendar loan-start date.
-    pub started: String,
-    /// ISO expected-return date, otherwise unspecified.
-    pub due: String,
-    /// Actual acknowledged return date, or outstanding.
-    pub returned: Option<String>,
-    /// Bounded personal prose, not executable markup.
-    pub notes: String,
-}
-/// An immutable private original and its retained descriptive metadata.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Photo {
-    /// Immutable path-safe copy/photo identity.
-    pub id: String,
-    /// Photo role supplied by the owner or acquisition operation.
-    pub kind: String,
-    /// Bounded descriptive photo caption.
-    pub caption: String,
-    /// Validated container, jpg or png.
-    pub extension: String,
-    #[serde(default)]
-    /// Retained source/provenance, independent of catalogue metadata.
-    pub source: Option<String>,
-    #[serde(default)]
-    /// Retained attribution for a provider-acquired illustration.
-    pub credit: String,
-}
-/// Stable identity and optimistic revision survive rescans and backup restoration.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Record {
-    /// Immutable personal owner; never selected by HTTP input.
-    pub owner: String,
-    /// Immutable path-safe copy/photo identity.
-    pub id: String,
-    /// Safe-integer optimistic concurrency counter.
-    pub revision: u64,
-    /// Creation timestamp in UTC seconds.
-    pub created_at: u64,
-    /// Last acknowledged change timestamp in UTC seconds.
-    pub updated_at: u64,
-    /// Editable observations about this individual copy.
-    pub item: Item,
-    /// Durable append-only loan/return history.
-    pub loans: Vec<Loan>,
-    /// Ordered immutable original-photo references.
-    pub photos: Vec<Photo>,
-}
-/// Copy IDs are path-safe random account tokens; they are never product barcodes.
-pub fn valid_id(id: &str) -> bool {
-    id.len() == 64
-        && id
-            .bytes()
-            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
-}
 fn failure(message: &'static str) -> StoreError {
     StoreError::Invalid(message)
 }
 /// Resolve a record only inside its initiating owner.
 pub fn find<'a>(data: &'a UserData, owner: &str, id: &str) -> Option<&'a Record> {
-    data.physical_items
-        .iter()
-        .find(|r| r.owner == owner && r.id == id)
+    aede_physical::find(&data.physical_items, owner, id)
 }
 /// Full-state validation precedes assignment, so stale/invalid changes cannot partially mutate data.
 pub fn put(
@@ -224,85 +141,38 @@ pub fn put(
     item: Item,
     now: u64,
 ) -> Result<Record, StoreError> {
-    if !valid_id(id) || owner.is_empty() || now > 9_007_199_254_740_991 {
-        return Err(failure("invalid physical identity"));
-    }
-    let old = find(data, owner, id);
-    if old.map_or(0, |r| r.revision) != expected {
-        return Err(failure("physical item changed; reload before saving"));
-    }
-    if old.is_none_or(|r| r.item.parent != item.parent) {
-        let family = lending::family(&data.physical_items, owner, id);
-        let destination = item
-            .parent
-            .as_ref()
-            .map(|p| lending::family(&data.physical_items, owner, p));
-        if data.physical_items.iter().any(|r| {
-            r.owner == owner
-                && r.loans.iter().any(|l| l.returned.is_none())
-                && (family.contains(&r.id)
-                    || destination.as_ref().is_some_and(|ids| ids.contains(&r.id)))
-        }) {
-            return Err(failure("return loans before moving physical contents"));
-        }
-    }
-    let mut row = old.cloned().unwrap_or(Record {
-        owner: owner.into(),
-        id: id.into(),
-        revision: 0,
-        created_at: now,
-        updated_at: now,
-        item: Item::default(),
-        loans: vec![],
-        photos: vec![],
-    });
-    row.item = item;
-    row.revision = expected
-        .checked_add(1)
-        .filter(|v| *v <= 9_007_199_254_740_991)
-        .ok_or(failure("physical revision exhausted"))?;
-    row.updated_at = now;
-    let mut rows = data.physical_items.clone();
-    rows.retain(|r| r.owner != owner || r.id != id);
-    rows.push(row.clone());
-    validate(&rows)?;
-    data.physical_items = rows;
-    Ok(row)
+    aede_physical::put(&mut data.physical_items, owner, id, expected, item, now).map_err(failure)
 }
 /// Replace reserved photo/loan metadata only after validation of the complete owner graph.
 pub fn replace(data: &mut UserData, row: Record) -> Result<(), StoreError> {
-    let mut rows = data.physical_items.clone();
-    let target = rows
-        .iter_mut()
-        .find(|r| r.owner == row.owner && r.id == row.id)
-        .ok_or(failure("physical item not found"))?;
-    *target = row;
-    validate(&rows)?;
-    data.physical_items = rows;
-    Ok(())
+    aede_physical::replace(&mut data.physical_items, row).map_err(failure)
 }
 /// Explicit deletion never cascades through a box or discards an outstanding loan.
 pub fn remove(data: &mut UserData, owner: &str, id: &str, expected: u64) -> Result<(), StoreError> {
-    let row = find(data, owner, id).ok_or(failure("physical item not found"))?;
-    if row.revision != expected {
-        return Err(failure("physical item changed; reload before saving"));
-    }
-    let family = lending::family(&data.physical_items, owner, id);
-    if data
-        .physical_items
-        .iter()
-        .any(|r| r.owner == owner && r.item.parent.as_deref() == Some(id))
-        || data.physical_items.iter().any(|r| {
-            r.owner == owner
-                && r.loans.iter().any(|l| l.returned.is_none())
-                && family.contains(&r.id)
-        })
-    {
-        return Err(failure("detach contents and return loans before deleting"));
-    }
-    data.physical_items
-        .retain(|r| r.owner != owner || r.id != id);
-    Ok(())
+    aede_physical::remove(&mut data.physical_items, owner, id, expected).map_err(failure)
+}
+/// Lending a box atomically lends its current components; an overlapping loan is never overwritten.
+pub fn lend(
+    data: &mut UserData,
+    owner: &str,
+    id: &str,
+    expected: u64,
+    loan: Loan,
+    now: u64,
+) -> Result<Record, StoreError> {
+    aede_physical::lend(&mut data.physical_items, owner, id, expected, loan, now).map_err(failure)
+}
+/// Returning a component leaves the rest outstanding; returning the box acknowledges the whole remainder.
+pub fn give_back(
+    data: &mut UserData,
+    owner: &str,
+    id: &str,
+    expected: u64,
+    date: String,
+    now: u64,
+) -> Result<Record, StoreError> {
+    aede_physical::give_back(&mut data.physical_items, owner, id, expected, date, now)
+        .map_err(failure)
 }
 pub(crate) fn value_json(value: serde_json::Value) -> Json {
     match value {

@@ -246,41 +246,7 @@ fn is_front(image: &Json) -> bool {
             })
 }
 
-/// Which supported format signature these bytes carry.
-///
-/// **Sniffed, never taken from the address.** A download that went wrong — a
-/// redirect to a login page or an error document — arrives
-/// as bytes like any other, and writing those into a music folder under the
-/// name `cover.jpg` is silent corruption that only surfaces months later when
-/// something tries to display it. An extension read off a URL would not catch
-/// any of it.
-///
-/// This checks the signature only. [`write_image`] also decodes the image and
-/// checks its complete container before publishing any bytes.
-///
-/// `None` means: do not write this.
-pub fn image_kind(bytes: &[u8]) -> Option<&'static str> {
-    match bytes {
-        // JPEG: SOI marker, then the start of the first segment.
-        [0xFF, 0xD8, 0xFF, ..] => Some("jpg"),
-        [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, ..] => Some("png"),
-        // The archive serves neither today, and accepting a format nothing in
-        // this program can read would only move the failure somewhere quieter.
-        _ => None,
-    }
-}
-
-/// A validated original or a derived PNG thumbnail kept only in memory.
-///
-/// Rendering never changes the source bytes or writes a file. Thumbnails keep
-/// the aspect ratio, never enlarge the original and retain PNG sample depth.
-#[derive(Debug)]
-pub struct RenderedImage {
-    /// Original JPEG/PNG bytes, or a losslessly encoded PNG thumbnail.
-    pub bytes: Vec<u8>,
-    /// Validated container, either `jpg` or `png`.
-    pub format: &'static str,
-}
+pub use aede_artwork::{EXTRAS, RenderedImage, extras_in, image_kind};
 
 /// Validate an image and optionally produce a thumbnail for a client response.
 ///
@@ -290,7 +256,14 @@ pub struct RenderedImage {
 /// decoded-memory, dimension and cooperative time limits as [`write_image`]
 /// apply. This is response rendering, not an artwork download/conversion pass.
 pub fn render_image(bytes: &[u8], size: Option<u32>) -> Result<RenderedImage, String> {
-    crate::image::render(bytes, size)
+    crate::image::render(bytes, size).map_err(archive_advice)
+}
+
+fn archive_advice(mut error: String) -> String {
+    if error == aede_artwork::DIMENSION_LIMIT_ERROR {
+        error.push_str("; choose a smaller Cover Art Archive --size if needed");
+    }
+    error
 }
 
 /// What a picture is of, for the few kinds worth telling apart.
@@ -376,29 +349,7 @@ pub fn file_name(kind: &str) -> String {
 /// more than one of a kind, because `booklet-01.jpg` alone reads as a page torn
 /// out of something.
 pub fn image_name(kind: Kind, format: &str, index: usize, of: usize) -> String {
-    match of {
-        0 | 1 => format!("{}.{format}", kind.stem()),
-        _ => format!("{}-{:02}.{format}", kind.stem(), index + 1),
-    }
-}
-
-/// The subfolder everything that is not the cover is written into.
-///
-/// Not beside the music, and the reason is [`crate::scan::cover_in`]: the
-/// scanner takes *any* image in a folder as a candidate cover when none is
-/// named `cover`. A `back.jpg` sitting next to the tracks would therefore
-/// become the album's artwork in this program and in a good many players —
-/// which is precisely the wrong picture, and one nothing would ever look at
-/// again. So the front stays beside the music, under the name everything looks
-/// for, and the rest go one level down.
-///
-/// `artwork/` alongside the `spectrograms/` that `aede spectrum` already
-/// writes: a folder named for what is in it.
-pub const EXTRAS: &str = "artwork";
-
-/// Where the images that are not the cover belong, for one album folder.
-pub fn extras_in(folder: &std::path::Path) -> std::path::PathBuf {
-    folder.join(EXTRAS)
+    aede_artwork::image_name(kind.stem(), format, index, of)
 }
 
 /// Where each image sits among the others of its own kind.
@@ -408,18 +359,7 @@ pub fn extras_in(folder: &std::path::Path) -> std::path::PathBuf {
 /// what [`image_name`] needs, and computing it here rather than in each caller
 /// is what keeps a downloaded booklet and an extracted one named alike.
 pub fn positions(kinds: &[Kind]) -> Vec<(usize, usize)> {
-    let mut totals = std::collections::HashMap::<Kind, usize>::new();
-    for kind in kinds {
-        *totals.entry(*kind).or_default() += 1;
-    }
-    let mut seen = std::collections::HashMap::<Kind, usize>::new();
-    let mut out = Vec::with_capacity(kinds.len());
-    for kind in kinds {
-        let index = seen.entry(*kind).or_default();
-        out.push((*index, totals.get(kind).copied().unwrap_or_default()));
-        *index += 1;
-    }
-    out
+    aede_artwork::positions(kinds)
 }
 
 /// Writes an image beside music, or says why it did not.
@@ -585,13 +525,8 @@ pub fn write_image_checked(
     where_: (usize, usize),
     bytes: &[u8],
 ) -> Result<Written, ImageWriteError> {
-    let Some(format) = image_kind(bytes) else {
-        return Err(ImageWriteError::InvalidImage(format!(
-            "what came back is not a JPEG or a PNG ({} bytes), so nothing was written",
-            bytes.len()
-        )));
-    };
-    crate::image::validate(bytes, format).map_err(|error| {
+    let format = aede_artwork::validated_format(bytes).map_err(|error| {
+        let error = archive_advice(error);
         ImageWriteError::InvalidImage(format!("{error}, so nothing was written"))
     })?;
     let (index, of) = where_;

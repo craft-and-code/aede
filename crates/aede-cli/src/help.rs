@@ -162,7 +162,7 @@ pub(crate) fn command_page(command: &str) -> CommandPage {
             summary: "Write artwork already embedded in audio files beside the music.",
         },
         "fingerprint" => CommandPage {
-            usage: "aede fingerprint [--list | [--missing | --full] [--dry-run]] [folder…]",
+            usage: "aede fingerprint [--list | [--missing | --full] [--dry-run]] [path…] [name…]",
             summary: "Compute acoustic fingerprints without using the network.",
         },
         "query" => CommandPage {
@@ -371,7 +371,8 @@ pub fn print_index() {
                        reviews, artist filing, set-aside releases, manual
                        source records, saved queries and relation notes.
                        --export writes a portable bundle; --import takes one in
-  fingerprint [folder…] Work out what each file's audio is, by decoding it.
+  fingerprint [path…] [name…]
+                       Work out what each file's audio is, by decoding it.
                        The local half of identifying by sound: it touches no
                        network and stores what it computes in the catalog, so
                        it is never computed twice. By default only the files

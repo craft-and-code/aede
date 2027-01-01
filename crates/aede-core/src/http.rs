@@ -33,43 +33,10 @@ const TIMEOUT: Duration = Duration::from_secs(25);
 /// entirely — into a refusal rather than a machine filling its memory.
 const MAX_BODY: u64 = 32 * 1024 * 1024;
 
-/// What can go wrong, kept apart because the answers differ.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Error {
-    /// HTTP 503: the service is busy or limiting requests. Callers may apply
-    /// bounded backoff and must stop if it persists. HTTP 429 stays a separate
-    /// [`Error::Status`] so it cannot enter that retry path blindly.
-    RateLimited,
-    /// The service answered, with something other than success.
-    Status(u16),
-    /// Nothing came back: no route, no name, a timeout.
-    Network(String),
-    /// Something came back, and it was not the JSON that was asked for.
-    NotJson(String),
-    /// The response exceeded the explicit in-memory body limit, in bytes.
-    BodyTooLarge(u64),
-}
-
-impl std::fmt::Display for Error {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Error::RateLimited => write!(
-                f,
-                "the service is busy or limiting requests; nothing was lost, try later"
-            ),
-            Error::Status(code) => write!(f, "the service answered {code}"),
-            Error::Network(detail) => write!(f, "could not reach the service: {detail}"),
-            Error::NotJson(detail) => write!(f, "the answer was not readable: {detail}"),
-            Error::BodyTooLarge(limit) => write!(
-                f,
-                "the answer exceeded the {} MiB download limit, so it was not kept",
-                limit / (1024 * 1024)
-            ),
-        }
-    }
-}
-
-impl std::error::Error for Error {}
+pub use aede_fetch::http::Error;
+#[cfg(test)]
+use aede_fetch::http::read_limited;
+use aede_fetch::http::{self as provider, from_ureq};
 
 /// A client that waits its turn and says who it is.
 pub struct Client {
@@ -267,11 +234,7 @@ impl Client {
     /// Read a fixed provider without following a redirect to another host.
     pub(crate) fn fixed_provider(user_agent: impl Into<String>, timeout: Duration) -> Client {
         Self {
-            agent: ureq::Agent::config_builder()
-                .timeout_global(Some(timeout))
-                .max_redirects(0)
-                .build()
-                .into(),
+            agent: provider::fixed_agent(timeout),
             user_agent: user_agent.into(),
             interval: Duration::ZERO,
             last: None,
@@ -400,18 +363,12 @@ impl Client {
             .call();
         self.last = Some(Instant::now());
         let mut response = response.map_err(from_ureq)?;
-        let reader = response.body_mut().with_config().limit(limit + 1).reader();
-        read_limited(reader, limit)
+        provider::body(response.body_mut(), limit)
     }
 
     /// Sleeps until the next request is allowed.
     fn wait_turn(&mut self) {
-        if let Some(last) = self.last {
-            let since = last.elapsed();
-            if since < self.interval {
-                std::thread::sleep(self.interval - since);
-            }
-        }
+        provider::wait_turn(self.last, self.interval);
         self.last = Some(Instant::now());
         let mut timing = self
             .timing
@@ -444,39 +401,7 @@ fn read_json_body(body: &mut ureq::Body) -> Result<Json, Error> {
 }
 
 fn read_bytes_body(body: &mut ureq::Body) -> Result<Vec<u8>, Error> {
-    let reader = body.with_config().limit(MAX_BODY + 1).reader();
-    read_limited(reader, MAX_BODY)
-}
-
-fn read_limited(reader: impl std::io::Read, limit: u64) -> Result<Vec<u8>, Error> {
-    // ureq's body limit applies before decompression. Bound the decoded bytes
-    // too, before allocating them, so a small compressed answer cannot expand
-    // past the same memory budget.
-    use std::io::Read;
-    let mut reader = reader.take(limit + 1);
-    let mut bytes = Vec::new();
-    reader
-        .read_to_end(&mut bytes)
-        .map_err(|e| match ureq::Error::from(e) {
-            ureq::Error::BodyExceedsLimit(_) => Error::BodyTooLarge(limit),
-            other => Error::Network(other.to_string()),
-        })?;
-    if bytes.len() as u64 > limit {
-        return Err(Error::BodyTooLarge(limit));
-    }
-    Ok(bytes)
-}
-
-/// Preserves HTTP status meaning while hiding the dependency's error types.
-fn from_ureq(error: ureq::Error) -> Error {
-    match error {
-        // 503 is what MusicBrainz answers when the rate is exceeded, and it
-        // answers it to everything until the rate drops — so it has to be told
-        // apart from an ordinary failure, which a retry could survive.
-        ureq::Error::StatusCode(503) => Error::RateLimited,
-        ureq::Error::StatusCode(code) => Error::Status(code),
-        other => Error::Network(other.to_string()),
-    }
+    provider::body(body, MAX_BODY)
 }
 
 #[cfg(test)]

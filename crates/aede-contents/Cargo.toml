@@ -1,0 +1,11 @@
+[package]
+name = "aede-contents"
+version = "0.1.0"
+description = "Ordered title lookup and result windows for tracks and book contents"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+aede-query = { version = "0.1", path = "../aede-query" }

@@ -4,6 +4,7 @@ use super::*;
 #[test]
 fn interactive_fingerprinting_reaps_timed_out_and_cancelled_helpers() {
     use std::os::unix::fs::PermissionsExt;
+    use std::time::Instant;
     let folder = super::super::test_support::AudioFolder::new();
     let path = folder.tone("tone.wav", 1, false);
     let program = folder.path().join("fpcalc-fixture");

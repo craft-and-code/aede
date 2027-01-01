@@ -12,15 +12,6 @@ pub(super) fn resolve(path: &Path) -> Result<PathBuf, Box<dyn Error>> {
     resolve_path(path).map_err(|error| identity_error(path, &error.to_string()))
 }
 
-/// A deletion names an exact saved spelling before consulting today's target.
-/// A moved root or exclusion can now be a link to a separately saved folder.
-pub(super) fn resolve_change(raw: &str, removable: &[String]) -> Result<PathBuf, Box<dyn Error>> {
-    if removable.iter().any(|held| held == raw) {
-        return Ok(PathBuf::from(raw));
-    }
-    resolve(Path::new(raw))
-}
-
 fn identity_error(path: &Path, reason: &str) -> Box<dyn Error> {
     format!(
         "cannot establish root identity for {path:?}: {reason}; reconnect the folder or select its real path before replacing the catalog"
@@ -29,14 +20,7 @@ fn identity_error(path: &Path, reason: &str) -> Box<dyn Error> {
 }
 
 pub(super) fn resolve_path(path: &Path) -> io::Result<PathBuf> {
-    utf8_path(aede_core::scan::resolve_path_identity(path)?)
-}
-
-fn utf8_path(path: PathBuf) -> io::Result<PathBuf> {
-    if path.to_str().is_none() {
-        return Err(io::Error::other("path cannot be represented as UTF-8"));
-    }
-    Ok(path)
+    aede_roots::resolve_utf8(path)
 }
 
 pub(super) fn validate_selection(

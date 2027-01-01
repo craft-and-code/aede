@@ -6,7 +6,7 @@
 
 `aede-core::accounts` retains the storage adapter: native paths, bounded reads, private-file and opened-descriptor checks, atomic writes, and conversion to the existing catalog JSON representation. It reexports the account types for existing callers. Favourites, playlists and listening history remain in the core's personal store; the legacy `local` owner, account format 1 and backup format 3 are preserved.
 
-`aede-server` owns bearer-session lifetimes, authentication admission, authorization of HTTP operations, and revocation checks during requests and media transfers. Clients configure and present these operations through the documented API.
+[`aede-sessions`](../../crates/aede-sessions/README.md) owns the in-memory bearer sessions, expiry, attempt windows, per-owner eviction and global session limit. [`aede-terminal`](../../crates/aede-terminal/README.md) provides masked and redirected password entry for both CLIs and scoped terminal controls for playback. `aede-server` controls worker admission, HTTP authorization and revocation checks during requests and media transfers. Clients configure and present these operations through the documented API.
 
 ## Behaviour
 

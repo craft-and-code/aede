@@ -1,0 +1,8 @@
+[package]
+name = "aede-http-query"
+description = "Catalogue HTTP parameter validation and pagination for Aède and Zénodote"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true

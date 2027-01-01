@@ -53,7 +53,7 @@ fn queued_credentials_still_refuse_revocation_and_shutdown() {
                 .unwrap();
             let mut request = Request::builder()
                 .uri("/api/me/v1/playback")
-                .header(header::AUTHORIZATION, format!("Bearer {}", session.token))
+                .header(header::AUTHORIZATION, format!("Bearer {}", session.token()))
                 .body(axum::body::Body::empty())
                 .unwrap();
             let mut admission = Box::pin(check_request(&fixture.0, &mut request));
@@ -118,7 +118,7 @@ fn sessions_expire_by_idle_and_absolute_time_without_notification_refresh() {
         principal(
             &fixture.0,
             &data,
-            &session.token,
+            session.token(),
             false,
             now + IDLE_LIFETIME
         )
@@ -130,7 +130,7 @@ fn sessions_expire_by_idle_and_absolute_time_without_notification_refresh() {
             principal(
                 &fixture.0,
                 &data,
-                &session.token,
+                session.token(),
                 true,
                 now + Duration::from_secs(minute * 60)
             )
@@ -141,7 +141,7 @@ fn sessions_expire_by_idle_and_absolute_time_without_notification_refresh() {
         principal(
             &fixture.0,
             &data,
-            &session.token,
+            session.token(),
             true,
             now + ABSOLUTE_LIFETIME + Duration::from_secs(1)
         )
@@ -158,30 +158,23 @@ fn session_eviction_is_per_owner_and_revocation_is_durable() {
     for _ in 0..8 {
         start_session(&fixture.0, &data, data.find("alice").unwrap()).unwrap();
     }
-    assert!(principal(&fixture.0, &data, &oldest.token, false, Instant::now()).is_err());
-    assert!(principal(&fixture.0, &data, &bob.token, false, Instant::now()).is_ok());
+    assert!(principal(&fixture.0, &data, oldest.token(), false, Instant::now()).is_err());
+    assert!(principal(&fixture.0, &data, bob.token(), false, Instant::now()).is_ok());
     data.set_password("bob", PASSWORD, 20).unwrap();
-    assert!(principal(&fixture.0, &data, &bob.token, false, Instant::now()).is_err());
-    assert_eq!(fixture.0.auth.sessions.lock().unwrap().len(), 8);
+    assert!(principal(&fixture.0, &data, bob.token(), false, Instant::now()).is_err());
+    assert_eq!(fixture.0.auth.sessions.lock().unwrap().count(), 8);
 }
 
 #[test]
-fn throttling_limits_unknown_names_and_recovers_without_unbounded_storage() {
-    let now = Instant::now();
-    let mut attempts = Attempts::default();
+fn throttling_is_reported_as_too_many_requests() {
+    let fixture = Fixture::new();
     for _ in 0..5 {
-        attempts.take("alice", now).unwrap();
+        take_attempt(&fixture.0, "alice").unwrap();
     }
     assert_eq!(
-        attempts.take("alice", now).unwrap_err().status,
+        take_attempt(&fixture.0, "alice").unwrap_err().status,
         StatusCode::TOO_MANY_REQUESTS
     );
-    for i in 0..95 {
-        attempts.take(&format!("unknown-{i}"), now).unwrap();
-    }
-    assert!(attempts.take("another", now).is_err());
-    attempts.take("alice", now + RATE_WINDOW).unwrap();
-    assert_eq!(attempts.names.len(), 1);
 }
 
 #[test]
@@ -254,9 +247,9 @@ fn bearer_http_credentials_preserve_scheme_whitespace_roles_and_exact_secrets() 
         let app = crate::router(fixture.0.clone(), address);
         let mut failures = Vec::new();
         for (name, token, administrator) in [
-            ("operator", operator.token.as_str(), true),
-            ("alice", alice.token.as_str(), false),
-            ("auditor", auditor.token.as_str(), false),
+            ("operator", operator.token(), true),
+            ("alice", alice.token(), false),
+            ("auditor", auditor.token(), false),
             ("installation", installation, true),
         ] {
             for scheme in ["Bearer", "bearer", "BEARER"] {
@@ -291,7 +284,7 @@ fn bearer_http_credentials_preserve_scheme_whitespace_roles_and_exact_secrets() 
             }
         }
         for (name, token) in [
-            ("session", operator.token.as_str()),
+            ("session", operator.token()),
             ("installation", installation),
         ] {
             for (kind, credentials) in [
@@ -391,7 +384,7 @@ fn bearer_http_credentials_preserve_scheme_whitespace_roles_and_exact_secrets() 
                 check(
                     &app,
                     "/api/v1/status",
-                    &[format!("{scheme}{}{}", " ".repeat(spaces), alice.token)],
+                    &[format!("{scheme}{}{}", " ".repeat(spaces), alice.token())],
                     false,
                     StatusCode::UNAUTHORIZED,
                     &format!("revoked session, {scheme}, {spaces} spaces"),
@@ -400,7 +393,7 @@ fn bearer_http_credentials_preserve_scheme_whitespace_roles_and_exact_secrets() 
                 .await;
             }
         }
-        for token in [operator.token.as_str(), installation] {
+        for token in [operator.token(), installation] {
             check(
                 &app,
                 "/api/admin/v1/accounts",
@@ -468,7 +461,10 @@ fn the_global_session_limit_refuses_a_new_owner_without_evicting_other_accounts(
             .code,
         "session_limit"
     );
-    assert_eq!(fixture.0.auth.sessions.lock().unwrap().len(), MAX_SESSIONS);
+    assert_eq!(
+        fixture.0.auth.sessions.lock().unwrap().count(),
+        MAX_SESSIONS
+    );
     data.revoke("listener-0", 20).unwrap();
     assert!(
         start_session(&fixture.0, &data, data.find("listener-32").unwrap()).is_ok(),
@@ -505,9 +501,9 @@ fn a_delayed_credential_snapshot_cannot_retire_a_newer_login() {
             let (fresh, _) =
                 start_session(&fixture.0, &current, current.find(name).unwrap()).unwrap();
             let token = if present_new_token {
-                &fresh.token
+                fresh.token()
             } else {
-                &bob.token
+                bob.token()
             };
             let outcome = principal(&fixture.0, &before, token, false, Instant::now());
             if present_new_token {

@@ -45,47 +45,83 @@ impl Fields<'_> {
             Edit::Favourite(wanted) => replace(self.loved, wanted),
             Edit::Rating(Some(0 | 6..)) => return Err("a rating must be between 1 and 5 stars"),
             Edit::Rating(stars) => replace(self.rating, stars),
-            Edit::ClearNote => self.note.take().is_some(),
-            Edit::Note { text, append } => {
-                if text.trim().is_empty() {
-                    return Err(
-                        "a note with nothing written in it is not a note: pass real text, or --remove to take one away",
-                    );
-                }
-                let value = match (append, self.note.as_deref()) {
-                    (true, Some(existing)) if !existing.trim().is_empty() => {
-                        format!("{existing}\n\n{text}")
-                    }
-                    _ => text,
-                };
-                replace(self.note, Some(value))
-            }
+            Edit::ClearNote => NoteEdit::Clear.apply(self.note)?,
+            Edit::Note { text, append } => NoteEdit::Write { text, append }.apply(self.note)?,
             Edit::Tags {
                 labels: requested,
                 remove,
             } => {
-                if requested.is_empty() || requested.iter().any(|label| label.trim().is_empty()) {
-                    return Err("give a nonblank tag");
+                labels = TagEdit::Change {
+                    labels: requested,
+                    remove,
                 }
-                for label in requested {
-                    let label = label.trim();
-                    let changed = if remove {
-                        self.tags.remove(label)
-                    } else {
-                        self.tags.insert(label.to_owned())
-                    };
-                    if changed {
-                        labels.push(label.to_owned());
-                    }
-                }
+                .apply(self.tags)?;
                 !labels.is_empty()
             }
             Edit::ClearTags => {
-                labels = std::mem::take(self.tags).into_iter().collect();
+                labels = TagEdit::Clear.apply(self.tags)?;
                 !labels.is_empty()
             }
         };
         Ok(Change { changed, labels })
+    }
+}
+
+/// A note can belong to a passage without any rating or favourite fields.
+pub enum NoteEdit {
+    Write { text: String, append: bool },
+    Clear,
+}
+
+impl NoteEdit {
+    /// Returns whether the stored text changed. Blank writes are always errors.
+    pub fn apply(self, note: &mut Option<String>) -> Result<bool, &'static str> {
+        let Self::Write { text, append } = self else {
+            return Ok(note.take().is_some());
+        };
+        if text.trim().is_empty() {
+            return Err(
+                "a note with nothing written in it is not a note: pass real text, or --remove to take one away",
+            );
+        }
+        let value = match (append, note.as_deref()) {
+            (true, Some(existing)) if !existing.trim().is_empty() => {
+                format!("{existing}\n\n{text}")
+            }
+            _ => text,
+        };
+        Ok(replace(note, Some(value)))
+    }
+}
+
+/// A label edit independent of the kind of resource being annotated.
+pub enum TagEdit<'a> {
+    Change { labels: &'a [String], remove: bool },
+    Clear,
+}
+
+impl TagEdit<'_> {
+    /// Validate the whole batch first, then report only the labels that changed.
+    pub fn apply(self, tags: &mut BTreeSet<String>) -> Result<Vec<String>, &'static str> {
+        let Self::Change { labels, remove } = self else {
+            return Ok(std::mem::take(tags).into_iter().collect());
+        };
+        if labels.is_empty() || labels.iter().any(|label| label.trim().is_empty()) {
+            return Err("give a nonblank tag");
+        }
+        let mut changes = Vec::new();
+        for label in labels {
+            let label = label.trim();
+            let changed = if remove {
+                tags.remove(label)
+            } else {
+                tags.insert(label.to_owned())
+            };
+            if changed {
+                changes.push(label.to_owned());
+            }
+        }
+        Ok(changes)
     }
 }
 

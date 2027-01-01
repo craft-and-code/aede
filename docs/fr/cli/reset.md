@@ -8,6 +8,10 @@ Si le fichier de conclusions séparé est illisible, reset le signale et le lais
 
 Il faut nommer à nouveau les dossiers suivis lors de la reconstruction. La commande de scan affichée inclut le chemin absolu du dossier de données et les anciennes racines. La copier avant de fermer le terminal.
 
+`reset` porte sur le catalogue entier. Un nom de dossier en argument est refusé, même avec `--yes`. Pour retirer un seul dossier, utiliser `aede roots --remove <dossier>`.
+
+Si le catalogue, le format de stockage sélectionné ou un journal de récupération SQLite change pendant la confirmation, la commande s’arrête. Vérifier le catalogue actuel avant de recommencer. La commande refuse aussi les liens symboliques et, sous Unix, les liens physiques vers le catalogue ou ses fichiers auxiliaires SQLite.
+
 Dans un shell POSIX, la commande affichée conserve littéralement les espaces, guillemets et signes dollar présents dans le dossier de données et les noms des racines.
 
 Faire une sauvegarde auparavant pour récupérer exactement l’état du catalogue. --yes accepte la suppression sans question ; cela ne la rend pas réversible. Sans catalogue, reset indique qu’il n’y a rien à retirer.

@@ -1,6 +1,66 @@
 use super::*;
 
 #[test]
+fn scan_and_media_requests_preserve_their_distinct_folder_contracts() {
+    let root = std::env::current_dir()
+        .unwrap()
+        .into_os_string()
+        .into_string()
+        .unwrap();
+    let bounded = format!("{root}/{}", "x".repeat(4096 - root.len() - 1));
+    let scan = |folders, unavailable_folders, replace| {
+        JobRequest::Scan(ScanRequest {
+            folders,
+            unavailable_folders,
+            replace,
+            ..Default::default()
+        })
+        .validate()
+    };
+    assert!(scan(vec![], vec![root.clone()], false).is_ok());
+    assert!(scan(vec![bounded.clone(); 64], vec![root.clone(); 64], true).is_ok());
+    let rejected = scan(vec![], vec![root.clone()], true).unwrap_err();
+    assert_eq!(rejected.message, "replace requires at least one folder");
+    for bad in [
+        vec![root.clone(); 65],
+        vec![format!("{bounded}é")],
+        vec!["relative".into()],
+        vec![format!("{root}\0")],
+    ] {
+        for result in [scan(bad.clone(), vec![], false), scan(vec![], bad, false)] {
+            let err = result.unwrap_err();
+            assert_eq!(err.status, StatusCode::BAD_REQUEST);
+            assert_eq!(err.code, "invalid_parameters");
+            assert_eq!(
+                err.message,
+                "folders must contain at most 64 absolute server paths of at most 4096 bytes without NUL"
+            );
+        }
+    }
+    for (targets, valid) in [
+        (vec![bounded.clone()], true),
+        (vec![format!("{bounded}x")], false),
+        (vec![root; 2], false),
+        (vec![], false),
+        (vec!["relative".into()], false),
+    ] {
+        let media = MediaJobRequest {
+            targets,
+            drawing: None,
+            track: None,
+            force: false,
+            threads: Some(64),
+        };
+        for job in [
+            JobRequest::Analyze(media.clone()),
+            JobRequest::Spectrum(media),
+        ] {
+            assert_eq!(job.validate().is_ok(), valid);
+        }
+    }
+}
+
+#[test]
 fn m2_nested_object_audit_job_credentials_and_drawing_require_named_fields() {
     let mut rejected =
         vec![decode::<FetchRequest>(br#"{"service_keys":["example-key",null]}"#).is_err()];

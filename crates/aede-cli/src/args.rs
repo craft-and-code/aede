@@ -67,31 +67,7 @@ pub(crate) struct PlaybackOptions {
     pub(crate) seed: Option<u64>,
 }
 
-/// Where a listing starts and how many rows it shows.
-///
-/// `limit` is `usize::MAX` when `--all` was given: "everything" is a very large
-/// window rather than a special case every caller would have to remember.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Window {
-    /// Rows skipped before the first one shown.
-    pub offset: usize,
-    /// Rows shown from there.
-    pub limit: usize,
-}
-
-impl Window {
-    /// Row numbers shown, counting from one, given how many there are in all.
-    ///
-    /// `None` when the window falls past the end — which is not an error but
-    /// does need saying, or an empty screen reads as an empty library.
-    pub fn shown(&self, total: usize) -> Option<(usize, usize)> {
-        if self.offset >= total {
-            return None;
-        }
-        let last = total.min(self.offset.saturating_add(self.limit));
-        Some((self.offset + 1, last))
-    }
-}
+pub use aede_contents::Window;
 
 #[derive(Debug, Default, Clone)]
 pub struct Args {

@@ -16,12 +16,37 @@ rust-version.workspace = true
 # enforces. `cargo test --no-default-features` builds and runs the whole suite
 # except the client.
 default = ["fetch"]
-fetch = ["dep:ureq"]
+fetch = ["dep:ureq", "dep:aede-fetch"]
 
 [dependencies]
+aede-process = { version = "0.1", path = "../aede-process" }
+aede-discovery = { version = "0.1", path = "../aede-discovery" }
+aede-rules = { version = "0.1", path = "../aede-rules" }
+aede-fetch = { version = "0.1", path = "../aede-fetch", optional = true, features = ["http"] }
+aede-sources = { version = "0.1", path = "../aede-sources" }
+aede-identity = { version = "0.1", path = "../aede-identity" }
+aede-fingerprint = { version = "0.1", path = "../aede-fingerprint" }
+aede-db = { version = "0.1", path = "../aede-db" }
+aede-reset = { version = "0.1", path = "../aede-reset" }
+aede-backup = { version = "0.1", path = "../aede-backup" }
+aede-catalogue = { version = "0.1", path = "../aede-catalogue" }
+aede-physical = { version = "0.1", path = "../aede-physical" }
+aede-preferences = { version = "0.1", path = "../aede-preferences" }
+aede-roots = { version = "0.1", path = "../aede-roots" }
+aede-integrity = { version = "0.1", path = "../aede-integrity" }
+aede-artwork = { version = "0.1", path = "../aede-artwork" }
+aede-stats = { version = "0.1", path = "../aede-stats" }
+aede-browse = { version = "0.1", path = "../aede-browse" }
+aede-contents = { version = "0.1", path = "../aede-contents" }
+aede-doctor = { version = "0.1", path = "../aede-doctor" }
+aede-copy = { version = "0.1", path = "../aede-copy" }
+aede-file-edit = { version = "0.1", path = "../aede-file-edit" }
+aede-metadata = { version = "0.1", path = "../aede-metadata" }
+aede-reconciliation = { version = "0.1", path = "../aede-reconciliation" }
 aede-annotations = { version = "0.1", path = "../aede-annotations" }
 aede-collections = { version = "0.1", path = "../aede-collections" }
 aede-history = { version = "0.1", path = "../aede-history" }
+aede-playlists = { version = "0.1", path = "../aede-playlists" }
 aede-query = { version = "0.1", path = "../aede-query" }
 aede-audio = { path = "../aede-audio", features = ["ape-pcm16", "dsp", "profiles-json", "loudness-json", "integrity-sha256"] }
 lofty = { workspace = true }
@@ -31,9 +56,8 @@ md-5 = "0.10"
 aede-dsp = { path = "../aede-dsp" }
 aede-moods = { path = "../aede-moods" }
 symphonia = { version = "0.5.5", features = ["all"] }
-# Validate artwork before publishing it, without an external helper or SIMD.
+# Spectrum output.
 png = "=0.18.1"
-zune-jpeg = { version = "=0.5.15", default-features = false, features = ["std"] }
 # Account domain and adapters to the existing JSON store representation.
 aede-accounts = { path = "../aede-accounts" }
 serde_json = { workspace = true }

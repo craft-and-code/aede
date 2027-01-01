@@ -9,7 +9,7 @@ use std::time::Duration;
 use std::time::Instant;
 
 #[cfg(unix)]
-use super::super::terminal_mode::TerminalMode;
+use aede_terminal::TerminalMode;
 #[cfg(any(unix, windows))]
 use std::io::IsTerminal;
 #[cfg(unix)]

@@ -18,7 +18,7 @@ Les commandes, alias et options sont transmis à la vraie CLI : recherche, scan,
 }
 ```
 
-Les chemins sont absolus. Sans `AEDE_MCP_CLI`, le compagnon utilise `aede` (`aede.exe` sous Windows) placé à côté de lui. Le catalogue est fixé par la configuration et ne peut pas être remplacé avec `--data`. Les autres chemins relatifs partent du répertoire de lancement du compagnon ; préférez des chemins absolus.
+Les chemins sont absolus. Le dossier du catalogue doit être exprimé en UTF-8. Le compagnon refuse de se lancer lui-même comme CLI. Il refuse aussi un environnement où `AEDE_DELEGATED_CHILD` est définie, car un processus délégué peut imposer un autre catalogue et simuler un terminal. Sans `AEDE_MCP_CLI`, le compagnon utilise `aede` (`aede.exe` sous Windows) placé à côté de lui. Le catalogue est fixé par la configuration et ne peut pas être remplacé avec `--data`. Les autres chemins relatifs partent du répertoire de lancement du compagnon ; préférez des chemins absolus.
 
 Ce mode a les droits de l’utilisateur du système, comme une exécution d’Aède dans un terminal. **Il ne s’exécute pas avec les restrictions d’un compte HTTP supervisé.** Utilisez le mode de consultation ci-dessous si vous avez besoin de cette limite. Une configuration mélangeant les deux modes est refusée.
 
@@ -30,7 +30,7 @@ Trois outils gèrent les tâches CLI courtes et longues :
 
 Aucun shell n’interprète les arguments. Les guillemets d’un terminal ne doivent pas entourer artificiellement chaque argument. Le MCP n’ajoute jamais de confirmation à votre place. Le client doit demander votre accord avant une action sensible, comme avec les autres outils MCP.
 
-Interrogez `aede_job` jusqu’à `running: false`, `complete: true` dans les deux sorties et `input_complete: true`. Un scan, une analyse ou un serveur peut continuer au-delà d’un appel d’outil. Quatre tâches peuvent fonctionner simultanément et seize résultats sont conservés. Chaque sortie garde ses derniers 256 Kio, avec un indicateur de troncature et son volume total ; les exports complets utilisent les options de fichier de la CLI. Les limites sont 1 024 arguments, 128 Kio au total et 1 Mio d’entrée texte. L’interface graphique du terminal n’est pas affichée dans MCP : utilisez les options non interactives existantes ou une entrée texte finie. Fermer l’entrée du MCP arrête ses tâches locales encore actives. Si la CLI délègue une opération à un serveur Aède déjà lancé, arrêter son client local ne termine ni ce serveur indépendant ni sa tâche : utilisez alors la commande CLI `cancel`, comme depuis un terminal.
+Interrogez `aede_job` jusqu’à `running: false`, `complete: true` dans les deux sorties et `input_complete: true`. Un scan, une analyse ou un serveur peut continuer au-delà d’un appel d’outil. Quatre tâches peuvent fonctionner simultanément et seize résultats sont conservés. Un échec au lancement garde les résultats précédents. Si vous arrêtez un groupe de processus, `success` vaut `false` même si le programme principal avait déjà renvoyé le code zéro. Chaque sortie garde ses derniers 256 Kio, avec un indicateur de troncature et son volume total ; les exports complets utilisent les options de fichier de la CLI. Les limites sont 1 024 arguments, 128 Kio au total et 1 Mio d’entrée texte. L’interface graphique du terminal n’est pas affichée dans MCP : utilisez les options non interactives existantes ou une entrée texte finie. Fermer l’entrée du MCP arrête ses tâches locales encore actives. Si le client garde la sortie ouverte sans la lire, le serveur interrompt les écritures bloquées après le délai prévu pour transmettre les dernières réponses. Si la CLI délègue une opération à un serveur Aède déjà lancé, arrêter son client local ne termine ni ce serveur indépendant ni sa tâche : utilisez alors la commande CLI `cancel`, comme depuis un terminal.
 
 ## Application et lecteur intégré de Phémios
 
@@ -69,6 +69,8 @@ Démarrez le [serveur HTTP local](start.md), récupérez un [jeton de session](a
 Le compagnon vérifie la session avant chaque consultation. Le fichier de jeton doit être un fichier ordinaire privé : un tube nommé ou un autre fichier spécial est refusé avant son ouverture. Les trois outils annoncent explicitement leur caractère de consultation sans modification dans leurs annotations MCP. Le serveur applique les droits du compte et le contrôle parental. L’adresse doit être une origine HTTP numérique en boucle locale, sans redirection, identifiant ni chemin. Un jeton expiré ou révoqué reste une erreur jusqu’à son remplacement. Votre client MCP peut transmettre les résultats au modèle configuré selon ses propres réglages.
 
 ## Compilation et distribution
+
+Aède et Zénodote partagent le [transport stdio et le suivi des tâches](../../../crates/aede-mcp-runtime/README.md). Aède conserve ses outils, le relais Phémios et le profil avec compte. Le lancement refuse un fichier ordinaire comme dossier de données et, sous Unix, une CLI sans droit d’exécution. La commande `cargo test -p aede-mcp-runtime -p aede-mcp --locked` vérifie les deux crates.
 
 `cargo build -p aede-mcp -p aede-cli --locked` compile les deux exécutables. Ils sont construits et inclus ensemble dans les archives CLI, avec les notices des dépendances. Aucun dépôt privé, jeton GitHub ou téléchargement séparé n’est nécessaire.
 

@@ -5,8 +5,8 @@ use aede_core::{
     sources::{self, Sources},
     user::{self, UserData},
 };
+use aede_http_catalogue::stamp;
 use serde_json::{Value, json as value};
-use std::hash::{Hash, Hasher};
 #[path = "library_tools_credits.rs"]
 mod credits;
 #[path = "library_tools_documents.rs"]
@@ -113,11 +113,6 @@ fn load_held(state: &ApiState, access: &Access, guard: StoreLock) -> Result<Held
         },
     })
 }
-fn stamp(value: &str) -> String {
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    value.hash(&mut h);
-    format!("{:016x}", h.finish())
-}
 fn revision(held: &Held) -> String {
     stamp(&format!(
         "{}|{}|{}",
@@ -142,7 +137,7 @@ fn parse(text: &str) -> Result<json::Json, ApiError> {
 }
 
 fn text(value: &str, max: usize) -> Result<(), ApiError> {
-    if value.trim().is_empty() || value.len() > max || value.chars().any(char::is_control) {
+    if !aede_http_catalogue::valid_label(value, max) {
         Err(refused("invalid or oversized text"))
     } else {
         Ok(())

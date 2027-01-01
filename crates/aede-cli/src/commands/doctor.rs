@@ -8,16 +8,14 @@ use crate::args::Args;
 use crate::ui::{self, Align, Table};
 
 pub fn show_doctor(args: &Args) -> Res {
-    let window = args.window(25)?;
-    let severity = match args.value("severity") {
-        None => None,
-        Some("error" | "errors") => Some(Severity::Error),
-        Some("warning" | "warnings") => Some(Severity::Warning),
-        Some("info" | "infos") => Some(Severity::Info),
-        Some(other) => {
-            return Err(format!("--severity takes error, warning or info: got \"{other}\"").into());
-        }
-    };
+    let window = args.window(aede_doctor::DEFAULT_LIMIT)?;
+    let severity = args
+        .value("severity")
+        .map(|value| {
+            Severity::parse(value)
+                .ok_or_else(|| format!("--severity takes error, warning or info: got \"{value}\""))
+        })
+        .transpose()?;
     let catalog = load(args)?;
     let sources = super::sources_held(args)?;
     let mut issues = doctor::diagnose(&catalog, &sources);
@@ -28,27 +26,16 @@ pub fn show_doctor(args: &Args) -> Res {
     issues.extend(doctor::orphaned_relation_annotations(
         &catalog, &sources, &user,
     ));
-    issues.sort_by(|left, right| {
-        left.severity()
-            .cmp(&right.severity())
-            .then_with(|| left.kind.cmp(&right.kind))
-            .then_with(|| left.detail.cmp(&right.detail))
-    });
-
-    if let Some(wanted) = severity {
-        issues.retain(|i| i.severity() == wanted);
-    }
-
+    let report = aede_doctor::Report::new(issues, severity);
+    let details = report.page(window.offset, window.limit);
     if args.has("json") {
-        let start = window.offset.min(issues.len());
-        let end = start.saturating_add(window.limit).min(issues.len());
-        println!("{}", issues_to_json(&issues[start..end]).to_string_pretty());
+        println!("{}", issues_to_json(details).to_string_pretty());
         return Ok(());
     }
 
-    let summary = doctor::summary(&issues);
+    let summary = report.summary();
     println!("{}", ui::section("Diagnosis"));
-    if issues.is_empty() {
+    if report.total() == 0 {
         let message = if args.has("severity") {
             "No issue found at this severity."
         } else {
@@ -72,20 +59,14 @@ pub fn show_doctor(args: &Args) -> Res {
     // Grouping by kind: a damaged library produces thousands of lines, so the
     // summary comes first.
     println!("{}", ui::section("By issue type"));
-    let mut by_kind: std::collections::BTreeMap<&str, usize> = Default::default();
-    for issue in &issues {
-        *by_kind.entry(issue.kind.label()).or_insert(0) += 1;
-    }
     let mut t = Table::new(&["Issue", "Count"]).align(1, Align::Right);
-    let mut rows: Vec<(&str, usize)> = by_kind.into_iter().collect();
-    rows.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
-    for (label, count) in rows {
+    for (label, count) in report.categories() {
         t.push(vec![label.to_string(), count.to_string()]);
     }
     print!("{}", t.render());
 
     println!("{}", ui::section("Details"));
-    for issue in issues.iter().skip(window.offset).take(window.limit) {
+    for issue in details {
         let mark = match issue.severity() {
             Severity::Error => ui::red("✗"),
             Severity::Warning => ui::yellow("!"),
@@ -107,7 +88,7 @@ pub fn show_doctor(args: &Args) -> Res {
         }
     }
     println!();
-    announce_window(window, issues.len(), "issue");
+    announce_window(window, report.total(), "issue");
     print_integrity_coverage(&catalog);
     print_waiting_analyses(&catalog);
     Ok(())

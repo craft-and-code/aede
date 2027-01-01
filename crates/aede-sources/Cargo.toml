@@ -1,0 +1,11 @@
+[package]
+name = "aede-sources"
+version = "0.1.0"
+description = "Source confidence, explicit review decisions and stable claim selectors"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+serde = { workspace = true, optional = true }

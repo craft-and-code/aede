@@ -4,7 +4,7 @@
 aede migrate-sqlite --data "/path/to/aede-data"
 ```
 
-Aède creates `catalog.sqlite3` from the library in the selected data directory and keeps the original `catalog.json` as a snapshot from before migration. The command also works on an empty data directory to select SQLite before its first scan. Existing schema-1 SQLite catalogues are upgraded to dedicated typed tables in one transaction after a protected `catalog-v1-N.sqlite3.bak` online snapshot is published. An occupied snapshot name is skipped even if it is a link whose target is unavailable. The upgrade retains catalogue identifiers, keys and ordering, and preserves personal and account JSON files.
+Aède creates `catalog.sqlite3` from the library in the selected data directory and keeps the original `catalog.json` as a snapshot from before migration. The command also works on an empty data directory to select SQLite before its first scan. Existing schema-1 SQLite catalogues are upgraded to dedicated typed tables in one transaction after a protected `catalog-v1-N.sqlite3.bak` online snapshot is published. Aède skips occupied snapshot names, including dangling links and names with leftover SQLite `-wal`, `-shm` or `-journal` files. The upgrade retains catalogue identifiers, keys and ordering, and preserves personal and account JSON files.
 
 When `catalog.json` is a symbolic link to a readable catalogue, the link and target stay in place. If the target is missing or unreadable, migration stops before creating the SQLite catalogue or extracting inline conclusions.
 

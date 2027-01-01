@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
+use aede_convert::check_existing_derivative;
 use aede_core::copy::transcode::{self, Quality, Target};
 use aede_core::copy::{self, Extras, Item, ItemKind, Plan, Recipe};
 use aede_core::model::Catalog;
@@ -455,7 +456,13 @@ fn announce(plan: &Plan, destination: &Path, restrict: bool, recipe: &Recipe) {
 /// answer is approximate — other things may be writing to the same volume — so
 /// it refuses only when the shortfall is plain.
 fn room_for(plan: &Plan, destination: &Path, args: &Args, threads: usize) -> Res {
-    room_for_available(plan, destination, args, threads, free_space(destination))
+    room_for_available(
+        plan,
+        destination,
+        args,
+        threads,
+        copy::free_space(destination),
+    )
 }
 
 fn room_for_available(
@@ -519,45 +526,6 @@ fn pending_bytes(
         .into_iter()
         .take(threads)
         .fold(needed, u64::saturating_add))
-}
-
-/// Bytes free on the volume holding a folder, when the platform will say.
-///
-/// `None` rather than a guess when it will not: refusing a copy on a number
-/// nobody produced would be worse than not checking.
-fn free_space(destination: &Path) -> Option<u64> {
-    // POSIX output keeps long filesystem names on the data row and omits the
-    // extra inode columns some platforms include by default.
-    let output = std::process::Command::new("df")
-        .args(["-P", "-k"])
-        .arg(destination)
-        .env("LC_ALL", "C")
-        .output()
-        .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    parse_available_space(&String::from_utf8_lossy(&output.stdout))
-}
-
-fn parse_available_space(output: &str) -> Option<u64> {
-    let columns: Vec<_> = output.lines().nth(1)?.split_ascii_whitespace().collect();
-    // Both names can contain spaces and look like numeric columns. Only a
-    // unique match gives us a space estimate to refuse a copy on.
-    let mut candidates = columns.windows(6).filter_map(|columns| {
-        let [_, blocks, used, available, capacity, _] = columns else {
-            return None;
-        };
-        blocks.parse::<u64>().ok()?;
-        used.parse::<u64>().ok()?;
-        capacity.strip_suffix('%')?.parse::<u64>().ok()?;
-        available.parse::<i128>().ok()
-    });
-    let available = candidates.next()?;
-    if candidates.next().is_some() {
-        return None;
-    }
-    u64::try_from(available.max(0)).ok()?.checked_mul(1024)
 }
 
 /// How many files to work on at once, which is not the same question when the
@@ -955,79 +923,58 @@ fn write_one(
             verify_existing,
         );
     };
-    // A file already there is left alone, as in a plain copy — but the test
-    // cannot be the size, which for an encoder's output is a guess. Existence
-    // and a non-empty length is what can honestly be checked, so
-    // complete-looking outputs can resume without encoding, and --replace
-    // explicitly refreshes an empty output or a changed recipe.
-    if !replace && !verify_existing && encoded_output_is_present(&target) {
+    let options = aede_convert::Options {
+        verify,
+        replace,
+        verify_existing,
+    };
+    // The catalogue preflight already checked the originals. A completed
+    // audio export can resume without reopening a source or finding FFmpeg.
+    if !replace
+        && !verify_existing
+        && let Ok(existing) = std::fs::symlink_metadata(&target)
+        && aede_convert::resume(Some(&existing), options)
+            .map_err(|e| format!("{}: {e}", target.display()))?
+    {
         return Ok(copy::Wrote::Skipped);
     }
-    if !replace && !verify_existing && target.exists() {
-        return Err(format!(
-            "{}: existing encoded output is empty; use --replace to refresh it",
-            target.display()
-        ));
-    }
-    let source_stamp = std::fs::metadata(&item.source)
-        .map_err(|error| format!("{}: {error}", item.source.display()))?;
-    let properties = aede_core::tags::read(&item.source)
-        .map_err(|error| format!("{}: {error}", item.source.display()))?
-        .properties;
-    if !properties.lossless {
-        return Err(format!(
-            "{}: source is no longer lossless; run aede scan and retry",
-            item.source.display()
-        ));
-    }
-    copy::validate_source_snapshot(&item.source, &source_stamp)?;
-    let ffmpeg = if format == Target::Wav && properties.codec == "dsd" {
-        ffmpeg.unwrap_or("")
-    } else {
-        ffmpeg.ok_or("no encoder")?
-    };
-    let temporary = copy::TemporaryOutput::new_below(destination, &item.relative)?;
-    transcode::convert_with_dsd_rate(
-        ffmpeg,
+    aede_convert::run_with_input(
         &item.source,
-        temporary.path(),
-        format,
-        recipe.quality,
-        recipe.dsd_pcm_rate,
-    )?;
-    if verify || verify_existing {
-        transcode::verify(temporary.path(), properties.duration_ms)?;
-    }
-    copy::validate_destination(destination, &item.relative)?;
-    if verify_existing && !replace && target.exists() {
-        return check_existing_derivative(
-            temporary.path(),
-            &target,
-            || copy::validate_source_snapshot(&item.source, &source_stamp),
-            &format!(
-                "{}: existing content differs from this source and encoding recipe; use --replace to refresh it",
-                target.display()
-            ),
-        );
-    }
-    copy::validate_source_snapshot(&item.source, &source_stamp)?;
-    publish(temporary, replace)?;
-    Ok(copy::Wrote::Copied)
-}
-
-fn check_existing_derivative(
-    staged: &Path,
-    destination: &Path,
-    confirm_source: impl FnOnce() -> Result<(), String>,
-    mismatch: &str,
-) -> Result<copy::Wrote, String> {
-    let matches = copy::files_match(staged, destination)?;
-    confirm_source()?;
-    if matches {
-        Ok(copy::Wrote::Skipped)
-    } else {
-        Err(mismatch.to_owned())
-    }
+        destination,
+        &item.relative,
+        options,
+        |_| {
+            let properties = aede_core::tags::read(&item.source)
+                .map_err(|error| format!("{}: {error}", item.source.display()))?
+                .properties;
+            if !properties.lossless {
+                return Err(format!(
+                    "{}: source is no longer lossless; run aede scan and retry",
+                    item.source.display()
+                ));
+            }
+            let ffmpeg = if format == Target::Wav && properties.codec == "dsd" {
+                ffmpeg.unwrap_or("")
+            } else {
+                ffmpeg.ok_or("no encoder")?
+            };
+            Ok((ffmpeg, properties.duration_ms))
+        },
+        |staged, check, (ffmpeg, duration_ms)| {
+            transcode::convert_with_dsd_rate(
+                ffmpeg,
+                &item.source,
+                staged,
+                format,
+                recipe.quality,
+                recipe.dsd_pcm_rate,
+            )?;
+            if check {
+                transcode::verify(staged, duration_ms)?;
+            }
+            Ok(())
+        },
+    )
 }
 
 /// The native DSD-to-WAV profile has no external encoder requirement.
@@ -1047,11 +994,6 @@ fn native_wave(item: &Item) -> Result<bool, String> {
         .properties
         .codec
         == "dsd")
-}
-
-/// The nonempty ordinary-file resume heuristic.
-fn encoded_output_is_present(path: &Path) -> bool {
-    std::fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_file() && metadata.len() > 0)
 }
 
 fn publish(temporary: copy::TemporaryOutput, replace: bool) -> Result<(), String> {

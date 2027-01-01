@@ -1,0 +1,17 @@
+[package]
+name = "aede-copy"
+version = "0.1.0"
+description = "Portable copy plans, safe publication and bounded file verification"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+aede-query = { version = "0.1", path = "../aede-query" }
+
+[target.'cfg(windows)'.dependencies]
+same-file = "1.0.6"
+
+[dev-dependencies]
+tempfile = "3"

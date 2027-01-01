@@ -1,22 +1,12 @@
 //! Stdio MCP profiles keep local CLI authority separate from account-scoped HTTP reads.
-mod capture;
 mod cli;
 mod http;
-mod jobs;
 mod player;
-mod stdio;
 
 use std::error::Error;
 
 fn main() -> Result<(), Box<dyn Error>> {
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()?;
-    let result = runtime.block_on(run());
-    // A signalled launcher may keep stdin open. Its blocking reader cannot be
-    // cancelled, so do not wait for that thread after owned jobs are closed.
-    runtime.shutdown_background();
-    result
+    aede_mcp_runtime::run(run())
 }
 
 async fn run() -> Result<(), Box<dyn Error>> {

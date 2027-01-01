@@ -226,24 +226,18 @@ fn print_album(
     if let Some(group_id) = release.release_group_id
         && let Some(group) = catalog.release_group(group_id)
     {
-        let editions = group
-            .release_ids
-            .iter()
-            .copied()
-            .collect::<std::collections::BTreeSet<_>>();
+        let editions =
+            aede_browse::edition_navigation(group.release_ids.iter().copied(), Some(release.id));
         navigation.entity(catalog, "Release group", EntityKind::ReleaseGroup, group.id);
         println!(
             "  {}",
             ui::dim(&ui::literal(&format!(
                 "release group: {} · {}",
                 group.mbid,
-                ui::plural(editions.len(), "local edition")
+                ui::plural(editions.total, "local edition")
             )))
         );
-        for edition_id in editions {
-            if edition_id == release.id {
-                continue;
-            }
+        for edition_id in editions.ids {
             if let Some(edition) = catalog.release(edition_id) {
                 let year = edition
                     .known_year()

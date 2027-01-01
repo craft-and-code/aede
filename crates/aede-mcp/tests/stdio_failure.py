@@ -10,7 +10,7 @@ import tempfile
 import time
 
 
-def verify_broken_output(binary, environment, local):
+def verify_broken_output(binary, environment, local, stalled=False):
     with tempfile.TemporaryDirectory(prefix="aede-mcp-output-") as directory:
         root = Path(directory)
         state = root / "fixture.json"
@@ -39,19 +39,33 @@ def verify_broken_output(binary, environment, local):
                                       clientInfo=dict(name="broken-output-test", version="1")))
             write(dict(jsonrpc="2.0", method="notifications/initialized"))
             if local:
-                result = call(2, "tools/call", dict(name="aede_command", arguments=dict(arguments=["fixture"])))
+                result = call(2, "tools/call", dict(name="aede_command", arguments=dict(arguments=["verbose" if stalled else "fixture"])))
                 assert not result.get("isError"), result
                 deadline = time.monotonic() + 5
                 while not state.exists():
                     assert time.monotonic() < deadline, "Fixture did not start"
                     time.sleep(0.01)
                 child = json.loads(state.read_text())
-            process.stdout.close()
-            write(dict(jsonrpc="2.0", id=3, method="tools/list", params={}))
+            if stalled:
+                job = json.loads(result["content"][0]["text"])["job"]
+                # Wait until the job snapshot is larger than a pipe. Leave the
+                # reader open without draining the next response, then send EOF.
+                while True:
+                    params = dict(name="aede_job", arguments=dict(job=job))
+                    snapshot = call(3, "tools/call", params)
+                    if json.loads(snapshot["content"][0]["text"])["stdout"]["bytes"] >= 240000:
+                        break
+                    assert time.monotonic() < deadline
+                write(dict(jsonrpc="2.0", id=4, method="tools/call", params=params))
+                assert select.select([process.stdout], [], [], 5)[0]
+                process.stdin.close()
+            else:
+                process.stdout.close()
+                write(dict(jsonrpc="2.0", id=3, method="tools/list", params={}))
             try:
-                process.wait(timeout=5)
+                process.wait(timeout=8 if stalled else 5)
             except subprocess.TimeoutExpired:
-                raise AssertionError("MCP survived its broken response pipe") from None
+                raise AssertionError("MCP survived loss of its client") from None
             if child:
                 with socket.socket() as probe:
                     probe.settimeout(0.2)

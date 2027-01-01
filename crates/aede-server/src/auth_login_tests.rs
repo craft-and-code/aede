@@ -13,15 +13,13 @@ fn a_failed_login_projection_does_not_allocate_or_evict_account_sessions() {
                 start_session(&fixture.0, &data, data.find("alice").unwrap()).unwrap();
             }
             start_session(&fixture.0, &data, data.find("bob").unwrap()).unwrap();
-            let before: Vec<_> = fixture
+            let before = fixture
                 .0
                 .auth
                 .sessions
                 .lock()
                 .unwrap()
-                .iter()
-                .map(|session| session.principal.token.clone())
-                .collect();
+                .clone();
             let policy_path = aede_core::parental::path(&fixture.0.data_dir);
             aede_core::parental::ParentalStore::default().save(&policy_path).unwrap();
             // Preserve the private mode while making the account projection unreadable.
@@ -37,15 +35,13 @@ fn a_failed_login_projection_does_not_allocate_or_evict_account_sessions() {
             server.abort();
             assert_eq!(status, 503, "{answer}");
             assert_eq!(answer["error"]["code"], "parental_policy_unavailable");
-            let after: Vec<_> = fixture
+            let after = fixture
                 .0
                 .auth
                 .sessions
                 .lock()
                 .unwrap()
-                .iter()
-                .map(|session| session.principal.token.clone())
-                .collect();
+                .clone();
             if before != after {
                 changed.push(existing);
             }

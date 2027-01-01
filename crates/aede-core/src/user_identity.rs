@@ -293,21 +293,11 @@ fn unique_file<'a>(
     identity: &TrackIdentity,
     candidates: impl Iterator<Item = &'a AudioFile>,
 ) -> Option<&'a AudioFile> {
-    let mut matching = candidates
-        .filter(|file| file.sacd.is_none() && file.data_image.is_none() && identity.matches(file));
-    let candidate = matching.next()?;
-    matching.next().is_none().then_some(candidate)
-}
-
-fn discard_conflicting_moves(moves: &mut BTreeMap<(String, EntityRef), EntityRef>) {
-    // Two missing references converging on one file are ambiguous as well.
-    let mut destinations = BTreeMap::new();
-    for ((owner, _), to) in &*moves {
-        *destinations
-            .entry((owner.clone(), to.clone()))
-            .or_insert(0usize) += 1;
-    }
-    moves.retain(|(owner, _), to| destinations.get(&(owner.clone(), to.clone())) == Some(&1));
+    aede_reconciliation::unique_candidate(
+        candidates.filter(|file| {
+            file.sacd.is_none() && file.data_image.is_none() && identity.matches(file)
+        }),
+    )
 }
 
 fn apply_moves(
@@ -426,7 +416,7 @@ pub(crate) fn reconcile_played_tracks(
             );
         }
     }
-    discard_conflicting_moves(&mut moves);
+    aede_reconciliation::retain_uncontested(&mut moves);
     if moves.is_empty() {
         return false;
     }
@@ -664,7 +654,7 @@ fn reconcile_with_undos(data: &mut UserData, catalog: &Catalog, undos: &[Relink]
             moves.insert((owner.clone(), target.clone()), next);
         }
     }
-    discard_conflicting_moves(&mut moves);
+    aede_reconciliation::retain_uncontested(&mut moves);
     apply_moves(data, &moves, |target, moved| {
         report.moved += usize::from(moved);
         if references.resolve(target).is_some() {

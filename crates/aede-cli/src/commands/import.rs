@@ -16,7 +16,7 @@
 //! two operations can be done in either order.
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use aede_core::analysis::{self, FileAnalysis};
 use aede_core::clock::now_seconds;
@@ -82,7 +82,7 @@ pub fn import(args: &Args) -> Res {
         return Err("give a report, or a folder holding some: aede import report.json".into());
     }
 
-    let reports = distinct_reports(&args.positionals)?;
+    let reports = aede_catalogue::distinct_reports(&args.positionals)?;
 
     // The matching itself lives in the core, because the scan does exactly the
     // same thing with the reports it walks over. Two copies of "which file is
@@ -509,113 +509,6 @@ fn forget(catalog: &mut Catalog, catalog_file: &Path, args: &Args) -> Res {
         ui::literal(&conclusions_file.display().to_string())
     );
     Ok(())
-}
-
-/// Keep the first occurrence of each report. An explicit argument makes its
-/// validation mandatory even if directory discovery found the report first.
-fn distinct_reports(paths: &[String]) -> Result<Vec<(PathBuf, bool)>, Box<dyn std::error::Error>> {
-    let mut found = Vec::new();
-    for path in paths {
-        collect_reports(Path::new(path), &mut found)?;
-    }
-    let mut seen: BTreeMap<PathBuf, usize> = BTreeMap::new();
-    let mut reports: Vec<(PathBuf, bool)> = Vec::new();
-    for (path, explicit) in found {
-        let identity = path.canonicalize().map_err(|error| {
-            format!(
-                "cannot resolve report input \"{}\": {error}",
-                path.display()
-            )
-        })?;
-        if let Some(&first) = seen.get(&identity) {
-            reports[first].1 |= explicit;
-        } else {
-            seen.insert(identity, reports.len());
-            reports.push((path, explicit));
-        }
-    }
-    Ok(reports)
-}
-
-/// Gathers the reports named, walking a folder and everything under it.
-///
-/// Recursive, because reports are kept the way the albums they describe are:
-/// one folder per artist, one per album. A walk that only looked at the top
-/// level would find nothing in the folder a user actually points at.
-fn collect_reports(
-    path: &Path,
-    out: &mut Vec<(PathBuf, bool)>,
-) -> Result<(), Box<dyn std::error::Error>> {
-    let metadata = std::fs::metadata(path).map_err(|error| {
-        if error.kind() == std::io::ErrorKind::NotFound {
-            format!(
-                "report input \"{}\" does not exist: {error}",
-                path.display()
-            )
-        } else {
-            format!(
-                "cannot inspect report input \"{}\": {error}",
-                path.display()
-            )
-        }
-    })?;
-    if metadata.is_file() {
-        out.push((path.to_path_buf(), true));
-        return Ok(());
-    }
-    if !metadata.is_dir() {
-        return Err(format!(
-            "report input \"{}\" must be a regular file or a directory",
-            path.display()
-        )
-        .into());
-    }
-    let found = walk_for_reports(path)?;
-    if found.is_empty() {
-        return Err(format!("no .json report under \"{}\"", path.display()).into());
-    }
-    out.extend(found.into_iter().map(|path| (path, false)));
-    Ok(())
-}
-
-/// Every `.json` file under a folder, sorted.
-///
-/// Sorted so that importing the same folder twice does the same thing twice:
-/// when two reports describe the same file, the same one wins both times.
-fn walk_for_reports(dir: &Path) -> Result<Vec<PathBuf>, Box<dyn std::error::Error>> {
-    let mut found = Vec::new();
-    let mut stack = vec![dir.to_path_buf()];
-    while let Some(current) = stack.pop() {
-        let entries = std::fs::read_dir(&current).map_err(|error| {
-            format!(
-                "cannot read report folder \"{}\": {error}",
-                current.display()
-            )
-        })?;
-        for entry in entries {
-            let entry = entry.map_err(|error| {
-                format!(
-                    "cannot read an entry in report folder \"{}\": {error}",
-                    current.display()
-                )
-            })?;
-            let path = entry.path();
-            let name = entry.file_name().to_string_lossy().to_string();
-            if name.starts_with('.') {
-                continue;
-            }
-            let kind = entry.file_type().map_err(|error| {
-                format!("cannot read file type for \"{}\": {error}", path.display())
-            })?;
-            if kind.is_dir() {
-                stack.push(path);
-            } else if kind.is_file() && name.to_ascii_lowercase().ends_with(".json") {
-                found.push(path);
-            }
-        }
-    }
-    found.sort();
-    Ok(found)
 }
 
 #[cfg(test)]

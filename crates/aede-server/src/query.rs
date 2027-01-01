@@ -2,16 +2,10 @@
 
 use super::*;
 
-pub(super) const MAX_SEARCH_TEXT_BYTES: usize = 2048;
-pub(super) const MAX_REFERENCE_BYTES: usize = 16 * 1024;
+pub(super) use aede_http_query::{MAX_REFERENCE_BYTES, MAX_SEARCH_TEXT_BYTES};
 
 pub(super) fn bounded_text(value: &str, field: &str, maximum: usize) -> Result<(), ApiError> {
-    if value.len() > maximum {
-        return Err(invalid_query(format!(
-            "{field} must be at most {maximum} bytes"
-        )));
-    }
-    Ok(())
+    aede_http_query::bounded_text(value, field, maximum).map_err(invalid_query)
 }
 
 // Stable references include native paths and release keys, so their limit is
@@ -29,44 +23,25 @@ pub(super) fn bounded_selector(value: &str, field: &str) -> Result<(), ApiError>
 }
 
 pub(super) fn decimal(value: &str, field: &str, pagination: bool) -> Result<usize, ApiError> {
-    if value.is_empty() || !value.bytes().all(|byte| byte.is_ascii_digit()) {
-        let message = format!("{field} must be a non-negative decimal integer");
-        return Err(if pagination {
-            error(StatusCode::BAD_REQUEST, "invalid_pagination", message)
-        } else {
-            invalid_query(message)
-        });
-    }
-    value.parse::<usize>().map_err(|_| {
-        let message = format!("{field} is too large");
+    aede_http_query::decimal(value, field).map_err(|message| {
         if pagination {
-            error(StatusCode::BAD_REQUEST, "invalid_pagination", message)
+            invalid_pagination(message)
         } else {
             invalid_query(message)
         }
     })
 }
 
+fn invalid_pagination(message: String) -> ApiError {
+    error(StatusCode::BAD_REQUEST, "invalid_pagination", message)
+}
+
 pub(super) fn page_bounds(
     offset: Option<&str>,
     limit: Option<&str>,
 ) -> Result<(usize, usize), ApiError> {
-    let offset = offset
-        .map(|value| decimal(value, "offset", true))
-        .transpose()?
-        .unwrap_or(0);
-    let limit = limit
-        .map(|value| decimal(value, "limit", true))
-        .transpose()?
-        .unwrap_or(DEFAULT_LIMIT);
-    if !(1..=MAX_LIMIT).contains(&limit) {
-        return Err(error(
-            StatusCode::BAD_REQUEST,
-            "invalid_pagination",
-            format!("limit must be between 1 and {MAX_LIMIT}"),
-        ));
-    }
-    Ok((offset, limit))
+    let window = aede_http_query::Window::parse(offset, limit).map_err(invalid_pagination)?;
+    Ok((window.offset, window.limit))
 }
 
 pub(super) fn list_query(
@@ -103,11 +78,7 @@ pub(super) fn list_query(
         "year" if kind == ListKind::Release => SortMode::Year,
         _ => return Err(invalid_query("sort is not supported for this list")),
     };
-    let descending = match query.order.as_deref().unwrap_or("asc") {
-        "asc" => false,
-        "desc" => true,
-        _ => return Err(invalid_query("order must be asc or desc")),
-    };
+    let descending = aede_http_query::descending(query.order.as_deref()).map_err(invalid_query)?;
     if query.mbid.is_some() && kind != ListKind::Artist
         || query.year.is_some() && kind != ListKind::Release
         || query.artist.is_some() && kind != ListKind::Release

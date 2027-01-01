@@ -89,42 +89,6 @@ fn quality_is_validated_for_the_selected_encoder() {
 }
 
 #[test]
-fn free_space_keeps_the_available_column_on_named_network_volumes() {
-    let header = "Filesystem 1024-blocks Used Available Capacity Mounted on\n";
-    for (row, expected) in [
-        (
-            "/dev/disk1 1024 768 256 75% /Volumes/Player",
-            Some(256 * 1024),
-        ),
-        (
-            "//nas/Music Archive 1024 768 256 75% /Volumes/Music Archive",
-            Some(256 * 1024),
-        ),
-        (
-            "//nas/Archive 2025 1024 768 256 75% /Volumes/Archive 2025",
-            Some(256 * 1024),
-        ),
-        (
-            "//nas/Archive 20 19 1 95% Collection 1024 768 256 75% /Volumes/Archive",
-            None,
-        ),
-        (
-            "/dev/disk1 1024 768 256 75% /Volumes/Archive 20 19 1 95% Collection",
-            None,
-        ),
-        ("/dev/disk1 1024 1030 -6 101% /Volumes/Full", Some(0)),
-        ("/dev/disk1 1024 768 unknown 75% /Volumes/Player", None),
-        (
-            "/dev/disk1 18446744073709551615 0 18446744073709551615 0% /",
-            None,
-        ),
-        ("", None),
-    ] {
-        assert_eq!(parse_available_space(&format!("{header}{row}\n")), expected);
-    }
-}
-
-#[test]
 fn a_complete_copy_can_resume_when_only_a_little_space_remains() {
     let directory =
         std::env::temp_dir().join(format!("aede_copy_full_resume_{}", std::process::id()));
@@ -822,4 +786,38 @@ fn copy_and_cli_playlists_omit_unchecked_tracks_for_the_local_owner() {
         std::fs::read(music.join("Album.m3u")).unwrap(),
         old_album_list
     );
+}
+
+#[test]
+fn a_rejected_conversion_never_creates_the_album_folder() {
+    let scratch = copy::TemporaryOutput::new(&std::env::temp_dir().join("copy-admission")).unwrap();
+    let destination = scratch.path().parent().unwrap();
+    let source = destination.join("source.mp3");
+    std::fs::write(
+        &source,
+        include_bytes!("../../../aede-core/tests/fixtures/track.mp3"),
+    )
+    .unwrap();
+    let item = Item {
+        image_member: None,
+        sacd: None,
+        source,
+        relative: PathBuf::from("new-album").join("output.opus"),
+        size: 1000,
+        kind: ItemKind::Audio,
+        convert: Some(Target::Opus),
+        contents: None,
+    };
+    let error = write_one(
+        &item,
+        destination,
+        false,
+        false,
+        false,
+        &recipe(item.convert),
+        None,
+    )
+    .unwrap_err();
+    assert!(error.contains("source is no longer lossless"), "{error}");
+    assert!(!destination.join("new-album").exists());
 }

@@ -63,8 +63,7 @@ pub fn cancel_task(_data_dir: &Path, _task_id: u64) -> Result<CancelOutcome, Box
     Ok(CancelOutcome::Unsupported)
 }
 
-const DEFAULT_LIMIT: usize = 50;
-const MAX_LIMIT: usize = 200;
+use aede_http_query::{DEFAULT_LIMIT, MAX_LIMIT};
 const MAX_CONNECTIONS: usize = 64;
 // Model the smallest supported host in deterministic saturation fixtures.
 #[cfg(test)]
@@ -109,7 +108,7 @@ mod file_tags;
 mod lyrics;
 mod models;
 mod network_audio;
-pub mod owned_process;
+pub use aede_mcp_runtime::owned_process;
 mod parental;
 mod personal;
 mod playback_api;

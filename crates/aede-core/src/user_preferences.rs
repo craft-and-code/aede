@@ -1,46 +1,21 @@
 //! Bounded client preferences, private to an immutable account owner.
 use super::UserData;
 use crate::{json::Json, store::StoreError};
-use std::collections::BTreeSet;
+pub use aede_preferences::ClientPreference;
 
-/// One application-owned JSON document; no credentials belong in this table.
-#[derive(Debug, Clone)]
-pub struct ClientPreference {
-    /// Immutable personal owner.
-    pub owner: String,
-    /// ASCII application preference key.
-    pub key: String,
-    /// Valid bounded JSON, retained without rewriting unknown application fields.
-    pub value: String,
+fn valid_json(value: &str) -> bool {
+    crate::json::parse(value).is_ok()
 }
+
 /// Validate storage bounds independently of any HTTP/frontend schema.
 pub fn valid_preference(key: &str, value: &str) -> bool {
-    !key.is_empty()
-        && key.len() <= 128
-        && key
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b".-_:".contains(&b))
-        && value.len() <= 8192
-        && crate::json::parse(value).is_ok()
+    aede_preferences::valid_preference(key, value, valid_json)
 }
+
 pub(super) fn validate(rows: &[ClientPreference]) -> Result<(), StoreError> {
-    if rows.len() > 8192 {
-        return Err(StoreError::Invalid("too many client preferences"));
-    }
-    let mut known = BTreeSet::new();
-    for row in rows {
-        if row.owner.is_empty()
-            || row.owner.len() > 256
-            || !valid_preference(&row.key, &row.value)
-            || !known.insert((&row.owner, &row.key))
-        {
-            return Err(StoreError::Invalid(
-                "invalid or duplicate client preference",
-            ));
-        }
-    }
-    Ok(())
+    aede_preferences::validate(rows, valid_json).map_err(StoreError::Invalid)
 }
+
 pub(super) fn write(data: &UserData, root: &mut Json) {
     if data.client_preferences.is_empty() {
         return;
@@ -68,7 +43,7 @@ pub(super) fn read(root: &Json) -> Result<Vec<ClientPreference>, StoreError> {
     let rows = table
         .as_arr()
         .ok_or(StoreError::Invalid("client preferences must be an array"))?;
-    if rows.len() > 8192 {
+    if rows.len() > aede_preferences::MAX_PREFERENCES {
         return Err(StoreError::Invalid("too many client preferences"));
     }
     let rows = rows

@@ -16,9 +16,7 @@ mod incremental;
 
 /// Filename of the selected SQLite catalog in Aède's data directory.
 pub const FILE: &str = "catalog.sqlite3";
-const MIGRATION_BACKUP_PREFIX: &str = "catalog-v1-";
-const MIGRATION_BACKUP_SUFFIX: &str = ".sqlite3.bak";
-const MIGRATION_BACKUP_LIMIT: u16 = 1000;
+const MIGRATION_BACKUPS: aede_db::Snapshots = aede_db::Snapshots::new("catalog", 1);
 const APPLICATION_ID: u32 = 0x4145_4445;
 const SCHEMA_VERSION: u32 = 2;
 const SCHEMA: &str = concat!(
@@ -44,14 +42,7 @@ pub fn is_catalog(path: &Path) -> bool {
 
 /// Whether this filename is reserved for a retained schema-1 snapshot.
 pub fn is_migration_backup_name(name: &str) -> bool {
-    name.strip_prefix(MIGRATION_BACKUP_PREFIX)
-        .and_then(|name| name.strip_suffix(MIGRATION_BACKUP_SUFFIX))
-        .and_then(|index| index.parse::<u16>().ok())
-        .is_some_and(|index| index < MIGRATION_BACKUP_LIMIT && migration_backup_name(index) == name)
-}
-
-fn migration_backup_name(index: u16) -> String {
-    format!("{MIGRATION_BACKUP_PREFIX}{index}{MIGRATION_BACKUP_SUFFIX}")
+    MIGRATION_BACKUPS.contains(name)
 }
 
 fn exists(path: &Path) -> Result<bool, StoreError> {
@@ -92,15 +83,7 @@ pub(crate) fn preflight_repair(path: &Path) -> Result<(), StoreError> {
 }
 
 pub(crate) fn has_application_header(path: &Path, application_id: u32) -> bool {
-    use std::io::Read;
-
-    // SQLite stores the big-endian application ID at byte offset 68.
-    let mut header = [0; 72];
-    std::fs::File::open(path)
-        .and_then(|mut file| file.read_exact(&mut header))
-        .is_ok()
-        && header.starts_with(b"SQLite format 3\0")
-        && header[68..] == application_id.to_be_bytes()
+    aede_db::schema_from_header(path, application_id).is_ok()
 }
 
 fn recover_rollback(path: &Path) -> Result<(), StoreError> {

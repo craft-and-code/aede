@@ -3,7 +3,7 @@ use super::*;
 use aede_core::sources::{
     self, Confidence, Facts, ReviewDecision, ReviewItem, SourceRecord, Sources,
 };
-use std::hash::{Hash, Hasher};
+use aede_http_catalogue::{Action, full_hex, stamp};
 
 pub(super) fn routes() -> Router<ApiState> {
     Router::new().route("/api/admin/v1/source-review", get(list).patch(decide))
@@ -55,8 +55,7 @@ fn view(catalog: &Catalog, held: &Sources, item: &ReviewItem) -> Result<Item, Ap
     let name = item.entity.display_name(catalog);
     let local_mbid = record.local_musicbrainz_id(catalog).map(str::to_owned);
     // An optimistic content stamp, not an authentication or identity primitive.
-    let mut stamp = std::collections::hash_map::DefaultHasher::new();
-    format!("{record:?}|{item:?}|{local_mbid:?}|{name}").hash(&mut stamp);
+    let revision = stamp(&format!("{record:?}|{item:?}|{local_mbid:?}|{name}"));
     let namespace = match &record.facts {
         Facts::Artist(_) => "artist",
         Facts::Label(_) => "label",
@@ -98,7 +97,7 @@ fn view(catalog: &Catalog, held: &Sources, item: &ReviewItem) -> Result<Item, Ap
     }
     Ok(Item {
         id: item.id.clone(),
-        revision: format!("{:016x}", stamp.finish()),
+        revision,
         reference: item.entity.to_token(),
         name,
         kind: item.entity.kind.as_str(),
@@ -218,13 +217,6 @@ struct Decision {
     revision: String,
     decision: Action,
 }
-#[derive(Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum Action {
-    Accept,
-    Reject,
-    Undo,
-}
 async fn decide(State(state): State<ApiState>, request: Request) -> Result<Json<Item>, ApiError> {
     require_admin(&state, &request)?;
     personal::no_query(&request)?;
@@ -232,7 +224,7 @@ async fn decide(State(state): State<ApiState>, request: Request) -> Result<Json<
     let input: Decision = personal::json_body(request).await?;
     if [&input.id, &input.revision]
         .iter()
-        .any(|value| value.len() != 16 || !value.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        .any(|value| !full_hex(value, 16))
     {
         return Err(invalid_query("review requires full id and revision"));
     }
@@ -267,20 +259,11 @@ async fn decide(State(state): State<ApiState>, request: Request) -> Result<Json<
                 "source claim changed; refresh the review list",
             ));
         }
-        let result = match input.decision {
-            Action::Accept => held.decide(
-                &catalog,
-                &input.id,
-                ReviewDecision::Accepted,
-                aede_core::clock::now_seconds(),
-            ),
-            Action::Reject => held.decide(
-                &catalog,
-                &input.id,
-                ReviewDecision::Rejected,
-                aede_core::clock::now_seconds(),
-            ),
-            Action::Undo => held.clear_review(&catalog, &input.id),
+        let result = match input.decision.decision() {
+            Some(choice) => {
+                held.decide(&catalog, &input.id, choice, aede_core::clock::now_seconds())
+            }
+            None => held.clear_review(&catalog, &input.id),
         }
         .map_err(|message| error(StatusCode::CONFLICT, "review_changed", message))?;
         check(state, principal.as_ref())?;

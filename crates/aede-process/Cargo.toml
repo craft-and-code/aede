@@ -1,0 +1,8 @@
+[package]
+name = "aede-process"
+version = "0.1.0"
+description = "Bounded diagnostics and non-interactive external tools for offline media exports"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true

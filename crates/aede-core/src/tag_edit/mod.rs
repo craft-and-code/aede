@@ -5,7 +5,7 @@ use lofty::{
     tag::{ItemKey, ItemValue, Tag, TagExt, TagItem},
 };
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, path::Path};
+use std::path::Path;
 mod avi;
 mod ebml;
 mod matroska;
@@ -15,6 +15,7 @@ mod native_video;
 mod transaction;
 mod video_binary;
 mod vorbis;
+pub use aede_file_edit::batch;
 pub use transaction::Prepared;
 #[cfg(test)]
 #[path = "native_video_tests.rs"]
@@ -25,16 +26,7 @@ mod test_support;
 #[path = "mod_tests.rs"]
 mod tests;
 
-/// Text values retain their multiplicity; an empty list removes the field.
-pub type Fields = BTreeMap<String, Vec<String>>;
-
-/// A field can hold up to 32 values of 16 KiB each, without embedded NULs.
-pub fn valid_text_values(values: &[String]) -> bool {
-    values.len() <= 32
-        && values
-            .iter()
-            .all(|text| text.len() <= 16_384 && !text.contains('\0'))
-}
+pub use aede_metadata::{Fields, valid_text_values};
 
 /// The exact original file and editable text, not catalogue-derived metadata.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -261,7 +253,7 @@ fn pair(tag: &mut Tag, value: &[String], key: ItemKey, total: ItemKey) -> Result
     )
 }
 fn edit(tag: &mut Tag, fields: &Fields) -> Result<(), String> {
-    if fields.is_empty() || fields.len() > 128 {
+    if !aede_metadata::valid_field_count(fields.len()) {
         return Err("select from 1 to 128 changed fields".into());
     }
     for (name, v) in fields {
