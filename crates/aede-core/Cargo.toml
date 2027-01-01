@@ -16,9 +16,10 @@ rust-version.workspace = true
 # enforces. `cargo test --no-default-features` builds and runs the whole suite
 # except the client.
 default = ["fetch"]
-fetch = ["dep:ureq"]
+fetch = ["dep:ureq", "dep:aede-fetch"]
 
 [dependencies]
+aede-fetch = { version = "0.1", path = "../aede-fetch", optional = true, features = ["http"] }
 aede-sources = { version = "0.1", path = "../aede-sources" }
 aede-identity = { version = "0.1", path = "../aede-identity" }
 aede-fingerprint = { version = "0.1", path = "../aede-fingerprint" }

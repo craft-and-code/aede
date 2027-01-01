@@ -106,6 +106,7 @@ dependencies = [
  "aede-devices",
  "aede-doctor",
  "aede-dsp",
+ "aede-fetch",
  "aede-fingerprint",
  "aede-history",
  "aede-integrity",
@@ -166,6 +167,7 @@ dependencies = [
  "aede-db",
  "aede-doctor",
  "aede-dsp",
+ "aede-fetch",
  "aede-file-edit",
  "aede-fingerprint",
  "aede-history",
@@ -238,6 +240,13 @@ dependencies = [
  "ebur128",
  "rubato",
  "rustfft",
+]
+
+[[package]]
+name = "aede-fetch"
+version = "0.1.0"
+dependencies = [
+ "ureq",
 ]
 
 [[package]]

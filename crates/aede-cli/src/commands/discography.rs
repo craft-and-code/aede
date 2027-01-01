@@ -156,12 +156,8 @@ fn browse(
     backoff: &[std::time::Duration],
     mbid: &str,
 ) -> Result<Vec<KnownRelease>, Refusal> {
-    let mut all: Vec<KnownRelease> = Vec::new();
-    let mut seen = std::collections::BTreeSet::new();
-    let mut expected_total = None;
-    for _ in 0..MAX_PAGES {
-        // Advance by observed rows so a short reply leaves no gap.
-        let offset = all.len();
+    use aede_fetch::PageError;
+    aede_fetch::complete_pages(MAX_PAGES, |offset| {
         let url = musicbrainz::discography_url(mbid, offset);
         let answer = ask_with_backoff(transport, &url, backoff)?;
         let (rows, total) = musicbrainz::discography_page(&answer).ok_or_else(|| {
@@ -175,35 +171,18 @@ fn browse(
                 "MusicBrainz returned an unexpected discography page offset; the earlier answer was kept".into(),
             ));
         }
-        if *expected_total.get_or_insert(total) != total {
-            return Err(Refusal::Failed(
-                "MusicBrainz changed the discography total between pages; the earlier answer was kept".into(),
-            ));
-        }
-        // A page that came back empty ends the walk whatever the total says:
-        // asking again for the same nothing is how a miscount becomes a loop.
-        let arrived = rows.len();
-        for row in rows {
-            if !seen.insert(musicbrainz::id_key(&row.mbid).into_owned()) {
-                return Err(Refusal::Failed(
-                    "MusicBrainz repeated an album across discography pages".into(),
-                ));
-            }
-            all.push(row);
-        }
-        if all.len() == total {
-            return Ok(all);
-        }
-        if arrived == 0 || all.len() > total {
-            return Err(Refusal::Failed(
-                "MusicBrainz returned an incomplete discography; the earlier answer was kept"
-                    .into(),
-            ));
-        }
-    }
-    Err(Refusal::Failed(
-        "the discography exceeds the page limit; the earlier answer was kept".into(),
-    ))
+        Ok((rows, total))
+    }, |row| musicbrainz::id_key(&row.mbid).into_owned())
+    .map_err(|error| {
+        let message = match error {
+            PageError::Request(error) => return error,
+            PageError::ChangedTotal => "MusicBrainz changed the discography total between pages; the earlier answer was kept",
+            PageError::Duplicate => "MusicBrainz repeated an album across discography pages",
+            PageError::Incomplete => "MusicBrainz returned an incomplete discography; the earlier answer was kept",
+            PageError::Limit => "the discography exceeds the page limit; the earlier answer was kept",
+        };
+        Refusal::Failed(message.into())
+    })
 }
 
 /// Files the discography **into the artist's existing MusicBrainz record**.

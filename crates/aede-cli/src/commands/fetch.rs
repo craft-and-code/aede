@@ -235,11 +235,7 @@ pub fn fetch(args: &Args) -> Res {
 /// The first version stopped the whole run on the first `503`, which turned a
 /// hiccup on request 5 of 402 into "come back later" — and looked exactly like
 /// a rate limit that had not been exceeded.
-const RETRY_AFTER: [std::time::Duration; 3] = [
-    std::time::Duration::from_secs(2),
-    std::time::Duration::from_secs(5),
-    std::time::Duration::from_secs(15),
-];
+const RETRY_AFTER: [std::time::Duration; 3] = aede_fetch::RETRY_AFTER;
 
 /// What was typed after the command, sorted into folders and names.
 ///
@@ -2139,7 +2135,7 @@ fn offer_labels(catalog: &aede_core::model::Catalog, held: &sources::Sources) {
 ///
 /// Below it there is nothing to decide — twenty seconds is not a commitment —
 /// and a confirmation asked every time is a confirmation nobody reads.
-pub(super) const CONFIRM_ABOVE: usize = 20;
+pub(super) const CONFIRM_ABOVE: usize = aede_fetch::CONFIRM_ABOVE;
 
 /// The `User-Agent`, refused rather than sent empty.
 ///
@@ -2189,19 +2185,10 @@ pub(super) fn ask_bytes(
 }
 
 pub(super) fn request_with_backoff<T>(
-    mut request: impl FnMut() -> Result<T, Refusal>,
+    request: impl FnMut() -> Result<T, Refusal>,
     backoff: &[std::time::Duration],
 ) -> Result<T, Refusal> {
-    let mut attempt = 0;
-    loop {
-        match request() {
-            Err(Refusal::RateLimited) if attempt < backoff.len() => {
-                std::thread::sleep(backoff[attempt]);
-                attempt += 1;
-            }
-            other => return other,
-        }
-    }
+    aede_fetch::with_backoff(request, backoff, |e| matches!(e, Refusal::RateLimited))
 }
 
 /// Turns a plain list into a queue where nothing has been retried yet.

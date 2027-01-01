@@ -1,0 +1,14 @@
+[package]
+name = "aede-fetch"
+version = "0.1.0"
+description = "Bounded provider requests and retry policy for explicit catalogue enrichment"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[features]
+http = ["dep:ureq"]
+
+[dependencies]
+ureq = { workspace = true, optional = true }
