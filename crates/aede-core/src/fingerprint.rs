@@ -201,4 +201,4 @@ mod tests;
 
 #[path = "fingerprint_process.rs"]
 mod process;
-pub use process::of_checked;
+pub use process::{of_checked, of_first_seconds};

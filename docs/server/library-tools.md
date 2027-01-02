@@ -8,6 +8,8 @@ The optional `library_tools_v1` capability exposes existing CLI/core maintenance
 | `POST /api/admin/v1/library-tools/credits` | `action:add`, `reference`, `artist`, optional `artist_mbid`, `role`, optional `instrument`, last-read `revision`; or `action:exclude`, full `id`, boolean `excluded`, `revision`; or `action:remove`, full manual-credit `id`, `revision` | `{id,saved:true}` |
 | `GET /api/admin/v1/library-tools/artist-merges` | None | `{revision,items:[{spelling,filed_as,pending_scan}]}` |
 | `POST /api/admin/v1/library-tools/artist-merges` | `action:set`, `spelling`, `filed_as`, `revision`; or `action:remove`, `spelling`, `revision` | `{saved:true,scan_required:true,...}` |
+| `GET /api/admin/v1/library-tools/acoustid` | Optional `offset` | Paginated candidates with track references, titles and recording IDs |
+| `POST /api/admin/v1/library-tools/acoustid` | `references` with 1 to 10 tracks and optional `service_keys: {acoustid,acoustid_user}` | `items` of `{reference,status}`. Statuses are `accepted`, `refused`, `file_changed`, `unreadable` and `unavailable`. |
 | `GET /api/admin/v1/library-tools/documents` | `kind` from the list below | `{filename,document}` |
 | `POST /api/admin/v1/library-tools/documents` | `kind`, `document`, optional `apply:false`, optional `preserve_local_admin:false` | No-write preview `{revision,document_revision,summary,applied:false,reconnect_required:false}` |
 | Same POST, applying | Identical immutable `document`, `kind`, `apply:true`, both preview revisions and same preservation choice | `{summary,applied:true,reconnect_required}` |
@@ -79,3 +81,11 @@ Read/write JSON bodies are limited to 1 MiB; provider bodies retain the ordinary
 The [shared approval check](../../crates/aede-file-approval/README.md) binds both administrator accounts to their current credential generations. Revoking either administrator invalidates a pending approval.
 
 Before confirmation, clients reread actual files and compare original/proposed values. The writer independently rechecks original SHA-256 revisions and authority, stages every change, verifies unchanged encoded media and retains byte-exact originals plus recovery records before atomic file replacement. A batch can partially publish: preserve confirmed successes and reload uncertain files before another review. Never automatically retry a submitted write. Backups are private installation data, separately retained from personal-account exports; publication is atomic per file, not across the batch. MCP can prepare drafts but cannot publish them or provide administrator approval. See the [complete design and recovery limits](../design/file-tag-editing.md).
+
+## Contributing to AcoustID
+
+With `acoustid_contribution_v1`, an unfiltered administrator can explicitly contribute fingerprints to the public [AcoustID database](https://acoustid.org/webservice#submit).
+
+An eligible track is a complete file with an existing fingerprint and a MusicBrainz recording ID in its own tags. The list excludes audio that AcoustID already links to the same recording. The server sends a fingerprint of the first two minutes, the full file duration and the recording ID. It sends both credentials in HTTPS headers. The request can supply each key, or the server can use its configured `AEDE_ACOUSTID_KEY` and `AEDE_ACOUSTID_USER_KEY`.
+
+Each POST sends one batch. `accepted` means AcoustID has queued a track for processing. The engine records it in `acoustid-submissions.json` in the data directory and stops offering that fingerprint and recording combination. An unreadable record blocks contributions. If the reply is missing or unreadable, a contribution may have reached AcoustID. Leave automatic retries disabled.

@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 
 const MAX_PROPOSALS: usize = 4096;
 
-pub(crate) struct Provider(pub(super) std::sync::Mutex<aede_core::http::Client>);
+pub(crate) struct Provider(pub(crate) std::sync::Mutex<aede_core::http::Client>);
 impl Default for Provider {
     fn default() -> Self {
         Self(std::sync::Mutex::new(aede_core::http::Client::new(
