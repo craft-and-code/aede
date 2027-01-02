@@ -20,6 +20,8 @@ pub struct Video {
     pub bytes: u64,
     /// Media type of the verified source container.
     pub mime: &'static str,
+    /// This edition's tracks are this film's chapters, so playing both would repeat it.
+    pub listed_as_tracks: bool,
 }
 
 /// Bounded immutable segment of the selected video.
@@ -195,8 +197,18 @@ impl AlbumSource {
             bytes: entry.bytes,
             duration_ms,
             mime,
+            listed_as_tracks: self.is_divided(&entry.path),
         };
         Ok((entry.path, video))
+    }
+
+    /// Listed videos have canonical folders; catalogue paths may use an alias.
+    fn is_divided(&self, path: &Path) -> bool {
+        self.divided.iter().any(|film| {
+            film == path
+                || film.file_name() == path.file_name()
+                    && film.canonicalize().is_ok_and(|film| film == path)
+        })
     }
 
     fn video_selection_key(&self, path: &Path) -> String {

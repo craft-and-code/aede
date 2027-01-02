@@ -104,6 +104,10 @@ Un débit estimé hors de la plage représentable reste inconnu. Utilisez `scan 
 
 Les rapports d’analyse reconnus mais illisibles ou impossibles à importer figurent dans les erreurs par chemin. Le scan se poursuit avec les autres fichiers audio et rapports.
 
+## Films de concert
+
+Un film de concert est une seule piste. Avec `experimental-ac3`, un administrateur peut présenter un film Matroska, MP4 ou M4V compatible par chapitres depuis un client prenant en charge `film_chapters_v1`. Le scan suivant applique ce choix. Ses notes, commentaires et playlists restent attachés à la longue piste et reviennent avec elle si le choix est annulé. Un film dont les chapitres ne peuvent plus être lus reste une seule piste, et le scan en indique la raison.
+
 ## Dossiers Blu-ray
 
 <div id="blu-ray-folders" data-legacy-anchor></div>

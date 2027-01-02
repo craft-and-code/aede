@@ -8,7 +8,7 @@ use std::{
 use symphonia::core::{
     codecs::{CODEC_TYPE_AAC, CODEC_TYPE_EAC3, CodecParameters},
     formats::{FormatOptions, FormatReader},
-    io::MediaSourceStream,
+    io::{MediaSource, MediaSourceStream},
     meta::MetadataOptions,
     probe::Hint,
 };
@@ -83,18 +83,19 @@ pub(super) fn probe_file_with_options(
     let aiff_layout = super::aiff_layout::inspect(&mut file, start)?;
     let matroska = super::matroska::validate(&mut file, start)?;
     let keeper = file.try_clone();
-    let input = super::source::prepare(file)?;
-    let probed = catch_unwind(AssertUnwindSafe(|| {
-        super::source::probe().format(
-            hint,
-            MediaSourceStream::new(input, Default::default()),
-            options,
-            &MetadataOptions::default(),
-        )
-    }))
-    .map_err(|_| error("audio probe panicked"))?
-    .map_err(error)?;
-    let mut format = probed.format;
+    let open = |input: Box<dyn MediaSource>| {
+        catch_unwind(AssertUnwindSafe(|| {
+            super::source::probe().format(
+                hint,
+                MediaSourceStream::new(input, Default::default()),
+                options,
+                &MetadataOptions::default(),
+            )
+        }))
+        .map_err(|_| error("audio probe panicked"))?
+        .map_err(error)
+    };
+    let mut format = open(super::source::prepare(file)?)?.format;
     let known = |format: &dyn FormatReader| {
         let mut tracks = format.tracks().iter();
         tracks
@@ -107,7 +108,7 @@ pub(super) fn probe_file_with_options(
     };
     // The MP4 demuxer leaves AC-3 unnamed; look for it only when nothing else plays.
     #[cfg(feature = "experimental-ac3")]
-    let unnamed_ac3 = match (known(&*format), &keeper) {
+    let mut unnamed_ac3 = match (known(&*format), &keeper) {
         (None, Ok(keeper)) => {
             let mut keeper = keeper.try_clone().map_err(error)?;
             let saved = keeper.stream_position().map_err(error)?;
@@ -117,6 +118,19 @@ pub(super) fn probe_file_with_options(
         }
         _ => None,
     };
+    // Beside a picture or subtitles, the demuxer reads every track and seeks only where all exist.
+    #[cfg(feature = "experimental-ac3")]
+    if let (Some((id, _)), Ok(keeper)) = (&mut unnamed_ac3, &keeper) {
+        let mut keeper = keeper.try_clone().map_err(error)?;
+        let saved = keeper.stream_position().map_err(error)?;
+        let sound = keeper.try_clone().map_err(error)?;
+        if let Some(sound) = super::ac3_mp4::alone(sound, *id).map_err(error)? {
+            format = open(Box::new(sound))?.format;
+            *id = 0;
+        } else {
+            keeper.seek(SeekFrom::Start(saved)).map_err(error)?;
+        }
+    }
     let selected = known(&*format);
     #[cfg(feature = "experimental-ac3")]
     let selected = selected.or(unnamed_ac3.map(|(id, _)| id));
@@ -166,6 +180,8 @@ pub(super) fn probe_file_with_options(
         });
     }
     #[cfg(feature = "experimental-ac3")]
+    let direct_ac3 = unnamed_ac3.is_some() && format.tracks().len() == 1;
+    #[cfg(feature = "experimental-ac3")]
     if let Some((_, trim)) = unnamed_ac3 {
         (format, params) = super::ac3::admit(format, track_id, params, trim).map_err(error)?;
     }
@@ -210,7 +226,7 @@ pub(super) fn probe_file_with_options(
         params,
         container_title: None,
         #[cfg(feature = "experimental-ac3")]
-        direct_ac3: false,
+        direct_ac3,
     })
 }
 fn error(error: impl std::fmt::Display) -> DecodeError {

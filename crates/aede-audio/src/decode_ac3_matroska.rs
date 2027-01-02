@@ -18,6 +18,10 @@ use symphonia::core::{
     units::TimeBase,
 };
 
+#[path = "decode_matroska_chapters.rs"]
+mod chapters;
+pub(super) use chapters::timeline;
+
 const INVALID: Error = Error::DecodeError("invalid or oversized Matroska structure");
 const CLUSTER: u32 = 0x1f43_b675;
 const TAGS: u32 = 0x1254_c367;
@@ -609,6 +613,10 @@ impl super::PcmStreamDecoder {
             Ok(reached) => {
                 pcm.decoder.reset();
                 pcm.seek_origin = Some(reached.actual_ts);
+                // Only what follows remains to be checked against a declared length.
+                pcm.expected_frames = pcm
+                    .expected_frames
+                    .map(|total| total.saturating_sub(reached.actual_ts));
                 Ok(Some(reached.actual_ts))
             }
             Err(Error::SeekError(_)) => Ok(None),

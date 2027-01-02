@@ -67,7 +67,7 @@ impl Entry {
     }
 
     /// Whether this selection is an interval of a longer programme: a CUE track
-    /// or a disc chapter. It is not a separately encoded file.
+    /// or a chapter of a disc or film. It is not a separately encoded file.
     pub fn is_timed(&self) -> bool {
         self.is_cue() || self.chapter.is_some()
     }
@@ -104,6 +104,10 @@ impl Entry {
     pub fn validate_timed_source(&self, source: &Path) -> Result<(), String> {
         self.validate_cue_source(source)?;
         if let Some(range) = &self.chapter {
+            #[cfg(feature = "experimental-ac3")]
+            if crate::film_chapters::is_film(source) {
+                return crate::film_chapters::Playback::checked(source, self, range);
+            }
             crate::bluray::Playback::checked(source, self, range)?;
         }
         Ok(())

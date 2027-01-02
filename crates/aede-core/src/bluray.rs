@@ -17,7 +17,7 @@ use crate::{
 pub(crate) const FORMAT: &str = "bluray";
 const MAX_CHAPTERS: usize = 999;
 
-/// Checked PCM interval of one chapter, in frames of the whole programme.
+/// Checked PCM interval of one disc or film chapter, in frames of the whole programme.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct Range {
     pub number: u32,
@@ -39,7 +39,7 @@ impl Range {
     }
 }
 
-fn coordinate(number: u32) -> String {
+pub(crate) fn coordinate(number: u32) -> String {
     format!("chapter-{number:03}")
 }
 

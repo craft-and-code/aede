@@ -438,6 +438,7 @@ fn user_of(data: &aede_core::user::UserData) -> String {
         (data.set_aside.len(), "record set aside"),
         (data.same_artist.len(), "artist filing rule"),
         (data.disc_names.len(), "named disc track"),
+        (data.split_films.len(), "divided film"),
         (data.plays.len(), "play"),
         (data.counts.len(), "play counter"),
         (data.playlists.len(), "playlist"),

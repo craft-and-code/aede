@@ -245,9 +245,34 @@ impl From<std::io::Error> for TagError {
 /// Extensions treated as audio tracks.
 pub const AUDIO_EXTENSIONS: &[&str] = &[
     "iso", // Parsed here.
-    "flac", "mp3", "m4a", "m4b", "mp4", "alac", "ogg", "oga", "opus", "wav", "wave", "aif", "aiff",
+    #[cfg(feature = "experimental-ac3")]
+    "m4v",
+    "flac",
+    "mp3",
+    "m4a",
+    "m4b",
+    "mp4",
+    "alac",
+    "ogg",
+    "oga",
+    "opus",
+    "wav",
+    "wave",
+    "aif",
+    "aiff",
     "aifc", // Handed to `lofty`.
-    "dsf", "dff", "aac", "ape", "wv", "mpc", "mp+", "mpp", "mka", "mkv", "webm", "weba",
+    "dsf",
+    "dff",
+    "aac",
+    "ape",
+    "wv",
+    "mpc",
+    "mp+",
+    "mpp",
+    "mka",
+    "mkv",
+    "webm",
+    "weba",
 ];
 
 /// `true` if the path extension is one of the supported audio formats.

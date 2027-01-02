@@ -1424,3 +1424,99 @@ fn disc_names_are_an_administrators_statement_about_disc_tracks_only() {
     assert!(personal.disc_names.is_empty());
     server.abort();
 }
+
+#[cfg(feature = "experimental-ac3")]
+#[test]
+fn dividing_a_film_is_an_administrators_choice_about_one_film() {
+    let runtime = test_runtime();
+    let fixture = Fixture::new();
+    let folder = fixture.0.data_dir.with_extension("films");
+    std::fs::create_dir_all(&folder).unwrap();
+    let film = folder.canonicalize().unwrap().join("concert.mkv");
+    let source =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../aede-audio/tests/fixtures/film/concert.mkv");
+    std::fs::copy(source, &film).unwrap();
+    let path = film.to_str().unwrap().to_owned();
+    let scan = |split_films: Vec<String>| {
+        let options = aede_core::scan::ScanOptions {
+            split_films,
+            ..Default::default()
+        };
+        let roots = [film.parent().unwrap().to_path_buf()];
+        aede_core::scan::scan(&roots, None, &options, |_| {})
+            .unwrap()
+            .0
+    };
+    let catalog_path = store::catalog_path(&fixture.0.data_dir);
+    let publish = |catalog: &Catalog| {
+        store::save_catalog_only(catalog, &catalog_path).unwrap();
+        *runtime.block_on(fixture.0.catalog.write()) = Some(catalog.clone());
+    };
+    let whole = scan(Vec::new());
+    publish(&whole);
+    let long = EntityRef::of(&whole, EntityKind::Track, 0).unwrap();
+    let mut personal = UserData::default();
+    personal.entry(user::LOCAL_USER, &long, 1).loved = true;
+    let user_path = user::user_path(&fixture.0.data_dir);
+    user::save(&personal, &user_path).unwrap();
+
+    let (address, server) = runtime.block_on(start_server(fixture.0.clone()));
+    let admin = login(address, "operator");
+    let listener = login(address, "alice");
+    let read = |token: &str, reference: &str| {
+        let path = format!("{ROOT}/film-chapters?ref={}", encoded(reference));
+        http(address, "GET", &path, Some(token), "")
+    };
+    let long = long.to_token();
+    assert_eq!(read(&listener, &long).0, 403);
+    assert_eq!(read(&admin, "artist:nobody").0, 404);
+    let (status, form, _) = read(&admin, &long);
+    assert_eq!(status, 200, "{form}");
+    let expected = value!([{"reference":long,"name":"concert.mkv","chapters":3,"named":2,
+        "split":false,"listed":false,"personal":true}]);
+    assert_eq!(form["items"], expected);
+
+    let choose = |token: &str, reference: &str, split: bool| {
+        let input = value!({"reference":reference,"split":split});
+        request(address, "film-chapters", token, input)
+    };
+    assert_eq!(choose(&listener, &long, true).0, 403);
+    let (status, saved, _) = choose(&admin, &long, true);
+    assert_eq!(status, 200, "{saved}");
+    assert_eq!(saved, value!({"saved":true,"scan_required":true}));
+    assert_eq!(choose(&admin, &long, true).1["saved"], false);
+    let stored = user::load(&user_path).unwrap().unwrap();
+    assert_eq!(stored.split_films, std::slice::from_ref(&path));
+    assert_eq!(stored.annotations.len(), 1, "the rating is kept");
+
+    let divided = scan(stored.split_films);
+    publish(&divided);
+    let album = EntityRef::of(&divided, EntityKind::Release, 0).unwrap();
+    let (status, form, _) = read(&admin, &album.to_token());
+    assert_eq!(status, 200, "{form}");
+    let row = &form["items"][0];
+    assert_eq!(
+        (&row["split"], &row["listed"], &row["personal"]),
+        (&value!(true), &value!(true), &value!(false))
+    );
+    // The film can still be watched, but does not follow its own chapters.
+    let path = format!(
+        "/api/v1/album-videos?formats=all&ref={}",
+        encoded(&album.to_token())
+    );
+    let (status, videos, _) = http(address, "GET", &path, Some(&admin), "");
+    assert_eq!(status, 200, "{videos}");
+    assert_eq!(videos["items"][0]["name"], "concert.mkv");
+    assert_eq!(videos["items"][0]["listed_as_tracks"], true);
+    // The choice can be taken back even when the drive is absent.
+    std::fs::remove_file(&film).unwrap();
+    let (_, form, _) = read(&admin, &album.to_token());
+    assert_eq!(form["items"][0]["chapters"], 0);
+    let chapter = form["items"][0]["reference"].as_str().unwrap().to_owned();
+    assert_eq!(choose(&admin, &chapter, false).1["saved"], true);
+    let (status, refusal, _) = choose(&admin, &chapter, true);
+    assert_eq!(status, 409, "{refusal}");
+    assert_eq!(refusal["error"]["code"], "film_chapters_unsupported");
+    server.abort();
+    std::fs::remove_dir_all(folder).unwrap();
+}

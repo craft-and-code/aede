@@ -68,6 +68,8 @@ pub struct ScanOptions {
     /// Names entered for untitled disc tracks. They shape the graph only; the scanned tags kept
     /// with each file stay exactly as read.
     pub disc_names: Vec<crate::disc_names::DiscName>,
+    /// Films listed by chapter, see [`crate::film_chapters`].
+    pub split_films: Vec<String>,
 }
 
 impl Default for ScanOptions {
@@ -81,6 +83,7 @@ impl Default for ScanOptions {
             unavailable_roots: Vec::new(),
             same_artist: Vec::new(),
             disc_names: Vec::new(),
+            split_films: Vec::new(),
         }
     }
 }
@@ -207,7 +210,8 @@ pub fn scan(
     let mut reused: Vec<ScannedFile> = Vec::new();
     // Per-file markers retain old metadata for unavailable sources until read.
     // Revision 11 names MP4 AC-3 codecs and reads their real speaker counts.
-    const METADATA_REVISION: u32 = 11;
+    // Revision 12 describes an MP4 with AC-3 by the sound track that plays.
+    const METADATA_REVISION: u32 = 12;
     let mut metadata_revisions = previous
         .map(|c| c.file_metadata_revisions.clone())
         .unwrap_or_default();
@@ -406,6 +410,8 @@ pub fn scan(
                     .is_some_and(|path| !exclusions.contains_file(path))
         },
     );
+    #[cfg(feature = "experimental-ac3")]
+    let readable_files = scanned.len();
     // An unsuccessful walk cannot establish absence. Preserve only entries
     // below the failed paths, never excluded folders or intentionally removed
     // roots. An I/O failure while opening an audio file has the same meaning.
@@ -429,6 +435,13 @@ pub fn scan(
             report.preserved += 1;
         }
     }
+    #[cfg(feature = "experimental-ac3")]
+    crate::film_chapters::attach(
+        &mut scanned,
+        readable_files,
+        &options.split_films,
+        &mut report.failures,
+    );
     let previous_covers = if inaccessible.is_empty() {
         Vec::new()
     } else {
@@ -578,6 +591,7 @@ fn required_metadata_revision(file: &model::AudioFile) -> u32 {
         )
         .map(
             |properties| match (properties.container.as_str(), properties.codec.as_str()) {
+                ("mp4", "ac3" | "eac3") => 12,
                 ("mp4", "ac-3" | "ec-3") => 11,
                 ("aiff", "twos") => 10,
                 ("wav", "pcm")

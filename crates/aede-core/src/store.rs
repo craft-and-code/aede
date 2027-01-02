@@ -22,7 +22,12 @@ use crate::tags::AudioProperties;
 pub mod sqlite;
 
 /// On-disk format version. Every incompatible change increments it.
-pub const FORMAT_VERSION: u32 = 5;
+pub const FORMAT_VERSION: u32 = if cfg!(feature = "experimental-ac3") {
+    FILM_CATALOGUE_FORMAT
+} else {
+    5
+};
+const FILM_CATALOGUE_FORMAT: u32 = 6;
 
 /// Name of the catalog file inside the data folder.
 pub const CATALOG_FILE: &str = "catalog.json";
@@ -459,13 +464,14 @@ pub fn to_json(catalog: &Catalog) -> Json {
 fn catalog_header(catalog: &Catalog) -> Json {
     let mut root = Json::obj();
     // Name the oldest version able to read this catalogue, so that a library
-    // without disc chapters or CUE sheets stays readable by earlier releases.
+    // without chapters or CUE sheets stays readable by earlier releases.
     let version = catalog
         .files
         .iter()
         .filter_map(|file| file.data_image.as_ref())
         .map(|image| match image.filesystem.as_str() {
-            crate::bluray::FORMAT => FORMAT_VERSION,
+            name if crate::film_chapters::is_format(name) => FILM_CATALOGUE_FORMAT,
+            crate::bluray::FORMAT => 5,
             crate::cue::FORMAT => 4,
             _ => 3,
         })
@@ -1570,7 +1576,10 @@ fn decode_catalog(value: &Json, projection: bool) -> Result<Catalog, StoreError>
                             && metadata.filesystem == crate::cue::FORMAT
                         || version >= 5
                             && file.properties.container == crate::bluray::FORMAT
-                            && metadata.filesystem == crate::bluray::FORMAT) =>
+                            && metadata.filesystem == crate::bluray::FORMAT
+                        || version >= FILM_CATALOGUE_FORMAT
+                            && crate::film_chapters::format(&file.properties)
+                                == Some(metadata.filesystem.as_str())) =>
             {
                 let entry = metadata.entry(member).ok_or(StoreError::Invalid(
                     "image member absent from cached filesystem",
@@ -1990,7 +1999,7 @@ fn file_from_json(item: &Json) -> Result<AudioFile, StoreError> {
                                 | "udf-1.02"
                                 | crate::cue::FORMAT
                                 | crate::bluray::FORMAT
-                        )
+                        ) || crate::film_chapters::is_format(s)
                     })
                     .ok_or(StoreError::Invalid("invalid image filesystem"))?;
                 let cue_image = filesystem == crate::cue::FORMAT;
@@ -2057,7 +2066,9 @@ fn file_from_json(item: &Json) -> Result<AudioFile, StoreError> {
                         _ => return Err(StoreError::Invalid("unexpected CUE coordinates")),
                     };
                     let previous = entries.last().and_then(|entry| entry.chapter.as_ref());
-                    let chapter = match (filesystem == crate::bluray::FORMAT, row.get("chapter")) {
+                    let chaptered = filesystem == crate::bluray::FORMAT
+                        || crate::film_chapters::is_format(&filesystem);
+                    let chapter = match (chaptered, row.get("chapter")) {
                         (false, None) => None,
                         (true, Some(value)) => Some(
                             chapter_from_json(value)

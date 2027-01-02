@@ -156,8 +156,10 @@ impl Builder {
     /// and links its tags imply.
     fn add_file(&mut self, item: &ScannedFile, names: &crate::disc_names::Names<'_>) {
         if let Some(image) = &item.tags.data_image {
-            let timed = [crate::cue::FORMAT, crate::bluray::FORMAT];
-            let file_id = if timed.contains(&image.filesystem.as_str()) {
+            let timed = [crate::cue::FORMAT, crate::bluray::FORMAT]
+                .contains(&image.filesystem.as_str())
+                || crate::film_chapters::is_format(&image.filesystem);
+            let file_id = if timed {
                 self.add_physical_file(item)
             } else {
                 self.add_entities(item).file_id

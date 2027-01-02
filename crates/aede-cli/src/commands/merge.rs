@@ -47,10 +47,10 @@ pub(super) fn stated(
     Ok(data.as_ref().map(chosen).unwrap_or_default())
 }
 
-/// Names entered for disc tracks, applied by the same scan.
-pub(super) fn disc_names(
+/// Names entered for disc tracks and films listed by chapter, applied by the same scan.
+pub(super) fn disc_choices(
     dir: &std::path::Path,
-) -> Result<Vec<aede_core::disc_names::DiscName>, Box<dyn std::error::Error>> {
+) -> Result<(Vec<aede_core::disc_names::DiscName>, Vec<String>), Box<dyn std::error::Error>> {
     let path = user::user_path(dir);
     let data = user::load(&path).map_err(|error| {
         format!(
@@ -58,7 +58,9 @@ pub(super) fn disc_names(
             ui::literal(&path.display().to_string())
         )
     })?;
-    Ok(data.map(|data| data.disc_names).unwrap_or_default())
+    Ok(data
+        .map(|data| (data.disc_names, data.split_films))
+        .unwrap_or_default())
 }
 
 /// The same list, from data already in hand.

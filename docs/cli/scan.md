@@ -108,6 +108,10 @@ An estimated bitrate that does not fit the catalogue field is left unknown. Use 
 
 Recognized analysis reports that cannot be read or imported appear among the per-path errors. The scan continues using the remaining audio and reports.
 
+## Concert films
+
+A concert film is one track. With `experimental-ac3`, an administrator can list an eligible Matroska, MP4 or M4V film by chapter from a client that supports `film_chapters_v1`. The next scan applies the choice. Its ratings, notes and playlists stay with the long track and return with it if the choice is taken back. A film whose chapters can no longer be read stays one track, and the scan reports why. See [film chapters](../design/film-chapters.md).
+
 ## Blu-ray folders
 
 A decrypted disc folder containing `BDMV` becomes one album. Each playlist that lasts at least a minute gives its chapters as tracks. Menus, loops, repeated programmes and the `BACKUP` copy are left out. When a disc holds several programmes, each one takes its own disc number.
