@@ -17,9 +17,9 @@ The primary readers handle these containers:
 | Blu-ray folder | LPCM | None; the folder names the album | Playlist chapters |
 | WAV | PCM | `LIST/INFO`, `id3 ` chunk | `fmt ` + `data` |
 | AIFF / AIFC | PCM | `NAME`/`AUTH`, `ID3 ` chunk | `COMM` |
-| Matroska / WebM | FLAC, ALAC, AAC, PCM, Vorbis, Opus, MPEG audio, AC-3 and E-AC-3 with `experimental-ac3` | Segment title, Matroska tags | Source clock / container duration |
+| Matroska / WebM | FLAC, ALAC, AAC, PCM, Vorbis, Opus, MPEG audio, AC-3 and E-AC-3 | Segment title, Matroska tags | Source clock / container duration |
 
-Extensions: `.flac`, `.mp3`, `.m4a`, `.m4b`, `.mp4`, `.alac`, `.ogg`, `.oga`, `.opus`, `.wav`, `.wave`, `.aif`, `.aiff`, `.aifc`, `.mka`, `.mkv`, `.webm`, `.weba`, `.dsf`, `.dff`, `.iso`. Builds with `experimental-ac3` also scan `.m4v`. A `BDMV` folder is read through its playlists; see [Blu-ray folders](cli/scan.md#blu-ray-folders).
+Extensions: `.flac`, `.mp3`, `.m4a`, `.m4b`, `.mp4`, `.alac`, `.ogg`, `.oga`, `.opus`, `.wav`, `.wave`, `.aif`, `.aiff`, `.aifc`, `.mka`, `.mkv`, `.webm`, `.weba`, `.dsf`, `.dff`, `.iso`. Standard Aède builds also scan `.m4v`. A `BDMV` folder is read through its playlists; see [Blu-ray folders](cli/scan.md#blu-ray-folders).
 
 Other recognized formats are read through the `lofty` fallback when a primary reader does not match:
 
@@ -104,7 +104,7 @@ Opus duration uses the shared header-only inspector's programme length, excludin
 
 ## Dependencies and playback
 
-MP4 and Matroska AC-3 and E-AC-3 playback requires an Aède build with `cargo build -p aede-cli --features experimental-ac3`. Standard builds can read MP4 catalogue metadata for these codecs. The [qualification notes](design/native-audio-qualification.md#ac-3-and-e-ac-3) describe the formats admitted for experimental playback.
+Standard Aède builds play supported AC-3 and E-AC-3 streams in MP4 and Matroska. Use `scan --full` to refresh metadata for files previously catalogued with an older build. The [qualification notes](design/native-audio-qualification.md#ac-3-and-e-ac-3) describe the supported profiles.
 
 `lofty` handles the secondary tag-reading formats. FlacCompagnon's Rust library provides in-process acoustic analysis. These are library dependencies; the user does not install a standalone FlacCompagnon executable to use `aede analyze`.
 

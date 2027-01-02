@@ -1,6 +1,6 @@
 # Film chapters
 
-A concert film is one long track by default. An administrator can list one film by its chapters, which usually mark the songs. The film is only read. Build with `cargo build -p aede-cli --features experimental-ac3` to enable chapter discovery, playback and the administrator capability.
+A concert film is one long track by default. An administrator can list one film by its chapters, which usually mark the songs. The film is only read. Standard Aède builds include chapter discovery, playback and the administrator capability through the `experimental-ac3` Cargo feature.
 
 ## Why it is a choice
 

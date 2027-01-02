@@ -22,9 +22,9 @@ Les lecteurs principaux prennent en charge :
 | Dossier Blu-ray | LPCM | Aucun ; le dossier nomme l’album | Chapitres de la playlist |
 | WAV | PCM | `LIST/INFO`, bloc `id3 ` | `fmt ` + `data` |
 | AIFF / AIFC | PCM | `NAME`/`AUTH`, bloc `ID3 ` | `COMM` |
-| Matroska / WebM | FLAC, ALAC, AAC, PCM, Vorbis, Opus, MPEG audio, AC-3 et E-AC-3 avec `experimental-ac3` | Titre du segment, tags Matroska | Horloge source / durée du conteneur |
+| Matroska / WebM | FLAC, ALAC, AAC, PCM, Vorbis, Opus, MPEG audio, AC-3 et E-AC-3 | Titre du segment, tags Matroska | Horloge source / durée du conteneur |
 
-Extensions : `.flac`, `.mp3`, `.m4a`, `.m4b`, `.mp4`, `.alac`, `.ogg`, `.oga`, `.opus`, `.wav`, `.wave`, `.aif`, `.aiff`, `.aifc`, `.mka`, `.mkv`, `.webm`, `.weba`, `.dsf`, `.dff`, `.iso`. Les versions compilées avec `experimental-ac3` scannent aussi les fichiers `.m4v`. Un dossier `BDMV` est lu à partir de ses playlists ; voir [les dossiers Blu-ray](cli/scan.md#blu-ray-folders).
+Extensions : `.flac`, `.mp3`, `.m4a`, `.m4b`, `.mp4`, `.alac`, `.ogg`, `.oga`, `.opus`, `.wav`, `.wave`, `.aif`, `.aiff`, `.aifc`, `.mka`, `.mkv`, `.webm`, `.weba`, `.dsf`, `.dff`, `.iso`. Les versions standard d’Aède scannent aussi les fichiers `.m4v`. Un dossier `BDMV` est lu à partir de ses playlists ; voir [les dossiers Blu-ray](cli/scan.md#blu-ray-folders).
 
 Les autres formats reconnus passent par `lofty` lorsqu’aucun lecteur principal ne correspond :
 
@@ -113,7 +113,7 @@ Ogg FLAC accepte un bloc de métadonnées complet avant les commentaires Vorbis.
 
 ## Dépendances et lecture
 
-La lecture AC-3 et E-AC-3 dans MP4 ou Matroska demande une compilation d’Aède avec `cargo build -p aede-cli --features experimental-ac3`. Les compilations standard lisent les métadonnées MP4 de ces codecs. Les [notes de qualification](../design/native-audio-qualification.md#ac-3-and-e-ac-3) décrivent les formats admis en lecture expérimentale.
+Les versions standard d’Aède lisent les pistes AC-3 et E-AC-3 prises en charge dans MP4 et Matroska. Utilisez `scan --full` pour actualiser les métadonnées des fichiers catalogués par une ancienne version. Les [notes de qualification](../design/native-audio-qualification.md#ac-3-and-e-ac-3) décrivent les profils pris en charge.
 
 `lofty` lit les formats secondaires. La bibliothèque Rust FlacCompagnon fournit l’analyse en processus. L’utilisateur n’installe pas l’exécutable FlacCompagnon séparé pour `aede analyze`.
 

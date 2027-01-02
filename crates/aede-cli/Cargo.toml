@@ -15,7 +15,7 @@ name = "aede"
 path = "src/main.rs"
 
 [features]
-default = ["fetch"]
+default = ["fetch", "experimental-ac3"]
 fetch = ["aede-core/fetch", "aede-server/fetch", "aede-autoeq/network"]
 experimental-ac3 = ["aede-core/experimental-ac3", "aede-server/experimental-ac3"]
 dop-alsa = ["aede-audio/dop-alsa"]

@@ -280,7 +280,7 @@ Original encoded Vorbis fixtures verify exact concatenated samples, short links,
 
 ## AC-3 and E-AC-3
 
-The experimental Cargo feature `experimental-ac3` enables the pinned `openjoc-eac3` 0.23.0 frame decoder. Its authors describe it as a clean-room implementation of ETSI TS 102 366. It is Apache-2.0 and adds two sibling crates. FFmpeg encodes the fixtures and provides independent reference decodes.
+Standard Aède builds enable AC-3 and E-AC-3 through the Cargo feature `experimental-ac3`, which uses the pinned `openjoc-eac3` 0.23.0 frame decoder. Its authors describe it as a clean-room implementation of ETSI TS 102 366. It is Apache-2.0 and adds two sibling crates. FFmpeg encodes the fixtures and provides independent reference decodes.
 
 - **Integrity.** openjoc verifies AC-3 checksums but not E-AC-3 ones. Aède checks the CRC of every frame of both. A damaged frame ends the visit permanently.
 - **Speakers.** Mono through 5.1 are mapped to WAVE order. Two independent mono programmes and dependent substreams (7.1) are refused. A Dolby Atmos stream plays its 5.1 presentation; its objects are not rendered.
