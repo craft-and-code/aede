@@ -15,6 +15,9 @@ pub(super) struct Stream {
     pub pid: u16,
     pub coding: u8,
     pub stereo: bool,
+    pub multichannel: bool,
+    /// Three letters, or empty.
+    pub language: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -23,6 +26,20 @@ pub(super) struct Item {
     pub start: u64,
     pub end: u64,
     pub streams: Vec<Stream>,
+    /// Packet identifier and language.
+    pub subtitles: Vec<(u16, String)>,
+}
+
+impl Item {
+    /// The same recording; languages are only labels.
+    fn repeats(&self, other: &Self) -> bool {
+        let streams = |item: &Self| -> Vec<_> {
+            let keys = item.streams.iter();
+            keys.map(|s| (s.pid, s.coding, s.stereo)).collect()
+        };
+        (&self.clip, self.start, self.end) == (&other.clip, other.start, other.end)
+            && streams(self) == streams(other)
+    }
 }
 
 #[derive(Debug)]
@@ -80,7 +97,7 @@ impl Playlist {
     }
 }
 
-fn coding_name(coding: u8) -> &'static str {
+pub(super) fn coding_name(coding: u8) -> &'static str {
     match coding {
         0x80 => "LPCM",
         0x81 => "AC-3",
@@ -120,7 +137,11 @@ pub fn select_programmes(mut paths: Vec<PathBuf>) -> Vec<PathBuf> {
     let mut seen: Vec<Vec<Item>> = Vec::new();
     paths.retain(|path| match read(path) {
         Ok(list) => {
-            let fresh = list.is_programme() && !seen.contains(&list.items);
+            let repeated = seen.iter().any(|items| {
+                items.len() == list.items.len()
+                    && items.iter().zip(&list.items).all(|(a, b)| a.repeats(b))
+            });
+            let fresh = list.is_programme() && !repeated;
             if fresh {
                 seen.push(list.items);
             }
@@ -225,7 +246,22 @@ fn play_item(item: &[u8]) -> Option<Item> {
                 pid: be16(entry, 1)?,
                 coding: *attributes.first()?,
                 stereo: attributes.get(1)? >> 4 == 3,
+                multichannel: matches!(attributes.get(1)? >> 4, 6 | 12),
+                language: language(attributes.get(2..5)),
             });
+        }
+    }
+    // Subtitles never decide whether the audio of a playlist can be read.
+    let mut subtitles = Vec::new();
+    for _ in 0..*table.get(6)? {
+        let (Some(entry), Some(attributes)) = (block(&mut entries), block(&mut entries)) else {
+            break;
+        };
+        if entry.first() == Some(&1)
+            && attributes.first() == Some(&0x90)
+            && let Some(pid) = be16(entry, 1)
+        {
+            subtitles.push((pid, language(attributes.get(1..4))));
         }
     }
     Some(Item {
@@ -233,7 +269,14 @@ fn play_item(item: &[u8]) -> Option<Item> {
         start,
         end,
         streams,
+        subtitles,
     })
+}
+
+fn language(code: Option<&[u8]>) -> String {
+    code.filter(|code| code.iter().all(u8::is_ascii_lowercase) && *code != b"und")
+        .map(|code| String::from_utf8_lossy(code).into_owned())
+        .unwrap_or_default()
 }
 
 /// Take one length-prefixed block and advance past it.

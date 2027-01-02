@@ -26,6 +26,10 @@ Playlists count at 45 kHz and packets at 90 kHz. Chapter boundaries are rounded 
 
 Seeking bisects the clip on the stream's own timestamps. It does not depend on the `CLIPINF` index.
 
+## Picture playback by a client
+
+`VideoDisc` describes the same programmes for a client that plays the picture itself: the clips in order with their start and duration, the chapters, and every audio and subtitle stream with its codec and language. A clip starts at the presentation time that its `CLIPINF` file states, because a player reports positions relative to it. The description opens no decoder. An encrypted disc is refused, and playlists that cannot be read are counted, not hidden.
+
 ## Evidence
 
 FFmpeg-encoded clips cover 16-bit and 24-bit PCM in stereo, 5.1 and 7.1, compared sample by sample with FFmpeg's decoder; `tests/fixtures/bluray` retains the generators. Three 3-second chapter openings from a real 24-bit/96 kHz disc were also identical to FFmpeg's output, and every chapter of two such discs was read at its beginning and its exact end. That does not establish other authoring tools, 192 kHz discs, multi-clip seamless branching on a real disc, or Windows and Linux execution.

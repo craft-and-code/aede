@@ -653,7 +653,7 @@ fn track_totals(catalog: &Catalog, tracks: impl IntoIterator<Item = Id>) -> stat
             .filter(|file| files.insert(file.id))
         {
             totals.files += 1;
-            totals.bytes = totals.bytes.saturating_add(file.size);
+            totals.bytes = totals.bytes.saturating_add(file.source_bytes());
         }
     }
     totals

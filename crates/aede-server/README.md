@@ -450,6 +450,7 @@ The optional `library_tools_v1` capability exposes explicit administrator mainte
 | --- | --- |
 | `/api/admin/v1/library-tools/credits` | GET paged exact-scope credits; POST add, exclude or restore |
 | `/api/admin/v1/library-tools/artist-merges` | GET shared filing choices; POST set or remove a rule for the next scan |
+| `/api/admin/v1/library-tools/disc-names` | GET entered names for an SACD or Blu-ray edition; POST replaces them for the next scan |
 | `/api/admin/v1/library-tools/integrity` | GET dated paged integrity evidence; POST explicit missing/all/resume check |
 | `/api/admin/v1/library-tools/integrity/duplicates` | GET retained whole-file, exact PCM or acoustic duplicate groups |
 | `/api/admin/v1/library-tools/forget` | GET exact paged preview; POST revision/filter-bound selective forgetting |

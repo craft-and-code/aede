@@ -48,6 +48,7 @@ pub mod credit_coverage;
 pub mod credit_edit;
 mod cue;
 pub mod data_image;
+pub mod disc_names;
 pub mod discogs;
 pub mod doctor;
 pub mod fanarttv;

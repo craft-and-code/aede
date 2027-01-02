@@ -57,11 +57,23 @@ pub struct ScannedFile {
 /// scans of the same library produce exactly the same identifiers. Without
 /// that, neither a readable diff nor a reproducible test is possible.
 pub fn build(
-    mut scanned: Vec<ScannedFile>,
+    scanned: Vec<ScannedFile>,
     roots: Vec<String>,
     scanned_at: u64,
     chosen: &[super::identity::Chosen],
 ) -> Catalog {
+    build_named(scanned, roots, scanned_at, chosen, &[])
+}
+
+/// [`build`], with the names entered for disc tracks that cannot be tagged.
+pub fn build_named(
+    mut scanned: Vec<ScannedFile>,
+    roots: Vec<String>,
+    scanned_at: u64,
+    chosen: &[super::identity::Chosen],
+    disc_names: &[crate::disc_names::DiscName],
+) -> Catalog {
+    let names = crate::disc_names::Names::new(disc_names);
     scanned.sort_by(|a, b| a.path.cmp(&b.path));
 
     // **Read before anything is interned.** Two spellings under one MusicBrainz
@@ -74,9 +86,11 @@ pub fn build(
 
     let mut builder = Builder::new(roots, scanned_at, aliases);
     for item in &scanned {
-        builder.add_file(item);
+        builder.add_file(item, &names);
     }
-    builder.finish()
+    let mut catalog = builder.finish();
+    names.date_releases(&mut catalog);
+    catalog
 }
 
 /// Interning state shared by every step of the construction.
@@ -140,7 +154,7 @@ impl Builder {
 
     /// Turns one scanned file into a file row, a track, and all the entities
     /// and links its tags imply.
-    fn add_file(&mut self, item: &ScannedFile) {
+    fn add_file(&mut self, item: &ScannedFile, names: &crate::disc_names::Names<'_>) {
         if let Some(image) = &item.tags.data_image {
             let timed = [crate::cue::FORMAT, crate::bluray::FORMAT];
             let file_id = if timed.contains(&image.filesystem.as_str()) {
@@ -149,6 +163,7 @@ impl Builder {
                 self.add_entities(item).file_id
             };
             for entry in &image.entries {
+                let entry = &names.chapter(&item.path, entry);
                 let child = ScannedFile {
                     path: if entry.is_timed() {
                         // The track coordinate is synthetic, but the edition
@@ -182,7 +197,14 @@ impl Builder {
             }
             return;
         }
-        let entities = self.add_entities(item);
+        // The file row keeps the tags as read; everything derived from them uses the entered names.
+        let file_id = self.add_physical_file(item);
+        let named = names.sacd(&item.path, &item.tags).map(|tags| ScannedFile {
+            tags,
+            ..item.clone()
+        });
+        let item = named.as_ref().unwrap_or(item);
+        let entities = self.add_entities_for(item, Some(file_id));
         let entries = item
             .tags
             .sacd

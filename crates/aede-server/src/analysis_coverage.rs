@@ -249,7 +249,7 @@ pub(super) fn sorted_page(
             count
         };
         let integrity = if sort == SortColumn::Integrity { integrity } else { album_integrity(c, &records, &r.track_ids)? };
-        Ok(json!({"integrity":integrity,"reference":reference_of(c,EntityKind::Release,r.id)?,"title":r.title,"artist":r.album_artist_id.and_then(|id|c.artist(id)).map(|a|a.name.as_str()),"tracks":r.track_ids.len(),"current":counts.current,"stale":counts.stale,"failed":counts.failed,"missing":counts.missing,"spectra":spectra}))
+        Ok(json!({"integrity":integrity,"reference":reference_of(c,EntityKind::Release,r.id)?,"title":r.title,"artist":r.album_artist_id.and_then(|id|c.artist(id)).map(|a|a.name.as_str()),"compilation":r.is_compilation,"tracks":r.track_ids.len(),"current":counts.current,"stale":counts.stale,"failed":counts.failed,"missing":counts.missing,"spectra":spectra}))
     }).collect::<Result<Vec<_>,ApiError>>()?;
     Ok(
         json!({"items":items,"total":total,"offset":offset,"limit":limit,"scanned_at":c.scanned_at,"summary":{"files":c.files.len(),"current":summary.current,"stale":summary.stale,"failed":summary.failed,"missing":summary.missing}}),
