@@ -135,6 +135,7 @@ fn command_test_state() -> ApiState {
         artwork_slots: Arc::new(tokio::sync::Semaphore::new(crate::MAX_ARTWORK_TRANSFERS)),
         player_profiles: Arc::new(std::sync::Mutex::new(std::collections::BTreeSet::new())),
         audio_features: Arc::new(crate::audio_features::FeatureState::default()),
+        waveform_retry_delays: Default::default(),
         missing_covers: Arc::new(crate::missing_cover_cache::CoverService::default()),
         inspection_slots: Arc::new(tokio::sync::Semaphore::new(2)),
         #[cfg(feature = "fetch")]

@@ -2,6 +2,44 @@ use super::*;
 use crate::accounts_test_support::{ADMIN_TOKEN, Fixture, http};
 use crate::playback_test_support::install_wav;
 use crate::test_support::{encoded, start_server, test_runtime};
+
+#[test]
+fn a_decode_budget_refusal_expires_and_applies_only_to_the_same_revision() {
+    let delays = RetryDelays::default();
+    let now = Instant::now();
+    delays.delay(11, now);
+    assert!(delays.pending(11, now));
+    assert!(!delays.pending(12, now));
+    assert!(delays.pending(11, now + RetryDelays::DELAY - Duration::from_millis(1)));
+    assert!(!delays.pending(11, now + RetryDelays::DELAY));
+}
+
+#[test]
+#[cfg(unix)]
+fn an_over_budget_revision_temporarily_refuses_the_same_http_request() {
+    test_runtime().block_on(async {
+        let fixture = Fixture::new();
+        let track = install_wav(&fixture, 16_000).await;
+        let reference = EntityRef::parse_token(&track.reference).unwrap();
+        let source = {
+            let catalog = fixture.0.catalog.read().await;
+            source_from_catalog(catalog.as_ref().unwrap(), &reference).unwrap()
+        };
+        let revision = source_revision(&source).unwrap();
+        fixture
+            .0
+            .waveform_retry_delays
+            .delay(version(&source, &revision), Instant::now());
+        let (address, server) = start_server(fixture.0.clone()).await;
+        let path = format!("/api/v1/waveform?ref={}", encoded(&track.reference));
+        let (status, body, _) = http(address, "GET", &path, Some(ADMIN_TOKEN), "");
+        assert_eq!(status, 409, "{body}");
+        assert_eq!(body["error"]["code"], "waveform_unavailable");
+        assert!(!fixture.0.data_dir.join("waveforms").exists());
+        server.abort();
+    });
+}
+
 #[test]
 fn legacy_decoder_waveform_is_recomputed_without_deleting_the_old_artifact() {
     test_runtime().block_on(async {
