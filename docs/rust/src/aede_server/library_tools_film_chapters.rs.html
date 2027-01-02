@@ -1,0 +1,140 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="generator" content="rustdoc"><meta name="description" content="Source of the Rust file `crates/aede-server/src/library_tools_film_chapters.rs`."><title>library_tools_film_chapters.rs - source</title><script>if(window.location.protocol!=="file:")document.head.insertAdjacentHTML("beforeend","SourceSerif4-Regular-6b053e98.ttf.woff2,FiraSans-Italic-81dc35de.woff2,FiraSans-Regular-0fe48ade.woff2,FiraSans-MediumItalic-ccf7e434.woff2,FiraSans-Medium-e1aa3f0a.woff2,SourceCodePro-Regular-8badfe75.ttf.woff2,SourceCodePro-Semibold-aa29a496.ttf.woff2".split(",").map(f=>`<link rel="preload" as="font" type="font/woff2" crossorigin href="../../static.files/${f}">`).join(""))</script><link rel="stylesheet" href="../../static.files/normalize-9960930a.css"><link rel="stylesheet" href="../../static.files/rustdoc-84e720fa.css"><meta name="rustdoc-vars" data-root-path="../../" data-static-root-path="../../static.files/" data-current-crate="aede_server" data-themes="" data-resource-suffix="" data-rustdoc-version="1.89.0 (29483883e 2025-08-04)" data-channel="1.89.0" data-search-js="search-92309212.js" data-settings-js="settings-5514c975.js" ><script src="../../static.files/storage-4e99c027.js"></script><script defer src="../../static.files/src-script-813739b1.js"></script><script defer src="../../src-files.js"></script><script defer src="../../static.files/main-fd3af306.js"></script><noscript><link rel="stylesheet" href="../../static.files/noscript-32bb7600.css"></noscript><link rel="alternate icon" type="image/png" href="../../static.files/favicon-32x32-6580c154.png"><link rel="icon" type="image/svg+xml" href="../../static.files/favicon-044be391.svg"></head><body class="rustdoc src"><!--[if lte IE 11]><div class="warning">This old browser is unsupported and will most likely display funky things.</div><![endif]--><nav class="sidebar"><div class="src-sidebar-title"><h2>Files</h2></div></nav><div class="sidebar-resizer" title="Drag to resize sidebar"></div><main><rustdoc-search></rustdoc-search><section id="main-content" class="content"><div class="main-heading"><h1><div class="sub-heading">aede_server/</div>library_tools_film_chapters.rs</h1><rustdoc-toolbar></rustdoc-toolbar></div><div class="example-wrap digits-3"><pre class="rust"><code><a href=#1 id=1 data-nosnippet>1</a><span class="doccomment">//! Whether a film is listed as one track or by its chapters. The choice is saved apart from the
+<a href=#2 id=2 data-nosnippet>2</a>//! film and applied by the next scan; ratings and notes stay with the track they were given to.
+<a href=#3 id=3 data-nosnippet>3</a></span><span class="kw">use super</span>::<span class="kw-2">*</span>;
+<a href=#4 id=4 data-nosnippet>4</a><span class="kw">use </span>aede_core::film_chapters;
+<a href=#5 id=5 data-nosnippet>5</a><span class="kw">use </span>std::collections::BTreeMap;
+<a href=#6 id=6 data-nosnippet>6</a>
+<a href=#7 id=7 data-nosnippet>7</a><span class="attr">#[derive(Deserialize)]
+<a href=#8 id=8 data-nosnippet>8</a>#[serde(deny_unknown_fields)]
+<a href=#9 id=9 data-nosnippet>9</a></span><span class="kw">struct </span>Edit {
+<a href=#10 id=10 data-nosnippet>10</a>    reference: String,
+<a href=#11 id=11 data-nosnippet>11</a>    split: bool,
+<a href=#12 id=12 data-nosnippet>12</a>}
+<a href=#13 id=13 data-nosnippet>13</a><span class="attr">#[derive(Deserialize)]
+<a href=#14 id=14 data-nosnippet>14</a>#[serde(deny_unknown_fields)]
+<a href=#15 id=15 data-nosnippet>15</a></span><span class="kw">struct </span>Selected {
+<a href=#16 id=16 data-nosnippet>16</a>    <span class="attr">#[serde(rename = <span class="string">"ref"</span>)]
+<a href=#17 id=17 data-nosnippet>17</a>    </span>reference: String,
+<a href=#18 id=18 data-nosnippet>18</a>}
+<a href=#19 id=19 data-nosnippet>19</a>
+<a href=#20 id=20 data-nosnippet>20</a><span class="kw">pub</span>(<span class="kw">super</span>) <span class="kw">fn </span>routes() -&gt; Router&lt;ApiState&gt; {
+<a href=#21 id=21 data-nosnippet>21</a>    Router::new().route(
+<a href=#22 id=22 data-nosnippet>22</a>        <span class="string">"/api/admin/v1/library-tools/film-chapters"</span>,
+<a href=#23 id=23 data-nosnippet>23</a>        get(read).post(edit),
+<a href=#24 id=24 data-nosnippet>24</a>    )
+<a href=#25 id=25 data-nosnippet>25</a>}
+<a href=#26 id=26 data-nosnippet>26</a>
+<a href=#27 id=27 data-nosnippet>27</a><span class="doccomment">/// The files behind one track or edition, each with its catalogue tracks.
+<a href=#28 id=28 data-nosnippet>28</a></span><span class="kw">fn </span>files(catalog: <span class="kw-2">&amp;</span>Catalog, token: <span class="kw-2">&amp;</span>str) -&gt; <span class="prelude-ty">Result</span>&lt;BTreeMap&lt;Id, Vec&lt;Id&gt;&gt;, ApiError&gt; {
+<a href=#29 id=29 data-nosnippet>29</a>    bounded_text(token, <span class="string">"ref"</span>, MAX_REFERENCE_BYTES)<span class="question-mark">?</span>;
+<a href=#30 id=30 data-nosnippet>30</a>    <span class="kw">let </span>missing = || {
+<a href=#31 id=31 data-nosnippet>31</a>        error(
+<a href=#32 id=32 data-nosnippet>32</a>            StatusCode::NOT_FOUND,
+<a href=#33 id=33 data-nosnippet>33</a>            <span class="string">"entity_not_found"</span>,
+<a href=#34 id=34 data-nosnippet>34</a>            <span class="string">"no track or edition matches this reference"</span>,
+<a href=#35 id=35 data-nosnippet>35</a>        )
+<a href=#36 id=36 data-nosnippet>36</a>    };
+<a href=#37 id=37 data-nosnippet>37</a>    <span class="kw">let </span>reference = EntityRef::parse_token(token).ok_or_else(missing)<span class="question-mark">?</span>;
+<a href=#38 id=38 data-nosnippet>38</a>    <span class="kw">let </span>id = reference.resolve(catalog).ok_or_else(missing)<span class="question-mark">?</span>;
+<a href=#39 id=39 data-nosnippet>39</a>    <span class="kw">let </span>tracks = <span class="kw">match </span>reference.kind {
+<a href=#40 id=40 data-nosnippet>40</a>        EntityKind::Track =&gt; <span class="macro">vec!</span>[id],
+<a href=#41 id=41 data-nosnippet>41</a>        EntityKind::Release =&gt; catalog.release(id).ok_or_else(missing)<span class="question-mark">?</span>.track_ids.clone(),
+<a href=#42 id=42 data-nosnippet>42</a>        <span class="kw">_ </span>=&gt; <span class="kw">return </span><span class="prelude-val">Err</span>(refused(<span class="string">"select a track or an edition"</span>)),
+<a href=#43 id=43 data-nosnippet>43</a>    };
+<a href=#44 id=44 data-nosnippet>44</a>    <span class="kw">let </span><span class="kw-2">mut </span>files = BTreeMap::&lt;Id, Vec&lt;Id&gt;&gt;::new();
+<a href=#45 id=45 data-nosnippet>45</a>    <span class="kw">for </span>track <span class="kw">in </span>tracks.iter().filter_map(|<span class="kw-2">&amp;</span>id| catalog.track(id)) {
+<a href=#46 id=46 data-nosnippet>46</a>        files.entry(track.file_id).or_default().push(track.id);
+<a href=#47 id=47 data-nosnippet>47</a>    }
+<a href=#48 id=48 data-nosnippet>48</a>    <span class="prelude-val">Ok</span>(files)
+<a href=#49 id=49 data-nosnippet>49</a>}
+<a href=#50 id=50 data-nosnippet>50</a>
+<a href=#51 id=51 data-nosnippet>51</a><span class="doccomment">/// Whether someone rated, annotated or listed one of these tracks.
+<a href=#52 id=52 data-nosnippet>52</a></span><span class="kw">fn </span>stated(held: <span class="kw-2">&amp;</span>Held, tracks: <span class="kw-2">&amp;</span>[Id]) -&gt; bool {
+<a href=#53 id=53 data-nosnippet>53</a>    <span class="kw">let </span>references: Vec&lt;<span class="kw">_</span>&gt; = tracks
+<a href=#54 id=54 data-nosnippet>54</a>        .iter()
+<a href=#55 id=55 data-nosnippet>55</a>        .filter_map(|<span class="kw-2">&amp;</span>id| EntityRef::of(<span class="kw-2">&amp;</span>held.catalog, EntityKind::Track, id))
+<a href=#56 id=56 data-nosnippet>56</a>        .collect();
+<a href=#57 id=57 data-nosnippet>57</a>    <span class="kw">let </span>personal = <span class="kw-2">&amp;</span>held.personal;
+<a href=#58 id=58 data-nosnippet>58</a>    personal
+<a href=#59 id=59 data-nosnippet>59</a>        .annotations
+<a href=#60 id=60 data-nosnippet>60</a>        .iter()
+<a href=#61 id=61 data-nosnippet>61</a>        .any(|row| references.contains(<span class="kw-2">&amp;</span>row.target))
+<a href=#62 id=62 data-nosnippet>62</a>        || personal
+<a href=#63 id=63 data-nosnippet>63</a>            .playlists
+<a href=#64 id=64 data-nosnippet>64</a>            .iter()
+<a href=#65 id=65 data-nosnippet>65</a>            .any(|list| list.tracks.iter().any(|track| references.contains(track)))
+<a href=#66 id=66 data-nosnippet>66</a>}
+<a href=#67 id=67 data-nosnippet>67</a>
+<a href=#68 id=68 data-nosnippet>68</a><span class="kw">async fn </span>read(
+<a href=#69 id=69 data-nosnippet>69</a>    State(state): State&lt;ApiState&gt;,
+<a href=#70 id=70 data-nosnippet>70</a>    input: <span class="prelude-ty">Result</span>&lt;Query&lt;Selected&gt;, QueryRejection&gt;,
+<a href=#71 id=71 data-nosnippet>71</a>    request: Request,
+<a href=#72 id=72 data-nosnippet>72</a>) -&gt; <span class="prelude-ty">Result</span>&lt;Json&lt;Value&gt;, ApiError&gt; {
+<a href=#73 id=73 data-nosnippet>73</a>    <span class="kw">let </span>access = access(<span class="kw-2">&amp;</span>state, <span class="kw-2">&amp;</span>request)<span class="question-mark">?</span>;
+<a href=#74 id=74 data-nosnippet>74</a>    <span class="kw">let </span>Query(selected) = input.map_err(|rejection| invalid_query(rejection.body_text()))<span class="question-mark">?</span>;
+<a href=#75 id=75 data-nosnippet>75</a>    personal::empty_body(<span class="kw-2">&amp;</span>personal::body(request).<span class="kw">await</span><span class="question-mark">?</span>)<span class="question-mark">?</span>;
+<a href=#76 id=76 data-nosnippet>76</a>    inspection::inspect(state, <span class="kw">move </span>|state| {
+<a href=#77 id=77 data-nosnippet>77</a>        <span class="kw">let </span>held = held_read(state, <span class="kw-2">&amp;</span>access)<span class="question-mark">?</span>;
+<a href=#78 id=78 data-nosnippet>78</a>        <span class="kw">let </span><span class="kw-2">mut </span>items = Vec::new();
+<a href=#79 id=79 data-nosnippet>79</a>        <span class="kw">for </span>(file, tracks) <span class="kw">in </span>files(<span class="kw-2">&amp;</span>held.catalog, <span class="kw-2">&amp;</span>selected.reference)<span class="question-mark">? </span>{
+<a href=#80 id=80 data-nosnippet>80</a>            <span class="kw">let </span>(<span class="prelude-val">Some</span>(file), <span class="prelude-val">Some</span>(<span class="kw-2">&amp;</span>track)) = (held.catalog.file(file), tracks.first()) <span class="kw">else </span>{
+<a href=#81 id=81 data-nosnippet>81</a>                <span class="kw">continue</span>;
+<a href=#82 id=82 data-nosnippet>82</a>            };
+<a href=#83 id=83 data-nosnippet>83</a>            <span class="kw">let </span>chosen = held.personal.split_films.contains(<span class="kw-2">&amp;</span>file.path);
+<a href=#84 id=84 data-nosnippet>84</a>            <span class="comment">// An absent drive or a damaged film offers no division, but a choice can be undone.
+<a href=#85 id=85 data-nosnippet>85</a>            </span><span class="kw">let </span>count = film_chapters::count(file).ok().flatten();
+<a href=#86 id=86 data-nosnippet>86</a>            <span class="kw">if </span>count.is_none() &amp;&amp; !chosen {
+<a href=#87 id=87 data-nosnippet>87</a>                <span class="kw">continue</span>;
+<a href=#88 id=88 data-nosnippet>88</a>            }
+<a href=#89 id=89 data-nosnippet>89</a>            <span class="kw">let </span>(chapters, named) = count.unwrap_or_default();
+<a href=#90 id=90 data-nosnippet>90</a>            <span class="kw">let </span><span class="prelude-val">Some</span>(reference) =
+<a href=#91 id=91 data-nosnippet>91</a>                <span class="kw">crate</span>::catalog::reference(<span class="kw-2">&amp;</span>held.catalog, EntityKind::Track, track)
+<a href=#92 id=92 data-nosnippet>92</a>            <span class="kw">else </span>{
+<a href=#93 id=93 data-nosnippet>93</a>                <span class="kw">continue</span>;
+<a href=#94 id=94 data-nosnippet>94</a>            };
+<a href=#95 id=95 data-nosnippet>95</a>            items.push(<span class="macro">value!</span>({
+<a href=#96 id=96 data-nosnippet>96</a>                <span class="string">"reference"</span>: reference,
+<a href=#97 id=97 data-nosnippet>97</a>                <span class="string">"name"</span>: std::path::Path::new(<span class="kw-2">&amp;</span>file.path)
+<a href=#98 id=98 data-nosnippet>98</a>                    .file_name()
+<a href=#99 id=99 data-nosnippet>99</a>                    .map(|name| name.to_string_lossy()),
+<a href=#100 id=100 data-nosnippet>100</a>                <span class="string">"chapters"</span>: chapters,
+<a href=#101 id=101 data-nosnippet>101</a>                <span class="string">"named"</span>: named,
+<a href=#102 id=102 data-nosnippet>102</a>                <span class="string">"split"</span>: chosen,
+<a href=#103 id=103 data-nosnippet>103</a>                <span class="string">"listed"</span>: film_chapters::is_split(file),
+<a href=#104 id=104 data-nosnippet>104</a>                <span class="string">"personal"</span>: stated(<span class="kw-2">&amp;</span>held, <span class="kw-2">&amp;</span>tracks),
+<a href=#105 id=105 data-nosnippet>105</a>            }));
+<a href=#106 id=106 data-nosnippet>106</a>        }
+<a href=#107 id=107 data-nosnippet>107</a>        confirm(state, <span class="kw-2">&amp;</span>access)<span class="question-mark">?</span>;
+<a href=#108 id=108 data-nosnippet>108</a>        <span class="prelude-val">Ok</span>(<span class="macro">value!</span>({<span class="string">"reference"</span>: selected.reference, <span class="string">"items"</span>: items}))
+<a href=#109 id=109 data-nosnippet>109</a>    })
+<a href=#110 id=110 data-nosnippet>110</a>    .<span class="kw">await
+<a href=#111 id=111 data-nosnippet>111</a></span>}
+<a href=#112 id=112 data-nosnippet>112</a>
+<a href=#113 id=113 data-nosnippet>113</a><span class="kw">async fn </span>edit(State(state): State&lt;ApiState&gt;, request: Request) -&gt; <span class="prelude-ty">Result</span>&lt;Json&lt;Value&gt;, ApiError&gt; {
+<a href=#114 id=114 data-nosnippet>114</a>    <span class="kw">let </span>access = access(<span class="kw-2">&amp;</span>state, <span class="kw-2">&amp;</span>request)<span class="question-mark">?</span>;
+<a href=#115 id=115 data-nosnippet>115</a>    personal::no_query(<span class="kw-2">&amp;</span>request)<span class="question-mark">?</span>;
+<a href=#116 id=116 data-nosnippet>116</a>    <span class="kw">let </span>edit: Edit = personal::json_body(request).<span class="kw">await</span><span class="question-mark">?</span>;
+<a href=#117 id=117 data-nosnippet>117</a>    inspection::inspect(state, <span class="kw">move </span>|state| {
+<a href=#118 id=118 data-nosnippet>118</a>        <span class="kw">let </span><span class="kw-2">mut </span>held = held(state, <span class="kw-2">&amp;</span>access)<span class="question-mark">?</span>;
+<a href=#119 id=119 data-nosnippet>119</a>        <span class="kw">let </span>found = files(<span class="kw-2">&amp;</span>held.catalog, <span class="kw-2">&amp;</span>edit.reference)<span class="question-mark">?</span>;
+<a href=#120 id=120 data-nosnippet>120</a>        <span class="kw">let </span><span class="kw-2">mut </span>found = found.keys().filter_map(|<span class="kw-2">&amp;</span>id| held.catalog.file(id));
+<a href=#121 id=121 data-nosnippet>121</a>        <span class="kw">let </span>(<span class="prelude-val">Some</span>(file), <span class="prelude-val">None</span>) = (found.next(), found.next()) <span class="kw">else </span>{
+<a href=#122 id=122 data-nosnippet>122</a>            <span class="kw">return </span><span class="prelude-val">Err</span>(refused(<span class="string">"select a track of one film"</span>));
+<a href=#123 id=123 data-nosnippet>123</a>        };
+<a href=#124 id=124 data-nosnippet>124</a>        <span class="kw">if </span>edit.split &amp;&amp; film_chapters::count(file).ok().flatten().is_none() {
+<a href=#125 id=125 data-nosnippet>125</a>            <span class="kw">return </span><span class="prelude-val">Err</span>(error(
+<a href=#126 id=126 data-nosnippet>126</a>                StatusCode::CONFLICT,
+<a href=#127 id=127 data-nosnippet>127</a>                <span class="string">"film_chapters_unsupported"</span>,
+<a href=#128 id=128 data-nosnippet>128</a>                <span class="string">"this file has no chapters that can be listed as tracks"</span>,
+<a href=#129 id=129 data-nosnippet>129</a>            ));
+<a href=#130 id=130 data-nosnippet>130</a>        }
+<a href=#131 id=131 data-nosnippet>131</a>        <span class="kw">let </span>path = file.path.clone();
+<a href=#132 id=132 data-nosnippet>132</a>        <span class="kw">let </span>saved = film_chapters::set(<span class="kw-2">&amp;mut </span>held.personal.split_films, <span class="kw-2">&amp;</span>path, edit.split);
+<a href=#133 id=133 data-nosnippet>133</a>        confirm(state, <span class="kw-2">&amp;</span>access)<span class="question-mark">?</span>;
+<a href=#134 id=134 data-nosnippet>134</a>        <span class="kw">if </span>saved {
+<a href=#135 id=135 data-nosnippet>135</a>            user::save(<span class="kw-2">&amp;</span>held.personal, <span class="kw-2">&amp;</span>user::user_path(<span class="kw-2">&amp;</span>state.data_dir)).map_err(|<span class="kw">_</span>| storage())<span class="question-mark">?</span>;
+<a href=#136 id=136 data-nosnippet>136</a>        }
+<a href=#137 id=137 data-nosnippet>137</a>        <span class="prelude-val">Ok</span>(<span class="macro">value!</span>({<span class="string">"saved"</span>: saved, <span class="string">"scan_required"</span>: saved}))
+<a href=#138 id=138 data-nosnippet>138</a>    })
+<a href=#139 id=139 data-nosnippet>139</a>    .<span class="kw">await
+<a href=#140 id=140 data-nosnippet>140</a></span>}</code></pre></div></section></main></body></html>

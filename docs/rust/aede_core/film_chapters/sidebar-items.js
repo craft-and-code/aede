@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"fn":["is_split","set"]};
+window.SIDEBAR_ITEMS = {"fn":["count","is_split","set"]};
