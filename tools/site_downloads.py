@@ -29,8 +29,13 @@ def release_badge(release):
     width = label_width + value_width
     return f'''<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="20" role="img" aria-labelledby="badge-title">
   <title id="badge-title">download: {version}</title>
-  <rect width="{width}" height="20" fill="#555"/>
-  <rect x="{label_width}" width="{value_width}" height="20" fill="#e8fa52"/>
+  <clipPath id="badge-shape">
+    <rect width="{width}" height="20" rx="3"/>
+  </clipPath>
+  <g clip-path="url(#badge-shape)">
+    <rect width="{width}" height="20" fill="#555"/>
+    <rect x="{label_width}" width="{value_width}" height="20" fill="#e8fa52"/>
+  </g>
   <g font-family="Verdana, sans-serif" font-size="11" text-anchor="middle">
     <text fill="#fff" x="{label_width / 2}" y="14">download</text>
     <text fill="#0e0e0d" x="{label_width + value_width / 2}" y="14">{version}</text>
