@@ -22,3 +22,7 @@ The [native ALAC corpus](native-alac/README.md) adds original ALAC16 mono/44.1 k
 - `opus-family1-6.opus` SHA-256: `09219ce0a150457ac247970ab0210bfae96d63f6e0066c16f524945c2b06be7e`
 - `opus-family1-7.opus` SHA-256: `b7e5a2539e6c211842d4063f5b26d99334691d6ce707f607060e133f99fb7ad7`
 - `opus-family1-8.opus` SHA-256: `4c095766ef25add8ca2e7be61c90cf1c2917b2de5dc1c2d65013c5e104ed89e6`
+
+## Blu-ray programmes
+
+`bluray/generate.sh` encodes synthetic tones as Blu-ray PCM clips with FFmpeg and decodes them again as independent references. `bluray/generate-playlists.py` writes the playlists used by catalogue tests. The tests need neither tool.

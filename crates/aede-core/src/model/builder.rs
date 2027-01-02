@@ -142,17 +142,19 @@ impl Builder {
     /// and links its tags imply.
     fn add_file(&mut self, item: &ScannedFile) {
         if let Some(image) = &item.tags.data_image {
-            let file_id = if image.filesystem == crate::cue::FORMAT {
+            let timed = [crate::cue::FORMAT, crate::bluray::FORMAT];
+            let file_id = if timed.contains(&image.filesystem.as_str()) {
                 self.add_physical_file(item)
             } else {
                 self.add_entities(item).file_id
             };
             for entry in &image.entries {
                 let child = ScannedFile {
-                    path: if entry.is_cue() {
+                    path: if entry.is_timed() {
                         // The track coordinate is synthetic, but the edition
                         // and its cover still belong to the physical folder.
-                        std::path::Path::new(text::folder(&item.path))
+                        crate::bluray::disc_folder(std::path::Path::new(&item.path))
+                            .unwrap_or_else(|| std::path::Path::new(text::folder(&item.path)))
                     } else {
                         std::path::Path::new(&item.path)
                     }
@@ -162,7 +164,10 @@ impl Builder {
                     size: entry.size,
                     mtime: item.mtime,
                     tags: entry.tags.clone(),
-                    folder_cover: entry.is_cue().then(|| item.folder_cover.clone()).flatten(),
+                    folder_cover: entry
+                        .is_timed()
+                        .then(|| item.folder_cover.clone())
+                        .flatten(),
                     sidecar: None,
                     integrity: None,
                     fingerprint: None,
@@ -320,6 +325,13 @@ impl Builder {
                     .sacd
                     .as_ref()
                     .map(|_| filename_track(&item.path).1.to_owned())
+            })
+            .or_else(|| {
+                // A disc states no album title in the fields read here; its
+                // folder is the only local name, as an image's file name is.
+                (tags.properties.container == crate::bluray::FORMAT)
+                    .then(|| text::file_name(folder).to_owned())
+                    .filter(|name| !name.trim().is_empty())
             })?;
 
         let album_artist = if is_compilation {
@@ -477,12 +489,14 @@ impl Builder {
             &title,
             mbid,
             entry.map(|entry| entry.selection),
-            image_member.filter(|member| member.is_cue()).map(|member| {
-                crate::data_image::key(
-                    &self.catalog.files[entities.file_id as usize].path,
-                    &member.path,
-                )
-            }),
+            image_member
+                .filter(|member| member.is_timed())
+                .map(|member| {
+                    crate::data_image::key(
+                        &self.catalog.files[entities.file_id as usize].path,
+                        &member.path,
+                    )
+                }),
         );
         let track_id = self.catalog.tracks.len() as Id;
         self.catalog.tracks.push(Track {

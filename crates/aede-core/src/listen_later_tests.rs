@@ -374,6 +374,7 @@ fn moving_cue_boundaries_retires_coverage_and_completion_for_the_previous_slice(
     catalog.files[file].data_image = Some(crate::data_image::Metadata {
         filesystem: crate::cue::FORMAT.into(),
         entries: vec![crate::data_image::Entry {
+            chapter: None,
             path: member.into(),
             size: catalog.files[file].size,
             tags: Default::default(),

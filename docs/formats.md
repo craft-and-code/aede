@@ -14,11 +14,12 @@ The primary readers handle these containers:
 | Ogg | Vorbis, Opus, FLAC | Vorbis Comment, FLAC picture indication | FLAC STREAMINFO or codec-specific granule timing |
 | DSF / DFF | Raw DSD, DST in DFF | Bounded ID3 | Source bits or counted DST frames |
 | SACD ISO | Raw DSD or DST | Declared album/track text | Timed track list |
+| Blu-ray folder | LPCM | None; the folder names the album | Playlist chapters |
 | WAV | PCM | `LIST/INFO`, `id3 ` chunk | `fmt ` + `data` |
 | AIFF / AIFC | PCM | `NAME`/`AUTH`, `ID3 ` chunk | `COMM` |
 | Matroska / WebM | FLAC, ALAC, AAC, PCM, Vorbis, Opus, MPEG audio | Segment title, Matroska tags | Source clock / container duration |
 
-Extensions: `.flac`, `.mp3`, `.m4a`, `.m4b`, `.mp4`, `.alac`, `.ogg`, `.oga`, `.opus`, `.wav`, `.wave`, `.aif`, `.aiff`, `.aifc`, `.mka`, `.mkv`, `.webm`, `.weba`, `.dsf`, `.dff`, `.iso`.
+Extensions: `.flac`, `.mp3`, `.m4a`, `.m4b`, `.mp4`, `.alac`, `.ogg`, `.oga`, `.opus`, `.wav`, `.wave`, `.aif`, `.aiff`, `.aifc`, `.mka`, `.mkv`, `.webm`, `.weba`, `.dsf`, `.dff`, `.iso`. A `BDMV` folder is read through its playlists; see [Blu-ray folders](cli/scan.md#blu-ray-folders).
 
 Other recognized formats are read through the `lofty` fallback when a primary reader does not match:
 

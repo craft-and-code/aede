@@ -162,10 +162,14 @@ pub(super) async fn inspect<T: Send + 'static>(
         // selection before returning that generic decoder error to the client.
         if let Some(member) = &source.image_member {
             member
-                .validate_cue_source(&source.path)
+                .validate_timed_source(&source.path)
                 .map_err(|message| {
-                    eprintln!("waveform CUE validation failed: {message}");
-                    failure("CUE source changed or unavailable; rescan first")
+                    eprintln!("waveform timed source validation failed: {message}");
+                    failure(if member.is_cue() {
+                        "CUE source changed or unavailable; rescan first"
+                    } else {
+                        "track source changed or unavailable; rescan first"
+                    })
                 })?;
         }
         ensure_current(&source, &revision)?;
@@ -179,6 +183,17 @@ fn source_revision(source: &TrackSource) -> Result<SourceRevision, ApiError> {
     let metadata = validated_source_metadata(source)
         .map_err(|_| failure("source changed or unavailable; rescan first"))?;
     let evidence = aede_audio::loudness::file_revision(&metadata);
+    if source
+        .image_member
+        .as_ref()
+        .is_some_and(|member| member.is_timed() && !member.is_cue())
+    {
+        // A playlist stamp only identifies the playlist, not its audio clips.
+        return Ok(SourceRevision {
+            evidence,
+            cacheable: false,
+        });
+    }
     #[cfg(windows)]
     let revision = match windows_revision::change_time(&source.path, &metadata) {
         Some(change_time) => SourceRevision {

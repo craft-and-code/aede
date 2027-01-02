@@ -124,6 +124,7 @@ fn m0_audit_image_export_directories_stay_distinct_across_watched_roots() {
                                 .into_iter()
                                 .enumerate()
                                 .map(|(index, member)| crate::data_image::Entry {
+                                    chapter: None,
                                     path: format!("Album/{:02}.flac", index + 1),
                                     size: member.size,
                                     tags: member.tags,
@@ -236,6 +237,7 @@ fn m0_audit_image_export_directories_stay_distinct_across_watched_roots() {
                 tags.fields.remove("album");
                 tags.insert("album", "Image edition");
                 crate::data_image::Entry {
+                    chapter: None,
                     path: format!("Album/{:02}.flac", index + 1),
                     size: member.size,
                     tags,
@@ -621,6 +623,7 @@ fn legacy_flac_image_members_use_their_own_extension_for_copy_planning() {
         tags.properties.container = container.into();
         tags.properties.lossless = true;
         crate::data_image::Entry {
+            chapter: None,
             path: path.into(),
             size: 1000,
             tags,

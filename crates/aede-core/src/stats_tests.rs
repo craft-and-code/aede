@@ -128,6 +128,7 @@ fn m2_storage_bytes_audit_decade_totals_count_shared_physical_sources_once() {
             size,
             tags: member.tags,
             cue: None,
+            chapter: None,
         }
     })
     .collect();
@@ -682,6 +683,7 @@ fn m0_audit_genre_rankings_and_completeness_include_edition_membership_once() {
                     ..Default::default()
                 },
                 cue: None,
+                chapter: None,
             })
             .collect(),
     });
@@ -701,6 +703,7 @@ fn m0_audit_genre_rankings_and_completeness_include_edition_membership_once() {
     cue.data_image = Some(data_image::Metadata {
         filesystem: crate::cue::FORMAT.into(),
         entries: vec![data_image::Entry {
+            chapter: None,
             path: "cue-track-01".into(),
             size: cue.size,
             tags: RawTags {
@@ -907,12 +910,14 @@ fn m0_audit_cover_completeness_and_diagnosis_use_each_members_artwork_presence()
                         size: 3000,
                         tags: source("A", "Image album A", member_art).tags,
                         cue: None,
+                        chapter: None,
                     },
                     crate::data_image::Entry {
                         path: "B/01.flac".into(),
                         size: 3000,
                         tags: source("B", "Image album B", false).tags,
                         cue: None,
+                        chapter: None,
                     },
                 ],
             });
@@ -927,6 +932,7 @@ fn m0_audit_cover_completeness_and_diagnosis_use_each_members_artwork_presence()
             cue.tags.data_image = Some(crate::data_image::Metadata {
                 filesystem: crate::cue::FORMAT.into(),
                 entries: vec![crate::data_image::Entry {
+                    chapter: None,
                     path: "cue-track-01".into(),
                     size: cue.size,
                     tags: cue_tags,

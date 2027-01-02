@@ -513,12 +513,14 @@ fn m0_audit_query_exports_preserve_selected_programme_formats_and_physical_evide
                 size: 500,
                 tags: source("First", "Image album", flac, 500).tags,
                 cue: None,
+                chapter: None,
             },
             crate::data_image::Entry {
                 path: "Album/02.mp3".into(),
                 size: 600,
                 tags: source("Second", "Image album", mp3, 600).tags,
                 cue: None,
+                chapter: None,
             },
         ],
     });
@@ -526,6 +528,7 @@ fn m0_audit_query_exports_preserve_selected_programme_formats_and_physical_evide
     cue.tags.data_image = Some(crate::data_image::Metadata {
         filesystem: crate::cue::FORMAT.into(),
         entries: vec![crate::data_image::Entry {
+            chapter: None,
             path: "cue-track-01".into(),
             size: 30_000,
             tags: source("CUE song", "CUE album", ape, 30_000).tags,

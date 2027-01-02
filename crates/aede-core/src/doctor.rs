@@ -189,10 +189,10 @@ fn announced_tags<'a>(
     catalog: &'a Catalog,
     track: &model::Track,
 ) -> Option<&'a BTreeMap<String, Vec<String>>> {
-    // CUE programmes share their source's declared totals. An ordinary image
+    // Timed programmes share their source's declared totals. An ordinary image
     // member has its own tags and must not inherit its container's numbering.
     match catalog.image_entry(track) {
-        Some(entry) if !entry.is_cue() => Some(&entry.tags.fields),
+        Some(entry) if !entry.is_timed() => Some(&entry.tags.fields),
         _ => catalog.file(track.file_id).map(|file| &file.tags),
     }
 }
@@ -352,6 +352,14 @@ fn check_tracks(catalog: &Catalog, issues: &mut Vec<Issue>) {
             } else if cue.is_some() {
                 format!(
                     "no track title in the CUE sheet; shown as \"{}\"",
+                    track.title
+                )
+            } else if catalog
+                .image_entry(track)
+                .is_some_and(crate::data_image::Entry::is_timed)
+            {
+                format!(
+                    "the disc does not name this chapter; shown as \"{}\"",
                     track.title
                 )
             } else {

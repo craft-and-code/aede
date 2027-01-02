@@ -147,6 +147,7 @@ fn m2_selectors_audit_track_search_uses_each_image_members_own_tags() {
                 .insert("comment".into(), vec![format!("MemberNeedle{index}")]);
             tags.insert(&format!("memberfield{index}"), "Custom value");
             crate::data_image::Entry {
+                chapter: None,
                 path: format!("Album/0{index}.flac"),
                 size: file.size,
                 tags,
@@ -1290,6 +1291,7 @@ fn embedded_cover_lookup_skips_image_members_and_loads_only_the_selected_source(
     image.data_image = Some(crate::data_image::Metadata {
         filesystem: "iso9660".into(),
         entries: vec![crate::data_image::Entry {
+            chapter: None,
             path: entry.into(),
             size: 1,
             tags: RawTags::default(),

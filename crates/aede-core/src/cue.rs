@@ -401,6 +401,7 @@ fn metadata(
             size: file.size,
             tags,
             cue: Some(range),
+            chapter: None,
         });
     }
     Ok(Metadata {

@@ -385,6 +385,7 @@ fn virtual_track_diagnostics_use_member_tags_without_container_fallback() {
         physical.tags.data_image = Some(crate::data_image::Metadata {
             filesystem: if cue { crate::cue::FORMAT } else { "iso9660" }.into(),
             entries: vec![crate::data_image::Entry {
+                chapter: None,
                 path: if cue { "cue-track-01" } else { "Album/01.flac" }.into(),
                 size: if cue { physical.size } else { 1024 },
                 tags: member,
@@ -2268,6 +2269,7 @@ fn m0_audit_duplicate_diagnostics_use_selected_member_tags_without_container_fal
                 tags.properties.channels = Some(2);
                 tags.properties.bit_depth = Some(16);
                 crate::data_image::Entry {
+                    chapter: None,
                     path: path.into(),
                     size: 1000,
                     tags,
@@ -2380,6 +2382,7 @@ fn m0_audit_duplicate_diagnostics_use_selected_member_tags_without_container_fal
                 tags.properties.bit_depth = (codec == "flac").then_some(16);
                 tags.properties.bitrate_kbps = (codec == "mp3").then_some(320);
                 entries.push(crate::data_image::Entry {
+                    chapter: None,
                     path: format!("{folder}/0{number}.{codec}"),
                     size: 1000,
                     tags,
@@ -2526,6 +2529,7 @@ fn m0_audit_announced_member_track_totals_do_not_inherit_the_iso_container() {
                 filesystem: "iso9660".into(),
                 entries: (1..=2)
                     .map(|number| crate::data_image::Entry {
+                        chapter: None,
                         path: format!("Album/0{number}.flac"),
                         size: 1000,
                         tags: tags("ISO album", &format!("{number}/{total}"), "flac"),
@@ -2540,6 +2544,7 @@ fn m0_audit_announced_member_track_totals_do_not_inherit_the_iso_container() {
                 filesystem: crate::cue::FORMAT.into(),
                 entries: (1..=2_u8)
                     .map(|number| crate::data_image::Entry {
+                        chapter: None,
                         path: format!("cue-track-{number:02}"),
                         size: 10_000_000,
                         // Real CUE admission numbers the child but retains track totals only on the physical APE.

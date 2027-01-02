@@ -726,9 +726,9 @@ fn validate_playback_source(source: &TrackSource) -> Result<(), StreamFailure> {
     validate_source(source)?;
     if let Some(member) = &source.image_member {
         member
-            .validate_cue_source(&source.path)
+            .validate_timed_source(&source.path)
             .map_err(|message| {
-                eprintln!("playback CUE validation failed: {message}");
+                eprintln!("playback source validation failed: {message}");
                 StreamFailure::SOURCE_CHANGED
             })?;
     }
