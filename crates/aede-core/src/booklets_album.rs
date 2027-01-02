@@ -10,21 +10,30 @@ pub struct AlbumSource {
     pub(super) folders: Vec<PathBuf>,
     pub(super) roots: Vec<String>,
     pub(super) excluded: Vec<String>,
+    /// Films whose chapters are already this edition's tracks.
+    pub(super) divided: BTreeSet<PathBuf>,
 }
 impl AlbumSource {
     /// Include the release folder and the physical parents of its visible tracks.
     pub fn new(catalog: &Catalog, release: &Release) -> Result<Self, Error> {
         let mut folders = BTreeSet::new();
+        let mut divided = BTreeSet::new();
         if !release.folder.is_empty() {
             folders.insert(PathBuf::from(&release.folder));
         }
         for id in &release.track_ids {
-            if let Some(folder) = catalog
+            // The physical file: a chapter's own view does not say that its film is divided.
+            let Some(file) = catalog
                 .track(*id)
-                .and_then(|track| catalog.file_of_track(track))
-                .and_then(|file| Path::new(&file.path).parent().map(Path::to_owned))
-            {
-                folders.insert(folder);
+                .and_then(|track| catalog.file(track.file_id))
+            else {
+                continue;
+            };
+            if let Some(folder) = Path::new(&file.path).parent() {
+                folders.insert(folder.to_owned());
+            }
+            if crate::film_chapters::is_split(file) {
+                divided.insert(PathBuf::from(&file.path));
             }
         }
         if folders.len() > 64 {
@@ -34,6 +43,7 @@ impl AlbumSource {
             folders: folders.into_iter().collect(),
             roots: catalog.roots.clone(),
             excluded: catalog.excluded.clone(),
+            divided,
         })
     }
     /// Discover at most 32 unique documents without opening PDF content.

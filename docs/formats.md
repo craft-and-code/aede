@@ -19,7 +19,7 @@ The primary readers handle these containers:
 | AIFF / AIFC | PCM | `NAME`/`AUTH`, `ID3 ` chunk | `COMM` |
 | Matroska / WebM | FLAC, ALAC, AAC, PCM, Vorbis, Opus, MPEG audio, AC-3 and E-AC-3 with `experimental-ac3` | Segment title, Matroska tags | Source clock / container duration |
 
-Extensions: `.flac`, `.mp3`, `.m4a`, `.m4b`, `.mp4`, `.alac`, `.ogg`, `.oga`, `.opus`, `.wav`, `.wave`, `.aif`, `.aiff`, `.aifc`, `.mka`, `.mkv`, `.webm`, `.weba`, `.dsf`, `.dff`, `.iso`. A `BDMV` folder is read through its playlists; see [Blu-ray folders](cli/scan.md#blu-ray-folders).
+Extensions: `.flac`, `.mp3`, `.m4a`, `.m4b`, `.mp4`, `.alac`, `.ogg`, `.oga`, `.opus`, `.wav`, `.wave`, `.aif`, `.aiff`, `.aifc`, `.mka`, `.mkv`, `.webm`, `.weba`, `.dsf`, `.dff`, `.iso`. Builds with `experimental-ac3` also scan `.m4v`. A `BDMV` folder is read through its playlists; see [Blu-ray folders](cli/scan.md#blu-ray-folders).
 
 Other recognized formats are read through the `lofty` fallback when a primary reader does not match:
 

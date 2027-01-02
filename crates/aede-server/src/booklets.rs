@@ -169,7 +169,7 @@ async fn videos(
         } else {
             let videos = if expanded { scope.source.videos() } else { scope.source.legacy_videos() };
             let items = videos.map_err(unavailable_video)?.into_iter()
-                .map(|row| serde_json::json!({"id": row.id, "selection_key": row.selection_key, "name": row.name, "duration_ms": row.duration_ms, "bytes": row.bytes, "mime": row.mime}))
+                .map(|row| serde_json::json!({"id": row.id, "selection_key": row.selection_key, "name": row.name, "duration_ms": row.duration_ms, "bytes": row.bytes, "mime": row.mime, "listed_as_tracks": row.listed_as_tracks}))
                 .collect::<Vec<_>>();
             Json(serde_json::json!({"release": query.release, "items": items, "chunk_encoding": "hex"})).into_response()
         };

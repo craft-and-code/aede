@@ -225,6 +225,16 @@ fn read_stsd(data: &[u8], tags: &mut RawTags) {
     };
     let Some(format) = c.take(4) else { return };
     let format = [format[0], format[1], format[2], format[3]];
+    // Playback falls back to the first AC-3 track only when no other sound plays, so a later
+    // one never describes the file. Films often carry stereo and surround versions.
+    if matches!(&format, b"ac-3" | b"ec-3")
+        && matches!(
+            tags.properties.codec.as_str(),
+            "aac" | "alac" | "opus" | "flac" | "ac3" | "eac3"
+        )
+    {
+        return;
+    }
     // The loaded stsd window may stop before a large entry ends. Preserve
     // readable header fields, but never borrow bytes beyond a shorter entry.
     let Some(body) = c.take((body_size as usize).min(c.remaining())) else {

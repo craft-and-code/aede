@@ -58,6 +58,7 @@ fn select(data: &mut UserData, keep: &dyn Fn(&str) -> bool, replacement: Option<
         set_aside,
         same_artist,
         disc_names,
+        split_films,
         track_identities,
         relinks,
     } = data;
@@ -103,6 +104,7 @@ fn select(data: &mut UserData, keep: &dyn Fn(&str) -> bool, replacement: Option<
     // Shared filing/relocation evidence is not owned by the account being exported.
     same_artist.clear();
     disc_names.clear();
+    split_films.clear();
     track_identities.clear();
 }
 
@@ -160,6 +162,7 @@ fn check_restore_rows(document: &Json, personal: &UserData) -> Result<(), StoreE
         ("relinks", personal.relinks.len()),
         ("same_artist", 0),
         ("disc_names", 0),
+        ("split_films", 0),
         ("track_identities", 0),
     ] {
         if document
@@ -261,10 +264,12 @@ pub fn prepare(
     let mut restored = current.clone();
     let shared_filing = restored.same_artist.clone();
     let shared_names = restored.disc_names.clone();
+    let shared_films = restored.split_films.clone();
     let shared_identities = restored.track_identities.clone();
     select(&mut restored, &|found| found != owner, None);
     restored.same_artist = shared_filing;
     restored.disc_names = shared_names;
+    restored.split_films = shared_films;
     restored.track_identities = shared_identities;
     let mut incoming = archive.personal;
     select(&mut incoming, &|found| found == OWNER, Some(owner));
@@ -333,6 +338,7 @@ pub fn prepare(
         set_aside,
         same_artist: _,
         disc_names: _,
+        split_films: _,
         track_identities: _,
         relinks,
     } = incoming;

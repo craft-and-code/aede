@@ -522,6 +522,7 @@ Complete guides to Aède's features and architecture:
 - [Guided Room Correction](docs/design/room-correction.md) — Explicit microphone measurement, bounded correction preview and source-channel DSP before stereo downmix
 - [Optional Playback Effects](docs/design/playback-effects.md) — Preventive gain, true-peak protection, FIR convolution and headphone crossfeed
 - [SACD Catalogue Tracks](docs/design/sacd-catalogue.md) — Separate native tracks, source selections, cache identities and catalogue migration
+- [Film Chapters](docs/design/film-chapters.md) — Concert films listed as one track or by chapter, and what happens to ratings
 - [Blu-ray Programmes](docs/design/bluray-programmes.md) — Playlist chapters as tracks, exact PCM boundaries and selection rules
 - [Data-image Audio Members](docs/design/data-images.md) — ISO 9660/UDF tracks, selected-member playback and individual original exports
 - [Native DSD Input](docs/design/native-dsd.md) — Candidate DSF/DFF decoding, measurement/listening profiles and coordinated publication limits

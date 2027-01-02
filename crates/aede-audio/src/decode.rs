@@ -36,6 +36,11 @@ mod ac3_matroska;
 #[cfg(feature = "experimental-ac3")]
 #[path = "decode_ac3_mp4.rs"]
 mod ac3_mp4;
+#[cfg(feature = "experimental-ac3")]
+#[path = "decode_film_chapters.rs"]
+mod film_chapters;
+#[cfg(feature = "experimental-ac3")]
+pub use film_chapters::{Chapter, Chapters, film_chapters};
 
 /// Whether retained AC-3 codec parameters identify the enhanced format.
 pub fn is_enhanced_ac3(parameters: &symphonia::core::codecs::CodecParameters) -> bool {

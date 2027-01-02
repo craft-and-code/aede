@@ -79,6 +79,13 @@ jobs:
         if: runner.os != 'Windows'
         run: bash tools/check.sh
 
+      - name: Test experimental concert film chapters
+        if: runner.os == 'Linux'
+        run: >-
+          cargo test --locked --offline -p aede-cli -p aede-audio -p aede-core -p aede-server
+          --features aede-cli/experimental-ac3 --
+          film_chapters ac3_mp4::chapters ac3_matroska::chapters dividing_a_film
+
       # No bash script on Windows, and no `--offline` subtleties either: the
       # point of this leg is that the parsers and the path handling work on a
       # system where a separator is a backslash.

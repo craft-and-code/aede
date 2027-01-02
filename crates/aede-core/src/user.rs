@@ -671,6 +671,8 @@ pub struct UserData {
     pub same_artist: Vec<SameArtist>,
     /// Names entered for untitled disc tracks, shared by the installation.
     pub disc_names: Vec<crate::disc_names::DiscName>,
+    /// Paths of films listed by chapter, shared by the installation.
+    pub split_films: Vec<String>,
     /// Last observed evidence for referenced files, used for safe relocation.
     pub track_identities: Vec<TrackIdentity>,
     /// Explicit owner-scoped reattachments, retained for conflict-safe undo.
@@ -1474,6 +1476,10 @@ pub fn to_json(data: &UserData) -> crate::json::Json {
             Json::Arr(data.disc_names.iter().map(|row| row.to_json()).collect()),
         );
     }
+    if !data.split_films.is_empty() {
+        let films = data.split_films.iter().map(|path| path.as_str().into());
+        root.set("split_films", Json::Arr(films.collect()));
+    }
     root.set(
         "track_identities",
         Json::Arr(
@@ -1597,6 +1603,7 @@ fn read_document(value: &crate::json::Json) -> Result<UserData, crate::store::St
     let mut data = UserData {
         physical_items: crate::physical::read(value)?,
         disc_names: crate::disc_names::read(value)?,
+        split_films: crate::film_chapters::read(value)?,
         client_preferences: preferences::read(value)?,
         playlists: playlists::read_playlists(value)?,
         scrobbles: playlists::read_scrobbles(value)?,
@@ -2190,6 +2197,11 @@ pub fn merge(into: &mut UserData, incoming: UserData) -> Merge {
             .any(|m| m.owner == same.owner && m.spelling == same.spelling);
         if !known {
             into.same_artist.push(same);
+            report.added += 1;
+        }
+    }
+    for path in incoming.split_films {
+        if crate::film_chapters::set(&mut into.split_films, &path, true) {
             report.added += 1;
         }
     }

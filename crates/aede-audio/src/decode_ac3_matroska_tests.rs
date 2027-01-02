@@ -7,7 +7,7 @@ use std::{
 
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
-struct Film(PathBuf);
+pub(super) struct Film(pub PathBuf);
 
 impl Drop for Film {
     fn drop(&mut self) {
@@ -15,7 +15,7 @@ impl Drop for Film {
     }
 }
 
-fn element(id: u32, body: &[u8]) -> Vec<u8> {
+pub(super) fn element(id: u32, body: &[u8]) -> Vec<u8> {
     let bytes = id.to_be_bytes();
     let mut out = bytes[id.leading_zeros() as usize / 8..].to_vec();
     out.extend((1_u64 << 56 | body.len() as u64).to_be_bytes());
@@ -33,17 +33,23 @@ fn frames() -> Vec<&'static [u8]> {
         .collect()
 }
 
-struct Plan {
-    clusters: usize,
-    picture: usize,
+pub(super) struct Plan {
+    /// Elements placed before the first cluster.
+    pub before: Vec<u8>,
+    /// Elements placed after the last one, found through a seek entry.
+    pub after: Vec<u8>,
+    pub clusters: usize,
+    pub picture: usize,
     /// Milliseconds added to every timestamp from the middle on.
-    gap: u64,
-    track: Vec<u8>,
+    pub gap: u64,
+    pub track: Vec<u8>,
 }
 
 impl Default for Plan {
     fn default() -> Self {
         Self {
+            before: Vec::new(),
+            after: Vec::new(),
             clusters: 4,
             picture: 1_000,
             gap: 0,
@@ -73,6 +79,7 @@ impl Plan {
         let mut segment = [
             element(0x1549_a966, &info.concat()),
             element(0x1654_ae6b, &tracks),
+            self.before.clone(),
         ]
         .concat();
         // Imitation cluster headers inside the picture must not attract a seek.
@@ -98,10 +105,20 @@ impl Plan {
             }
             segment.extend(element(CLUSTER, &body));
         }
+        if !self.after.is_empty() {
+            let entry = |at: u64| {
+                let id = element(0x53ab, &self.after[..4]);
+                let at = element(0x53ac, &at.to_be_bytes());
+                element(0x114d_9b74, &element(0x4dbb, &[id, at].concat()))
+            };
+            let at = (entry(0).len() + segment.len()) as u64;
+            segment.splice(0..0, entry(at));
+            segment.extend(&self.after);
+        }
         [element(0x1a45_dfa3, &[]), element(0x1853_8067, &segment)].concat()
     }
 
-    fn write(&self) -> Film {
+    pub fn write(&self) -> Film {
         write(&self.bytes())
     }
 }
@@ -120,7 +137,7 @@ fn open(film: &Film) -> PcmStreamDecoder {
     PcmStreamDecoder::open(&film.0).unwrap()
 }
 
-fn read(decoder: &mut PcmStreamDecoder) -> std::result::Result<Vec<f64>, String> {
+pub(super) fn read(decoder: &mut PcmStreamDecoder) -> std::result::Result<Vec<f64>, String> {
     let mut all = Vec::new();
     while let Some(chunk) = decoder.next_chunk_f64().map_err(|error| error.0)? {
         all.extend(chunk);

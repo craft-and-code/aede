@@ -16,6 +16,9 @@ mod credits;
 mod disc_names;
 #[path = "library_tools_documents.rs"]
 mod documents;
+#[cfg(feature = "experimental-ac3")]
+#[path = "library_tools_film_chapters.rs"]
+mod film_chapters;
 #[path = "library_tools_integrity.rs"]
 mod integrity;
 #[path = "library_tools_maintenance.rs"]
@@ -36,6 +39,8 @@ pub(super) fn routes() -> Router<ApiState> {
         .merge(maintenance::routes());
     #[cfg(feature = "fetch")]
     let routes = routes.merge(acoustid::routes());
+    #[cfg(feature = "experimental-ac3")]
+    let routes = routes.merge(film_chapters::routes());
     routes
 }
 struct Access {

@@ -304,6 +304,32 @@ fn later_aac_tracks_cannot_inherit_the_previous_alac_bitrate() {
 }
 
 #[test]
+fn ac3_describes_a_film_only_when_it_is_the_sound_that_plays() {
+    let sound = |format: &[u8; 4], channels: u16| {
+        let mut entry = vec![0; 28];
+        entry[16..18].copy_from_slice(&channels.to_be_bytes());
+        entry[24..28].copy_from_slice(&(48_000u32 << 16).to_be_bytes());
+        track_with_handler(b"soun", format, &entry)
+    };
+    for (first, second, codec, channels) in [
+        (b"ac-3", b"ac-3", "ac3", 2),
+        (b"ec-3", b"ac-3", "eac3", 2),
+        (b"mp4a", b"ac-3", "aac", 2),
+        (b"alac", b"ec-3", "alac", 2),
+        (b"ac-3", b"mp4a", "aac", 6),
+        (b"zzzz", b"ac-3", "ac3", 6),
+    ] {
+        let movie = [sound(first, 2), sound(second, 6)].concat();
+        let mut bytes = box_with(b"ftyp", b"M4V \0\0\0\0");
+        bytes.extend(box_with(b"moov", &movie));
+        let fixture = super::super::test_support::BinaryFile::new("mp4", &bytes);
+        let properties = fixture.read().unwrap().properties;
+        assert_eq!(properties.codec, codec);
+        assert_eq!(properties.channels, Some(channels), "{codec}");
+    }
+}
+
+#[test]
 fn short_audio_entries_cannot_borrow_sample_fields_from_bytes_outside_their_boundary() {
     let mut audio = vec![0; 28];
     audio[16..18].copy_from_slice(&2u16.to_be_bytes());

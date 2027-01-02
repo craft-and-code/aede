@@ -82,6 +82,7 @@ fn scan_from(
     };
     root_identity::validate_selection(previous, &roots, &unavailable_roots)?;
 
+    let (disc_names, split_films) = super::merge::disc_choices(&dir)?;
     let options = ScanOptions {
         force_read: args.has("full"),
         threads: args.number_or("threads", 0)?,
@@ -95,7 +96,8 @@ fn scan_from(
             .unwrap_or_default(),
         // The preview and publication both use the owner's saved artist filing rules.
         same_artist: super::merge::stated(&dir)?,
-        disc_names: super::merge::disc_names(&dir)?,
+        disc_names,
+        split_films,
         unavailable_roots: unavailable_roots
             .iter()
             .flat_map(|(declared, identity)| [declared.clone(), identity.clone()])

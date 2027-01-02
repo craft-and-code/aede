@@ -2,11 +2,35 @@
 use super::{
     aac_mp4::boxes::{Atom, Reader, wide, word},
     ac3::Trim,
+    film_chapters::Timeline,
 };
-use std::fs::File;
-use symphonia::core::errors::{Error, Result};
+use std::{
+    fs::File,
+    io::{self, Read, Seek, SeekFrom},
+};
+use symphonia::core::{
+    errors::{Error, Result},
+    io::MediaSource,
+};
+
+#[path = "decode_mp4_chapters.rs"]
+mod chapters;
 
 const UNSUPPORTED: Error = Error::Unsupported("MP4 AC-3 requires one unambiguous edit");
+const INVALID: Error = Error::DecodeError("invalid MP4 chapters");
+
+/// `None` when this is not an MP4 film with AC-3 sound.
+pub(super) fn timeline(file: &mut File) -> Result<Option<Timeline>> {
+    let Some((_, Trim::Range { clock, start, end })) = track(file)? else {
+        return Ok(None);
+    };
+    Ok(Some(Timeline {
+        rate: clock,
+        total: end - start,
+        origin: 0,
+        marks: chapters::marks(file)?,
+    }))
+}
 
 /// The demuxer's ordinal identity of the first AC-3 track, if this is an MP4
 /// that has one, with the samples its edit list keeps.
@@ -42,6 +66,85 @@ pub(super) fn track(file: &mut File) -> Result<Option<(u32, Trim)>> {
         return Ok(Some((id, trim)));
     }
     Ok(None)
+}
+
+/// A view of the film in which only one track exists: the others read as free space. `None`
+/// when there is nothing to hide, or when fragments would still refer to the hidden tracks.
+pub(super) fn alone(mut file: File, id: u32) -> Result<Option<OneTrack>> {
+    let mut r = Reader::new(&mut file)?;
+    let length = r.length;
+    let root = Atom {
+        kind: *b"root",
+        body: 0,
+        end: length,
+    };
+    let movie = r.one(root, *b"moov")?;
+    let mut start = movie.body;
+    let mut hidden = Vec::new();
+    let mut track = 0;
+    for atom in r.children(movie.body, movie.end)? {
+        if atom.kind == *b"mvex" {
+            return Ok(None);
+        }
+        if atom.kind == *b"trak" {
+            if track != id {
+                // An atom's name follows the first four bytes of its size.
+                hidden.push(start + 4);
+            }
+            track += 1;
+        }
+        start = atom.end;
+    }
+    if hidden.is_empty() {
+        return Ok(None);
+    }
+    file.seek(SeekFrom::Start(0))?;
+    Ok(Some(OneTrack {
+        file,
+        hidden,
+        length,
+        at: 0,
+    }))
+}
+
+/// The film's bytes, with the names of the hidden tracks replaced while reading.
+pub(super) struct OneTrack {
+    file: File,
+    hidden: Vec<u64>,
+    length: u64,
+    at: u64,
+}
+
+impl Read for OneTrack {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        let read = self.file.read(buffer)?;
+        let end = self.at + read as u64;
+        for &name in &self.hidden {
+            for (byte, place) in b"free".iter().zip(name..) {
+                if (self.at..end).contains(&place) {
+                    buffer[(place - self.at) as usize] = *byte;
+                }
+            }
+        }
+        self.at = end;
+        Ok(read)
+    }
+}
+
+impl Seek for OneTrack {
+    fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+        self.at = self.file.seek(to)?;
+        Ok(self.at)
+    }
+}
+
+impl MediaSource for OneTrack {
+    fn is_seekable(&self) -> bool {
+        true
+    }
+    fn byte_len(&self) -> Option<u64> {
+        Some(self.length)
+    }
 }
 
 /// Clock and length from an `mvhd` or `mdhd` box.
