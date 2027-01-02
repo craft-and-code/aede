@@ -644,6 +644,65 @@ pub fn shared_artist_folder(releases: &[&crate::model::Release]) -> Option<std::
     shared
 }
 
+/// The listener's own folder for this artist: it bears the artist's name and holds their albums.
+///
+/// `folder.jpg` is an album cover by convention, so it can only be the picture of an artist where
+/// the folder itself says whose it is. A genre, a decade or a shelf shared by several artists
+/// bears another name. Watched roots are never artist folders.
+pub fn named_artist_folder(
+    catalog: &crate::model::Catalog,
+    name: &str,
+    releases: &[&crate::model::Release],
+) -> Option<std::path::PathBuf> {
+    let wanted = folder_words(name);
+    if wanted.is_empty() {
+        return None;
+    }
+    let is_root = |path: &std::path::Path| {
+        catalog
+            .roots
+            .iter()
+            .any(|root| path == std::path::Path::new(root))
+    };
+    let mut folders = releases.iter().filter_map(|release| {
+        std::path::Path::new(&release.folder)
+            .ancestors()
+            .skip(1)
+            .take_while(|folder| !is_root(folder))
+            .find(|folder| {
+                folder
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| folder_words(name) == wanted)
+            })
+            // Without its root, the path is not known to belong to the library.
+            .filter(|folder| folder.ancestors().any(is_root))
+            .map(std::path::Path::to_path_buf)
+    });
+    let first = folders.next()?;
+    folders.all(|folder| folder == first).then_some(first)
+}
+
+/// Letters and digits only: file systems refuse some characters of a name, such as `/`.
+/// The article may lead, trail after a comma, or be absent.
+fn folder_words(name: &str) -> Vec<String> {
+    let normalized = crate::text::normalize(name);
+    let mut words: Vec<String> = normalized
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(str::to_owned)
+        .collect();
+    if words.len() > 1 && words[0] == "the" {
+        words.remove(0);
+    } else if words.len() > 1
+        && normalized.contains(',')
+        && words.last().is_some_and(|w| w == "the")
+    {
+        words.pop();
+    }
+    words
+}
+
 /// Confined cache directory for an artist or label's opaque identifier.
 ///
 /// A source identifier is data, never a path. Existing directories below the

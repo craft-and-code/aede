@@ -717,3 +717,61 @@ fn overlarge_artwork_keeps_the_archive_size_hint_without_publishing() {
     );
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
 }
+
+#[test]
+fn only_a_folder_that_bears_the_artists_name_is_theirs() {
+    use crate::model::{Catalog, Release};
+    let catalog = Catalog {
+        roots: vec!["/music".into()],
+        ..Default::default()
+    };
+    let found = |artist: &str, folders: &[&str]| {
+        let releases: Vec<_> = folders
+            .iter()
+            .map(|folder| Release {
+                folder: (*folder).into(),
+                ..Default::default()
+            })
+            .collect();
+        named_artist_folder(&catalog, artist, &releases.iter().collect::<Vec<_>>())
+            .map(|folder| folder.to_string_lossy().into_owned())
+    };
+    let own = |folder: &str| Some(folder.to_string());
+    assert_eq!(found("U2", &["/music/U2/October"]), own("/music/U2"));
+    // Shelves inside the artist's folder, and albums filed elsewhere too.
+    assert_eq!(
+        found(
+            "Example Band",
+            &["/music/Video/Live", "/music/example band/Studio/1973"]
+        ),
+        own("/music/example band")
+    );
+    assert_eq!(
+        found("AC/DC", &["/music/Rock/AC-DC/Album"]),
+        own("/music/Rock/AC-DC")
+    );
+    for name in ["The Examples", "Examples"] {
+        for folder in ["The Examples", "Examples, The", "Examples"] {
+            assert!(found(name, &[&format!("/music/{folder}/Album")]).is_some());
+        }
+    }
+    assert_eq!(found("Example Band", &["/music/Rock/Album"]), None);
+    assert_eq!(
+        found(
+            "Example Band",
+            &[
+                "/music/Rock/Example Band/First",
+                "/music/Live/Example Band/Second"
+            ]
+        ),
+        None
+    );
+    assert_eq!(found("Music", &["/music/Album"]), None);
+    assert_eq!(
+        found("Album", &["/music/Rock/Album"]),
+        None,
+        "an album's own folder"
+    );
+    assert_eq!(found("U2", &["/elsewhere/U2/October"]), None);
+    assert_eq!(found("???", &["/music/!!!/Album"]), None);
+}
