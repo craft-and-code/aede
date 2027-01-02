@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"constant":["NOTHING_TOUCHED","RESCAN"],"fn":["chosen","disc_names","forget","listed","merge","named","state","stated"]};
+window.SIDEBAR_ITEMS = {"constant":["NOTHING_TOUCHED","RESCAN"],"fn":["chosen","disc_choices","forget","listed","merge","named","state","stated"]};

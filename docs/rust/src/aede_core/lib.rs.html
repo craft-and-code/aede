@@ -54,65 +54,66 @@
 <a href=#54 id=54 data-nosnippet>54</a><span class="kw">pub mod </span>doctor;
 <a href=#55 id=55 data-nosnippet>55</a><span class="kw">pub mod </span>fanarttv;
 <a href=#56 id=56 data-nosnippet>56</a><span class="kw">pub mod </span>ffmpeg;
-<a href=#57 id=57 data-nosnippet>57</a><span class="kw">pub mod </span>fingerprint;
-<a href=#58 id=58 data-nosnippet>58</a><span class="doccomment">/// Scoped read-only library directory browsing.
-<a href=#59 id=59 data-nosnippet>59</a></span><span class="kw">pub mod </span>folders;
-<a href=#60 id=60 data-nosnippet>60</a><span class="kw">pub mod </span>graph;
-<a href=#61 id=61 data-nosnippet>61</a><span class="kw">pub mod </span>home_statistics;
-<a href=#62 id=62 data-nosnippet>62</a><span class="attr">#[cfg(feature = <span class="string">"fetch"</span>)]
-<a href=#63 id=63 data-nosnippet>63</a></span><span class="kw">pub mod </span>http;
-<a href=#64 id=64 data-nosnippet>64</a><span class="kw">use </span>aede_artwork <span class="kw">as </span>image;
-<a href=#65 id=65 data-nosnippet>65</a><span class="doccomment">/// Shared owner-private listen-later selections and acknowledged source coverage.
-<a href=#66 id=66 data-nosnippet>66</a></span><span class="kw">pub mod </span>listen_later;
-<a href=#67 id=67 data-nosnippet>67</a><span class="kw">pub mod </span>listening;
-<a href=#68 id=68 data-nosnippet>68</a><span class="kw">pub mod </span>missing;
-<a href=#69 id=69 data-nosnippet>69</a><span class="kw">pub mod </span>model;
-<a href=#70 id=70 data-nosnippet>70</a><span class="kw">pub mod </span>musicbrainz;
-<a href=#71 id=71 data-nosnippet>71</a><span class="kw">pub mod </span>parental;
-<a href=#72 id=72 data-nosnippet>72</a><span class="kw">pub mod </span>places;
-<a href=#73 id=73 data-nosnippet>73</a><span class="kw">pub mod </span>playback;
-<a href=#74 id=74 data-nosnippet>74</a><span class="kw">pub mod </span>playlist;
-<a href=#75 id=75 data-nosnippet>75</a><span class="kw">pub mod </span>portable_rules;
-<a href=#76 id=76 data-nosnippet>76</a><span class="kw">pub mod </span>query;
-<a href=#77 id=77 data-nosnippet>77</a><span class="doccomment">/// Read-only publication categories from local tags and trusted cached metadata.
-<a href=#78 id=78 data-nosnippet>78</a></span><span class="kw">pub mod </span>release_types;
-<a href=#79 id=79 data-nosnippet>79</a><span class="kw">pub mod </span>scan;
-<a href=#80 id=80 data-nosnippet>80</a><span class="kw">pub mod </span>search;
-<a href=#81 id=81 data-nosnippet>81</a><span class="kw">pub mod </span>sources;
-<a href=#82 id=82 data-nosnippet>82</a><span class="kw">pub mod </span>spectrum;
-<a href=#83 id=83 data-nosnippet>83</a><span class="kw">pub mod </span>stats;
-<a href=#84 id=84 data-nosnippet>84</a><span class="kw">pub mod </span>store;
-<a href=#85 id=85 data-nosnippet>85</a><span class="kw">pub mod </span>store_lock;
-<a href=#86 id=86 data-nosnippet>86</a><span class="kw">mod </span>url;
-<a href=#87 id=87 data-nosnippet>87</a><span class="kw">pub mod </span>user;
-<a href=#88 id=88 data-nosnippet>88</a><span class="kw">pub mod </span>wikipedia;
-<a href=#89 id=89 data-nosnippet>89</a>
-<a href=#90 id=90 data-nosnippet>90</a><span class="doccomment">/// Version of the linked FlacCompagnon core from the workspace lockfile.
-<a href=#91 id=91 data-nosnippet>91</a></span><span class="kw">pub const </span>FLACCOMPAGNON_VERSION: <span class="kw-2">&amp;</span>str = <span class="macro">env!</span>(<span class="string">"FLACCOMPAGNON_VERSION"</span>);
-<a href=#92 id=92 data-nosnippet>92</a><span class="doccomment">/// Decoder provenance used to expire PCM-derived caches after shared codec corrections.
-<a href=#93 id=93 data-nosnippet>93</a>/// This is independent of report schemas and acoustic measurement definitions.
-<a href=#94 id=94 data-nosnippet>94</a></span><span class="kw">pub const </span>PCM_DECODER_PROVENANCE: <span class="kw-2">&amp;</span>str = flaccompagnon_core::provenance::DECODER_PROVENANCE;
-<a href=#95 id=95 data-nosnippet>95</a><span class="doccomment">/// Local source-admission rules for PCM-derived caches, independent of imported
-<a href=#96 id=96 data-nosnippet>96</a>/// report provenance. Retained artifacts must not bypass stricter native admission.
-<a href=#97 id=97 data-nosnippet>97</a></span><span class="kw">pub const </span>PCM_ADMISSION_REVISION: <span class="kw-2">&amp;</span>str = <span class="string">"native-format-admission-v11"</span>;
-<a href=#98 id=98 data-nosnippet>98</a>
-<a href=#99 id=99 data-nosnippet>99</a><span class="doccomment">/// Native SACD catalogue selections.
-<a href=#100 id=100 data-nosnippet>100</a></span><span class="kw">pub mod </span>sacd;
-<a href=#101 id=101 data-nosnippet>101</a>
-<a href=#102 id=102 data-nosnippet>102</a><span class="attr">#[cfg(test)]
-<a href=#103 id=103 data-nosnippet>103</a>#[path = <span class="string">"playback/decoder_vorbis_fixtures.rs"</span>]
-<a href=#104 id=104 data-nosnippet>104</a></span><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">mod </span>vorbis_test_fixtures;
-<a href=#105 id=105 data-nosnippet>105</a>
-<a href=#106 id=106 data-nosnippet>106</a><span class="doccomment">/// Explicit checkpointed file-integrity work, shared by native clients and administration.
-<a href=#107 id=107 data-nosnippet>107</a></span><span class="kw">pub mod </span>integrity_duplicates;
-<a href=#108 id=108 data-nosnippet>108</a><span class="kw">pub mod </span>integrity_run;
-<a href=#109 id=109 data-nosnippet>109</a><span class="doccomment">/// Catalogue-scoped physical file selection for retained integrity checks.
-<a href=#110 id=110 data-nosnippet>110</a></span><span class="kw">pub mod </span>integrity_sources;
-<a href=#111 id=111 data-nosnippet>111</a><span class="doccomment">/// Portable references and resumable observations of complete physical source files.
-<a href=#112 id=112 data-nosnippet>112</a></span><span class="kw">pub mod </span>integrity_store;
-<a href=#113 id=113 data-nosnippet>113</a><span class="kw">pub mod </span>maintenance;
-<a href=#114 id=114 data-nosnippet>114</a><span class="doccomment">/// Shared EAC analysis with catalogue-admitted sources and retained explicit checks.
-<a href=#115 id=115 data-nosnippet>115</a></span><span class="kw">pub mod </span>rip_eac;
-<a href=#116 id=116 data-nosnippet>116</a>
-<a href=#117 id=117 data-nosnippet>117</a><span class="doccomment">/// Account-private physical copies and immutable photographs.
-<a href=#118 id=118 data-nosnippet>118</a></span><span class="kw">pub mod </span>physical;</code></pre></div></section></main></body></html>
+<a href=#57 id=57 data-nosnippet>57</a><span class="kw">pub mod </span>film_chapters;
+<a href=#58 id=58 data-nosnippet>58</a><span class="kw">pub mod </span>fingerprint;
+<a href=#59 id=59 data-nosnippet>59</a><span class="doccomment">/// Scoped read-only library directory browsing.
+<a href=#60 id=60 data-nosnippet>60</a></span><span class="kw">pub mod </span>folders;
+<a href=#61 id=61 data-nosnippet>61</a><span class="kw">pub mod </span>graph;
+<a href=#62 id=62 data-nosnippet>62</a><span class="kw">pub mod </span>home_statistics;
+<a href=#63 id=63 data-nosnippet>63</a><span class="attr">#[cfg(feature = <span class="string">"fetch"</span>)]
+<a href=#64 id=64 data-nosnippet>64</a></span><span class="kw">pub mod </span>http;
+<a href=#65 id=65 data-nosnippet>65</a><span class="kw">use </span>aede_artwork <span class="kw">as </span>image;
+<a href=#66 id=66 data-nosnippet>66</a><span class="doccomment">/// Shared owner-private listen-later selections and acknowledged source coverage.
+<a href=#67 id=67 data-nosnippet>67</a></span><span class="kw">pub mod </span>listen_later;
+<a href=#68 id=68 data-nosnippet>68</a><span class="kw">pub mod </span>listening;
+<a href=#69 id=69 data-nosnippet>69</a><span class="kw">pub mod </span>missing;
+<a href=#70 id=70 data-nosnippet>70</a><span class="kw">pub mod </span>model;
+<a href=#71 id=71 data-nosnippet>71</a><span class="kw">pub mod </span>musicbrainz;
+<a href=#72 id=72 data-nosnippet>72</a><span class="kw">pub mod </span>parental;
+<a href=#73 id=73 data-nosnippet>73</a><span class="kw">pub mod </span>places;
+<a href=#74 id=74 data-nosnippet>74</a><span class="kw">pub mod </span>playback;
+<a href=#75 id=75 data-nosnippet>75</a><span class="kw">pub mod </span>playlist;
+<a href=#76 id=76 data-nosnippet>76</a><span class="kw">pub mod </span>portable_rules;
+<a href=#77 id=77 data-nosnippet>77</a><span class="kw">pub mod </span>query;
+<a href=#78 id=78 data-nosnippet>78</a><span class="doccomment">/// Read-only publication categories from local tags and trusted cached metadata.
+<a href=#79 id=79 data-nosnippet>79</a></span><span class="kw">pub mod </span>release_types;
+<a href=#80 id=80 data-nosnippet>80</a><span class="kw">pub mod </span>scan;
+<a href=#81 id=81 data-nosnippet>81</a><span class="kw">pub mod </span>search;
+<a href=#82 id=82 data-nosnippet>82</a><span class="kw">pub mod </span>sources;
+<a href=#83 id=83 data-nosnippet>83</a><span class="kw">pub mod </span>spectrum;
+<a href=#84 id=84 data-nosnippet>84</a><span class="kw">pub mod </span>stats;
+<a href=#85 id=85 data-nosnippet>85</a><span class="kw">pub mod </span>store;
+<a href=#86 id=86 data-nosnippet>86</a><span class="kw">pub mod </span>store_lock;
+<a href=#87 id=87 data-nosnippet>87</a><span class="kw">mod </span>url;
+<a href=#88 id=88 data-nosnippet>88</a><span class="kw">pub mod </span>user;
+<a href=#89 id=89 data-nosnippet>89</a><span class="kw">pub mod </span>wikipedia;
+<a href=#90 id=90 data-nosnippet>90</a>
+<a href=#91 id=91 data-nosnippet>91</a><span class="doccomment">/// Version of the linked FlacCompagnon core from the workspace lockfile.
+<a href=#92 id=92 data-nosnippet>92</a></span><span class="kw">pub const </span>FLACCOMPAGNON_VERSION: <span class="kw-2">&amp;</span>str = <span class="macro">env!</span>(<span class="string">"FLACCOMPAGNON_VERSION"</span>);
+<a href=#93 id=93 data-nosnippet>93</a><span class="doccomment">/// Decoder provenance used to expire PCM-derived caches after shared codec corrections.
+<a href=#94 id=94 data-nosnippet>94</a>/// This is independent of report schemas and acoustic measurement definitions.
+<a href=#95 id=95 data-nosnippet>95</a></span><span class="kw">pub const </span>PCM_DECODER_PROVENANCE: <span class="kw-2">&amp;</span>str = flaccompagnon_core::provenance::DECODER_PROVENANCE;
+<a href=#96 id=96 data-nosnippet>96</a><span class="doccomment">/// Local source-admission rules for PCM-derived caches, independent of imported
+<a href=#97 id=97 data-nosnippet>97</a>/// report provenance. Retained artifacts must not bypass stricter native admission.
+<a href=#98 id=98 data-nosnippet>98</a></span><span class="kw">pub const </span>PCM_ADMISSION_REVISION: <span class="kw-2">&amp;</span>str = <span class="string">"native-format-admission-v11"</span>;
+<a href=#99 id=99 data-nosnippet>99</a>
+<a href=#100 id=100 data-nosnippet>100</a><span class="doccomment">/// Native SACD catalogue selections.
+<a href=#101 id=101 data-nosnippet>101</a></span><span class="kw">pub mod </span>sacd;
+<a href=#102 id=102 data-nosnippet>102</a>
+<a href=#103 id=103 data-nosnippet>103</a><span class="attr">#[cfg(test)]
+<a href=#104 id=104 data-nosnippet>104</a>#[path = <span class="string">"playback/decoder_vorbis_fixtures.rs"</span>]
+<a href=#105 id=105 data-nosnippet>105</a></span><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">mod </span>vorbis_test_fixtures;
+<a href=#106 id=106 data-nosnippet>106</a>
+<a href=#107 id=107 data-nosnippet>107</a><span class="doccomment">/// Explicit checkpointed file-integrity work, shared by native clients and administration.
+<a href=#108 id=108 data-nosnippet>108</a></span><span class="kw">pub mod </span>integrity_duplicates;
+<a href=#109 id=109 data-nosnippet>109</a><span class="kw">pub mod </span>integrity_run;
+<a href=#110 id=110 data-nosnippet>110</a><span class="doccomment">/// Catalogue-scoped physical file selection for retained integrity checks.
+<a href=#111 id=111 data-nosnippet>111</a></span><span class="kw">pub mod </span>integrity_sources;
+<a href=#112 id=112 data-nosnippet>112</a><span class="doccomment">/// Portable references and resumable observations of complete physical source files.
+<a href=#113 id=113 data-nosnippet>113</a></span><span class="kw">pub mod </span>integrity_store;
+<a href=#114 id=114 data-nosnippet>114</a><span class="kw">pub mod </span>maintenance;
+<a href=#115 id=115 data-nosnippet>115</a><span class="doccomment">/// Shared EAC analysis with catalogue-admitted sources and retained explicit checks.
+<a href=#116 id=116 data-nosnippet>116</a></span><span class="kw">pub mod </span>rip_eac;
+<a href=#117 id=117 data-nosnippet>117</a>
+<a href=#118 id=118 data-nosnippet>118</a><span class="doccomment">/// Account-private physical copies and immutable photographs.
+<a href=#119 id=119 data-nosnippet>119</a></span><span class="kw">pub mod </span>physical;</code></pre></div></section></main></body></html>
