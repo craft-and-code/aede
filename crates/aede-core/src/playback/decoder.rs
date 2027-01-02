@@ -110,6 +110,7 @@ enum Source {
     Native(PcmStreamDecoder),
     Ffmpeg(FfmpegStream),
     CueApe(crate::cue::Playback),
+    Chapter(crate::bluray::Playback),
 }
 
 impl FileDecoder {
@@ -253,6 +254,15 @@ impl FileDecoder {
             }
             return Self::from_parts(Source::CueApe(clip), 44_100, 2);
         }
+        if let Some(range) = &member.chapter {
+            if cancelled() {
+                return Err(Error::SeekCancelled);
+            }
+            let chapter = crate::bluray::Playback::open(image, member, range)
+                .map_err(|error| Error::Decode(AnalysisError::Decode(error)))?;
+            let (rate, channels) = (chapter.sample_rate, chapter.channels);
+            return Self::from_parts(Source::Chapter(chapter), rate, channels);
+        }
         let source = crate::data_image::Materialized::open_cancellable(
             image,
             &member.path,
@@ -272,6 +282,9 @@ impl FileDecoder {
         }
         let layout = match (channels, &inner) {
             (_, Source::Flac(native)) => native.layout,
+            (_, Source::Chapter(chapter)) => {
+                ChannelLayout::from_mask(chapter.channel_mask).map_err(|_| Error::InvalidFormat)?
+            }
             (_, Source::Native(native)) => {
                 // Reuse the mask from the same protected probe as the decoded format.
                 let mask = native
@@ -337,7 +350,7 @@ impl FileDecoder {
         let mut report = match &self.inner {
             Source::Flac(source) => source.integrity(),
             Source::Native(source) => source.integrity(),
-            Source::Ffmpeg(_) | Source::CueApe(_) => return None,
+            Source::Ffmpeg(_) | Source::CueApe(_) | Source::Chapter(_) => return None,
         };
         if self.image_source.is_some() {
             report.scope = "image_selection";
@@ -399,7 +412,22 @@ impl FileDecoder {
                     reached_eof: actual < frames,
                 });
             }
+            Source::Chapter(chapter) => {
+                let actual = chapter.seek(frames);
+                self.pending.clear();
+                self.pending_offset = 0;
+                self.finished = false;
+                return Ok(SeekResult {
+                    frames: actual,
+                    reached_eof: actual < frames,
+                });
+            }
             Source::Flac(source) => source.seek_frame(frames)?.unwrap_or(0),
+            #[cfg(feature = "experimental-ac3")]
+            Source::Native(source) => source
+                .seek_ac3(frames)
+                .map_err(|error| Error::Decode(AnalysisError::Decode(error.0)))?
+                .unwrap_or(0),
             _ => 0,
         };
         let result = self.skip_frames(frames - origin, cancelled)?;
@@ -463,6 +491,9 @@ impl FileDecoder {
                     .map_err(|e| Error::Decode(AnalysisError::Decode(e.to_string())))?,
                 Source::Ffmpeg(external) => external.next_chunk()?,
                 Source::CueApe(clip) => clip
+                    .next_chunk()
+                    .map_err(|error| Error::Decode(AnalysisError::Decode(error)))?,
+                Source::Chapter(chapter) => chapter
                     .next_chunk()
                     .map_err(|error| Error::Decode(AnalysisError::Decode(error)))?,
             };

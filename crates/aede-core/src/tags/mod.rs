@@ -66,11 +66,12 @@ impl AudioProperties {
             return None;
         }
         // The MP4 reader also preserves unrecognised sample-description codes.
-        // Only its positively identified AAC and Opus codecs establish lossiness.
+        // Only its positively identified lossy codecs establish lossiness.
         if !self.lossless
             && self.container.eq_ignore_ascii_case("mp4")
-            && !codec.eq_ignore_ascii_case("aac")
-            && !codec.eq_ignore_ascii_case("opus")
+            && !["aac", "opus", "ac3", "eac3"]
+                .iter()
+                .any(|known| codec.eq_ignore_ascii_case(known))
         {
             return None;
         }
@@ -266,6 +267,12 @@ pub fn is_audio_path(path: &Path) -> bool {
 /// then by the extension: a real library always contains a few `.mp3` files
 /// that are in fact FLAC.
 pub fn read(path: &Path) -> Result<RawTags, TagError> {
+    // A playlist only means something beside the clips it names.
+    if crate::bluray::is_playlist(path)
+        && path.parent().is_some_and(crate::bluray::is_playlist_folder)
+    {
+        return crate::bluray::inspect(path);
+    }
     let mut file = bytes::open_regular(path)?;
     let tags = read_opened(&mut file, true)?;
     if tags.data_image.as_ref().is_some_and(|image| {

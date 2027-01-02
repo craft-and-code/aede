@@ -1,4 +1,5 @@
-//! Explicit administrator-selected images use catalogue-derived artist folders only.
+//! Explicit administrator-selected images use catalogue-derived artist folders, or the confined
+//! data folder of an identified artist whose editions share none.
 use super::*;
 use aede_core::{coverart, store_lock::StoreLock};
 use serde_json::{Value, json};
@@ -16,18 +17,23 @@ fn target(state: &ApiState, reference: &EntityRef) -> Result<PathBuf, ApiError> 
         let id = reference
             .resolve(catalog)
             .ok_or_else(|| invalid_query("unknown artist"))?;
-        let releases = catalog
-            .releases
-            .iter()
-            .filter(|row| row.album_artist_id == Some(id))
-            .collect::<Vec<_>>();
-        let folder = coverart::shared_artist_folder(&releases).ok_or_else(|| {
-            error(
-                StatusCode::CONFLICT,
-                "artist_folder_unavailable",
-                "artist editions do not share a folder",
-            )
+        let unavailable =
+            |message| error(StatusCode::CONFLICT, "artist_folder_unavailable", message);
+        let folder = artist_folder(catalog, id, &state.data_dir).ok_or_else(|| {
+            unavailable("artist has neither a shared folder nor a MusicBrainz ID")
         })?;
+        // Editions spread over several folders have no place of their own in the library. Their
+        // images live in Aede's data, where reads already look for them.
+        let cached = catalog
+            .artist(id)
+            .and_then(|artist| artist.mbid.as_deref())
+            .filter(|mbid| aede_core::musicbrainz::valid_id(mbid))
+            .and_then(|mbid| {
+                coverart::asset_destination(&state.data_dir, EntityKind::Artist, mbid)
+            });
+        if cached.as_ref() == Some(&folder) {
+            return Ok(folder);
+        }
         let folder = folder.canonicalize().map_err(|_| storage_error())?;
         if !folder.is_dir()
             || !catalog
@@ -36,11 +42,7 @@ fn target(state: &ApiState, reference: &EntityRef) -> Result<PathBuf, ApiError> 
                 .filter_map(|root| Path::new(root).canonicalize().ok())
                 .any(|root| folder != root && folder.starts_with(root))
         {
-            return Err(error(
-                StatusCode::CONFLICT,
-                "artist_folder_unavailable",
-                "artist folder must be inside a watched root",
-            ));
+            return Err(unavailable("artist folder must be inside a watched root"));
         }
         Ok(folder)
     };

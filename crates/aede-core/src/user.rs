@@ -669,6 +669,8 @@ pub struct UserData {
     pub set_aside: Vec<SetAside>,
     /// Spellings the owner says are one artist — see [`SameArtist`].
     pub same_artist: Vec<SameArtist>,
+    /// Names entered for untitled disc tracks, shared by the installation.
+    pub disc_names: Vec<crate::disc_names::DiscName>,
     /// Last observed evidence for referenced files, used for safe relocation.
     pub track_identities: Vec<TrackIdentity>,
     /// Explicit owner-scoped reattachments, retained for conflict-safe undo.
@@ -1466,6 +1468,12 @@ pub fn to_json(data: &UserData) -> crate::json::Json {
         })
         .collect();
     root.set("same_artist", Json::Arr(same_artist));
+    if !data.disc_names.is_empty() {
+        root.set(
+            "disc_names",
+            Json::Arr(data.disc_names.iter().map(|row| row.to_json()).collect()),
+        );
+    }
     root.set(
         "track_identities",
         Json::Arr(
@@ -1588,6 +1596,7 @@ fn read_document(value: &crate::json::Json) -> Result<UserData, crate::store::St
     }
     let mut data = UserData {
         physical_items: crate::physical::read(value)?,
+        disc_names: crate::disc_names::read(value)?,
         client_preferences: preferences::read(value)?,
         playlists: playlists::read_playlists(value)?,
         scrobbles: playlists::read_scrobbles(value)?,
@@ -2181,6 +2190,12 @@ pub fn merge(into: &mut UserData, incoming: UserData) -> Merge {
             .any(|m| m.owner == same.owner && m.spelling == same.spelling);
         if !known {
             into.same_artist.push(same);
+            report.added += 1;
+        }
+    }
+    for name in incoming.disc_names {
+        if !into.disc_names.iter().any(|row| row.track == name.track) {
+            into.disc_names.push(name);
             report.added += 1;
         }
     }

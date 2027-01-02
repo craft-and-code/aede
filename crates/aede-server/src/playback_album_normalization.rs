@@ -145,12 +145,12 @@ pub(super) fn spawn(
                 result = current_sources_with_album(&state, &requested, true, Some(permit.clone())) => result?,
             };
             if programme.iter().any(|source| {
-                source.image_member.as_ref().is_some_and(|member| !member.is_cue())
+                source.image_member.as_ref().is_some_and(|member| !member.is_timed())
             }) {
                 return Err(FAILED);
             }
             let cue_programme = programme.iter().any(|source| {
-                source.image_member.as_ref().is_some_and(aede_core::data_image::Entry::is_cue)
+                source.image_member.as_ref().is_some_and(aede_core::data_image::Entry::is_timed)
             });
             let native_channels = settings.native_channels;
             let prep_cancelled = cancelled.clone();

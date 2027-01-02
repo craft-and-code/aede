@@ -18,6 +18,7 @@ pub(crate) fn codec_id_to_type(track: &TrackElement) -> Option<CodecType> {
         "A_MPEG/L2" => Some(codecs::CODEC_TYPE_MP2),
         "A_MPEG/L3" => Some(codecs::CODEC_TYPE_MP3),
         "A_ALAC" => Some(codecs::CODEC_TYPE_ALAC),
+        "A_AC3" | "A_EAC3" => Some(codecs::CODEC_TYPE_EAC3),
         "A_FLAC" => Some(codecs::CODEC_TYPE_FLAC),
         "A_OPUS" => Some(codecs::CODEC_TYPE_OPUS),
         "A_VORBIS" => Some(codecs::CODEC_TYPE_VORBIS),

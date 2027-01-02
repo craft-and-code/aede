@@ -25,6 +25,8 @@ fn read_inner(file: &mut File) -> Result<RawTags, TagError> {
         CODEC_TYPE_FLAC => ("flac", true),
         CODEC_TYPE_ALAC => ("alac", true),
         CODEC_TYPE_AAC => ("aac", false),
+        CODEC_TYPE_EAC3 if aede_audio::decode::is_enhanced_ac3(&params) => ("eac3", false),
+        CODEC_TYPE_EAC3 => ("ac3", false),
         CODEC_TYPE_MP1 => ("mp1", false),
         CODEC_TYPE_MP2 => ("mp2", false),
         CODEC_TYPE_MP3 => ("mp3", false),

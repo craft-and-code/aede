@@ -686,10 +686,19 @@ fn load_locked_personal(
     Ok((guard, visible, data))
 }
 
+/// A listen being recorded holds the store only for a moment: wait for it instead of losing a
+/// change the listener just made. Longer work, such as a scan, still answers `store_busy`.
+fn personal_write_lock(state: &ApiState) -> Result<StoreLock, ApiError> {
+    playback_api::wait_for_store_lock(Duration::from_secs(2), || {
+        StoreLock::try_acquire(&state.data_dir)
+    })
+    .map_err(personal_lock_failure)
+}
+
 pub(super) fn locked_personal(
     state: &ApiState,
 ) -> Result<(StoreLock, Catalog, UserData), ApiError> {
-    let guard = StoreLock::try_acquire(&state.data_dir).map_err(personal_lock_failure)?;
+    let guard = personal_write_lock(state)?;
     load_locked_personal(state, guard)
 }
 

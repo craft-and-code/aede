@@ -46,6 +46,8 @@ curl 'http://127.0.0.1:8787/api/v1/doctor?severity=warning&limit=20'
 
 Renvoie une page complétée par `summary`, `unverified_files`, `pending_analyses`. `summary` compte tous les problèmes correspondant au filtre avant pagination, par gravité. Chaque problème contient `type,label,severity,detail,files,file_count,files_truncated`. `type` est un nom exploitable par un logiciel ; `label` et `detail` l’expliquent. `files` montre au plus 20 chemins ; `file_count` donne le nombre complet et `files_truncated` signale une liste tronquée.
 
+`subjects` contient au plus 20 entrées du catalogue concernées, avec `kind` (`track`, `release` ou `artist`), `reference` et `name`. `facts` reprend sous forme de textes les valeurs citées dans `detail`, pour qu’un client puisse rédiger sa propre phrase : par exemple `disc` et `missing_tracks`, `missing_count`, `missing_discs`, `year`, `tracks`, `codecs`, `sample_rates`, ou `field`, `source`, `value` et `local_value`. Les deux peuvent être vides et un client doit accepter des noms inconnus.
+
 Les diagnostics d’album incomplet, de qualité hétérogène et de doublons de pistes comptent chaque fichier source une seule fois, même lorsque plusieurs pistes concernées proviennent de la même image de disque.
 
 Doctor lit catalogue, conclusions et sources actuels sous verrou, y compris les vérifications d’intégrité enregistrées depuis le dernier scan. Il constate, sans réparer. `unverified_files` signifie absence de verdict d’intégrité enregistré, pas automatiquement fichier endommagé. `pending_analyses` concerne les analyses en attente. `409 store_busy` indique une écriture en cours : réessayez après sa fin. Une gravité invalide donne 400 ; catalogue/conclusions/sources illisibles donnent 500, jamais un bilan propre trompeur.

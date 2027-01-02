@@ -7,8 +7,13 @@ use aede_core::{
 };
 use aede_http_catalogue::stamp;
 use serde_json::{Value, json as value};
+#[cfg(feature = "fetch")]
+#[path = "library_tools_acoustid.rs"]
+mod acoustid;
 #[path = "library_tools_credits.rs"]
 mod credits;
+#[path = "library_tools_disc_names.rs"]
+mod disc_names;
 #[path = "library_tools_documents.rs"]
 mod documents;
 #[path = "library_tools_integrity.rs"]
@@ -22,12 +27,16 @@ mod merges;
 mod tests;
 
 pub(super) fn routes() -> Router<ApiState> {
-    Router::new()
+    let routes = Router::new()
         .merge(credits::routes())
         .merge(merges::routes())
+        .merge(disc_names::routes())
         .merge(documents::routes())
         .merge(integrity::routes())
-        .merge(maintenance::routes())
+        .merge(maintenance::routes());
+    #[cfg(feature = "fetch")]
+    let routes = routes.merge(acoustid::routes());
+    routes
 }
 struct Access {
     identity: auth::SocketIdentity,

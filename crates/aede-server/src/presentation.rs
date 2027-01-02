@@ -607,6 +607,8 @@ fn artist_row_with_claim(
             || folders
                 .iter()
                 .any(|folder| crate::artwork::beside(folder.clone(), kind).is_some())
+            || (matches!(kind, Kind::Artist)
+                && crate::artwork::folder_portrait(catalog, artist.id).is_some())
     };
     let relations:Vec<_>=catalog.neighbours_of_artist(artist.id).into_iter().map(|(other,weight,kind)|json!({"reference":reference(catalog,EntityKind::Artist,other.id),"name":other.name,"weight":weight,"kind":kind,"source":"tags"})).collect();
     Ok(

@@ -76,6 +76,7 @@ pub(super) async fn status(State(state): State<ApiState>) -> Json<Status> {
         "grouped_album_browse_v1",
         "preferred_edition_covers_v1",
         "artist_artwork_import_v1",
+        "disc_names_v1",
         #[cfg(feature = "fetch")]
         "artwork_review_v1",
         "dynamic_browse_personal",
@@ -216,6 +217,7 @@ pub(super) async fn status(State(state): State<ApiState>) -> Json<Status> {
         capabilities.push("file_tag_pictures_v1");
         if cfg!(feature = "fetch") {
             capabilities.push("file_tags_identify_v1");
+            capabilities.push("acoustid_contribution_v1");
         }
         capabilities.push("library_integrity_v1");
         capabilities.push("library_maintenance_v1");

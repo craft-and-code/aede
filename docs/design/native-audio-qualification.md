@@ -277,3 +277,17 @@ Separate SACD tracks export as original-bit DFF or explicit filtered PCM24 at 88
 The shared native decoder follows Xiph's [Ogg/Vorbis framing rules](https://www.xiph.org/vorbis/doc/oggstream.html): sequential complete logical streams with distinct serials, three headers per link and an unchanged clock/speaker layout. A bounded page scan validates CRCs, sequence/continuation flags and EOS before opening byte-limited link readers. Each link gets its own decoder delay/final-granule trimming; a demuxer reset is never mistaken for EOF. PCM admission revision v10 expires older derived caches while retaining attributed source reports. No full compressed file or decoded programme is held in memory; opening/indexing does read all compressed pages to establish these boundaries. Metadata retains first-link tags and aggregates playable duration. A per-file metadata revision forces one fresh Vorbis read for legacy cached rows even if bytes/timestamps are unchanged; inaccessible rows keep their old marker until successfully read. Rate/layout changes, multiplexing, reused serials, incomplete tails and malformed pages remain explicit refusals. Ogg Opus/FLAC chaining is a separate unsupported profile.
 
 Original encoded Vorbis fixtures verify exact concatenated samples, short links, independent Xiph reference samples, prefix crops, link-relative seeking, aggregate duration, corruption and permanent retirement on cancelled reads. This is software verification, not a claim about every encoder or hardware output.
+
+## AC-3 and E-AC-3
+
+The experimental Cargo feature `experimental-ac3` enables the pinned `openjoc-eac3` 0.23.0 frame decoder. Its authors describe it as a clean-room implementation of ETSI TS 102 366. It is Apache-2.0 and adds two sibling crates. FFmpeg encodes the fixtures and provides independent reference decodes.
+
+- **Integrity.** openjoc verifies AC-3 checksums but not E-AC-3 ones. Aède checks the CRC of every frame of both. A damaged frame ends the visit permanently.
+- **Speakers.** Mono through 5.1 are mapped to WAVE order. Two independent mono programmes and dependent substreams (7.1) are refused. A Dolby Atmos stream plays its 5.1 presentation; its objects are not rendered.
+- **Omitted coefficients.** The standard asks decoders to fill them with noise. The generator is seeded from the frame, so a seek and a progressive read give identical samples. Two decoders legitimately differ by this noise.
+- **Dynamic range.** The stream's `dynrng` line-mode gains apply, as in other decoders' defaults. Dialogue normalization is not applied.
+- **Trimming.** An MP4 edit list, or a Matroska codec delay with final padding, selects exact samples. Ambiguous edits and padding inside a track are refused.
+
+A Matroska AC-3 track without declared delay uses a direct reader instead of the general block index. It steps over other tracks, reads tags through the seek head and seeks by bisecting clusters. Seeking requires contiguous packet timestamps; otherwise playback reads progressively. The index took up to two minutes on multi-gigabyte concert files from an external hard drive and exceeded its element budget on one. The direct reader opened the same files in under 0.1 s.
+
+Fixtures cover every speaker layout from mono to 5.0, plus 5.1 with LFE, in both syntaxes and both containers. They do not cover commercial encoders' enhanced coupling or adaptive hybrid transform as isolated cases.

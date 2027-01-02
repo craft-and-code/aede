@@ -17,6 +17,7 @@ rust-version.workspace = true
 # except the client.
 default = ["fetch"]
 fetch = ["dep:ureq", "dep:aede-fetch"]
+experimental-ac3 = ["aede-audio/experimental-ac3"]
 
 [dependencies]
 aede-process = { version = "0.1", path = "../aede-process" }

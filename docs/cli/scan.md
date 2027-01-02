@@ -108,6 +108,16 @@ An estimated bitrate that does not fit the catalogue field is left unknown. Use 
 
 Recognized analysis reports that cannot be read or imported appear among the per-path errors. The scan continues using the remaining audio and reports.
 
+## Blu-ray folders
+
+A decrypted disc folder containing `BDMV` becomes one album. Each playlist that lasts at least a minute gives its chapters as tracks. Menus, loops, repeated programmes and the `BACKUP` copy are left out. When a disc holds several programmes, each one takes its own disc number.
+
+Discs do not usually name their chapters or performers, and Aède does not guess them: tracks are shown as `Track N`, the album takes the name of the folder that contains `BDMV`, and the artist stays unknown. A cover image in that folder is used for the album. A closing chapter mark in the last five seconds is a navigation point, so its audio stays with the preceding track.
+
+Playback uses the first stereo linear PCM stream, or the first PCM stream when none is stereo. A programme that only carries AC-3, TrueHD or DTS appears in the scan diagnostics with the names of the codecs found. Aède does not decrypt discs. Clips are read in place and never modified.
+
+Chapters play and seek at exact sample positions. If a clip or playlist changes, playback refuses the old selection until the next scan. A clip changed without its playlist needs `scan --full`. Path-only M3U and individual original-file exports cannot represent a chapter. Catalogues with disc chapters use catalogue format 5 and require a compatible Aède engine.
+
 ## Syntax and arguments
 
 ```text

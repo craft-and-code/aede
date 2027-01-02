@@ -62,7 +62,9 @@ pub(super) async fn read(
                 if !(matches!(family, Family::Logo) && retained_logo
                     || folders
                         .iter()
-                        .any(|folder| beside(folder.clone(), kind).is_some()))
+                        .any(|folder| beside(folder.clone(), kind).is_some())
+                    || matches!(family, Family::Portrait)
+                        && folder_portrait(catalog, artist.id).is_some())
                 {
                     let index = family as usize;
                     missing.push(name);

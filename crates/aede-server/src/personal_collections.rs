@@ -46,7 +46,7 @@ fn set_favourite(
         .id
         .as_deref()
         .ok_or_else(|| invalid_query("provide a collection id to change its favourite state"))?;
-    let _guard = StoreLock::try_acquire(&state.data_dir).map_err(personal_lock_failure)?;
+    let _guard = personal_write_lock(state)?;
     owner.recheck(state)?;
     let mut data = read_personal(&state.data_dir)?;
     let row = data

@@ -1,5 +1,18 @@
 use super::*;
 use crate::test_support::Wave;
+
+#[test]
+#[cfg(not(feature = "experimental-ac3"))]
+fn default_decoder_refuses_ac3_in_matroska_and_mp4() {
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/ac3");
+    for name in ["stereo.mka", "enhanced.mp4"] {
+        assert!(
+            PcmStreamDecoder::open(&fixtures.join(name)).is_err(),
+            "{name}"
+        );
+    }
+}
+
 #[test]
 fn local_packets_preserve_samples_and_header_until_eof() {
     let input = vec![0.25, -0.5, 0.75, 0.];
