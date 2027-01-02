@@ -10,7 +10,7 @@ checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
 name = "aede-accounts"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "argon2",
  "serde_json",
@@ -38,7 +38,7 @@ dependencies = [
 
 [[package]]
 name = "aede-audio"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "aede-dsp",
  "aede-integrity",
@@ -65,7 +65,7 @@ dependencies = [
 
 [[package]]
 name = "aede-autoeq"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "aede-audio",
  "aede-presets",
@@ -94,7 +94,7 @@ version = "0.1.0"
 
 [[package]]
 name = "aede-cli"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "aede-analysis",
  "aede-audio",
@@ -156,7 +156,7 @@ dependencies = [
 
 [[package]]
 name = "aede-core"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "aede-accounts",
  "aede-annotations",
@@ -215,7 +215,7 @@ dependencies = [
 
 [[package]]
 name = "aede-devices"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "aede-core",
  "aede-http-range",
@@ -249,7 +249,7 @@ dependencies = [
 
 [[package]]
 name = "aede-dsp"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "biquad",
  "ebur128",
@@ -341,7 +341,7 @@ dependencies = [
 
 [[package]]
 name = "aede-mcp"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "aede-mcp-http",
  "aede-mcp-runtime",
@@ -378,7 +378,7 @@ version = "0.1.0"
 
 [[package]]
 name = "aede-moods"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "rustfft",
  "serde",
@@ -401,7 +401,7 @@ version = "0.1.0"
 
 [[package]]
 name = "aede-presets"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -439,7 +439,7 @@ version = "0.1.0"
 
 [[package]]
 name = "aede-server"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "aede-audio",
  "aede-core",

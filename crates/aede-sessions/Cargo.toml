@@ -8,4 +8,4 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-aede-accounts = { version = "0.8", path = "../aede-accounts" }
+aede-accounts = { version = "0.9", path = "../aede-accounts" }
