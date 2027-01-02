@@ -600,10 +600,10 @@
 <a href=#600 id=600 data-nosnippet>600</a>        }
 <a href=#601 id=601 data-nosnippet>601</a>    }
 <a href=#602 id=602 data-nosnippet>602</a>    <span class="kw">for </span>((path, <span class="kw">_</span>), (file, member)) <span class="kw">in </span>image_members {
-<a href=#603 id=603 data-nosnippet>603</a>        <span class="kw">if </span>member.is_cue() {
+<a href=#603 id=603 data-nosnippet>603</a>        <span class="kw">if </span>member.is_timed() {
 <a href=#604 id=604 data-nosnippet>604</a>            out.rejected.push(Failed {
 <a href=#605 id=605 data-nosnippet>605</a>                source: PathBuf::from(path),
-<a href=#606 id=606 data-nosnippet>606</a>                reason: <span class="string">"a CUE track is not a separately encoded file"</span>.into(),
+<a href=#606 id=606 data-nosnippet>606</a>                reason: <span class="string">"a CUE track or disc chapter is not a separately encoded file"</span>.into(),
 <a href=#607 id=607 data-nosnippet>607</a>            });
 <a href=#608 id=608 data-nosnippet>608</a>            <span class="kw">continue</span>;
 <a href=#609 id=609 data-nosnippet>609</a>        }

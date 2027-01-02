@@ -7,7 +7,7 @@
 <a href=#7 id=7 data-nosnippet>7</a>    errors::{Error, <span class="prelude-ty">Result</span>},
 <a href=#8 id=8 data-nosnippet>8</a>};
 <a href=#9 id=9 data-nosnippet>9</a><span class="attr">#[path = <span class="string">"decode_aac_mp4_boxes.rs"</span>]
-<a href=#10 id=10 data-nosnippet>10</a></span><span class="kw">mod </span>boxes;
+<a href=#10 id=10 data-nosnippet>10</a></span><span class="kw">pub</span>(<span class="kw">super</span>) <span class="kw">mod </span>boxes;
 <a href=#11 id=11 data-nosnippet>11</a><span class="kw">use </span>boxes::{Atom, Reader, wide, word};
 <a href=#12 id=12 data-nosnippet>12</a><span class="kw">const </span>UNSUPPORTED: Error =
 <a href=#13 id=13 data-nosnippet>13</a>    Error::Unsupported(<span class="string">"AAC requires one explicit full-track edit and an unambiguous PCM timeline"</span>);

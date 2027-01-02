@@ -6,12 +6,12 @@
 <a href=#6 id=6 data-nosnippet>6</a><span class="kw">use </span>symphonia::core::errors::{Error, <span class="prelude-ty">Result</span>};
 <a href=#7 id=7 data-nosnippet>7</a>
 <a href=#8 id=8 data-nosnippet>8</a><span class="attr">#[derive(Clone, Copy)]
-<a href=#9 id=9 data-nosnippet>9</a></span><span class="kw">pub</span>(<span class="kw">super</span>) <span class="kw">struct </span>Atom {
+<a href=#9 id=9 data-nosnippet>9</a></span><span class="kw">pub</span>(<span class="kw">in </span><span class="kw">super</span>::<span class="kw">super</span>) <span class="kw">struct </span>Atom {
 <a href=#10 id=10 data-nosnippet>10</a>    <span class="kw">pub </span>kind: [u8; <span class="number">4</span>],
 <a href=#11 id=11 data-nosnippet>11</a>    <span class="kw">pub </span>body: u64,
 <a href=#12 id=12 data-nosnippet>12</a>    <span class="kw">pub </span>end: u64,
 <a href=#13 id=13 data-nosnippet>13</a>}
-<a href=#14 id=14 data-nosnippet>14</a><span class="kw">pub</span>(<span class="kw">super</span>) <span class="kw">struct </span>Reader&lt;<span class="lifetime">'a</span>&gt; {
+<a href=#14 id=14 data-nosnippet>14</a><span class="kw">pub</span>(<span class="kw">in </span><span class="kw">super</span>::<span class="kw">super</span>) <span class="kw">struct </span>Reader&lt;<span class="lifetime">'a</span>&gt; {
 <a href=#15 id=15 data-nosnippet>15</a>    <span class="kw">pub </span>file: <span class="kw-2">&amp;</span><span class="lifetime">'a </span><span class="kw-2">mut </span>File,
 <a href=#16 id=16 data-nosnippet>16</a>    <span class="kw">pub </span>length: u64,
 <a href=#17 id=17 data-nosnippet>17</a>    remaining: usize,
@@ -96,7 +96,7 @@
 <a href=#96 id=96 data-nosnippet>96</a>        <span class="self">self</span>.bytes(atom.body, length)
 <a href=#97 id=97 data-nosnippet>97</a>    }
 <a href=#98 id=98 data-nosnippet>98</a>}
-<a href=#99 id=99 data-nosnippet>99</a><span class="kw">pub</span>(<span class="kw">super</span>) <span class="kw">fn </span>word(data: <span class="kw-2">&amp;</span>[u8], at: usize) -&gt; <span class="prelude-ty">Result</span>&lt;u32&gt; {
+<a href=#99 id=99 data-nosnippet>99</a><span class="kw">pub</span>(<span class="kw">in </span><span class="kw">super</span>::<span class="kw">super</span>) <span class="kw">fn </span>word(data: <span class="kw-2">&amp;</span>[u8], at: usize) -&gt; <span class="prelude-ty">Result</span>&lt;u32&gt; {
 <a href=#100 id=100 data-nosnippet>100</a>    <span class="prelude-val">Ok</span>(u32::from_be_bytes(
 <a href=#101 id=101 data-nosnippet>101</a>        data.get(at..at + <span class="number">4</span>)
 <a href=#102 id=102 data-nosnippet>102</a>            .ok_or(Error::DecodeError(<span class="string">"truncated MP4 word"</span>))<span class="question-mark">?
@@ -104,7 +104,7 @@
 <a href=#104 id=104 data-nosnippet>104</a>            .map_err(|<span class="kw">_</span>| Error::DecodeError(<span class="string">"truncated MP4 word"</span>))<span class="question-mark">?</span>,
 <a href=#105 id=105 data-nosnippet>105</a>    ))
 <a href=#106 id=106 data-nosnippet>106</a>}
-<a href=#107 id=107 data-nosnippet>107</a><span class="kw">pub</span>(<span class="kw">super</span>) <span class="kw">fn </span>wide(data: <span class="kw-2">&amp;</span>[u8], at: usize) -&gt; <span class="prelude-ty">Result</span>&lt;u64&gt; {
+<a href=#107 id=107 data-nosnippet>107</a><span class="kw">pub</span>(<span class="kw">in </span><span class="kw">super</span>::<span class="kw">super</span>) <span class="kw">fn </span>wide(data: <span class="kw-2">&amp;</span>[u8], at: usize) -&gt; <span class="prelude-ty">Result</span>&lt;u64&gt; {
 <a href=#108 id=108 data-nosnippet>108</a>    <span class="prelude-val">Ok</span>(u64::from_be_bytes(
 <a href=#109 id=109 data-nosnippet>109</a>        data.get(at..at + <span class="number">8</span>)
 <a href=#110 id=110 data-nosnippet>110</a>            .ok_or(Error::DecodeError(<span class="string">"truncated MP4 wide word"</span>))<span class="question-mark">?

@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["FINGERPRINT_SECONDS","MAX_BATCH","WEB_SERVICE"],"enum":["Refusal"],"fn":["accepted","fields","ledger_path","refusal","survey"],"struct":["Candidate","Ledger","Sent","Survey"]};

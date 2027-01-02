@@ -26,7 +26,7 @@
 <a href=#26 id=26 data-nosnippet>26</a>    state: <span class="kw-2">&amp;</span>ApiState,
 <a href=#27 id=27 data-nosnippet>27</a>    owner: <span class="kw-2">&amp;</span>PersonalOwner,
 <a href=#28 id=28 data-nosnippet>28</a>) -&gt; <span class="prelude-ty">Result</span>&lt;Json&lt;serde_json::Value&gt;, ApiError&gt; {
-<a href=#29 id=29 data-nosnippet>29</a>    <span class="kw">let </span>_guard = StoreLock::try_acquire(<span class="kw-2">&amp;</span>state.data_dir).map_err(personal_lock_failure)<span class="question-mark">?</span>;
+<a href=#29 id=29 data-nosnippet>29</a>    <span class="kw">let </span>_guard = personal_write_lock(state)<span class="question-mark">?</span>;
 <a href=#30 id=30 data-nosnippet>30</a>    owner.recheck(state)<span class="question-mark">?</span>;
 <a href=#31 id=31 data-nosnippet>31</a>    <span class="kw">let </span><span class="kw-2">mut </span>data = read_personal(<span class="kw-2">&amp;</span>state.data_dir)<span class="question-mark">?</span>;
 <a href=#32 id=32 data-nosnippet>32</a>    <span class="kw">let </span>changed = data.listen_later.clear_pending_for(<span class="kw-2">&amp;</span>owner.id);

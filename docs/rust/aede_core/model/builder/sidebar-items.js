@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"fn":["build"],"struct":["ScannedFile"]};
+window.SIDEBAR_ITEMS = {"fn":["build","build_named"],"struct":["ScannedFile"]};

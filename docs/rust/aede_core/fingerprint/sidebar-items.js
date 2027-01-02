@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"fn":["find","missing","of","of_catalogued","of_catalogued_with_snapshot","of_checked","read_fpcalc"],"struct":["Fingerprint"]};
+window.SIDEBAR_ITEMS = {"fn":["find","missing","of","of_catalogued","of_catalogued_with_snapshot","of_checked","of_first_seconds","read_fpcalc"],"struct":["Fingerprint"]};

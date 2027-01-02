@@ -280,7 +280,7 @@
 <a href=#280 id=280 data-nosnippet>280</a>            <span class="string">"disc_no"</span>:track.disc_no,<span class="string">"track_no"</span>:track.track_no,
 <a href=#281 id=281 data-nosnippet>281</a>            <span class="string">"album_position"</span>:release.and_then(|r| r.track_ids.iter().position(|id| <span class="kw-2">*</span>id == track.id)).map(|p| p+<span class="number">1</span>),
 <a href=#282 id=282 data-nosnippet>282</a>            <span class="string">"duration_ms"</span>:track.duration_ms,
-<a href=#283 id=283 data-nosnippet>283</a>            <span class="string">"source_file"</span>:{<span class="string">"id"</span>:file.id,<span class="string">"bytes"</span>:file.size},
+<a href=#283 id=283 data-nosnippet>283</a>            <span class="string">"source_file"</span>:{<span class="string">"id"</span>:file.id,<span class="string">"bytes"</span>:c.file(track.file_id).map_or(file.size, |file| file.source_bytes())},
 <a href=#284 id=284 data-nosnippet>284</a>            <span class="string">"image_member"</span>:track.image_member,
 <a href=#285 id=285 data-nosnippet>285</a>            <span class="string">"analysis_current"</span>:track.sacd.is_none() &amp;&amp; track.image_member.is_none() &amp;&amp; <span class="kw">super</span>::analysis_coverage::status(<span class="kw-2">&amp;</span>file, (!analyses.is_empty()).then_some(<span class="kw-2">&amp;</span>analyses)) == <span class="string">"current"</span>,
 <a href=#286 id=286 data-nosnippet>286</a>            <span class="string">"analysis_available"</span>:track.sacd.is_none() &amp;&amp; track.image_member.is_none() &amp;&amp; c.analyses_of(<span class="kw-2">&amp;</span>file).next().is_some(),

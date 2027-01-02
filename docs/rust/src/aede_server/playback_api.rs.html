@@ -726,9 +726,9 @@
 <a href=#726 id=726 data-nosnippet>726</a>    validate_source(source)<span class="question-mark">?</span>;
 <a href=#727 id=727 data-nosnippet>727</a>    <span class="kw">if let </span><span class="prelude-val">Some</span>(member) = <span class="kw-2">&amp;</span>source.image_member {
 <a href=#728 id=728 data-nosnippet>728</a>        member
-<a href=#729 id=729 data-nosnippet>729</a>            .validate_cue_source(<span class="kw-2">&amp;</span>source.path)
+<a href=#729 id=729 data-nosnippet>729</a>            .validate_timed_source(<span class="kw-2">&amp;</span>source.path)
 <a href=#730 id=730 data-nosnippet>730</a>            .map_err(|message| {
-<a href=#731 id=731 data-nosnippet>731</a>                <span class="macro">eprintln!</span>(<span class="string">"playback CUE validation failed: {message}"</span>);
+<a href=#731 id=731 data-nosnippet>731</a>                <span class="macro">eprintln!</span>(<span class="string">"playback source validation failed: {message}"</span>);
 <a href=#732 id=732 data-nosnippet>732</a>                StreamFailure::SOURCE_CHANGED
 <a href=#733 id=733 data-nosnippet>733</a>            })<span class="question-mark">?</span>;
 <a href=#734 id=734 data-nosnippet>734</a>    }
@@ -2178,7 +2178,7 @@
 <a href=#2178 id=2178 data-nosnippet>2178</a>    wait_for_store_lock(wait, || StoreLock::try_read(data_dir))
 <a href=#2179 id=2179 data-nosnippet>2179</a>}
 <a href=#2180 id=2180 data-nosnippet>2180</a>
-<a href=#2181 id=2181 data-nosnippet>2181</a><span class="kw">fn </span>wait_for_store_lock(
+<a href=#2181 id=2181 data-nosnippet>2181</a><span class="kw">pub</span>(<span class="kw">super</span>) <span class="kw">fn </span>wait_for_store_lock(
 <a href=#2182 id=2182 data-nosnippet>2182</a>    wait: Duration,
 <a href=#2183 id=2183 data-nosnippet>2183</a>    acquire: <span class="kw">impl </span>Fn() -&gt; std::io::Result&lt;StoreLock&gt;,
 <a href=#2184 id=2184 data-nosnippet>2184</a>) -&gt; std::io::Result&lt;StoreLock&gt; {

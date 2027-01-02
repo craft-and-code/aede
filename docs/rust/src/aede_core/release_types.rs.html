@@ -133,9 +133,9 @@
 <a href=#133 id=133 data-nosnippet>133</a>        .filter_map(|<span class="kw-2">&amp;</span>id| catalog.track(id))
 <a href=#134 id=134 data-nosnippet>134</a>        .filter_map(|track| {
 <a href=#135 id=135 data-nosnippet>135</a>            <span class="kw">let </span>file = catalog.file(track.file_id)<span class="question-mark">?</span>;
-<a href=#136 id=136 data-nosnippet>136</a>            <span class="comment">// CUE tracks partition one physical programme from the same edition.
+<a href=#136 id=136 data-nosnippet>136</a>            <span class="comment">// Timed tracks partition one physical programme from the same edition.
 <a href=#137 id=137 data-nosnippet>137</a>            </span><span class="kw">let </span>tags = <span class="kw">match </span>catalog.image_entry(track) {
-<a href=#138 id=138 data-nosnippet>138</a>                <span class="prelude-val">Some</span>(entry) <span class="kw">if </span>!entry.is_cue() =&gt; <span class="kw-2">&amp;</span>entry.tags.fields,
+<a href=#138 id=138 data-nosnippet>138</a>                <span class="prelude-val">Some</span>(entry) <span class="kw">if </span>!entry.is_timed() =&gt; <span class="kw-2">&amp;</span>entry.tags.fields,
 <a href=#139 id=139 data-nosnippet>139</a>                <span class="kw">_ </span>=&gt; <span class="kw-2">&amp;</span>file.tags,
 <a href=#140 id=140 data-nosnippet>140</a>            };
 <a href=#141 id=141 data-nosnippet>141</a>            <span class="prelude-val">Some</span>((tags, file.path.as_str()))

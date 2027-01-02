@@ -7,25 +7,38 @@
 <a href=#7 id=7 data-nosnippet>7</a>    program: <span class="kw-2">&amp;</span>std::path::Path,
 <a href=#8 id=8 data-nosnippet>8</a>    path: <span class="kw-2">&amp;</span>std::path::Path,
 <a href=#9 id=9 data-nosnippet>9</a>    timeout: Duration,
-<a href=#10 id=10 data-nosnippet>10</a>    <span class="kw-2">mut </span>current: <span class="kw">impl </span>FnMut() -&gt; <span class="prelude-ty">Result</span>&lt;(), String&gt;,
+<a href=#10 id=10 data-nosnippet>10</a>    current: <span class="kw">impl </span>FnMut() -&gt; <span class="prelude-ty">Result</span>&lt;(), String&gt;,
 <a href=#11 id=11 data-nosnippet>11</a>) -&gt; <span class="prelude-ty">Result</span>&lt;Fingerprint, String&gt; {
-<a href=#12 id=12 data-nosnippet>12</a>    current()<span class="question-mark">?</span>;
-<a href=#13 id=13 data-nosnippet>13</a>    <span class="kw">let </span>path = local_file(path)<span class="question-mark">?</span>;
-<a href=#14 id=14 data-nosnippet>14</a>    <span class="kw">let </span>output = aede_process::capture(
-<a href=#15 id=15 data-nosnippet>15</a>        Command::new(program).args([<span class="string">"-length"</span>, <span class="string">"0"</span>]).arg(path),
-<a href=#16 id=16 data-nosnippet>16</a>        <span class="string">"fingerprint"</span>,
-<a href=#17 id=17 data-nosnippet>17</a>        <span class="number">4 </span>* <span class="number">1024 </span>* <span class="number">1024</span>,
-<a href=#18 id=18 data-nosnippet>18</a>        <span class="number">16 </span>* <span class="number">1024</span>,
-<a href=#19 id=19 data-nosnippet>19</a>        timeout,
-<a href=#20 id=20 data-nosnippet>20</a>        <span class="kw-2">&amp;mut </span>current,
-<a href=#21 id=21 data-nosnippet>21</a>    )<span class="question-mark">?</span>;
-<a href=#22 id=22 data-nosnippet>22</a>    <span class="kw">if </span>!output.status.success() {
-<a href=#23 id=23 data-nosnippet>23</a>        <span class="kw">return </span><span class="prelude-val">Err</span>(said(<span class="kw-2">&amp;</span>output.stderr));
-<a href=#24 id=24 data-nosnippet>24</a>    }
-<a href=#25 id=25 data-nosnippet>25</a>    current()<span class="question-mark">?</span>;
-<a href=#26 id=26 data-nosnippet>26</a>    read_fpcalc(<span class="kw-2">&amp;</span>String::from_utf8_lossy(<span class="kw-2">&amp;</span>output.stdout))
-<a href=#27 id=27 data-nosnippet>27</a>}
-<a href=#28 id=28 data-nosnippet>28</a>
-<a href=#29 id=29 data-nosnippet>29</a><span class="attr">#[cfg(test)]
-<a href=#30 id=30 data-nosnippet>30</a>#[path = <span class="string">"fingerprint_process_tests.rs"</span>]
-<a href=#31 id=31 data-nosnippet>31</a></span><span class="kw">mod </span>tests;</code></pre></div></section></main></body></html>
+<a href=#12 id=12 data-nosnippet>12</a>    of_first_seconds(program, path, <span class="number">0</span>, timeout, current)
+<a href=#13 id=13 data-nosnippet>13</a>}
+<a href=#14 id=14 data-nosnippet>14</a>
+<a href=#15 id=15 data-nosnippet>15</a><span class="doccomment">/// Fingerprint the first `length` seconds while retaining the whole file's duration.
+<a href=#16 id=16 data-nosnippet>16</a></span><span class="kw">pub fn </span>of_first_seconds(
+<a href=#17 id=17 data-nosnippet>17</a>    program: <span class="kw-2">&amp;</span>std::path::Path,
+<a href=#18 id=18 data-nosnippet>18</a>    path: <span class="kw-2">&amp;</span>std::path::Path,
+<a href=#19 id=19 data-nosnippet>19</a>    length: u32,
+<a href=#20 id=20 data-nosnippet>20</a>    timeout: Duration,
+<a href=#21 id=21 data-nosnippet>21</a>    <span class="kw-2">mut </span>current: <span class="kw">impl </span>FnMut() -&gt; <span class="prelude-ty">Result</span>&lt;(), String&gt;,
+<a href=#22 id=22 data-nosnippet>22</a>) -&gt; <span class="prelude-ty">Result</span>&lt;Fingerprint, String&gt; {
+<a href=#23 id=23 data-nosnippet>23</a>    current()<span class="question-mark">?</span>;
+<a href=#24 id=24 data-nosnippet>24</a>    <span class="kw">let </span>path = local_file(path)<span class="question-mark">?</span>;
+<a href=#25 id=25 data-nosnippet>25</a>    <span class="kw">let </span>output = aede_process::capture(
+<a href=#26 id=26 data-nosnippet>26</a>        Command::new(program)
+<a href=#27 id=27 data-nosnippet>27</a>            .args([<span class="string">"-length"</span>, <span class="kw-2">&amp;</span>length.to_string()])
+<a href=#28 id=28 data-nosnippet>28</a>            .arg(path),
+<a href=#29 id=29 data-nosnippet>29</a>        <span class="string">"fingerprint"</span>,
+<a href=#30 id=30 data-nosnippet>30</a>        <span class="number">4 </span>* <span class="number">1024 </span>* <span class="number">1024</span>,
+<a href=#31 id=31 data-nosnippet>31</a>        <span class="number">16 </span>* <span class="number">1024</span>,
+<a href=#32 id=32 data-nosnippet>32</a>        timeout,
+<a href=#33 id=33 data-nosnippet>33</a>        <span class="kw-2">&amp;mut </span>current,
+<a href=#34 id=34 data-nosnippet>34</a>    )<span class="question-mark">?</span>;
+<a href=#35 id=35 data-nosnippet>35</a>    <span class="kw">if </span>!output.status.success() {
+<a href=#36 id=36 data-nosnippet>36</a>        <span class="kw">return </span><span class="prelude-val">Err</span>(said(<span class="kw-2">&amp;</span>output.stderr));
+<a href=#37 id=37 data-nosnippet>37</a>    }
+<a href=#38 id=38 data-nosnippet>38</a>    current()<span class="question-mark">?</span>;
+<a href=#39 id=39 data-nosnippet>39</a>    read_fpcalc(<span class="kw-2">&amp;</span>String::from_utf8_lossy(<span class="kw-2">&amp;</span>output.stdout))
+<a href=#40 id=40 data-nosnippet>40</a>}
+<a href=#41 id=41 data-nosnippet>41</a>
+<a href=#42 id=42 data-nosnippet>42</a><span class="attr">#[cfg(test)]
+<a href=#43 id=43 data-nosnippet>43</a>#[path = <span class="string">"fingerprint_process_tests.rs"</span>]
+<a href=#44 id=44 data-nosnippet>44</a></span><span class="kw">mod </span>tests;</code></pre></div></section></main></body></html>

@@ -437,29 +437,30 @@
 <a href=#437 id=437 data-nosnippet>437</a>        (data.collections.len(), <span class="string">"collection"</span>),
 <a href=#438 id=438 data-nosnippet>438</a>        (data.set_aside.len(), <span class="string">"record set aside"</span>),
 <a href=#439 id=439 data-nosnippet>439</a>        (data.same_artist.len(), <span class="string">"artist filing rule"</span>),
-<a href=#440 id=440 data-nosnippet>440</a>        (data.plays.len(), <span class="string">"play"</span>),
-<a href=#441 id=441 data-nosnippet>441</a>        (data.counts.len(), <span class="string">"play counter"</span>),
-<a href=#442 id=442 data-nosnippet>442</a>        (data.playlists.len(), <span class="string">"playlist"</span>),
-<a href=#443 id=443 data-nosnippet>443</a>        (data.scrobbles.len(), <span class="string">"client listen"</span>),
-<a href=#444 id=444 data-nosnippet>444</a>        (data.playback_states.len(), <span class="string">"playback profile"</span>),
-<a href=#445 id=445 data-nosnippet>445</a>        (data.track_identities.len(), <span class="string">"track identity"</span>),
-<a href=#446 id=446 data-nosnippet>446</a>        (data.relinks.len(), <span class="string">"reattachment decision"</span>),
-<a href=#447 id=447 data-nosnippet>447</a>    ];
-<a href=#448 id=448 data-nosnippet>448</a>    <span class="kw">let </span>said: Vec&lt;String&gt; = counts
-<a href=#449 id=449 data-nosnippet>449</a>        .iter()
-<a href=#450 id=450 data-nosnippet>450</a>        .filter(|(count, <span class="kw">_</span>)| <span class="kw-2">*</span>count &gt; <span class="number">0</span>)
-<a href=#451 id=451 data-nosnippet>451</a>        .map(|(count, what)| ui::plural(<span class="kw-2">*</span>count, what))
-<a href=#452 id=452 data-nosnippet>452</a>        .collect();
-<a href=#453 id=453 data-nosnippet>453</a>    <span class="kw">match </span>said.is_empty() {
-<a href=#454 id=454 data-nosnippet>454</a>        <span class="bool-val">true </span>=&gt; <span class="string">"nothing written yet"</span>.to_string(),
-<a href=#455 id=455 data-nosnippet>455</a>        <span class="bool-val">false </span>=&gt; said.join(<span class="string">", "</span>),
-<a href=#456 id=456 data-nosnippet>456</a>    }
-<a href=#457 id=457 data-nosnippet>457</a>}
-<a href=#458 id=458 data-nosnippet>458</a>
-<a href=#459 id=459 data-nosnippet>459</a><span class="kw">fn </span>sources_of(layer: <span class="kw-2">&amp;</span>aede_core::sources::Sources) -&gt; String {
-<a href=#460 id=460 data-nosnippet>460</a>    ui::plural(layer.records.len(), <span class="string">"record"</span>)
-<a href=#461 id=461 data-nosnippet>461</a>}
-<a href=#462 id=462 data-nosnippet>462</a>
-<a href=#463 id=463 data-nosnippet>463</a><span class="attr">#[cfg(test)]
-<a href=#464 id=464 data-nosnippet>464</a>#[path = <span class="string">"backup_tests.rs"</span>]
-<a href=#465 id=465 data-nosnippet>465</a></span><span class="kw">mod </span>tests;</code></pre></div></section></main></body></html>
+<a href=#440 id=440 data-nosnippet>440</a>        (data.disc_names.len(), <span class="string">"named disc track"</span>),
+<a href=#441 id=441 data-nosnippet>441</a>        (data.plays.len(), <span class="string">"play"</span>),
+<a href=#442 id=442 data-nosnippet>442</a>        (data.counts.len(), <span class="string">"play counter"</span>),
+<a href=#443 id=443 data-nosnippet>443</a>        (data.playlists.len(), <span class="string">"playlist"</span>),
+<a href=#444 id=444 data-nosnippet>444</a>        (data.scrobbles.len(), <span class="string">"client listen"</span>),
+<a href=#445 id=445 data-nosnippet>445</a>        (data.playback_states.len(), <span class="string">"playback profile"</span>),
+<a href=#446 id=446 data-nosnippet>446</a>        (data.track_identities.len(), <span class="string">"track identity"</span>),
+<a href=#447 id=447 data-nosnippet>447</a>        (data.relinks.len(), <span class="string">"reattachment decision"</span>),
+<a href=#448 id=448 data-nosnippet>448</a>    ];
+<a href=#449 id=449 data-nosnippet>449</a>    <span class="kw">let </span>said: Vec&lt;String&gt; = counts
+<a href=#450 id=450 data-nosnippet>450</a>        .iter()
+<a href=#451 id=451 data-nosnippet>451</a>        .filter(|(count, <span class="kw">_</span>)| <span class="kw-2">*</span>count &gt; <span class="number">0</span>)
+<a href=#452 id=452 data-nosnippet>452</a>        .map(|(count, what)| ui::plural(<span class="kw-2">*</span>count, what))
+<a href=#453 id=453 data-nosnippet>453</a>        .collect();
+<a href=#454 id=454 data-nosnippet>454</a>    <span class="kw">match </span>said.is_empty() {
+<a href=#455 id=455 data-nosnippet>455</a>        <span class="bool-val">true </span>=&gt; <span class="string">"nothing written yet"</span>.to_string(),
+<a href=#456 id=456 data-nosnippet>456</a>        <span class="bool-val">false </span>=&gt; said.join(<span class="string">", "</span>),
+<a href=#457 id=457 data-nosnippet>457</a>    }
+<a href=#458 id=458 data-nosnippet>458</a>}
+<a href=#459 id=459 data-nosnippet>459</a>
+<a href=#460 id=460 data-nosnippet>460</a><span class="kw">fn </span>sources_of(layer: <span class="kw-2">&amp;</span>aede_core::sources::Sources) -&gt; String {
+<a href=#461 id=461 data-nosnippet>461</a>    ui::plural(layer.records.len(), <span class="string">"record"</span>)
+<a href=#462 id=462 data-nosnippet>462</a>}
+<a href=#463 id=463 data-nosnippet>463</a>
+<a href=#464 id=464 data-nosnippet>464</a><span class="attr">#[cfg(test)]
+<a href=#465 id=465 data-nosnippet>465</a>#[path = <span class="string">"backup_tests.rs"</span>]
+<a href=#466 id=466 data-nosnippet>466</a></span><span class="kw">mod </span>tests;</code></pre></div></section></main></body></html>

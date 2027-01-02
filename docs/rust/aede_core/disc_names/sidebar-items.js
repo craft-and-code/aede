@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["MAX_NAME"],"fn":["accepts","clean","clean_year","set"],"struct":["DiscName"]};

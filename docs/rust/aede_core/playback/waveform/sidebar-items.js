@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"fn":["decode","decode_catalogue","decode_selected"],"struct":["Waveform"]};
+window.SIDEBAR_ITEMS = {"enum":["DecodeError"],"fn":["decode","decode_catalogue","decode_selected","decode_with_estimate"],"struct":["Waveform"]};
