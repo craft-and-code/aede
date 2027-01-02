@@ -400,6 +400,11 @@ impl FileDecoder {
                 });
             }
             Source::Flac(source) => source.seek_frame(frames)?.unwrap_or(0),
+            #[cfg(feature = "experimental-ac3")]
+            Source::Native(source) => source
+                .seek_ac3(frames)
+                .map_err(|error| Error::Decode(AnalysisError::Decode(error.0)))?
+                .unwrap_or(0),
             _ => 0,
         };
         let result = self.skip_frames(frames - origin, cancelled)?;

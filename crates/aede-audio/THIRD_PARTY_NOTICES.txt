@@ -581,6 +581,14 @@ under vendor/. The Mozilla Public License 2.0 is available in the repository
 LICENSE and at https://www.mozilla.org/MPL/2.0/ .
 
 
+openjoc-eac3, openjoc-bitio and openjoc-emdf 0.23.0 (Apache-2.0)
+--------------------------------------------------------------
+AC-3 and E-AC-3 frame decoding, used unmodified.
+Source: https://github.com/chyinan/OpenJOC
+The Apache License 2.0 is reproduced below with dst-decoder.
+OpenJOC and Aède are not affiliated with or endorsed by Dolby Laboratories.
+
+
 --- dst-decoder 0.1.2 (declared Apache-2.0; original ISO/Philips notice retained) ---
 
                                  Apache License

@@ -138,6 +138,38 @@ fn matroska_audio_is_catalogued_by_signature_with_real_codec_and_tags() {
     }
 }
 
+#[test]
+fn ac3_and_enhanced_ac3_are_told_apart_with_their_real_speaker_counts() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../aede-audio/tests/fixtures/ac3");
+    let check = |name, container, codec, channels| {
+        let tags = read(&root.join(name)).unwrap();
+        let properties = &tags.properties;
+        assert_eq!(properties.container, container, "{name}");
+        assert_eq!(properties.codec, codec, "{name}");
+        assert_eq!(properties.sample_rate, Some(48_000), "{name}");
+        assert_eq!(properties.channels, Some(channels), "{name}");
+        assert_eq!(properties.known_losslessness(), Some(false), "{name}");
+        assert_eq!(properties.bit_depth, None, "{name}");
+        assert!(
+            (127..=134).contains(&properties.duration_ms.unwrap()),
+            "{name}"
+        );
+        assert_eq!(tags.first("title"), Some("Example"), "{name}");
+    };
+    #[cfg(feature = "experimental-ac3")]
+    {
+        check("stereo.mka", "matroska", "ac3", 2);
+        check("mode7.mka", "matroska", "eac3", 5);
+    }
+    check("enhanced.mp4", "mp4", "eac3", 6);
+    // `dac3`: 44.1 kHz, bsid 8, mode 2/0, no LFE.
+    assert_eq!(
+        mp4::ac3_configuration(&[0x50, 0x10, 0x40], 0),
+        Some((44_100, 2))
+    );
+    assert_eq!(mp4::ac3_configuration(&[0x10], 0), None);
+}
+
 #[cfg(unix)]
 #[test]
 fn static_special_audio_paths_are_refused_before_opening() {

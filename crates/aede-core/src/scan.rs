@@ -202,8 +202,8 @@ pub fn scan(
     let mut to_read: Vec<PathBuf> = Vec::new();
     let mut reused: Vec<ScannedFile> = Vec::new();
     // Per-file markers retain old metadata for unavailable sources until read.
-    // Revision 10 recognizes cached AIFC twos sources as integer PCM.
-    const METADATA_REVISION: u32 = 10;
+    // Revision 11 names MP4 AC-3 codecs and reads their real speaker counts.
+    const METADATA_REVISION: u32 = 11;
     let mut metadata_revisions = previous
         .map(|c| c.file_metadata_revisions.clone())
         .unwrap_or_default();
@@ -568,6 +568,7 @@ fn required_metadata_revision(file: &model::AudioFile) -> u32 {
         )
         .map(
             |properties| match (properties.container.as_str(), properties.codec.as_str()) {
+                ("mp4", "ac-3" | "ec-3") => 11,
                 ("aiff", "twos") => 10,
                 ("wav", "pcm")
                     if properties.channels.is_none()
