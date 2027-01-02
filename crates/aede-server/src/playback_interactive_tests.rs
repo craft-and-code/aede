@@ -948,6 +948,87 @@ fn stale_resume_identity_and_duplicate_live_profile_are_refused_without_overwrit
 }
 
 #[test]
+fn a_disc_chapter_streams_resumes_and_draws_its_waveform_until_its_clip_changes() {
+    macro_rules! disc {
+        ($name:literal) => {
+            include_bytes!(concat!("../../aede-audio/tests/fixtures/bluray/", $name)).as_slice()
+        };
+    }
+    test_runtime().block_on(async {
+        let fixture = Fixture::new();
+        let music = fixture.0.data_dir.join("disc-music");
+        let bdmv = music.join("Example Concert/BDMV");
+        std::fs::create_dir_all(bdmv.join("PLAYLIST")).unwrap();
+        std::fs::create_dir_all(bdmv.join("STREAM")).unwrap();
+        std::fs::write(bdmv.join("PLAYLIST/00001.mpls"), disc!("album.mpls")).unwrap();
+        let clip = bdmv.join("STREAM/00001.m2ts");
+        std::fs::write(&clip, disc!("stereo24.m2ts")).unwrap();
+        let (catalog, report) =
+            aede_core::scan::scan(&[music], None, &Default::default(), |_| {}).unwrap();
+        assert!(report.failures.is_empty(), "{report:?}");
+        let chapter = |name| {
+            let mut tracks = catalog.tracks.iter();
+            let track = tracks
+                .find(|track| track.image_member.as_deref() == Some(name))
+                .unwrap();
+            EntityRef::of(&catalog, EntityKind::Track, track.id)
+                .unwrap()
+                .to_token()
+        };
+        let reference = chapter("chapter-002");
+        store::save_catalog_only(&catalog, &store::catalog_path(&fixture.0.data_dir)).unwrap();
+        *fixture.0.catalog.write().await = Some(catalog.clone());
+        let (address, server) = start_server(fixture.0.clone()).await;
+        let token = login(address, "alice");
+
+        let mut socket = upgraded_socket(address, &token);
+        start(&mut socket, &[&reference], Some("disc-profile"));
+        next_text(&mut socket, "queue");
+        let format = next_text(&mut socket, "format");
+        let channels = format["channels"].as_u64().unwrap() as usize;
+        assert_eq!((format["sample_rate"].as_u64(), channels), (Some(8000), 2));
+        let mut received = 0;
+        while received < 200 {
+            match socket.next() {
+                ServerFrame::Binary(bytes) => received += bytes.len() / (channels * 4),
+                ServerFrame::Text(frame) => assert_eq!(frame["type"], "track", "{frame}"),
+                ServerFrame::Close => panic!("the chapter closed before its checkpoint"),
+            }
+        }
+        assert_eq!(stopped(&mut socket, 0, 200)[0]["ms_played"], 25);
+
+        let mut socket = upgraded_socket(address, &token);
+        let resume = serde_json::json!({"type":"resume","profile":"disc-profile"});
+        send(&mut socket, resume.clone());
+        assert_eq!(next_text(&mut socket, "queue")["position_ms"], 25);
+        assert_eq!(next_text(&mut socket, "format")["position_ms"], 25);
+        assert!(stopped(&mut socket, 0, 0).is_empty());
+
+        let path = format!(
+            "/api/v1/waveform?ref={}",
+            crate::test_support::encoded(&reference)
+        );
+        let waveform = || http(address, "GET", &path, Some(&token), "");
+        let (status, body, _) = waveform();
+        assert_eq!((status, &body["duration_ms"]), (200, &50.into()), "{body}");
+
+        std::fs::write(&clip, &disc!("stereo24.m2ts")[192..]).unwrap();
+        assert_eq!(
+            waveform().0,
+            409,
+            "a cached drawing cannot outlive its clip"
+        );
+        let mut socket = upgraded_socket(address, &token);
+        send(&mut socket, resume);
+        let ServerFrame::Text(first) = socket.next() else {
+            panic!("a replaced clip must be refused explicitly");
+        };
+        assert_eq!(first["type"], "error", "{first}");
+        server.abort();
+    });
+}
+
+#[test]
 fn cue_profile_resume_refuses_timing_changes_before_and_after_a_rescan() {
     test_runtime().block_on(async {
         let fixture = Fixture::new();

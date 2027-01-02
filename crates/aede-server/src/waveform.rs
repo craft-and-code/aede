@@ -3,10 +3,12 @@ use super::auth::confirm_access;
 use super::playback_api::{TrackSource, source_from_catalog, validated_source_metadata};
 use super::*;
 use aede_core::playback::waveform;
+use std::collections::BTreeMap;
 use std::collections::hash_map::DefaultHasher;
 use std::fs;
 use std::hash::{Hash, Hasher};
 use std::io::{self, Read};
+use std::time::Instant;
 
 #[cfg(windows)]
 #[path = "waveform_windows.rs"]
@@ -33,6 +35,27 @@ struct View {
     bucket_frames: u64,
     peaks: Vec<f32>,
 }
+
+#[derive(Default)]
+pub(super) struct RetryDelays(std::sync::Mutex<BTreeMap<u64, Instant>>);
+
+impl RetryDelays {
+    const DELAY: Duration = Duration::from_secs(60);
+    const LIMIT: usize = 4_096;
+
+    fn pending(&self, source: u64, now: Instant) -> bool {
+        let mut delays = self.0.lock().unwrap_or_else(|held| held.into_inner());
+        delays.retain(|_, expiry| *expiry > now);
+        delays.contains_key(&source)
+    }
+
+    fn delay(&self, source: u64, now: Instant) {
+        let mut delays = self.0.lock().unwrap_or_else(|held| held.into_inner());
+        if delays.len() < Self::LIMIT {
+            delays.insert(source, now + Self::DELAY);
+        }
+    }
+}
 pub(super) fn routes() -> Router<ApiState> {
     Router::new().route("/api/v1/waveform", get(read))
 }
@@ -54,31 +77,15 @@ async fn read(
     };
     let reference = query.reference.clone();
     let render = move |state: &ApiState, source: &TrackSource, revision: &SourceRevision| {
+        const UNDECODED: &str = "audio could not be decoded within waveform budget";
         let cache_dir = state.data_dir.join("waveforms");
-        let path = revision.cacheable.then(|| {
-            let mut hash = DefaultHasher::new();
-            (
-                source.reference.to_token(),
-                &source.path,
-                source.file.size,
-                source.file.mtime,
-                source.mtime_subseconds,
-                revision.evidence.as_str(),
-                source.sacd,
-            )
-                .hash(&mut hash);
-            if let Some(frames) = source
-                .image_member
-                .as_ref()
-                .and_then(aede_core::data_image::Entry::cue_frames)
-            {
-                frames.hash(&mut hash);
-            }
+        let version = revision.cacheable.then(|| version(source, revision));
+        let path = version.map(|version| {
             cache_dir.join(format!(
                 "v1-{}-{}-{:016x}.json",
                 aede_core::PCM_DECODER_PROVENANCE,
                 aede_core::PCM_ADMISSION_REVISION,
-                hash.finish()
+                version
             ))
         });
         if let Some(path) = &path
@@ -94,15 +101,26 @@ async fn read(
         {
             return Ok(Json(view));
         }
-        let decoded = waveform::decode_catalogue(
+        if let Some(version) = version
+            && state.waveform_retry_delays.pending(version, Instant::now())
+        {
+            return Err(failure(UNDECODED));
+        }
+        let decoded = waveform::decode_with_estimate(
             &source.path,
             Duration::from_secs(60),
             source.sacd,
             source.image_member.as_ref(),
+            source.file.properties.duration_ms,
         )
         .map_err(|message| {
             eprintln!("waveform decode failed: {message}");
-            failure("audio could not be decoded within waveform budget")
+            if matches!(message, waveform::DecodeError::BudgetExceeded)
+                && let Some(version) = version
+            {
+                state.waveform_retry_delays.delay(version, Instant::now());
+            }
+            failure(UNDECODED)
         })?;
         // The decoder already checked CUE bounds when opening the member.
         // Cache only under those bounds and the same audio-file revision.
@@ -126,6 +144,28 @@ async fn read(
         Ok(Json(view))
     };
     inspect(state, identity, &reference, render).await
+}
+
+fn version(source: &TrackSource, revision: &SourceRevision) -> u64 {
+    let mut hash = DefaultHasher::new();
+    (
+        source.reference.to_token(),
+        &source.path,
+        source.file.size,
+        source.file.mtime,
+        source.mtime_subseconds,
+        revision.evidence.as_str(),
+        source.sacd,
+    )
+        .hash(&mut hash);
+    if let Some(frames) = source
+        .image_member
+        .as_ref()
+        .and_then(aede_core::data_image::Entry::cue_frames)
+    {
+        frames.hash(&mut hash);
+    }
+    hash.finish()
 }
 
 /// Both visualizations require the same catalogue identity, dedicated decoder
@@ -162,10 +202,14 @@ pub(super) async fn inspect<T: Send + 'static>(
         // selection before returning that generic decoder error to the client.
         if let Some(member) = &source.image_member {
             member
-                .validate_cue_source(&source.path)
+                .validate_timed_source(&source.path)
                 .map_err(|message| {
-                    eprintln!("waveform CUE validation failed: {message}");
-                    failure("CUE source changed or unavailable; rescan first")
+                    eprintln!("waveform timed source validation failed: {message}");
+                    failure(if member.is_cue() {
+                        "CUE source changed or unavailable; rescan first"
+                    } else {
+                        "track source changed or unavailable; rescan first"
+                    })
                 })?;
         }
         ensure_current(&source, &revision)?;
@@ -179,6 +223,17 @@ fn source_revision(source: &TrackSource) -> Result<SourceRevision, ApiError> {
     let metadata = validated_source_metadata(source)
         .map_err(|_| failure("source changed or unavailable; rescan first"))?;
     let evidence = aede_audio::loudness::file_revision(&metadata);
+    if source
+        .image_member
+        .as_ref()
+        .is_some_and(|member| member.is_timed() && !member.is_cue())
+    {
+        // A playlist stamp only identifies the playlist, not its audio clips.
+        return Ok(SourceRevision {
+            evidence,
+            cacheable: false,
+        });
+    }
     #[cfg(windows)]
     let revision = match windows_revision::change_time(&source.path, &metadata) {
         Some(change_time) => SourceRevision {

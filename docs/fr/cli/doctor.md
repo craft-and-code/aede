@@ -2,6 +2,8 @@
 
 doctor signale les problèmes sans correction automatique : tags manquants, doublons, albums incomplets, identités de sources non résolues, crédits incomplets, informations obsolètes ou orphelines et désaccords entre sources. Les niveaux sont error, warning et info.
 
+Un dommage, une divergence MD5 ou une durée illisible est une erreur. Un titre, un artiste ou un album manquant est un avertissement. Pour une piste SACD ou un fichier vidéo, cette absence est une information, car ces sources contiennent rarement ces tags. Les formats hétérogènes et les pistes répétées sont aussi des informations.
+
 Lire la raison et la commande proposée. Un doublon ou une suggestion de fusion ne supprime rien et ne fusionne personne. Un manque de crédits peut correspondre à un enregistrement non identifié ou à une recherche en attente ; `aede credits` les distingue avant de relancer le réseau. Accepter une proposition externe d’enregistrement ne fournit pas l’identifiant local valide exigé par `fetch --credits`.
 
 --severity cible un niveau ; --all montre le rapport complet. --json conserve sa structure. doctor utilise le catalogue et les preuves mémorisées ; il n’interroge aucun fournisseur et ne vérifie pas tous les octets audio.
@@ -9,6 +11,7 @@ Lire la raison et la commande proposée. Un doublon ou une suggestion de fusion 
 Le rapport du terminal indique sur deux lignes distinctes les fichiers sans verdict enregistré et ceux sans somme de contrôle prise en charge. `aede check` peut établir un verdict pour les premiers si leur format fournit une somme de contrôle prise en charge.
 
 Pour suggérer un rapprochement sur la base d’initiales, le rapport exige le même dernier mot et une graphie qui abrège les prénoms de l’autre, comme `O. Osbourne` et `Ozzy Osbourne`.
+La règle sur les prénoms manquants exclut les crédits collectifs comme `Bob & Alice Smith`.
 La commande proposée pour Bash ou Zsh conserve les apostrophes, les guillemets et les tirets en début de nom.
 
 Le type d’une édition est comparé aux tags de ses pistes, y compris les pistes sélectionnées dans une image de disque. En cas de désaccord, le rapport indique le fichier qui fournit le tag. Un label indiqué par une source peut correspondre à n’importe quel nom complet de label de l’édition. Les dates sont comparées à leur précision commune. Ainsi, `195908` et `1959-08` concordent avec `1959-08-17`. Un désaccord sur la date indique un fichier dont les tags fournissent la date de l’édition, lorsque ce fichier peut être identifié.
@@ -23,7 +26,7 @@ Les annotations personnelles de relation en attente sont signalées uniquement p
 
 Une suggestion de doublon fondée sur les tags exige artiste, titre et durée positive lisible. Toutes les durées d’un groupe restent à trois secondes au plus de la plus courte ; des versions différentes ne sont pas réunies par une chaîne de durées intermédiaires. Cela reste une suggestion à examiner. Les pistes/disques manquants affichent les douze premières positions puis des points de suspension, même si un total erroné annonce des milliards de positions.
 
-Les suggestions de doublons comparent l’ensemble des artistes crédités. Le tag `ARTISTS` est prioritaire sur `ARTIST`. L’ordre des noms ne change pas le groupe.
+Les suggestions de doublons comparent l’ensemble des artistes crédités. Le tag `ARTISTS` est prioritaire sur `ARTIST`. L’ordre des noms ne change pas le groupe. Les pistes répétées sur le même ensemble d’éditions forment un seul diagnostic, qui nomme ces éditions et compte les pistes.
 
 Le diagnostic d’artiste manquant utilise les mêmes règles que les crédits du catalogue. Un tag qui ne contient que des séparateurs ne fournit aucun nom. Si `ARTISTS` ne fournit aucun nom utilisable, `ARTIST` peut prendre le relais.
 

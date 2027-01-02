@@ -192,6 +192,30 @@ struct IssueItem {
     files: Vec<String>,
     file_count: usize,
     files_truncated: bool,
+    subjects: Vec<IssueSubject>,
+    facts: BTreeMap<&'static str, String>,
+}
+
+/// A catalogue entry a finding is about, with what a client needs to link to it.
+#[derive(Serialize)]
+struct IssueSubject {
+    kind: &'static str,
+    reference: String,
+    name: String,
+}
+
+fn issue_subject(catalog: &Catalog, kind: EntityKind, id: Id) -> Option<IssueSubject> {
+    let name = match kind {
+        EntityKind::Track => &catalog.track(id)?.title,
+        EntityKind::Release => &catalog.release(id)?.title,
+        EntityKind::Artist => &catalog.artist(id)?.name,
+        _ => return None,
+    };
+    Some(IssueSubject {
+        kind: kind.as_str(),
+        reference: reference(catalog, kind, id)?,
+        name: name.clone(),
+    })
 }
 
 fn issue_code(kind: doctor::IssueKind) -> &'static str {
@@ -246,9 +270,20 @@ fn diagnosis(
     for (severity, count) in doctor::summary(&issues) {
         summary.insert(severity.label(), count);
     }
+    let scanned_at = catalog.scanned_at;
+    let total = issues.len();
+    // Naming a subject resolves its reference, so only the requested page pays for it.
     let items = issues
         .into_iter()
+        .skip(window.offset)
+        .take(window.limit)
         .map(|issue| {
+            let subjects = issue
+                .subjects
+                .iter()
+                .take(ISSUE_FILE_PREVIEW)
+                .filter_map(|&(kind, id)| issue_subject(catalog, kind, id))
+                .collect();
             let file_count = issue.files.len();
             IssueItem {
                 kind: issue_code(issue.kind),
@@ -258,11 +293,13 @@ fn diagnosis(
                 files: issue.files.into_iter().take(ISSUE_FILE_PREVIEW).collect(),
                 file_count,
                 files_truncated: file_count > ISSUE_FILE_PREVIEW,
+                subjects,
+                facts: issue.facts,
             }
         })
         .collect();
     Diagnosis {
-        page: window.page(items, catalog.scanned_at),
+        page: Page::new(items, total, window.offset, window.limit, scanned_at),
         summary,
         unverified_files: catalog
             .files
@@ -653,7 +690,7 @@ fn track_totals(catalog: &Catalog, tracks: impl IntoIterator<Item = Id>) -> stat
             .filter(|file| files.insert(file.id))
         {
             totals.files += 1;
-            totals.bytes = totals.bytes.saturating_add(file.size);
+            totals.bytes = totals.bytes.saturating_add(file.source_bytes());
         }
     }
     totals

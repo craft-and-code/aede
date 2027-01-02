@@ -42,6 +42,33 @@ pub(super) struct Layout {
     pub content_encodings: BTreeSet<u32>,
     pub codec_states: BTreeSet<u32>,
 }
+impl Layout {
+    /// Declared delay and final padding of an AC-3 track. Padding inside the
+    /// track would be a hole that this decoder does not reproduce.
+    #[cfg(feature = "experimental-ac3")]
+    pub fn ac3_trim(&self, track: u32) -> Result<super::ac3::Trim> {
+        let delay_ns = self.delays.get(&track).copied().unwrap_or(0);
+        let blocks = self.blocks.get(&track).map_or(&[][..], Vec::as_slice);
+        let (last, rest) = match blocks.split_last() {
+            Some((last, rest)) => (last.padding, rest),
+            None => (0, blocks),
+        };
+        if delay_ns == 0 && blocks.iter().all(|block| block.padding == 0) {
+            return Ok(super::ac3::Trim::None);
+        }
+        // Other codecs reach this too; only an AC-3 track uses the answer.
+        let padding_ns = if rest.iter().any(|block| block.padding != 0) {
+            u64::MAX
+        } else {
+            u64::try_from(last).unwrap_or(u64::MAX)
+        };
+        Ok(super::ac3::Trim::Edges {
+            delay_ns,
+            padding_ns,
+            blocks: blocks.len() as u64,
+        })
+    }
+}
 #[derive(Clone)]
 pub(super) struct Block {
     pub offset: u64,

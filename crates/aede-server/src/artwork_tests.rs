@@ -693,10 +693,60 @@ async fn manual_artist_images_use_catalogue_folders_names_and_admin_admission() 
             drop(guard);
             assert_eq!(
                 send(&admin, "portrait", png).await.unwrap().status(),
-                StatusCode::CONFLICT
+                StatusCode::CONFLICT,
+                "a watched root is nobody's folder and the artist has no identifier"
             );
         }
     }
+}
+
+#[test]
+fn an_image_for_an_artist_spread_over_folders_is_kept_in_the_data_folder_and_read_back() {
+    let fixture = crate::accounts_test_support::Fixture::new();
+    let state = &fixture.0;
+    let library = state.data_dir.join("library");
+    let (studio, live) = (
+        library.join("Artist/Studio/First"),
+        library.join("Artist/Live/Second"),
+    );
+    std::fs::create_dir_all(&studio).unwrap();
+    std::fs::create_dir_all(&live).unwrap();
+    let mbid = "12345678-1234-1234-1234-123456789abc";
+    let artist = {
+        let mut guard = state.catalog.blocking_write();
+        let catalog = guard.as_mut().unwrap();
+        catalog.roots = vec![library.to_string_lossy().into_owned()];
+        catalog.artists[0].mbid = Some(mbid.into());
+        catalog.releases[0].album_artist_id = Some(0);
+        catalog.releases[0].folder = studio.to_string_lossy().into_owned();
+        let mut second = catalog.releases[0].clone();
+        second.id = catalog.releases.len() as Id;
+        second.folder = live.to_string_lossy().into_owned();
+        second.track_ids.clear();
+        catalog.releases.push(second);
+        EntityRef::of(catalog, EntityKind::Artist, 0).unwrap()
+    };
+    let png = include_bytes!("../../aede-core/tests/fixtures/images/rgba.png");
+    let expected = state.data_dir.join("assets/artists").join(mbid);
+    import::publish(state, &artist, Kind::Artist, png, None).unwrap();
+    assert_eq!(std::fs::read(expected.join("artist.png")).unwrap(), png);
+    let guard = state.catalog.blocking_read();
+    let folder = artist_folder(guard.as_ref().unwrap(), 0, &state.data_dir).unwrap();
+    assert!(beside(folder, Kind::Artist).is_some(), "reads find it");
+    for folder in [&studio, &live, &library.join("Artist")] {
+        assert!(
+            !folder.join("artist.png").exists(),
+            "the library is untouched"
+        );
+    }
+    drop(guard);
+    assert_eq!(
+        import::publish(state, &artist, Kind::Artist, png, None)
+            .unwrap_err()
+            .status,
+        StatusCode::CONFLICT,
+        "an existing image is kept"
+    );
 }
 
 #[tokio::test]
@@ -852,4 +902,54 @@ async fn an_embedded_picture_is_the_cover_only_when_no_sidecar_is_catalogued() {
     changed.push(0);
     std::fs::write(&audio, changed).unwrap();
     assert_eq!(ask().await.unwrap_err().code, "artwork_changed");
+}
+
+#[test]
+fn a_folder_picture_is_a_portrait_only_in_the_artists_own_folder() {
+    let state = sample_state();
+    let mut catalog = state.catalog.blocking_read().clone().unwrap();
+    let root = std::env::temp_dir().join(format!("aede-folder-portrait-{}", std::process::id()));
+    let own = root.join(catalog.artists[0].name.replace('/', "-"));
+    let genre = root.join("Genre");
+    for folder in [&own, &genre] {
+        std::fs::create_dir_all(folder.join("Album")).unwrap();
+        std::fs::write(folder.join("Folder.JPG"), b"\xff\xd8\xff").unwrap();
+    }
+    catalog.roots = vec![root.to_str().unwrap().into()];
+    for release in &mut catalog.releases {
+        release.album_artist_id = None;
+    }
+    catalog.releases[0].album_artist_id = Some(0);
+    let parameters = |kind: &str| Parameters {
+        reference: reference(&catalog, EntityKind::Artist, 0).unwrap(),
+        kind: kind.into(),
+        size: Some(512),
+    };
+    let (portrait, banner) = (parameters("portrait"), parameters("banner"));
+    let mut choose = |folder: &std::path::Path, parameters: &Parameters| {
+        catalog.releases[0].folder = folder.to_str().unwrap().into();
+        select(&catalog, &state, parameters)
+            .ok()
+            .map(|cover| match cover {
+                Cover::Beside(source) => source.path,
+                Cover::Inside(_) => panic!("an artist has no embedded picture"),
+            })
+    };
+    assert_eq!(
+        choose(&own.join("Album"), &portrait),
+        Some(own.join("Folder.JPG"))
+    );
+    assert_eq!(choose(&own.join("Album"), &banner), None);
+    assert_eq!(choose(&genre.join("Album"), &portrait), None);
+    assert_eq!(
+        choose(&own, &portrait),
+        None,
+        "that picture is the album's cover"
+    );
+    std::fs::write(own.join("artist.png"), b"\x89PNG\r\n\x1a\n").unwrap();
+    assert_eq!(
+        choose(&own.join("Album"), &portrait),
+        Some(own.join("artist.png"))
+    );
+    std::fs::remove_dir_all(root).unwrap();
 }

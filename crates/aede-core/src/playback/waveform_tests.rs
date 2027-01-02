@@ -83,3 +83,13 @@ fn the_final_pcm_packet_cannot_cross_the_one_day_waveform_limit() {
     assert!(decode(path, Duration::from_secs(5)).is_err());
     assert_eq!(std::fs::read(path).unwrap(), original);
 }
+#[test]
+fn a_slow_source_is_abandoned_after_the_trial_with_margin_for_a_speedup() {
+    let seconds = Duration::from_secs;
+    let (budget, concert) = (seconds(60), 9_000_000);
+    assert!(within_reach(seconds(2), budget, 0, concert));
+    assert!(within_reach(seconds(3), budget, 210_000, 300_000));
+    assert!(within_reach(seconds(3), budget, 210_000, 8_000_000));
+    assert!(!within_reach(seconds(3), budget, 210_000, concert));
+    assert!(!within_reach(seconds(4), budget, 0, 1));
+}

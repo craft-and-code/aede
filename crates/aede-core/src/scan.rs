@@ -65,6 +65,9 @@ pub struct ScanOptions {
     /// moment at which one row can become another without rebuilding
     /// everything that points at it.
     pub same_artist: Vec<crate::model::identity::Chosen>,
+    /// Names entered for untitled disc tracks. They shape the graph only; the scanned tags kept
+    /// with each file stay exactly as read.
+    pub disc_names: Vec<crate::disc_names::DiscName>,
 }
 
 impl Default for ScanOptions {
@@ -77,6 +80,7 @@ impl Default for ScanOptions {
             excluded: Vec::new(),
             unavailable_roots: Vec::new(),
             same_artist: Vec::new(),
+            disc_names: Vec::new(),
         }
     }
 }
@@ -202,8 +206,8 @@ pub fn scan(
     let mut to_read: Vec<PathBuf> = Vec::new();
     let mut reused: Vec<ScannedFile> = Vec::new();
     // Per-file markers retain old metadata for unavailable sources until read.
-    // Revision 10 recognizes cached AIFC twos sources as integer PCM.
-    const METADATA_REVISION: u32 = 10;
+    // Revision 11 names MP4 AC-3 codecs and reads their real speaker counts.
+    const METADATA_REVISION: u32 = 11;
     let mut metadata_revisions = previous
         .map(|c| c.file_metadata_revisions.clone())
         .unwrap_or_default();
@@ -441,7 +445,7 @@ pub fn scan(
                     let cover_path = Path::new(cover);
                     // A release can span several folders. A cached track from one
                     // disc cannot carry a deleted cover from a readable sibling.
-                    path.parent() == cover_path.parent()
+                    cover_folder(path) == cover_path.parent()
                         && walk_incomplete(cover_path)
                         && !exclusions.contains_file(cover)
                 })
@@ -465,7 +469,13 @@ pub fn scan(
     on_progress(Progress::Read { done: total, total });
 
     // --- 4. Building the graph ---------------------------------------------
-    let mut catalog = model::build(scanned, roots_str, now_seconds(), &options.same_artist);
+    let mut catalog = model::build_named(
+        scanned,
+        roots_str,
+        now_seconds(),
+        &options.same_artist,
+        &options.disc_names,
+    );
     catalog.excluded = excluded;
     if let Some(previous) = previous {
         catalog.legacy_symbolic_releases =
@@ -568,6 +578,7 @@ fn required_metadata_revision(file: &model::AudioFile) -> u32 {
         )
         .map(
             |properties| match (properties.container.as_str(), properties.codec.as_str()) {
+                ("mp4", "ac-3" | "ec-3") => 11,
                 ("aiff", "twos") => 10,
                 ("wav", "pcm")
                     if properties.channels.is_none()
@@ -824,9 +835,15 @@ pub fn resolve_threads(requested: usize) -> usize {
         .unwrap_or(4)
 }
 
+/// Where a source's cover lives: beside it, or beside a disc's `BDMV` folder.
+fn cover_folder(file: &Path) -> Option<&Path> {
+    crate::bluray::disc_folder(file).or_else(|| file.parent())
+}
+
 fn cover_for(covers: &HashMap<PathBuf, PathBuf>, file: &Path) -> Option<String> {
-    let folder = file.parent()?;
-    covers.get(folder).map(|p| p.to_string_lossy().to_string())
+    covers
+        .get(cover_folder(file)?)
+        .map(|p| p.to_string_lossy().to_string())
 }
 
 // --------------------------------------------------------------------------
@@ -1028,6 +1045,7 @@ impl<'a> Walker<'a> {
         };
 
         let mut best_cover: Option<(usize, PathBuf)> = None;
+        let mut playlists = BTreeSet::new();
 
         // Resolve directory aliases in a stable order. ReadDir order is not
         // promised by the filesystem and otherwise decides which native path
@@ -1121,6 +1139,8 @@ impl<'a> Walker<'a> {
                 continue;
             } else if self.is_offline(&path) {
                 self.offline_failure(&path);
+            } else if crate::bluray::is_playlist(&path) {
+                playlists.insert(path);
             } else if tags::is_audio_path(&path) {
                 self.audio_files.push(path);
             } else if path
@@ -1167,6 +1187,12 @@ impl<'a> Walker<'a> {
             }
         }
 
+        if crate::bluray::is_playlist_folder(dir) {
+            self.audio_files
+                .extend(aede_audio::bluray::select_programmes(
+                    playlists.into_iter().collect(),
+                ));
+        }
         if let Some((_, cover)) = best_cover {
             self.folder_covers.insert(dir.to_path_buf(), cover);
         }

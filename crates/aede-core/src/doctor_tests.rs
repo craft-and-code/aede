@@ -385,6 +385,7 @@ fn virtual_track_diagnostics_use_member_tags_without_container_fallback() {
         physical.tags.data_image = Some(crate::data_image::Metadata {
             filesystem: if cue { crate::cue::FORMAT } else { "iso9660" }.into(),
             entries: vec![crate::data_image::Entry {
+                chapter: None,
                 path: if cue { "cue-track-01" } else { "Album/01.flac" }.into(),
                 size: if cue { physical.size } else { 1024 },
                 tags: member,
@@ -2268,6 +2269,7 @@ fn m0_audit_duplicate_diagnostics_use_selected_member_tags_without_container_fal
                 tags.properties.channels = Some(2);
                 tags.properties.bit_depth = Some(16);
                 crate::data_image::Entry {
+                    chapter: None,
                     path: path.into(),
                     size: 1000,
                     tags,
@@ -2380,6 +2382,7 @@ fn m0_audit_duplicate_diagnostics_use_selected_member_tags_without_container_fal
                 tags.properties.bit_depth = (codec == "flac").then_some(16);
                 tags.properties.bitrate_kbps = (codec == "mp3").then_some(320);
                 entries.push(crate::data_image::Entry {
+                    chapter: None,
                     path: format!("{folder}/0{number}.{codec}"),
                     size: 1000,
                     tags,
@@ -2526,6 +2529,7 @@ fn m0_audit_announced_member_track_totals_do_not_inherit_the_iso_container() {
                 filesystem: "iso9660".into(),
                 entries: (1..=2)
                     .map(|number| crate::data_image::Entry {
+                        chapter: None,
                         path: format!("Album/0{number}.flac"),
                         size: 1000,
                         tags: tags("ISO album", &format!("{number}/{total}"), "flac"),
@@ -2540,6 +2544,7 @@ fn m0_audit_announced_member_track_totals_do_not_inherit_the_iso_container() {
                 filesystem: crate::cue::FORMAT.into(),
                 entries: (1..=2_u8)
                     .map(|number| crate::data_image::Entry {
+                        chapter: None,
                         path: format!("cue-track-{number:02}"),
                         size: 10_000_000,
                         // Real CUE admission numbers the child but retains track totals only on the physical APE.
@@ -2790,4 +2795,109 @@ fn canonical_group_uuids_keep_distinct_disc_sets_and_album_copies_apart() {
             assert_eq!(findings(&retained), expected);
         }
     }
+}
+
+/// One recording on a studio album and on a compilation, for each title given.
+fn repeated_on(album: &'static str, titles: &[&str]) -> Vec<ScannedFile> {
+    titles
+        .iter()
+        .enumerate()
+        .map(|(at, title)| {
+            let number = (at + 1).to_string();
+            file(
+                &format!("/m/{album}/{number}.flac"),
+                &[
+                    ("title", title),
+                    ("artist", "Alice"),
+                    ("albumartist", "Alice"),
+                    ("album", album),
+                    ("date", "1999"),
+                    ("tracknumber", &number),
+                ],
+                Some(200_000 + at as u64 * 10_000),
+                "flac",
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn tracks_shared_by_the_same_albums_are_one_finding() {
+    let mut files = repeated_on("Studio", &["One", "Two", "Three", "Four"]);
+    files.extend(repeated_on("Best of", &["One", "Two", "Three"]));
+    files.extend(repeated_on("Live box", &["Four"]).into_iter().map(|mut f| {
+        f.tags.properties.duration_ms = Some(230_000);
+        f
+    }));
+    let catalog = model::build(files, vec!["/m".into()], 0, &[]);
+    let found: Vec<_> = diagnose(&catalog, &crate::sources::Sources::default())
+        .into_iter()
+        .filter(|issue| issue.kind == IssueKind::DuplicateTrack)
+        .collect();
+    assert_eq!(found.len(), 2, "one per set of albums: {found:?}");
+    let pair = found.iter().find(|issue| issue.files.len() == 6).unwrap();
+    assert!(pair.detail.contains("3 tracks"), "{}", pair.detail);
+    assert!(pair.detail.contains("\"Best of\""), "{}", pair.detail);
+    assert!(pair.detail.contains("\"Studio\""), "{}", pair.detail);
+    assert_eq!(
+        pair.severity(),
+        Severity::Info,
+        "the same recording on two releases is ordinary"
+    );
+}
+
+#[test]
+fn a_billing_of_several_people_is_not_another_spelling_of_one_of_them() {
+    for billing in [
+        "Bob, Carol & Alice Smith",
+        "Bob & Alice Smith",
+        "Bob and Alice Smith",
+        "Bob feat. Alice Smith",
+        "Bob / Alice Smith",
+    ] {
+        let found = suggestions(&shelf(&[
+            ("/m/a/1.flac", "Alice Smith", "Alice Smith", "Shared", None),
+            ("/m/a/2.flac", billing, "Alice Smith", "Shared", None),
+        ]));
+        assert!(found.is_empty(), "{billing}: {found:?}");
+    }
+}
+
+#[test]
+fn missing_names_are_not_errors_and_a_video_need_not_carry_them() {
+    let catalog = model::build(
+        vec![
+            file("/m/song.flac", &[], Some(1_000), "flac"),
+            file("/m/Concert.MKV", &[], Some(1_000), "flac"),
+        ],
+        vec!["/m".into()],
+        0,
+        &[],
+    );
+    let issues = diagnose(&catalog, &crate::sources::Sources::default());
+    for kind in [
+        IssueKind::MissingTitle,
+        IssueKind::MissingArtist,
+        IssueKind::MissingAlbum,
+    ] {
+        let severity = |path: &str| {
+            issues
+                .iter()
+                .find(|issue| issue.kind == kind && issue.files == [path])
+                .map(Issue::severity)
+        };
+        assert_eq!(
+            severity("/m/song.flac"),
+            Some(Severity::Warning),
+            "{kind:?}"
+        );
+        assert_eq!(severity("/m/Concert.MKV"), Some(Severity::Info), "{kind:?}");
+    }
+    let missing_titles: Vec<_> = issues
+        .into_iter()
+        .filter(|issue| issue.kind == IssueKind::MissingTitle)
+        .collect();
+    let counts = summary(&missing_titles);
+    assert_eq!(counts.get(&Severity::Warning), Some(&1));
+    assert_eq!(counts.get(&Severity::Info), Some(&1));
 }

@@ -600,10 +600,10 @@ fn plan_with_companions(
         }
     }
     for ((path, _), (file, member)) in image_members {
-        if member.is_cue() {
+        if member.is_timed() {
             out.rejected.push(Failed {
                 source: PathBuf::from(path),
-                reason: "a CUE track is not a separately encoded file".into(),
+                reason: "a CUE track or disc chapter is not a separately encoded file".into(),
             });
             continue;
         }

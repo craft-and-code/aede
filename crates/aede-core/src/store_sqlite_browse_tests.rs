@@ -1285,6 +1285,7 @@ fn sqlite_preferred_artwork_switches_between_tagged_and_cue_editions() {
                 data_image: Some(Metadata {
                     filesystem: FORMAT.into(),
                     entries: vec![Entry {
+                        chapter: None,
                         path: member.into(),
                         size: 1,
                         tags: RawTags {

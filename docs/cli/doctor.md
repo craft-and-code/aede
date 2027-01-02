@@ -2,6 +2,8 @@
 
 doctor reports catalog problems without repairing anything automatically: missing tags, duplicates, incomplete releases, unresolved source identities, incomplete credits, stale or orphaned information and source disagreements. Severity groups are error, warning and info.
 
+Damage, an audio MD5 mismatch and an unreadable duration are errors. A missing title, artist or album is a warning, with SACD tracks and video files classified as information because these sources rarely contain those tags. Mixed formats and repeated tracks are informational findings.
+
 Read the reason and the adjacent command suggested by the report. A duplicate or artist-merge suggestion is a diagnostic, not authorization to delete files or merge people. Missing credits can mean unidentified recordings or lookups still waiting; use `aede credits` to distinguish them before refetching. Accepting an external recording proposal does not supply the valid local recording identifier required by `fetch --credits`.
 
 Use --severity to focus on one class and --all to inspect the complete report. --json preserves diagnostic structure. doctor operates on the catalog snapshot and held evidence; it does not contact metadata providers or check every audio byte.
@@ -9,6 +11,7 @@ Use --severity to focus on one class and --all to inspect the complete report. -
 The terminal report counts files without a stored integrity verdict and files without a supported checksum on separate lines. `aede check` can establish a verdict for files in the first group when their format provides a supported checksum.
 
 A suggested artist match based on initials requires the same final word in both names and a single spelling that abbreviates the other's given names, as in `O. Osbourne` and `Ozzy Osbourne`.
+The shorter-name rule excludes joint credits such as `Bob & Alice Smith`.
 The suggested Bash or Zsh command quotes both names literally, including quotation marks and names beginning with a hyphen.
 
 Release comparisons use the type tags of the edition's tracks, including selected members of disc images. A type disagreement identifies the file that supplied the tag. A source label can match any complete label name on the edition. Dates are compared at their shared precision, so `195908` and `1959-08` both agree with `1959-08-17`. A date disagreement identifies a file whose tags supply the edition's date when that evidence is available.
@@ -25,7 +28,7 @@ Waiting personal relationship annotations are reported only for the CLI's local 
 
 Tag-based duplicate suggestions require a known artist, title and positive readable duration. Every duration in a suggested group is within three seconds of the shortest; different versions cannot be joined merely through intermediate durations. These remain suggestions for review. Missing track/disc reports show the first twelve positions and an ellipsis for longer lists, even when a malformed total tag announces billions of positions.
 
-Duplicate suggestions compare the complete set of credited artists. `ARTISTS` takes precedence over `ARTIST`, and a different order of the same credits does not split a group.
+Duplicate suggestions compare the complete set of credited artists. `ARTISTS` takes precedence over `ARTIST`, and a different order of the same credits does not split a group. Tracks repeated on the same set of releases are reported as one finding that names those releases and counts the tracks.
 
 The missing-artist check uses the same tag parsing as catalogue credits. Tags containing only separators supply no artist, and an unusable `ARTISTS` value can fall back to `ARTIST`.
 

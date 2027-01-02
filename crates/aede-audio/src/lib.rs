@@ -9,6 +9,8 @@
 pub use aede_dsp as dsp;
 #[cfg(feature = "queue")]
 pub mod alsa_hw;
+#[cfg(feature = "decode")]
+pub mod bluray;
 #[cfg(feature = "queue")]
 mod buffering;
 #[cfg(feature = "decode")]

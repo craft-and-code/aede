@@ -1257,6 +1257,7 @@ fn work_and_movement_queries_read_all_values_of_the_selected_member() {
     image.tags.data_image = Some(crate::data_image::Metadata {
         filesystem: "iso9660".into(),
         entries: vec![crate::data_image::Entry {
+            chapter: None,
             path: "member.flac".into(),
             size: 20,
             tags: member.tags,
@@ -2242,6 +2243,7 @@ fn m0_audit_exact_track_reference_queries_preserve_punctuation_case_and_member_i
                     entries: scanned
                         .iter()
                         .map(|file| crate::data_image::Entry {
+                            chapter: None,
                             path: format!(
                                 "Album/{}",
                                 std::path::Path::new(&file.path)

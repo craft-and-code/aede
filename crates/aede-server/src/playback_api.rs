@@ -726,9 +726,9 @@ fn validate_playback_source(source: &TrackSource) -> Result<(), StreamFailure> {
     validate_source(source)?;
     if let Some(member) = &source.image_member {
         member
-            .validate_cue_source(&source.path)
+            .validate_timed_source(&source.path)
             .map_err(|message| {
-                eprintln!("playback CUE validation failed: {message}");
+                eprintln!("playback source validation failed: {message}");
                 StreamFailure::SOURCE_CHANGED
             })?;
     }
@@ -2178,7 +2178,7 @@ pub(super) fn playback_read_lock(data_dir: &Path, wait: Duration) -> std::io::Re
     wait_for_store_lock(wait, || StoreLock::try_read(data_dir))
 }
 
-fn wait_for_store_lock(
+pub(super) fn wait_for_store_lock(
     wait: Duration,
     acquire: impl Fn() -> std::io::Result<StoreLock>,
 ) -> std::io::Result<StoreLock> {

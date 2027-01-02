@@ -95,6 +95,7 @@ fn scan_from(
             .unwrap_or_default(),
         // The preview and publication both use the owner's saved artist filing rules.
         same_artist: super::merge::stated(&dir)?,
+        disc_names: super::merge::disc_names(&dir)?,
         unavailable_roots: unavailable_roots
             .iter()
             .flat_map(|(declared, identity)| [declared.clone(), identity.clone()])
