@@ -456,3 +456,31 @@ fn home_avatar_is_persisted_and_restored_after_server_restart_without_exposing_a
         second.abort();
     });
 }
+
+#[test]
+fn a_brief_store_writer_delays_a_preference_change_instead_of_refusing_it() {
+    use crate::accounts_test_support::{Fixture, http, login};
+    use crate::test_support::{start_server, test_runtime};
+    test_runtime().block_on(async {
+        let fixture = Fixture::new();
+        let (address, server) = start_server(fixture.0.clone()).await;
+        let alice = login(address, "alice");
+        // A listen being recorded or a finished analysis holds the store for a moment.
+        let writer = aede_core::store_lock::StoreLock::try_acquire(&fixture.0.data_dir).unwrap();
+        let writer = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            drop(writer);
+        });
+        let (status, reply, _) = http(
+            address,
+            "PATCH",
+            "/api/me/v1/preferences",
+            Some(&alice),
+            r#"{"values":{"phemios.language":"en"}}"#,
+        );
+        writer.join().unwrap();
+        assert_eq!(status, 200, "{reply}");
+        assert_eq!(reply["values"]["phemios.language"], "en");
+        server.abort();
+    });
+}

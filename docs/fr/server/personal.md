@@ -199,6 +199,8 @@ Une identité malformée ou un paramètre non pris en charge donne `400 invalid_
 
 Une nouvelle requête contenant les mêmes valeurs retourne les préférences courantes sans réécrire le fichier personnel.
 
+Une modification de préférences attend jusqu’à deux secondes si une autre écriture détient le verrou du stockage personnel. Si le verrou reste occupé, le serveur répond `409 store_busy` et le client peut réessayer.
+
 Une modification de préférences refuse les clés JSON répétées à tous les niveaux, y compris dans les objets et tableaux imbriqués dans une valeur.
 
 `GET /api/me/v1/preferences` n’accepte aucun corps et renvoie `{values:{clé:valeur-JSON}}` pour le compte authentifié. `PATCH` reçoit `{values:{...}}` et fusionne uniquement les clés fournies. Les clés commencent par `phemios.`, sont limitées à 128 caractères ASCII alphanumériques ou `._:-` ; chaque valeur JSON est limitée à 8192 octets. Un compte conserve au maximum 64 clés applicatives, dans une limite de 8192 préférences pour l’installation ; une modification contient 1 à 32 clés. Les préférences invalides, dupliquées ou trop nombreuses sont refusées avant de remplacer le fichier personnel. Les auditeurs ne peuvent que lire. Ces opérations ne nécessitent aucun catalogue scanné, revérifient le compte sous verrou et préservent les autres propriétaires et annotations. Un stockage corrompu est refusé. Le champ optionnel `client_preferences` de `user.json` reste compatible avec les anciens fichiers. La capacité `account_preferences` annonce le contrat ; aucun secret ni dossier d'installation n'y est enregistré.
